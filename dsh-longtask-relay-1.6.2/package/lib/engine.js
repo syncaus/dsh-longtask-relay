@@ -295,6 +295,8 @@ function newStats() {
     peakRatio: 0,
     ready: false,
     blocked: false,
+    /** When this session last produced an event (a message, tool call, or job). */
+    lastEventAt: 0,
     /** Automatic continuations sent to this session. */
     autoContinues: 0,
     /** When the last automatic continuation was sent. */
@@ -1077,6 +1079,21 @@ export class RelayEngine {
       this.stats.set(sessionId, stats)
     }
     return stats
+  }
+
+  /**
+   * Note that a session produced an event.
+   * The truth source records finished features, not the work in flight: a head
+   * reads, edits, runs tests, and waits for jobs long before it writes one. That
+   * work is the progress the stall check must see. The marker is process-local,
+   * so after a reload the truth-source age decides again until the next event.
+   * Every session is recorded, not just resolved chain members: a reloaded head
+   * is found from its workspace lazily, and the stall check only reads the head.
+   * @param {string} sessionId - the session that produced the event.
+   * @returns {void}
+   */
+  noteActivity(sessionId) {
+    this.statsFor(sessionId).lastEventAt = Date.now()
   }
 
   /**
@@ -3139,9 +3156,11 @@ export class RelayEngine {
   }
 
   /**
-   * How long the chain head has been running without writing to its truth source.
-   * A session blocked inside one long command or background job keeps the `running`
-   * status and appends no checkpoints, so the chain looks live while nothing moves.
+   * How long the chain head has been running with neither a truth-source write
+   * nor a session event. The truth source records finished features, not the
+   * work in flight, so a head inside one feature — reading, editing, running
+   * tests, waiting for a job — writes nothing for longer than the threshold and
+   * still is not stuck. Only a head that also produces no event is stalled.
    * @param {object} chain - chain record.
    * @returns {{ minutes: number }|null} the stall, or null when the head is not running or has progress.
    */
@@ -3149,9 +3168,10 @@ export class RelayEngine {
     if (chain.status !== 'active') return null
     const agent = this.ctx.get('agents')?.get(chain.currentSessionId)
     if (agent === undefined || agent.status !== 'running') return null
-    const last = Date.parse(chain.updatedAt)
-    if (!Number.isFinite(last)) return null
-    const minutes = Math.floor((Date.now() - last) / 60000)
+    const written = Date.parse(chain.updatedAt)
+    if (!Number.isFinite(written)) return null
+    const active = Math.max(written, this.stats.get(chain.currentSessionId)?.lastEventAt ?? 0)
+    const minutes = Math.floor((Date.now() - active) / 60000)
     return minutes >= this.config.stallMinutes ? { minutes } : null
   }
 

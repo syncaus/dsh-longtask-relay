@@ -2143,6 +2143,38 @@ check('a running head that writes nothing reports a stall, and a write clears it
   assert.equal(summaryOf(tolerant).stall, null, 'a longer threshold must keep a 40 minute head out of the report')
 })
 
+// The truth source records finished features, not the work in flight, and one
+// feature can outlast the stall threshold. A head that keeps producing session
+// events is working; only a head with neither a write nor an event is stuck.
+check('a running head that keeps producing session events is not stalled', () => {
+  const ageRecord = (world, minutes) => {
+    const record = world.local.readChain(world.chain.chainId)
+    record.updatedAt = new Date(Date.now() - minutes * 60000).toISOString()
+    world.local.writeChain(record)
+  }
+  const recordOf = world => world.local.readChain(world.chain.chainId)
+
+  const busy = fakeWorld({ stallMinutes: 10 })
+  busy.oldAgent.status = 'running'
+  ageRecord(busy, 40)
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'the fixture did not start as a stale head')
+  // One event makes the head alive again even when no checkpoint landed...
+  busy.engine.noteActivity('session-old')
+  assert.equal(busy.engine.stallOf(recordOf(busy)), null, 'a session event must clear the stall')
+  // ...and the panel reads the same cleared value.
+  busy.engine.statusCache = null
+  assert.equal(busy.engine.status().find(item => item.chainId === busy.chain.chainId).stall, null, 'the summary ignored the session activity')
+  // Only a fresh event counts: one older than the threshold is no progress.
+  busy.engine.statsFor('session-old').lastEventAt = Date.now() - 30 * 60000
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'an old session event is no progress')
+  // Activity of another session never decides this head's stall.
+  busy.engine.noteActivity('session-stranger')
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'another session\'s event must not clear the head stall')
+  // A reload forgets the marker, so the truth-source age decides again.
+  busy.engine.stats.delete('session-old')
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'without a recorded event the truth-source age must decide')
+})
+
 // Two chains can share one workspace. Feature scopes are file-level, so the
 // panel and the checkpoint result have to name the other chain and the paths.
 check('two chains in one workspace report the paths they share', () => {

@@ -60,6 +60,9 @@ export function apply(ctx, config) {
     })
 
     const offEvent = ctx.on('session/event', (session, event) => {
+      // A chain head at work is doing this: every message, tool call, and job
+      // event counts as progress even when no checkpoint has landed yet.
+      engine.noteActivity(session.id)
       if (event.type === 'goal/change') {
         // Resuming or clearing a blocked goal must clear the chain's mirrored
         // blocker at once; no idle event follows a goal change.

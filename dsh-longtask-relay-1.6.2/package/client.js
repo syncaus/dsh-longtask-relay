@@ -73,7 +73,7 @@ window.__ModuleLoader__.load({
       jobChip: '后台作业 {n}',
       jobNote: '链头这一轮已经结束，但它起的后台作业还在跑：{labels}。这不是空闲，作业结束或你去看它的输出都行。',
       stallChip: '{n} 分钟无进展',
-      stallNote: '链头在运行，但这条链的真理源已经 {n} 分钟没有更新：可能卡在一条长命令或后台作业里。打开会话看它当前在等什么，必要时暂停这条链。',
+      stallNote: '链头在运行，但这条链已经 {n} 分钟既没更新真理源、也没有任何动作：可能卡在一条长命令或后台作业里。打开会话看它当前在等什么，必要时暂停这条链。',
       conflictChip: '跨链冲突',
       conflictNote: '这条链和「{title}」都在改这些路径：{paths}。先暂停其中一条链，别让两个会话同时改同一批文件。',
       chains: '任务链',
@@ -480,7 +480,7 @@ window.__ModuleLoader__.load({
       jobChip: '{n} background job(s)',
       jobNote: 'The head finished its turn but the background job it started still runs: {labels}. This is not idle; wait for the job or read its output.',
       stallChip: 'no progress {n} min',
-      stallNote: 'The chain head is running but has written nothing to the truth source for {n} minutes: it may be stuck in one long command or background job. Open the conversation to see what it waits on, and pause the chain if it is stuck.',
+      stallNote: 'The chain head is running but has written nothing to the truth source and produced no event for {n} minutes: it may be stuck in one long command or background job. Open the conversation to see what it waits on, and pause the chain if it is stuck.',
       conflictChip: 'cross-chain conflict',
       conflictNote: 'This chain and "{title}" both work on {paths}. Pause one of them so two sessions do not edit the same files at once.',
       chains: 'Chains',
@@ -876,7 +876,7 @@ window.__ModuleLoader__.load({
           { key: 'hardCompactions', label: '直接交接的压缩次数', kind: 'int', min: 1, hint: '压缩达到几次后不等边界，直接交接' },
           { key: 'wrapupTimeoutMinutes', label: '收尾超时（分钟）', kind: 'int', min: 1, hint: '收尾后空闲多少分钟仍然强制交接' },
           { key: 'staleHandoffMinutes', label: '交接说明陈旧宽限（分钟）', kind: 'int', min: 1, hint: '收尾后 HANDOFF 仍然陈旧时给多少分钟宽限' },
-          { key: 'stallMinutes', label: '无进展提示（分钟）', kind: 'int', min: 1, hint: '链头一直在跑却这么久没写真理源时，面板标出「N 分钟无进展」；只提示，不暂停也不交接' },
+          { key: 'stallMinutes', label: '无进展提示（分钟）', kind: 'int', min: 1, hint: '链头一直在跑，却这么久既没写真理源也没有任何动作（消息、工具调用、后台作业事件）时，面板标出「N 分钟无进展」；只提示，不暂停也不交接' },
           { key: 'cooldownMs', label: '判定间隔（毫秒）', kind: 'int', min: 0, hint: '同一会话两次判定的最小间隔' },
         ],
       },
@@ -1103,6 +1103,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-detail-main { flex: 1 1 260px; min-width: 0; }
 .relay-detail-title { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
 .relay-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
+.relay-actions.is-spaced { margin-top: 8px; }
 .relay-confirm-note { flex-basis: 100%; color: var(--dsw-alias-state-error-primary); font-size: 11.5px; line-height: 16px; text-align: right; }
 .relay-delete-confirm { flex: 1 1 100%; box-sizing: border-box; margin-top: 2px; padding: 9px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, var(--dsw-alias-bg-layer-2)); }
 .relay-delete-title { margin-bottom: 4px; color: var(--dsw-alias-state-error-primary); font-size: 12.5px; font-weight: 600; line-height: 18px; }
@@ -2577,7 +2578,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 (counts.missing ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_missing')} ${counts.missing}`) : null,
                 (counts.uncovered ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_uncovered')} ${counts.uncovered}`) : null,
               ),
-            h('div', { className: 'relay-actions' },
+            h('div', { className: 'relay-actions is-spaced' },
               reviewer === null
                 ? null
                 : h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(reviewer.sessionId) }, `${t('open')} ${shortId(reviewer.sessionId)}`),

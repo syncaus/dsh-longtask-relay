@@ -33,10 +33,13 @@ export const DEFAULT_CONFIG = Object.freeze({
   /** Minutes a wrapped-up session may sit idle before the handoff happens anyway. */
   wrapupTimeoutMinutes: 10,
   /**
-   * Minutes a running chain head may go without writing to its truth source
-   * before the panel reports it as stalled. A session blocked in one long
-   * command or background job keeps its `running` status and writes nothing,
-   * so without this a chain looks alive while it stands still.
+   * Minutes a running chain head may go without any progress before the panel
+   * reports it as stalled. A truth-source write is progress, and so is a session
+   * event (a message, a tool call, a job event): the truth source records
+   * finished features, not the work in flight, so one feature can take longer
+   * than this while the head is not stuck at all. A head blocked in one long
+   * command keeps its `running` status and produces no event, which is what this
+   * catches.
    */
   stallMinutes: 15,
   /**
