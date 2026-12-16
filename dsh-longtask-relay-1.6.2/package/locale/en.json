@@ -13,6 +13,9 @@
     "raiseHandoffLimit": "Raise handoff limit",
     "handoffTitle": "{title} · handoff {n}",
     "subtaskTitle": "{title} · subtask",
-    "reviewTitle": "Independent review {n} · {title}"
+    "reviewTitle": "Independent review {n} · {title}",
+    "reviewPartTitle": "Independent review {n} part · {title}",
+    "featureReviewTitle": "Feature review · {title}",
+    "mappingReviewTitle": "Mapping review · {title}"
   }
 }

@@ -1,0 +1,1430 @@
+/**
+ * OPT27: RelayEngine methods for the feature reviews and the final review, and what a human decides after them.
+ * Moved out of engine.js unchanged; engine.js installs them on RelayEngine.prototype, so `this` is the engine.
+ * Import lib/engine.js, never this module on its own: the two import each other, and engine.js must load first.
+ */
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { RELAY_CODES, RelayError, coverageAccepted } from './chain-store.js'
+import { changedSince } from './worktree.js'
+import { codeFingerprint, scopedFingerprint, scopedFingerprintAsync } from './verify.js'
+import { renderFeatureReviewDisputeNotice, renderFeatureReviewOutcomeNotice, renderFeatureReviewPrompt, renderReviewNotice, renderReviewOutcomeNotice, renderReviewPartPrompt, renderReviewPrompt, renderRulingsOverturnedNotice } from './prompts.js'
+import { relayMessage, GUARD_FILE, FEATURE_REVIEW_RETRY_MS, FEATURE_REVIEW_TIMEOUT_MS } from './engine.js'
+import { sessionTitle } from './labels.js'
+
+/** GitHub #43: a reason that says the session's program could not be started or loaded: an install fault. */
+/**
+ * GitHub #94: what is wrong with a match verdict's evidence, or null: it must name at least one file it read.
+ * @param {unknown} evidence - the reviewer's evidence.
+ * @returns {string|null} the problem.
+ */
+export function evidenceProblem(evidence) {
+  if (typeof evidence !== 'string' || evidence.trim().length === 0) return 'a match verdict needs evidence: for each acceptance item, the file and place you read that meets it'
+  if (!/\b[\w-]{2,}\.[A-Za-z]\w{0,7}\b|[\w@.-]+\/[\w@./-]*:\d+|\b(?:Makefile|Dockerfile|Containerfile|Procfile|Gemfile|Rakefile|Jenkinsfile|Vagrantfile|Justfile|Brewfile|Taskfile)\b/.test(evidence)) return 'the evidence of a match must name the files you read (path:line, or path and symbol)'
+  return null
+}
+
+const INSTALL_FAULT = /\bspawn\S*\s+(EFTYPE|ENOENT|EACCES|ENOEXEC|EPERM|UNKNOWN)\b|failed to launch|native binary|dependencies are missing|ERR_MODULE_NOT_FOUND/i
+
+/** GitHub #94 suggestion 1: a final review with more features to judge than this is split into parts judged in parallel. */
+export const REVIEW_PART_SIZE = 15
+/** GitHub #94 suggestion 1: at most this many part reviewers beside the main one. */
+export const REVIEW_PARTS_MAX = 4
+
+/**
+ * GitHub #94 suggestion 1: the features to judge, in their list order (neighbours are usually related), split into
+ * balanced parts; none when they fit one session.
+ * @param {string[]} ids - the features the final review judges.
+ * @returns {string[][]} the parts.
+ */
+export function splitReviewParts(ids) {
+  if (ids.length <= REVIEW_PART_SIZE) return []
+  const count = Math.min(REVIEW_PARTS_MAX, Math.ceil(ids.length / REVIEW_PART_SIZE))
+  const size = Math.ceil(ids.length / count)
+  const parts = []
+  for (let at = 0; at < ids.length; at += size) parts.push(ids.slice(at, at + size))
+  return parts
+}
+
+export const reviewMethods = {
+  /**
+   * GitHub #43: an independent review that could not run (its session did not open, its prompt did not go) is said
+   * where people look (relay_status, the checkpoint's answer, the panel), not only in the audit and Host.log.
+   * Kept until a reviewer answers again.
+   * @param {string} chainId - chain identity.
+   * @param {string} what - which review (the mapping review, the review of F003).
+   * @param {string} reason - why it did not run.
+   */
+  noteReviewFault(chainId, what, reason) {
+    try {
+      const { store } = this.findChain(chainId)
+      store.update(chainId, (record) => { record.reviewFault = { what, reason: String(reason).slice(0, 300), install: INSTALL_FAULT.test(String(reason)), at: new Date().toISOString(), count: (record.reviewFault?.count ?? 0) + 1 } })
+      this.statusCache = null
+    } catch { /* the chain is gone */ }
+  },
+
+  /**
+   * The review fault to show: none on a chain that is done or without independent reviews, and none from before this
+   * process started (a restart, perhaps on a reinstalled plugin, gets a fresh look at the next review).
+   * @param {object|undefined} chain - chain record.
+   * @returns {object|null}
+   */
+  liveReviewFault(chain) {
+    const fault = chain?.reviewFault ?? null
+    if (fault === null || chain.status === 'done' || !this.config.independentReview) return null
+    return String(fault.at ?? '') >= this.startedAt ? fault : null
+  },
+
+  /**
+   * OPT30: let a feature reviewer go: its session entry is marked retired with the reason (a reason already recorded
+   * stays) and the host session is closed.
+   * @param {object} store - the chain's store.
+   * @param {string} chainId - chain identity.
+   * @param {string} sessionId - the reviewer's session.
+   * @param {string} reason - why, for the session list.
+   * @returns {boolean} whether this call marked it retired.
+   */
+  retireFeatureReviewer(store, chainId, sessionId, reason) {
+    // A reviewer let go without its verdict (orphaned, restarted, superseded, timed out) is closed: a prompt it still
+    // runs, or one a restart sends it again, would only end in reviewer_only. One that gave its verdict ends its turn.
+    if (reason !== 'feature-review' && reason !== 'mapping-review') this.ctx.get('agents')?.get(sessionId)?.retire?.()
+    let marked = false
+    store.update(chainId, (record) => {
+      const entry = record.sessions.find(session => session.sessionId === sessionId)
+      if (entry !== undefined && (entry.retiredAt === null || entry.retiredAt === undefined)) {
+        entry.retiredAt = new Date().toISOString()
+        entry.retireReason = reason
+        marked = true
+      }
+    })
+    this.ctx.get('sessionController')?.retire?.(sessionId)
+    return marked
+  },
+
+  /**
+   * OPT22: the test files and verify scripts changed since the chain started, found by git rather than taken from what
+   * the sessions say: where a builder could make its own checks pass, the review looks first. Empty when the chain has
+   * no start commit or git fails.
+   * @param {object} chain - chain record.
+   * @param {object|undefined} document - its features document.
+   * @param {string} [cwd] - a worktree to look in instead of the chain's workspace.
+   * @returns {Promise<Array<string>>} paths relative to the workspace.
+   */
+  async guardFilesChanged(chain, document, cwd) {
+    if (typeof chain.baseCommit !== 'string' || chain.baseCommit.length === 0) return []
+    let changed
+    try {
+      changed = await changedSince({ cwd: cwd ?? chain.cwd, base: chain.baseCommit })
+    } catch (error) {
+      this.warn(`could not list the files changed in ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+    const scripts = new Set()
+    // Script paths are relative to the workspace, like what git lists.
+    for (const entry of this.commandsOf(chain.chainId, document).commands) for (const path of Object.keys(entry.scripts ?? {})) scripts.add(path)
+    return changed.filter(path => GUARD_FILE.test(path) || scripts.has(path)).slice(0, 50)
+  },
+
+  /**
+   * OPT11: review one feature that just passed, in a fresh read-only session; one at a time per chain, each waiting
+   * for the verdict (or FEATURE_REVIEW_TIMEOUT_MS) before the next opens. Skipped when the chain went on to its final
+   * review, or the feature no longer passes. Never rejects.
+   * @param {string} chainId - chain identity.
+   * @param {string} featureId - feature id.
+   * @returns {Promise<void>}
+   */
+  queueFeatureReview(chainId, featureId, { passedIn } = {}) {
+    const previous = this.featureReviewQueues.get(chainId) ?? Promise.resolve()
+    const pendingKey = `${chainId}\n${featureId}`
+    this.featureReviewPending.set(pendingKey, (this.featureReviewPending.get(pendingKey) ?? 0) + 1)
+    this.oweFeatureReview(chainId, featureId, true)
+    const next = previous.then(() => this.runFeatureReview(chainId, featureId, { passedIn })).catch((error) => {
+      const reason = error instanceof Error ? error.message : String(error)
+      this.warn(`could not review ${featureId} of ${chainId}: ${reason}`)
+      // GitHub #19: a review that never opened shows in the audit, not only in Host.log.
+      try {
+        const { store } = this.findChain(chainId)
+        this.record(store, chainId, { kind: 'feature-review.skipped', actor: 'system', detail: { id: featureId, reason: reason.slice(0, 300) } })
+      } catch { /* the chain is gone: nothing to record on */ }
+      this.noteReviewFault(chainId, `the review of ${featureId}`, reason)
+    })
+    this.featureReviewQueues.set(chainId, next)
+    void next.then(() => {
+      if (this.featureReviewQueues.get(chainId) === next) this.featureReviewQueues.delete(chainId)
+      const left = (this.featureReviewPending.get(pendingKey) ?? 1) - 1
+      if (left > 0) this.featureReviewPending.set(pendingKey, left)
+      else {
+        this.featureReviewPending.delete(pendingKey)
+        this.oweFeatureReview(chainId, featureId, false)
+      }
+    })
+    return next
+  },
+
+  /**
+   * GitHub #94: the passing features whose latest feature review found a match, not reopened since, with the files they
+   * name the same now as when that review opened (by content): the final review need not judge them again. None
+   * without feature reviews, and none for a feature that names no files (its code cannot be told apart).
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - its store.
+   * @param {object|undefined} document - normalized features.
+   * @returns {Map<string, { reviewer: string, at: string }>} by feature id.
+   */
+  async carriedReviews(chain, store, document) {
+    const carried = new Map()
+    if (!this.config.featureReview || !this.config.independentReview || document === undefined) return carried
+    const audit = this.guard.seals.readAudit(chain.chainId, 100_000) ?? store.readAudit(chain.chainId, 100_000)
+    const kinds = new Set(['feature-review.passed', 'feature-review.failed', 'feature-review.disputed', 'feature.reopened'])
+    const last = new Map()
+    for (const record of audit) if (kinds.has(record.kind) && typeof record.detail?.id === 'string') last.set(record.detail.id, record)
+    const candidates = []
+    for (const feature of document.features) {
+      if (feature.passes !== true || !Array.isArray(feature.files) || feature.files.length === 0) continue
+      const record = last.get(feature.id)
+      if (record?.kind !== 'feature-review.passed') continue
+      const scope = chain.sessions.find(session => session.sessionId === record.actor)?.reviewScope
+      if (typeof scope === 'string') candidates.push({ feature, record, scope })
+    }
+    // GitHub #100: off the event loop, a few at a time, in list order.
+    const same = new Array(candidates.length)
+    let next = 0
+    const lane = async () => {
+      while (next < candidates.length) {
+        const at = next++
+        same[at] = (await scopedFingerprintAsync(chain.cwd, candidates[at].feature.files)) === candidates[at].scope
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(6, candidates.length) }, lane))
+    candidates.forEach(({ feature, record }, at) => { if (same[at]) carried.set(feature.id, { reviewer: record.actor, at: record.at }) })
+    return carried
+  },
+
+  /**
+   * GitHub #94 (second chain): the passing features no review read one by one: their feature review timed out, was
+   * skipped, or never ran. The final review is told to read them closest. Empty when feature reviews are off.
+   * @returns {string[]} their ids.
+   */
+  unreviewedFeatures(chain, store, document, carried) {
+    if (!this.config.featureReview || !this.config.independentReview || document === undefined) return []
+    const audit = this.guard.seals.readAudit(chain.chainId, 100_000) ?? store.readAudit(chain.chainId, 100_000)
+    const kinds = new Set(['feature-review.passed', 'feature-review.failed', 'feature-review.disputed', 'feature-review.timeout', 'feature-review.skipped'])
+    const last = new Map()
+    for (const record of audit) if (kinds.has(record.kind) && typeof record.detail?.id === 'string') last.set(record.detail.id, record.kind)
+    return document.features
+      .filter(feature => feature.passes === true && !carried.includes(feature.id))
+      .filter(feature => !last.has(feature.id) || last.get(feature.id) === 'feature-review.timeout' || last.get(feature.id) === 'feature-review.skipped')
+      .map(feature => feature.id)
+  },
+
+  /**
+   * GitHub #93: the reviews queued and not yet over, kept in the chain record so that a Host restart (which loses the
+   * queue) opens them again; see requeueOwedReviews.
+   * @private
+   */
+  oweFeatureReview(chainId, featureId, owed) {
+    try {
+      const { store } = this.findChain(chainId)
+      const listed = store.readChain(chainId)?.reviewsOwed ?? []
+      if (listed.includes(featureId) === owed) return
+      store.update(chainId, (record) => {
+        const rest = (record.reviewsOwed ?? []).filter(id => id !== featureId)
+        if (owed) record.reviewsOwed = [...rest, featureId]
+        else if (rest.length > 0) record.reviewsOwed = rest
+        else delete record.reviewsOwed
+      })
+    } catch { /* the chain is gone, or its truth source is held: the review itself goes on */ }
+  },
+
+  /**
+   * GitHub #93: queue again the reviews a Host before this one owed and never opened (one that waited for a session
+   * place, say): not one this Host queued, nor one with its reviewer still open.
+   * @private
+   */
+  requeueOwedReviews(chain, store, document) {
+    if (!this.config.featureReview || !this.config.independentReview || !['active', 'paused'].includes(chain.status)) return
+    for (const id of chain.reviewsOwed ?? []) {
+      if (this.featureReviewPending.has(`${chain.chainId}\n${id}`)) continue
+      if (chain.sessions.some(entry => entry.featureReview === id && (entry.retiredAt === null || entry.retiredAt === undefined))) continue
+      if (document?.features.find(feature => feature.id === id)?.passes === true) void this.queueFeatureReview(chain.chainId, id)
+      else this.oweFeatureReview(chain.chainId, id, false)
+    }
+  },
+
+  /**
+   * A feature review that a Host restart carried over and that still runs (its prompt sent again): kept, with the
+   * timeout the old Host's wait had, rather than opened again beside it.
+   * @private
+   */
+  adoptFeatureReview(store, chainId, entry) {
+    const timer = setTimeout(() => {
+      this.featureReviewWaits.delete(entry.sessionId)
+      if (this.retireFeatureReviewer(store, chainId, entry.sessionId, 'feature-review-timeout')) {
+        this.record(store, chainId, { kind: 'feature-review.timeout', actor: 'system', detail: { id: entry.featureReview, sessionId: entry.sessionId } })
+      }
+    }, FEATURE_REVIEW_TIMEOUT_MS)
+    timer.unref?.()
+    this.featureReviewWaits.set(entry.sessionId, () => { clearTimeout(timer); this.featureReviewWaits.delete(entry.sessionId) })
+    this.record(store, chainId, { kind: 'feature-review.adopted', actor: 'system', detail: { id: entry.featureReview, sessionId: entry.sessionId } })
+  },
+
+  /** @private OPT11: open one feature review and wait for its verdict. */
+  async runFeatureReview(chainId, featureId, { passedIn } = {}) {
+    const controller = this.ctx.get('sessionController')
+    if (controller === undefined) return
+    const { chain, store } = this.findChain(chainId)
+    if (!['active', 'paused'].includes(chain.status)) return
+    const feature = store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)
+    if (feature === undefined || feature.passes !== true) return
+    // A feature built in a worktree group is on that group's branch until it is merged: review it there.
+    const plan = chain.launchPlan
+    const planned = (plan?.groups ?? []).find(candidate => candidate.isolation === 'worktree' && candidate.features.includes(featureId))
+    const found = planned === undefined ? undefined : (plan.results ?? []).find(result => result.id === planned.id)
+    const group = found?.launched === true && typeof found.worktree?.path === 'string' && found.merge?.status !== 'merged' ? found : undefined
+    const groupCwd = group === undefined ? undefined : (group.worktree.sessionCwd ?? group.worktree.path)
+    // GitHub #55: passed from elsewhere (the head reworked it in the chain's workspace after its worker retired): the review
+    // reads that workspace, and is told of the group's unmerged worktree too, so commits on either side are seen.
+    const elsewhere = groupCwd !== undefined && typeof passedIn === 'string' && resolve(passedIn) !== resolve(groupCwd) && resolve(passedIn) !== resolve(group.worktree.path)
+    const reviewCwd = elsewhere ? passedIn : groupCwd
+    // GitHub #68: passed again on the code a review already found a match on (only its verify command changed, a
+    // stricter one approved since): that verdict stands; no new review of the same code.
+    const code = codeFingerprint(reviewCwd ?? chain.cwd, store.truthDir)
+    // GitHub #82 V3: from the host's copy alone: the workspace log is the sessions' to write.
+    const verdicts = (this.guard.seals.readAudit(chain.chainId, 1000) ?? store.readAudit(chain.chainId, 1000)).filter(record => record.detail?.id === featureId && ['feature-review.passed', 'feature-review.failed', 'feature-review.disputed'].includes(record.kind))
+    // Review of #99: or, for a feature that names its files, on those files alone (as the final review carries it over):
+    // with workers at work the whole workspace is never the same twice.
+    const lastPass = verdicts.at(-1)?.kind === 'feature-review.passed' ? verdicts.at(-1) : undefined
+    const scope = lastPass === undefined || !Array.isArray(feature.files) || feature.files.length === 0 ? undefined : chain.sessions.find(session => session.sessionId === lastPass.actor)?.reviewScope
+    const sameFiles = typeof scope === 'string' && scopedFingerprint(reviewCwd ?? chain.cwd, feature.files) === scope
+    if (lastPass !== undefined && ((code !== null && lastPass.detail.code === code) || sameFiles)) {
+      this.record(store, chain.chainId, { kind: 'feature-review.reused', actor: 'system', detail: { id: featureId, why: sameFiles && lastPass.detail.code !== code ? 'its files are the same as at its last review, which found a match' : 'the code is the same as at its last review, which found a match' } })
+      this.acceptReviewedCoverage(chain, store, feature, verdicts.at(-1).actor)
+      return
+    }
+    // GitHub #19: with maxConcurrentSessions taken (the head and a worker, say) the review waits for a place rather than
+    // being dropped; the chain or feature moving on ends the wait. GitHub #93: for as long as it takes (two chains' heads
+    // may hold every place for hours).
+    let created
+    for (;;) {
+      try {
+        // GitHub #85: a handoff or a group launch waiting for a place takes the next one; the review can wait.
+        if (this.prioritySlotWaiting()) throw new Error('a handoff or a group launch waits for a session place first (maxConcurrentSessions)')
+        created = await controller.create({ cwd: reviewCwd ?? chain.cwd, purpose: 'review' })
+        break
+      } catch (error) {
+        if (!/maxConcurrentSessions/.test(error instanceof Error ? error.message : String(error))) throw error
+        await new Promise(resolve => setTimeout(resolve, this.featureReviewRetryMs ?? FEATURE_REVIEW_RETRY_MS))
+        const now = store.readChain(chain.chainId)
+        if (!['active', 'paused'].includes(now?.status) || store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)?.passes !== true) return
+      }
+    }
+    const sessionId = created.sessionId
+    const now = new Date().toISOString()
+    // What the reviewer reads is the code as it is now, after the wait for a place.
+    const reviewCode = codeFingerprint(reviewCwd ?? chain.cwd, store.truthDir)
+    // GitHub #82 V13: the files the feature names, as the reviewer reads them: its match accepts partial coverage for these.
+    const reviewScope = scopedFingerprint(reviewCwd ?? chain.cwd, store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)?.files)
+    store.update(chain.chainId, (record) => {
+      record.sessions.push({ sessionId, role: 'reviewer', featureReview: featureId, ...(group === undefined || elsewhere ? {} : { reviewCwd: group.worktree.path }), ...(reviewCode === null ? {} : { reviewCode }), ...(reviewScope === null ? {} : { reviewScope }), index: record.sessions.length, joinedAt: now, compactions: 0, parentSessionId: null })
+    })
+    const settled = store.readChain(chain.chainId)
+    if (settled !== undefined) this.remember(settled, store)
+    this.members.set(sessionId, { chainId: chain.chainId, truthDir: store.truthDir })
+    this.misses.delete(sessionId)
+    if (!['active', 'paused'].includes(settled?.status)) {
+      this.retireFeatureReviewer(store, chain.chainId, sessionId, 'feature-review-superseded')
+      return
+    }
+    const reviewer = this.ctx.get('agents')?.get(sessionId)
+    if (reviewer !== undefined) {
+      this.applyWorkerPolicy(reviewer)
+      try {
+        this.ctx.get('sessionTitle')?.rename(reviewer.session, sessionTitle('featureReview', { title: chain.title }))
+      } catch {
+        /* naming is advisory */
+      }
+      try {
+        this.ctx.get('planMode')?.set?.(reviewer, true)
+      } catch (error) {
+        this.warn(`could not switch feature reviewer ${sessionId} into plan mode: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    const done = new Promise((resolve) => {
+      const timer = setTimeout(resolve, FEATURE_REVIEW_TIMEOUT_MS)
+      timer.unref?.()
+      this.featureReviewWaits.set(sessionId, () => { clearTimeout(timer); resolve() })
+    })
+    const text = renderFeatureReviewPrompt({ chain, truthDir: join(store.truthDir, chain.chainId), feature, baseCommit: typeof chain.baseCommit === 'string' ? chain.baseCommit : null, branch: elsewhere ? undefined : group?.worktree.branch, alsoWorktree: elsewhere ? { path: group.worktree.path, branch: group.worktree.branch, passedIn } : undefined, guardFiles: await this.guardFilesChanged(chain, store.readFeatures(chain.chainId), elsewhere ? undefined : group?.worktree.path), sources: this.sourcesForPrompt(chain) })
+    try {
+      await controller.prompt({
+        requestId: `relay-feature-review-${chain.chainId}-${featureId}-${randomUUID().slice(0, 8)}`,
+        sessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text }],
+      }, AbortSignal.timeout(60_000))
+    } catch (error) {
+      // The review never started: let the session go now rather than after the timeout.
+      this.featureReviewWaits.get(sessionId)?.()
+      this.featureReviewWaits.delete(sessionId)
+      this.retireFeatureReviewer(store, chain.chainId, sessionId, 'feature-review-failed')
+      throw error
+    }
+    this.record(store, chain.chainId, { kind: 'feature-review.started', actor: 'system', detail: { id: featureId, sessionId, promptChars: text.length } })
+    await done
+    this.featureReviewWaits.delete(sessionId)
+    // No verdict in time: the session is let go; the final review still judges the feature.
+    if (this.retireFeatureReviewer(store, chain.chainId, sessionId, 'feature-review-timeout')) {
+      this.record(store, chain.chainId, { kind: 'feature-review.timeout', actor: 'system', detail: { id: featureId, sessionId } })
+    }
+  },
+
+  /**
+   * OPT11: the verdict of a feature review. A match is recorded; a mismatch or missing verdict reopens the feature with
+   * the findings and tells the session that owns it (the chain's current session when its owner is gone). A verdict
+   * that arrives after the chain went on to its final review is only recorded.
+   * @private
+   */
+  /** @private A partial coverage a feature review found a match on is accepted by that review (also a match it reused). */
+  acceptReviewedCoverage(chain, store, feature, reviewer) {
+    if (feature.coverage !== 'partial' || coverageAccepted(feature) || chain.coverageCaps?.[feature.id] !== undefined) return
+    store.patchFeatures(chain.chainId, [{ id: feature.id, acceptedBy: 'review', acceptedAt: new Date().toISOString() }])
+    this.record(store, chain.chainId, { kind: 'coverage.accepted', actor: 'review', detail: { ids: [feature.id], by: 'feature-review', reviewer } })
+    // A head whose finish was refused for this coverage went idle waiting for it: tell it the finish goes through now.
+    this.nudgeFinish(chain.chainId, `accepted the partial coverage of ${feature.id}`, 'its feature review')
+  },
+
+  submitFeatureReview({ chain, store, entry, verdicts, summary }) {
+    const featureId = entry.featureReview
+    const item = verdicts.find(verdict => verdict.id === featureId)
+    if (verdicts.length !== 1 || item === undefined) {
+      throw new RelayError(RELAY_CODES.invalid, `this review judges ${featureId} only: give exactly one verdict, for ${featureId}`)
+    }
+    if (item.verdict !== 'match' && (typeof item.findings !== 'string' || item.findings.trim().length === 0)) {
+      throw new RelayError(RELAY_CODES.invalid, `${featureId}: a ${item.verdict} verdict needs findings`)
+    }
+    const unproven = item.verdict === 'match' ? evidenceProblem(item.evidence) : null
+    if (unproven !== null) throw new RelayError(RELAY_CODES.invalid, `${featureId}: ${unproven}`)
+    const now = new Date().toISOString()
+    const findings = typeof item.findings === 'string' ? item.findings.trim().slice(0, 2000) : ''
+    const retire = () => {
+      this.retireFeatureReviewer(store, chain.chainId, entry.sessionId, 'feature-review')
+      this.featureReviewWaits.get(entry.sessionId)?.()
+      this.statusCache = null
+    }
+    const document = store.readFeatures(chain.chainId)
+    const feature = document?.features.find(candidate => candidate.id === featureId)
+    if (!['active', 'paused'].includes(chain.status) || feature === undefined || feature.passes !== true) {
+      this.record(store, chain.chainId, { kind: 'feature-review.superseded', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, findings } })
+      retire()
+      return { chainId: chain.chainId, featureId, outcome: 'superseded' }
+    }
+    if (item.verdict === 'match') {
+      this.record(store, chain.chainId, { kind: 'feature-review.passed', actor: entry.sessionId, detail: { id: featureId, summary: summary.trim().slice(0, 500), evidence: item.evidence.trim().slice(0, 1500), ...(typeof entry.reviewCode === 'string' ? { code: entry.reviewCode } : {}) } })
+      // Partial coverage its review found a match is accepted here, not asked of the human one card at a time: the
+      // human sees what it left out at the delivery. Smoke, or a coverage the plugin capped, still waits for the human.
+      // GitHub #82 V13: only for the files it judged: the feature's own files changed since it opened, the coverage waits
+      // (work elsewhere in the workspace does not count; a feature that names no files cannot be told apart).
+      const scopeNow = typeof entry.reviewScope === 'string' ? scopedFingerprint(entry.reviewCwd ?? chain.cwd, feature.files) : undefined
+      if (scopeNow === undefined || scopeNow === entry.reviewScope) this.acceptReviewedCoverage(chain, store, feature, entry.sessionId)
+      retire()
+      return { chainId: chain.chainId, featureId, outcome: 'match' }
+    }
+    // Its builder may be gone (a worker that finished): the feature goes back to the chain then.
+    const owner = typeof feature.assignedSessionId === 'string' ? chain.sessions.find(session => session.sessionId === feature.assignedSessionId) : undefined
+    const ownerLive = owner !== undefined && (owner.retiredAt === null || owner.retiredAt === undefined)
+    const target = ownerLive ? owner.sessionId : chain.currentSessionId
+    // GitHub #54: a human accepted this feature's partial coverage: the review's word does not undo that; they decide.
+    if (feature.acceptedBy === 'human' && typeof feature.coverage === 'string' && feature.coverage !== 'full') {
+      store.update(chain.chainId, (record) => { record.reviewDisputes = { ...(record.reviewDisputes ?? {}), [featureId]: { verdict: item.verdict, findings, at: now, reviewer: entry.sessionId } } })
+      this.record(store, chain.chainId, { kind: 'feature-review.disputed', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, findings } })
+      store.appendProgress(chain.chainId, `- [${now}] feature review found ${featureId} ${item.verdict}, but a human accepted its partial coverage: it stays passed until the human decides: ${findings.slice(0, 300)}\n`)
+      retire()
+      try {
+        this.ctx.get('agents')?.get(target)?.followup(relayMessage(renderFeatureReviewDisputeNotice({ chainId: chain.chainId, featureId, verdict: item.verdict, findings })))
+      } catch (error) {
+        this.warn(`could not tell ${target} about the review of ${featureId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return { chainId: chain.chainId, featureId, outcome: item.verdict, reopened: false, disputed: true }
+    }
+    const again = typeof feature.notes === 'string' && feature.notes.includes('[feature review ')
+    store.patchFeatures(chain.chainId, [{
+      id: featureId,
+      passes: false,
+      verification: null,
+      notes: `${feature.notes ? `${feature.notes}\n` : ''}[feature review ${now.slice(0, 16)}] ${item.verdict}: ${findings}`,
+      ...(ownerLive ? {} : { assignedSessionId: null }),
+    }])
+    this.record(store, chain.chainId, { kind: 'feature-review.failed', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, findings } })
+    this.record(store, chain.chainId, { kind: 'feature.reopened', actor: entry.sessionId, detail: { id: featureId, by: 'feature-review' } })
+    store.appendProgress(chain.chainId, `- [${now}] feature review reopened ${featureId} (${item.verdict}): ${findings.slice(0, 300)}\n`)
+    retire()
+    try {
+      this.ctx.get('agents')?.get(target)?.followup(relayMessage(renderFeatureReviewOutcomeNotice({ chainId: chain.chainId, featureId, verdict: item.verdict, findings, again })))
+    } catch (error) {
+      this.warn(`could not tell ${target} that ${featureId} was reopened: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (ownerLive && this.isWorker(owner)) this.scheduleEvaluate(owner.sessionId, 0)
+    else if (typeof chain.currentSessionId === 'string') this.scheduleEvaluate(chain.currentSessionId, 0)
+    return { chainId: chain.chainId, featureId, outcome: item.verdict, reopened: true }
+  },
+
+  /**
+   * GitHub #98: what is wrong with a checkpoint's rulings, or undefined. A ruling a human already decided keeps its id.
+   * @param {object} chain - chain record.
+   * @param {unknown} rulings - the checkpoint's rulings.
+   * @returns {string|undefined} the problem.
+   */
+  rulingsProblem(chain, rulings) {
+    if (rulings === undefined) return undefined
+    if (!Array.isArray(rulings) || rulings.length === 0 || rulings.length > 50) return 'rulings must be a list of 1 to 50 entries'
+    const seen = new Set()
+    for (const ruling of rulings) {
+      if (ruling === null || typeof ruling !== 'object') return 'each ruling is { id?, summary, userVisible?, ifWrong? }'
+      if (typeof ruling.summary !== 'string' || ruling.summary.trim().length === 0 || ruling.summary.length > 1000) return 'each ruling needs a summary of 1 to 1000 characters: what you decided and why'
+      if (ruling.id !== undefined && (typeof ruling.id !== 'string' || !/^[\w.-]{1,40}$/.test(ruling.id))) return `ruling id "${String(ruling.id).slice(0, 50)}" must be 1 to 40 letters, digits, ".", "_" or "-"`
+      if (ruling.userVisible !== undefined && typeof ruling.userVisible !== 'boolean') return 'userVisible must be true or false'
+      if (ruling.ifWrong !== undefined && (typeof ruling.ifWrong !== 'string' || ruling.ifWrong.length > 500)) return 'ifWrong must be a text of at most 500 characters'
+      if (typeof ruling.id === 'string') {
+        if (seen.has(ruling.id)) return `ruling ${ruling.id} is listed twice`
+        seen.add(ruling.id)
+        const decided = chain.rulings?.[ruling.id]
+        if (decided !== undefined && decided.status !== 'pending') return `ruling ${ruling.id} was already ${decided.status} by a human; record a new ruling under a new id`
+      }
+    }
+    return undefined
+  },
+
+  /**
+   * GitHub #98: rulings a session made on its own (the design said nothing, it went with the recommended way) wait for a
+   * human's look without stopping anyone: kept on the chain record and logged in decisions.md.
+   * @returns {string[]} the ids recorded.
+   */
+  recordRulings(chain, store, by, rulings) {
+    const now = new Date().toISOString()
+    const ids = []
+    store.update(chain.chainId, (record) => {
+      const next = { ...(record.rulings ?? {}) }
+      let counter = Number(record.rulingCounter ?? 0)
+      for (const ruling of rulings) {
+        let id = ruling.id
+        if (id === undefined) {
+          do { counter += 1; id = `R${counter}` } while (next[id] !== undefined)
+        }
+        next[id] = {
+          summary: ruling.summary.trim(),
+          userVisible: ruling.userVisible === true,
+          ...(typeof ruling.ifWrong === 'string' && ruling.ifWrong.trim().length > 0 ? { ifWrong: ruling.ifWrong.trim() } : {}),
+          by,
+          at: now,
+          status: 'pending',
+        }
+        ids.push(id)
+      }
+      record.rulings = next
+      record.rulingCounter = counter
+    })
+    const written = store.readChain(chain.chainId)?.rulings ?? {}
+    for (const id of ids) {
+      const ruling = written[id]
+      store.appendLedger(chain.chainId, 'decisions', `- [${now}] ruling ${id}, waiting for a human's confirmation${ruling.userVisible ? ' (changes user-visible behaviour)' : ''}: ${ruling.summary}${ruling.ifWrong ? ` — if wrong: ${ruling.ifWrong}` : ''}`)
+    }
+    this.record(store, chain.chainId, { kind: 'rulings.recorded', actor: by, detail: { ids } })
+    this.statusCache = null
+    return ids
+  },
+
+  /** GitHub #98: the chain's rulings, oldest first. */
+  rulingsOf(chain) {
+    return Object.entries(chain.rulings ?? {}).map(([id, ruling]) => ({ id, ...ruling })).sort((a, b) => String(a.at).localeCompare(String(b.at)))
+  },
+
+  /**
+   * GitHub #98: a human confirms rulings, or overturns them with a note that goes to the chain's head as the ground for
+   * rework. Rulings decided already are left as they are.
+   * @param {{ chainId: string, ids: string[], confirm: boolean, note?: string, by?: string }} input - the decision.
+   * @returns {{ chainId: string, decided: string[], told: boolean }} what was decided, and whether the head heard it.
+   */
+  decideRulings({ chainId, ids, confirm, note, by }) {
+    const { chain, store } = this.findChain(chainId)
+    if (chain.status === 'done' || chain.status === 'failed') throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}`)
+    if (!Array.isArray(ids) || ids.length === 0) throw new RelayError(RELAY_CODES.invalid, 'name the rulings to decide')
+    const text = typeof note === 'string' ? note.trim() : ''
+    if (confirm !== true && text.length === 0) throw new RelayError(RELAY_CODES.invalid, 'overturning needs a note: what to do instead (it goes to the chain\'s head as the ground for rework)')
+    const pending = ids.filter(id => chain.rulings?.[id]?.status === 'pending')
+    if (pending.length === 0) throw new RelayError(RELAY_CODES.invalid, `none of ${ids.slice(0, 5).join(', ')} waits for a decision (decided already, or no such ruling)`)
+    const now = new Date().toISOString()
+    const who = typeof by === 'string' && by.length > 0 ? by : 'pane'
+    store.update(chain.chainId, (record) => {
+      const next = { ...(record.rulings ?? {}) }
+      for (const id of pending) next[id] = { ...next[id], status: confirm === true ? 'confirmed' : 'overturned', decidedAt: now, decidedBy: who, ...(confirm === true ? {} : { note: text }) }
+      record.rulings = next
+    })
+    for (const id of pending) {
+      store.appendLedger(chain.chainId, 'decisions', `- [${now}] a human (${who}) ${confirm === true ? 'confirmed' : 'overturned'} ruling ${id}: ${chain.rulings[id].summary.slice(0, 300)}${confirm === true ? '' : ` — instead: ${text}`}`)
+    }
+    this.record(store, chain.chainId, { kind: confirm === true ? 'rulings.confirmed' : 'rulings.overturned', actor: 'human', detail: { ids: pending, by: who, ...(confirm === true ? {} : { note: text.slice(0, 500) }) } })
+    this.statusCache = null
+    if (confirm === true) return { chainId: chain.chainId, decided: pending, told: false }
+    store.appendProgress(chain.chainId, `- [${now}] a human overturned ruling${pending.length === 1 ? '' : 's'} ${pending.join(', ')}: ${text.slice(0, 300)}\n`)
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    const notice = renderRulingsOverturnedNotice({ chainId: chain.chainId, rulings: pending.map(id => ({ id, summary: chain.rulings[id].summary })), note: text })
+    let told = false
+    if (head !== undefined) {
+      try {
+        head.followup(relayMessage(notice))
+        told = true
+      } catch (error) {
+        this.warn(`could not tell the head of ${chain.chainId} about overturned rulings: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // The head hears it when it is back (deliverUntold).
+    if (!told) this.keepUntold(store, chain.chainId, 'head', notice)
+    return { chainId: chain.chainId, decided: pending, told }
+  },
+
+  /**
+   * GitHub #54: the human settles a feature review that found a feature wrong after they accepted its partial coverage:
+   * reopen sends it back with the findings (and drops the acceptance); keep leaves it passed.
+   * @param {{ chainId: string, featureId: string, reopen: boolean }} input - the decision.
+   * @returns {{ chainId: string, featureId: string, reopened: boolean }} the outcome.
+   */
+  decideReviewDispute({ chainId, featureId, reopen }) {
+    const { chain, store } = this.findChain(chainId)
+    const dispute = chain.reviewDisputes?.[featureId]
+    if (dispute === undefined) throw new RelayError(RELAY_CODES.invalid, `no review dispute about ${featureId} (it was decided already)`)
+    const now = new Date().toISOString()
+    store.update(chain.chainId, (record) => {
+      const rest = { ...(record.reviewDisputes ?? {}) }
+      delete rest[featureId]
+      record.reviewDisputes = rest
+    })
+    this.statusCache = null
+    const feature = store.readFeatures(chain.chainId)?.features.find(candidate => candidate.id === featureId)
+    const line = reopen === true
+      ? `a human reopened ${featureId} on its feature review (${dispute.verdict}): ${dispute.findings.slice(0, 300)}`
+      : `a human kept ${featureId} passed on its accepted partial coverage, over its feature review (${dispute.verdict}): ${dispute.findings.slice(0, 300)}`
+    store.appendLedger(chain.chainId, 'decisions', `- [${now}] ${line}`)
+    store.appendProgress(chain.chainId, `- [${now}] ${line}\n`)
+    this.record(store, chain.chainId, { kind: reopen === true ? 'feature-review.upheld' : 'feature-review.overruled', actor: 'human', detail: { id: featureId, verdict: dispute.verdict } })
+    if (reopen !== true || feature === undefined || feature.passes !== true) {
+      this.nudgeFinish?.(chain.chainId, 'settled a review dispute')
+      return { chainId: chain.chainId, featureId, reopened: false }
+    }
+    const owner = typeof feature.assignedSessionId === 'string' ? chain.sessions.find(session => session.sessionId === feature.assignedSessionId) : undefined
+    const ownerLive = owner !== undefined && (owner.retiredAt === null || owner.retiredAt === undefined)
+    store.patchFeatures(chain.chainId, [{
+      id: featureId,
+      passes: false,
+      verification: null,
+      acceptedBy: null,
+      acceptedAt: null,
+      notes: `${feature.notes ? `${feature.notes}\n` : ''}[feature review ${dispute.at.slice(0, 16)}, reopened by a human] ${dispute.verdict}: ${dispute.findings}`,
+      ...(ownerLive ? {} : { assignedSessionId: null }),
+    }])
+    this.record(store, chain.chainId, { kind: 'feature.reopened', actor: 'human', detail: { id: featureId, by: 'feature-review' } })
+    const target = ownerLive ? owner.sessionId : chain.currentSessionId
+    try {
+      this.ctx.get('agents')?.get(target)?.followup(relayMessage(renderFeatureReviewOutcomeNotice({ chainId: chain.chainId, featureId, verdict: dispute.verdict, findings: dispute.findings })))
+    } catch (error) {
+      this.warn(`could not tell ${target} that ${featureId} was reopened: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (ownerLive && this.isWorker(owner)) this.scheduleEvaluate(owner.sessionId, 0)
+    else if (typeof chain.currentSessionId === 'string') this.scheduleEvaluate(chain.currentSessionId, 0)
+    return { chainId: chain.chainId, featureId, reopened: true }
+  },
+
+  /**
+   * Open the independent review session for a chain that is `reviewing`.
+   * A failure leaves the chain paused with the reason, so the panel can retry it.
+   * @param {string} chainId - chain identity.
+   * @returns {Promise<{ started: boolean, sessionId?: string, round?: number, reason?: string }>} outcome.
+   */
+  async startReview(chainId) {
+    const { chain, store } = this.findChain(chainId)
+    if (chain.status !== 'reviewing') throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}, not reviewing`)
+    const round = chain.review?.round ?? 1
+    const controller = this.ctx.get('sessionController')
+    if (controller === undefined) {
+      // Without a way to open a session the review cannot happen; the human sees that it was skipped.
+      store.update(chain.chainId, (record) => {
+        record.status = this.config.requireHumanFinish ? 'awaiting_acceptance' : record.status
+        record.review = { ...record.review, skipped: 'unavailable' }
+      })
+      this.record(store, chain.chainId, { kind: 'review.skipped', actor: 'system', detail: { round, reason: 'unavailable' } })
+      if (!this.config.requireHumanFinish) this.completeChain(store.readChain(chain.chainId), store, 'system', chain.review?.evidence)
+      return { started: false, reason: 'unavailable' }
+    }
+    const now = new Date().toISOString()
+    let createdSessionId
+    try {
+      const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+      const preset = this.presetFor(head)
+      // GitHub #30: the final review judges every feature, so a feature review still open is let go before the final
+      // review asks for a session place it would otherwise hold; with every place still taken (a worker, say) the
+      // final review waits for one, as a feature review does (#19), instead of failing.
+      for (const session of store.readChain(chain.chainId)?.sessions ?? []) {
+        if (typeof session.featureReview !== 'string' || (session.retiredAt !== null && session.retiredAt !== undefined)) continue
+        this.retireFeatureReviewer(store, chain.chainId, session.sessionId, 'review-restarted')
+        this.featureReviewWaits.get(session.sessionId)?.()
+      }
+      // GitHub #93: for as long as every place is taken (two chains' heads may hold them for hours), said where people
+      // look (record.review.waitingForPlace, a to-do in the panel and on Feishu) rather than given up after a while.
+      let created
+      let waited = false
+      try {
+        for (;;) {
+          try {
+            // claude-relay: `purpose` tells the Claude host which kind of session to open; DSH ignores it.
+            created = await controller.create({ cwd: chain.cwd, purpose: 'review', ...(preset === undefined ? {} : { agentPreset: preset }) })
+            break
+          } catch (error) {
+            const reason = error instanceof Error ? error.message : String(error)
+            if (!/maxConcurrentSessions/.test(reason)) throw error
+            if (!waited) {
+              waited = true
+              this.record(store, chain.chainId, { kind: 'review.waiting', actor: 'system', detail: { round, reason } })
+              this.warn(`the final review of ${chain.chainId} waits for a session place: ${reason}`)
+              store.update(chain.chainId, (record) => { record.review = { ...record.review, waitingForPlace: { since: new Date().toISOString(), reason: reason.slice(0, 300) } } })
+              this.statusCache = null
+            }
+            await new Promise(resolve => setTimeout(resolve, this.featureReviewRetryMs ?? FEATURE_REVIEW_RETRY_MS))
+            if (store.readChain(chain.chainId)?.status !== 'reviewing') return { started: false, reason: 'superseded' }
+          }
+        }
+      } finally {
+        if (waited) {
+          try {
+            store.update(chain.chainId, (record) => { if (record.review != null) delete record.review.waitingForPlace })
+            this.statusCache = null
+          } catch { /* the chain is gone or held: its to-do goes with its status */ }
+        }
+      }
+      createdSessionId = created.sessionId
+      // The wait can outlast the review: a human may have cancelled it, or another start won.
+      const settledBefore = store.readChain(chain.chainId)
+      if (settledBefore?.status !== 'reviewing' || (settledBefore.review?.sessionId !== null && settledBefore.review?.sessionId !== undefined && settledBefore.review.sessionId !== chain.review?.sessionId)) {
+        this.record(store, chain.chainId, { kind: 'review.superseded', actor: 'system', detail: { round, sessionId: createdSessionId } })
+        return { started: false, reason: 'superseded', sessionId: createdSessionId }
+      }
+      // OPT11: feature reviews still open are let go; the final review judges every feature anyway.
+      const openFeatureReviews = settledBefore.sessions.filter(session => typeof session.featureReview === 'string' && session.sessionId !== createdSessionId && (session.retiredAt === null || session.retiredAt === undefined)).map(session => session.sessionId)
+      store.update(chain.chainId, (record) => {
+        for (const session of record.sessions) {
+          if (session.role === 'reviewer' && (session.retiredAt === null || session.retiredAt === undefined)) {
+            session.retiredAt = now
+            session.retireReason = 'review-restarted'
+          }
+        }
+        record.sessions.push({
+          sessionId: createdSessionId,
+          role: 'reviewer',
+          index: record.sessions.length,
+          joinedAt: now,
+          compactions: 0,
+          parentSessionId: null,
+          reviewRound: round,
+        })
+        record.review = { ...record.review, sessionId: createdSessionId, startedAt: now }
+      })
+      const settled = store.readChain(chain.chainId)
+      if (settled !== undefined) this.remember(settled, store)
+      this.members.set(createdSessionId, { chainId: chain.chainId, truthDir: store.truthDir })
+      this.misses.delete(createdSessionId)
+      for (const id of openFeatureReviews) {
+        controller.retire?.(id)
+        this.featureReviewWaits.get(id)?.()
+      }
+      const reviewer = this.ctx.get('agents')?.get(createdSessionId)
+      if (reviewer !== undefined) {
+        this.inheritPermission(chain, store, head, reviewer)
+        this.applyWorkerPolicy(reviewer)
+        try {
+          this.ctx.get('sessionTitle')?.rename(reviewer.session, sessionTitle('review', { title: chain.title, index: round }))
+        } catch {
+          /* naming is advisory */
+        }
+        // Read-only by construction where the Host offers plan mode; the prompt says so either way.
+        const planMode = this.ctx.get('planMode')
+        if (typeof planMode?.set === 'function') {
+          try {
+            planMode.set(reviewer, true)
+          } catch (error) {
+            this.warn(`could not switch reviewer ${createdSessionId} into plan mode: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+        // The window pops up by itself; without a first message the reader has to
+        // guess why a new conversation started.
+        try {
+          reviewer.inject(relayMessage(renderReviewNotice({
+            chainId: chain.chainId,
+            title: typeof chain.title === 'string' && chain.title.length > 0 ? chain.title : chain.chainId,
+            round,
+          })))
+        } catch (error) {
+          this.warn(`could not leave the review notice in ${createdSessionId}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const document = store.readFeatures(chain.chainId)
+      // GitHub #94: what a feature review already found a match on, on the files the feature has now, is not judged again.
+      const carried = [...(await this.carriedReviews(chain, store, document)).keys()]
+      // GitHub #94 suggestion 1: many features left to judge go to part reviewers, in parallel with this one.
+      const parts = splitReviewParts((document?.features ?? []).map(feature => feature.id).filter(id => !carried.includes(id)))
+      const parted = new Set(parts.flat())
+      store.update(chain.chainId, (record) => {
+        if (record.review?.sessionId !== createdSessionId) return
+        const next = { ...record.review }
+        if (carried.length > 0) next.carried = carried
+        else delete next.carried
+        if (parts.length > 0) next.parts = parts.map((features, index) => ({ index, features, sessionId: null }))
+        else delete next.parts
+        delete next.pendingMain
+        record.review = next
+      })
+      let reviewText = ''
+      await controller.prompt({
+        requestId: `relay-review-${chain.chainId}-${round}-${randomUUID().slice(0, 8)}`,
+        sessionId: createdSessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text: reviewText = renderReviewPrompt({
+          chain,
+          truthDir: join(store.truthDir, chain.chainId),
+          round,
+          baseCommit: typeof chain.baseCommit === 'string' ? chain.baseCommit : null,
+          features: document?.features ?? [],
+          carried,
+          parts,
+          unreviewed: this.unreviewedFeatures(chain, store, document, carried).filter(id => !parted.has(id)),
+          evidence: typeof chain.review?.evidence === 'string' ? chain.review.evidence : '',
+          guardFiles: await this.guardFilesChanged(chain, document),
+          sources: this.sourcesForPrompt(chain),
+          excludedSources: document?.excludedSources ?? [],
+          mappingGaps: chain.mappingReview?.status === 'capped' ? [...(chain.mappingReview.findings ?? []).map(item => `${item.id} (${item.verdict}): ${item.findings}`), ...(chain.mappingReview.uncovered ?? []).map(item => `uncovered: ${item}`)] : undefined,
+        }) }],
+      }, AbortSignal.timeout(60_000))
+      this.statusCache = null
+      this.record(store, chain.chainId, { kind: 'review.started', actor: 'system', detail: { round, sessionId: createdSessionId, promptChars: reviewText.length, ...(parts.length > 0 ? { parts: parts.length } : {}) } })
+      if (parts.length > 0) {
+        // Not awaited: a part waiting for a session place holds neither relay_finish nor the main reviewer.
+        const opening = Promise.all(parts.map((_, index) => this.openReviewPart(chain.chainId, round, createdSessionId, index, preset, head)))
+        ;(this.reviewPartOpenings ??= new Map()).set(chain.chainId, opening)
+      }
+      return { started: true, sessionId: createdSessionId, round, ...(parts.length > 0 ? { parts: parts.length } : {}) }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      try {
+        store.update(chain.chainId, (record) => {
+          // A chain that left review meanwhile keeps whatever state it moved to.
+          if (record.status !== 'reviewing') return
+          record.status = 'paused'
+          record.pausedBy = 'review-failed'
+          record.lastError = `the review session could not be started: ${message}`
+        })
+      } catch (writeError) {
+        this.warn(`could not record the failed review of ${chain.chainId}: ${writeError instanceof Error ? writeError.message : String(writeError)}`)
+      }
+      this.record(store, chain.chainId, { kind: 'review.failed', actor: 'system', detail: { round, error: message, sessionId: createdSessionId ?? null } })
+      return { started: false, reason: message }
+    }
+  },
+
+  /**
+   * S2-3 (GitHub #27): the final review's verdict on each excluded source item. A chain with a readable baseline and
+   * exclusions needs exactly one per excluded id; a questionable one needs a why. Chains without either need none.
+   * @param {object} chain - chain record.
+   * @param {object} document - normalized features.
+   * @param {Array<{ id: string, verdict: string, why?: string }>|undefined} exclusions - the reviewer's verdicts.
+   * @returns {Array<{ id: string, verdict: 'ok'|'questionable', why: string }>} the verdicts, checked.
+   */
+  judgedExclusions(chain, document, exclusions) {
+    const excluded = this.sourcesForPrompt(chain) === undefined ? [] : (document.excludedSources ?? []).map(entry => entry.id)
+    const given = Array.isArray(exclusions) ? exclusions : []
+    if (excluded.length === 0) {
+      if (given.length > 0) throw new RelayError(RELAY_CODES.invalid, 'this chain excludes no source items; leave exclusions out')
+      return []
+    }
+    const known = new Set(excluded)
+    const seen = new Set()
+    const judged = []
+    for (const item of given) {
+      const id = String(item.id).trim()
+      if (!known.has(id)) throw new RelayError(RELAY_CODES.invalid, `exclusions: ${id} is not excluded by this chain`)
+      if (seen.has(id)) throw new RelayError(RELAY_CODES.invalid, `exclusions: ${id} is judged twice`)
+      seen.add(id)
+      const why = typeof item.why === 'string' ? item.why.trim() : ''
+      if (item.verdict === 'questionable' && why.length === 0) throw new RelayError(RELAY_CODES.invalid, `exclusions: ${id} is questionable; say why`)
+      // GitHub #94: an exclusion found sound says what was checked, as a match names what was read.
+      if (item.verdict === 'ok' && why.length === 0) throw new RelayError(RELAY_CODES.invalid, `exclusions: ${id} is ok; in why, say what you checked that holds its reason up (where a deferred item goes, that the code does not need it)`)
+      judged.push({ id, verdict: item.verdict, why })
+    }
+    const unjudged = excluded.filter(id => !seen.has(id))
+    if (unjudged.length > 0) throw new RelayError(RELAY_CODES.invalid, `exclusions needs a verdict (ok or questionable) for every excluded source item; missing: ${unjudged.slice(0, 20).join(', ')}`)
+    return judged
+  },
+
+  /**
+   * The reviewer's verdict on a delivery.
+   * @param {{
+   *   agent: object,
+   *   verdicts: Array<{ id: string, verdict: 'match'|'mismatch'|'missing', findings?: string }>,
+   *   uncovered?: Array<string>,
+   *   exclusions?: Array<{ id: string, verdict: 'ok'|'questionable', why?: string }>,
+   *   summary: string,
+   * }} input - review result; exclusions: the final review's verdict on each excluded source item (S2-3).
+   * @returns {object} outcome.
+   */
+  submitReview({ agent, verdicts, uncovered, exclusions, summary, requirementsCheck }) {
+    const membership = this.locate(agent.session)
+    if (membership === undefined) throw new RelayError(RELAY_CODES.notFound, 'this session does not belong to a chain')
+    const { chain, store } = membership
+    const entry = chain.sessions.find(session => session.sessionId === agent.session.id)
+    if (entry === undefined || entry.role !== 'reviewer' || (entry.retiredAt !== null && entry.retiredAt !== undefined)) {
+      throw new RelayError('reviewer_only', 'only the chain\'s current reviewer may submit a review')
+    }
+    // A reviewer answered: reviews run again (GitHub #43).
+    if (chain.reviewFault != null) {
+      store.update(chain.chainId, (record) => { record.reviewFault = null })
+      this.statusCache = null
+    }
+    if (typeof entry.featureReview === 'string') return this.submitFeatureReview({ chain, store, entry, verdicts, summary })
+    if (typeof entry.mappingReview === 'number') return this.submitMappingReview({ chain, store, entry, verdicts, uncovered, summary })
+    if (typeof entry.reviewPart === 'number') return this.submitReviewPart({ chain, store, entry, verdicts, summary })
+    if (chain.status !== 'reviewing' || chain.review?.sessionId !== entry.sessionId) {
+      throw new RelayError(RELAY_CODES.invalid, 'this review is no longer open')
+    }
+    return this.concludeReview({ chain, store, entry, verdicts, uncovered, exclusions, summary, requirementsCheck })
+  },
+
+  /**
+   * GitHub #94 suggestion 1: one part reviewer's verdicts on the features of its part. The last answer in (a part, or
+   * the main reviewer's word that waited for the parts) concludes the review.
+   * @private
+   */
+  submitReviewPart({ chain, store, entry, verdicts, summary }) {
+    const part = chain.review?.parts?.[entry.reviewPart]
+    if (chain.status !== 'reviewing' || part == null || part.sessionId !== entry.sessionId || part.submittedAt != null) {
+      throw new RelayError(RELAY_CODES.invalid, 'this review is no longer open')
+    }
+    this.assertUntampered(chain)
+    const own = new Set(part.features)
+    const seen = new Set()
+    for (const item of verdicts) {
+      if (!own.has(item.id)) throw new RelayError(RELAY_CODES.invalid, `${item.id} is not in this part; judge only ${part.features.join(', ')}`)
+      if (seen.has(item.id)) throw new RelayError(RELAY_CODES.invalid, `feature ${item.id} is judged twice`)
+      seen.add(item.id)
+      if (item.verdict !== 'match' && (typeof item.findings !== 'string' || item.findings.trim().length === 0)) {
+        throw new RelayError(RELAY_CODES.invalid, `${item.id}: a ${item.verdict} verdict needs findings`)
+      }
+      const unproven = item.verdict === 'match' ? evidenceProblem(item.evidence) : null
+      if (unproven !== null) throw new RelayError(RELAY_CODES.invalid, `${item.id}: ${unproven}`)
+    }
+    const unjudged = part.features.filter(id => !seen.has(id))
+    if (unjudged.length > 0) throw new RelayError(RELAY_CODES.invalid, `every feature of this part needs a verdict; missing: ${unjudged.slice(0, 20).join(', ')}`)
+    const now = new Date().toISOString()
+    const kept = verdicts.map(item => item.verdict === 'match'
+      ? { id: item.id, verdict: item.verdict, evidence: item.evidence.trim().slice(0, 2000) }
+      : { id: item.id, verdict: item.verdict, findings: item.findings.trim().slice(0, 2000) })
+    store.update(chain.chainId, (record) => {
+      const target = record.review?.parts?.[entry.reviewPart]
+      if (target == null) return
+      record.review.parts[entry.reviewPart] = { ...target, verdicts: kept, submittedAt: now, summary: String(summary ?? '').trim().slice(0, 500) }
+      const self = record.sessions.find(session => session.sessionId === entry.sessionId)
+      if (self !== undefined && (self.retiredAt === null || self.retiredAt === undefined)) {
+        self.retiredAt = now
+        self.retireReason = 'review'
+      }
+    })
+    const counts = { match: 0, mismatch: 0, missing: 0 }
+    for (const item of kept) counts[item.verdict] += 1
+    const round = chain.review?.round ?? 1
+    this.record(store, chain.chainId, { kind: 'review.part-submitted', actor: entry.sessionId, detail: { round, part: entry.reviewPart + 1, counts } })
+    this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the part's work is done
+    this.statusCache = null
+    const fresh = store.readChain(chain.chainId)
+    const left = (fresh?.review?.parts ?? []).filter(item => item.submittedAt == null).map(item => item.index + 1)
+    const pending = fresh?.review?.pendingMain
+    if (fresh === undefined || left.length > 0 || pending == null) {
+      return { chainId: chain.chainId, part: entry.reviewPart + 1, counts, status: 'reviewing', waitingFor: left.length > 0 ? `parts ${left.join(', ')}` : 'the main reviewer' }
+    }
+    const main = fresh.sessions.find(session => session.sessionId === pending.sessionId) ?? { sessionId: pending.sessionId }
+    try {
+      const concluded = this.concludeReview({ chain: fresh, store, entry: main, verdicts: pending.verdicts, uncovered: pending.uncovered, exclusions: pending.exclusions, summary: pending.summary, requirementsCheck: pending.requirementsCheck })
+      return { chainId: chain.chainId, part: entry.reviewPart + 1, counts, concluded }
+    } catch (error) {
+      // Paused as a review that could not start: the panel offers to run it again.
+      const reason = error instanceof Error ? error.message : String(error)
+      this.warn(`could not conclude the review of ${chain.chainId}: ${reason}`)
+      this.record(store, chain.chainId, { kind: 'review.conclude-failed', actor: 'system', detail: { round, error: reason.slice(0, 300) } })
+      try {
+        this.failSplitReview(store, chain.chainId, fresh.review.sessionId, `the review could not be concluded: ${reason}`)
+      } catch (writeError) {
+        this.warn(`could not pause the review of ${chain.chainId}: ${writeError instanceof Error ? writeError.message : String(writeError)}`)
+      }
+      return { chainId: chain.chainId, part: entry.reviewPart + 1, counts, status: 'reviewing', conclusionError: reason }
+    }
+  },
+
+  /**
+   * The final review's verdict on a delivery: the main reviewer's word, with its parts' verdicts once they are all in.
+   * @private
+   */
+  concludeReview({ chain, store, entry, verdicts, uncovered, exclusions, summary, requirementsCheck }) {
+    this.assertUntampered(chain)
+    // GitHub #94: how the design's requirements were gone through, as the evidence of an empty or short uncovered list.
+    const checked = typeof requirementsCheck === 'string' ? requirementsCheck.trim() : ''
+    if (checked.length < 40) throw new RelayError(RELAY_CODES.invalid, 'requirementsCheck: say how you went through the design\'s requirements for coverage: which sections or requirements of SPEC.md / PLAN.md you checked, and the features or files each maps to (at least a sentence)')
+    const document = store.readFeatures(chain.chainId)
+    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
+    const ids = new Set(document.features.map(feature => feature.id))
+    // GitHub #94: the features a feature review already found a match on (named in the prompt) need no verdict here.
+    const carriedIds = new Set((chain.review?.carried ?? []).filter(id => ids.has(id)))
+    const seen = new Set()
+    for (const item of verdicts) {
+      if (!ids.has(item.id)) throw new RelayError(RELAY_CODES.invalid, `feature ${item.id} does not exist`)
+      if (seen.has(item.id)) throw new RelayError(RELAY_CODES.invalid, `feature ${item.id} is judged twice`)
+      seen.add(item.id)
+      if (item.verdict !== 'match' && (typeof item.findings !== 'string' || item.findings.trim().length === 0)) {
+        throw new RelayError(RELAY_CODES.invalid, `${item.id}: a ${item.verdict} verdict needs findings`)
+      }
+      const unproven = item.verdict === 'match' ? evidenceProblem(item.evidence) : null
+      if (unproven !== null) throw new RelayError(RELAY_CODES.invalid, `${item.id}: ${unproven}`)
+    }
+    // GitHub #94 suggestion 1: the features part reviewers judge need no verdict here either.
+    const parts = Array.isArray(chain.review?.parts) ? chain.review.parts : []
+    const partIds = new Set(parts.flatMap(part => part.features ?? []).filter(id => ids.has(id)))
+    const unjudged = [...ids].filter(id => !seen.has(id) && !carriedIds.has(id) && !partIds.has(id))
+    if (unjudged.length > 0) throw new RelayError(RELAY_CODES.invalid, `every feature listed to judge needs a verdict; missing: ${unjudged.slice(0, 20).join(', ')}`)
+    const out = parts.filter(part => part.submittedAt == null)
+    if (out.length > 0) {
+      // The main reviewer's word waits for the parts still judging; what would be refused then is refused now.
+      this.judgedExclusions(chain, document, exclusions)
+      const at = new Date().toISOString()
+      store.update(chain.chainId, (record) => {
+        record.review = { ...record.review, pendingMain: { sessionId: entry.sessionId, verdicts, uncovered: uncovered ?? [], exclusions: exclusions ?? [], summary, requirementsCheck: checked, at } }
+        const self = record.sessions.find(session => session.sessionId === entry.sessionId)
+        if (self !== undefined && (self.retiredAt === null || self.retiredAt === undefined)) {
+          self.retiredAt = at
+          self.retireReason = 'review'
+        }
+      })
+      const waitingFor = out.map(part => part.index + 1)
+      this.record(store, chain.chainId, { kind: 'review.main-submitted', actor: entry.sessionId, detail: { round: chain.review?.round ?? 1, waitingFor } })
+      this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: its work is done; the parts conclude
+      this.statusCache = null
+      return { chainId: chain.chainId, outcome: 'waiting', status: 'reviewing', waitingForParts: waitingFor }
+    }
+    const partVerdicts = parts.flatMap(part => (part.verdicts ?? []).filter(item => partIds.has(item.id) && !seen.has(item.id)).map(item => ({ ...item, part: part.index + 1 })))
+    verdicts = [...verdicts, ...partVerdicts]
+    const carriedOver = [...carriedIds].filter(id => !seen.has(id))
+    verdicts = [...verdicts, ...carriedOver.map(id => ({ id, verdict: 'match', carried: true }))]
+    const judged = this.judgedExclusions(chain, document, exclusions)
+    // S2-3: an exclusion the reviewer doubts is a gap for a human, the way an uncovered requirement is (K25). Kept
+    // apart from the uncovered requirements wherever it is shown (GitHub #27 run): it is a reason, not a requirement.
+    const uncoveredOnly = (uncovered ?? []).map(item => String(item).trim()).filter(item => item.length > 0)
+    const questionable = judged.filter(item => item.verdict === 'questionable')
+    const gaps = [...uncoveredOnly, ...questionable.map(item => `excluded ${item.id}: ${item.why}`)]
+    const failing = verdicts.filter(item => item.verdict !== 'match')
+    const round = chain.review?.round ?? 1
+    const now = new Date().toISOString()
+    // K25 (GitHub #4): every feature matching with only uncovered requirements left is no failed round: the reviewer
+    // may count what the objective leaves out, so a human judges the list (accept, or reject with the gaps).
+    const outcome = failing.length > 0 ? 'failed' : gaps.length > 0 ? 'uncovered' : 'passed'
+    const counts = {
+      match: verdicts.filter(item => item.verdict === 'match').length,
+      mismatch: verdicts.filter(item => item.verdict === 'mismatch').length,
+      missing: verdicts.filter(item => item.verdict === 'missing').length,
+      ...(carriedOver.length > 0 ? { carried: carriedOver.length } : {}),
+      ...(parts.length > 0 ? { parts: parts.length } : {}),
+      uncovered: uncoveredOnly.length,
+      ...(judged.length > 0 ? { questionable: questionable.length } : {}),
+    }
+    const reviewFile = store.paths(chain.chainId).review
+    let current = ''
+    try {
+      current = readFileSync(reviewFile, 'utf8')
+    } catch {
+      current = '# Reviews\n\nWritten by the plugin from each independent review. Append-only.\n'
+    }
+    const block = [
+      `## Round ${round} — ${outcome} (${now}, reviewer ${entry.sessionId})`,
+      '',
+      summary.trim(),
+      '',
+      ...verdicts.map(item => `- ${item.id}: ${item.verdict}${item.part !== undefined ? ` (part ${item.part})` : ''}${item.carried === true ? ' (carried: its feature review found a match on the files it has now)' : item.verdict === 'match' ? ` — evidence: ${item.evidence.trim()}` : ` — ${item.findings.trim()}`}`),
+      ...(uncoveredOnly.length === 0 ? [] : ['', 'Requirements no feature covers:', ...uncoveredOnly.map(item => `- ${item}`)]),
+      '', `Requirements checked: ${checked}`,
+      ...(judged.length === 0 ? [] : ['', 'Excluded source items:', ...judged.map(item => `- ${item.id}: ${item.verdict} — ${item.why}`)]),
+    ].join('\n')
+    store.writeText(reviewFile, `${current.replace(/\s*$/, '\n\n')}${block}\n`)
+    const review = {
+      ...chain.review,
+      outcome,
+      submittedAt: now,
+      summary: summary.trim().slice(0, 2000),
+      requirementsCheck: checked.slice(0, 2000),
+      counts,
+      failedRounds: (chain.review?.failedRounds ?? 0) + (outcome === 'failed' ? 1 : 0),
+      uncovered: uncoveredOnly.slice(0, 20).map(item => item.slice(0, 300)),
+      questionable: questionable.slice(0, 20).map(item => ({ id: item.id, why: item.why.slice(0, 300) })),
+    }
+    // The parts' verdicts are in review.md now; the record keeps which features each part judged.
+    delete review.pendingMain
+    if (Array.isArray(review.parts)) review.parts = review.parts.map(({ verdicts: _verdicts, ...part }) => part)
+    // GitHub #27 run: a drop the reviewer doubts no longer counts as dropped (it is still to do, for the chain and its
+    // set) until a human decides: accepting the delivery, or confirming the exclusions again.
+    const exclusionKinds = new Map((document.excludedSources ?? []).map(entry => [entry.id, entry.kind]))
+    const doubted = questionable.filter(item => exclusionKinds.get(item.id) === 'dropped').map(item => item.id)
+    if (chain.sources != null && (doubted.length > 0 || chain.sources.doubted != null)) {
+      store.update(chain.chainId, (record) => { record.sources = { ...record.sources, doubted: doubted.length > 0 ? { ids: doubted, at: now } : null } })
+      // The ledger other chains read counts the doubted drop as still to do from now, not from the acceptance.
+      const current = store.readChain(chain.chainId)
+      if (current !== undefined) this.refreshSources(current, store, document)
+    }
+    const retire = (record) => {
+      const own = record.sessions.find(session => session.sessionId === entry.sessionId)
+      if (own !== undefined) {
+        own.retiredAt = now
+        own.retireReason = 'review'
+      }
+    }
+    if (outcome === 'passed') {
+      store.update(chain.chainId, (record) => {
+        record.review = review
+        if (this.config.requireHumanFinish) record.status = 'awaiting_acceptance'
+        retire(record)
+      })
+      this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
+      this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the reviewer's work is done
+      if (!this.config.requireHumanFinish) this.completeChain(store.readChain(chain.chainId), store, entry.sessionId, chain.review?.evidence)
+      this.statusCache = null
+      return { chainId: chain.chainId, outcome, status: store.readChain(chain.chainId)?.status ?? chain.status, counts }
+    }
+    if (outcome === 'uncovered') {
+      // K25: whatever requireHumanFinish says, a human decides on the gaps; nothing is reopened, no round is spent.
+      store.appendProgress(chain.chainId, `${[
+        ...uncoveredOnly.map(item => `- [${now}] review r${round}: uncovered requirement, for a human to judge — ${item}`),
+        ...questionable.map(item => `- [${now}] review r${round}: the exclusion of ${item.id} does not hold up, for a human to judge — ${item.why}`),
+      ].join('\n')}\n`)
+      store.update(chain.chainId, (record) => {
+        record.review = review
+        record.status = 'awaiting_acceptance'
+        retire(record)
+      })
+      this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
+      this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the reviewer's work is done
+      this.statusCache = null
+      return { chainId: chain.chainId, outcome, status: 'awaiting_acceptance', counts }
+    }
+    const byId = new Map(document.features.map(feature => [feature.id, feature]))
+    store.patchFeatures(chain.chainId, failing.map(item => ({
+      id: item.id,
+      passes: false,
+      verification: null,
+      notes: `${byId.get(item.id).notes}${byId.get(item.id).notes.length > 0 ? '\n' : ''}[review r${round}] ${item.verdict}: ${item.findings.trim()}`,
+    })))
+    if (gaps.length > 0) {
+      store.appendProgress(chain.chainId, `${gaps.map(item => `- [${now}] review r${round}: uncovered requirement — ${item}`).join('\n')}\n`)
+    }
+    store.update(chain.chainId, (record) => {
+      record.review = review
+      record.status = 'active'
+      record.pausedBy = null
+      retire(record)
+    })
+    for (const item of failing) {
+      this.record(store, chain.chainId, { kind: 'feature.reopened', actor: entry.sessionId, detail: { id: item.id, by: 'review', verdict: item.verdict } })
+    }
+    this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
+    this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the reviewer's work is done
+    this.sendBack(store.readChain(chain.chainId), store, {
+      by: 'review',
+      round,
+      reopened: failing.map(item => ({ id: item.id, verdict: item.verdict, findings: item.findings.trim().slice(0, 300) })),
+      uncovered: gaps,
+    })
+    return { chainId: chain.chainId, outcome, status: 'active', counts, reopened: failing.map(item => item.id) }
+  },
+
+  /**
+   * Wake the chain head with what the review or the human sent back, and let it run again.
+   * @param {object} chain - chain record, now active.
+   * @param {ChainStore} store - its store.
+   * @param {object} notice - review outcome notice input.
+   * @returns {void}
+   */
+  sendBack(chain, store, notice) {
+    this.statusCache = null
+    this.releasePausedGoal(chain, store, 'system')
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    if (head !== undefined) {
+      try {
+        head.followup(relayMessage(renderReviewOutcomeNotice({ chainId: chain.chainId, truthDir: join(store.truthDir, chain.chainId), ...notice })))
+      } catch (error) {
+        this.warn(`could not notify the head of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    this.restartSupervision(chain.chainId, store)
+  },
+
+  /**
+   * A human confirms a delivered chain; only the panel calls this.
+   * @param {{ chainId: string }} input - chain.
+   * @returns {{ chainId: string, status: string }} result.
+   */
+  acceptChain({ chainId, seen }) {
+    const { chain, store } = this.findChain(chainId)
+    this.assertUntampered(chain)
+    if (chain.status !== 'awaiting_acceptance') {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a delivered chain can be confirmed`)
+    }
+    // GitHub #82 H8: the delivery accepted is the one whose review the pane showed (`review.submittedAt`).
+    if (typeof seen === 'string' && seen !== (chain.review?.submittedAt ?? '')) throw new RelayError(RELAY_CODES.invalid, `the review of ${chain.chainId} changed since it was shown; look again before deciding`)
+    const at = new Date().toISOString()
+    const doubted = chain.sources?.doubted?.ids ?? []
+    store.update(chain.chainId, (record) => {
+      record.review = { ...record.review, acceptedAt: at, acceptedBy: 'human' }
+      // GitHub #27 run: the acceptance page names the drops the review doubted; accepting confirms them.
+      if (doubted.length > 0) record.sources = { ...record.sources, doubted: null }
+    })
+    if (doubted.length > 0) {
+      this.record(store, chain.chainId, { kind: 'sources.drops-confirmed', actor: 'human', detail: { ids: doubted } })
+      store.appendProgress(chain.chainId, `- [${at}] a human accepted the delivery, and with it the drops the review doubted: ${doubted.join(', ')}\n`)
+    }
+    this.completeChain(store.readChain(chain.chainId), store, 'human', chain.review?.evidence)
+    this.statusCache = null
+    return { chainId: chain.chainId, status: 'done' }
+  },
+
+  /**
+   * A human sends a delivered chain back to work; only the panel calls this.
+   * The review rounds start over, since a human just looked at the result.
+   * @param {{ chainId: string, reason: string }} input - chain and why.
+   * @returns {{ chainId: string, status: string }} result.
+   */
+  rejectChain({ chainId, reason }) {
+    if (typeof reason !== 'string' || reason.trim().length === 0) {
+      throw new RelayError(RELAY_CODES.invalid, 'rejecting a delivery needs a reason')
+    }
+    const { chain, store } = this.findChain(chainId)
+    this.assertUntampered(chain)
+    if (chain.status !== 'awaiting_acceptance') {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a delivered chain can be rejected`)
+    }
+    const text = reason.trim()
+    store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] delivery rejected by a human: ${text}\n`)
+    store.update(chain.chainId, (record) => {
+      record.status = 'active'
+      record.pausedBy = null
+      record.review = { ...record.review, outcome: 'rejected', rejectedAt: new Date().toISOString(), rejectReason: text.slice(0, 2000), round: 0, failedRounds: 0 }
+    })
+    this.record(store, chain.chainId, { kind: 'chain.rejected', actor: 'human', detail: { reason: text } })
+    // K25: rejecting a delivery the review left with uncovered requirements hands those to the head too.
+    // GitHub #27 run: so do the exclusions the review doubted, kept apart from the uncovered requirements since.
+    const gaps = chain.review?.outcome === 'uncovered'
+      ? [...(Array.isArray(chain.review.uncovered) ? chain.review.uncovered : []), ...(Array.isArray(chain.review.questionable) ? chain.review.questionable.map(item => `excluded ${item.id}: ${item.why}`) : [])]
+      : []
+    this.sendBack(store.readChain(chain.chainId), store, { by: 'human', reopened: [], uncovered: gaps, reason: text })
+    return { chainId: chain.chainId, status: 'active' }
+  },
+
+  /**
+   * Start the review again after its session failed or got stuck; only the panel calls this.
+   * @param {{ chainId: string }} input - chain.
+   * @returns {Promise<object>} the review start outcome.
+   */
+  async restartReview({ chainId }) {
+    const { chain, store } = this.findChain(chainId)
+    this.assertUntampered(chain)
+    const stuck = chain.status === 'reviewing'
+    const failed = chain.status === 'paused' && chain.pausedBy === 'review-failed'
+    if (!stuck && !failed) {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; there is no review to restart`)
+    }
+    if (failed) {
+      store.update(chain.chainId, (record) => {
+        record.status = 'reviewing'
+        record.pausedBy = null
+        record.lastError = null
+      })
+    }
+    this.record(store, chain.chainId, { kind: 'review.restarted', actor: 'human', detail: { round: chain.review?.round ?? 1 } })
+    return this.startReview(chain.chainId)
+  },
+
+  /**
+   * GitHub #94 suggestion 1: open part reviewer `index` of a final review split in parts, and send it its features.
+   * Waits for a session place as the main reviewer does; gives up quietly once the review it belongs to is over. A
+   * session that cannot be opened pauses the chain as a main reviewer's would (review-failed), for the panel to retry.
+   * Never rejects.
+   * @private
+   */
+  async openReviewPart(chainId, round, mainSessionId, index, preset, head) {
+    let store
+    try {
+      ({ store } = this.findChain(chainId))
+    } catch {
+      return
+    }
+    const controller = this.ctx.get('sessionController')
+    const same = () => {
+      const current = store.readChain(chainId)
+      return current?.status === 'reviewing' && current.review?.sessionId === mainSessionId && (current.review?.round ?? 1) === round && current.review?.parts?.[index] != null ? current : undefined
+    }
+    let createdSessionId
+    try {
+      let created
+      let waited = false
+      for (;;) {
+        const current = same()
+        if (current === undefined) return
+        try {
+          created = await controller.create({ cwd: current.cwd, purpose: 'review', ...(preset === undefined ? {} : { agentPreset: preset }) })
+          break
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error)
+          if (!/maxConcurrentSessions/.test(reason)) throw error
+          if (!waited) {
+            waited = true
+            this.record(store, chainId, { kind: 'review.part-waiting', actor: 'system', detail: { round, part: index + 1, reason: reason.slice(0, 300) } })
+            this.markPartWaiting(store, chainId, mainSessionId, index, reason)
+          }
+          await new Promise(resolve => setTimeout(resolve, this.featureReviewRetryMs ?? FEATURE_REVIEW_RETRY_MS))
+        }
+      }
+      if (waited) this.markPartWaiting(store, chainId, mainSessionId, index, null)
+      createdSessionId = created.sessionId
+      const chain = same()
+      if (chain === undefined) {
+        controller.retire?.(createdSessionId)
+        this.record(store, chainId, { kind: 'review.superseded', actor: 'system', detail: { round, part: index + 1, sessionId: createdSessionId } })
+        return
+      }
+      const now = new Date().toISOString()
+      store.update(chainId, (record) => {
+        record.sessions.push({ sessionId: createdSessionId, role: 'reviewer', index: record.sessions.length, joinedAt: now, compactions: 0, parentSessionId: null, reviewRound: round, reviewPart: index })
+        record.review.parts[index] = { ...record.review.parts[index], sessionId: createdSessionId, startedAt: now }
+      })
+      const settled = store.readChain(chainId)
+      if (settled !== undefined) this.remember(settled, store)
+      this.members.set(createdSessionId, { chainId, truthDir: store.truthDir })
+      this.misses.delete(createdSessionId)
+      const count = chain.review.parts.length
+      const reviewer = this.ctx.get('agents')?.get(createdSessionId)
+      if (reviewer !== undefined) {
+        this.inheritPermission(chain, store, head, reviewer)
+        this.applyWorkerPolicy(reviewer)
+        try {
+          this.ctx.get('sessionTitle')?.rename(reviewer.session, sessionTitle('reviewPart', { title: chain.title, index: `${round}.${index + 1}` }))
+        } catch {
+          /* naming is advisory */
+        }
+        const planMode = this.ctx.get('planMode')
+        if (typeof planMode?.set === 'function') {
+          try {
+            planMode.set(reviewer, true)
+          } catch (error) {
+            this.warn(`could not switch reviewer ${createdSessionId} into plan mode: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+        try {
+          reviewer.inject(relayMessage(renderReviewNotice({ chainId, title: typeof chain.title === 'string' && chain.title.length > 0 ? chain.title : chainId, round, part: index + 1, of: count })))
+        } catch (error) {
+          this.warn(`could not leave the review notice in ${createdSessionId}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const document = store.readFeatures(chainId)
+      const mine = new Set(chain.review.parts[index].features)
+      const text = renderReviewPartPrompt({
+        chain,
+        truthDir: join(store.truthDir, chainId),
+        round,
+        part: index + 1,
+        of: count,
+        baseCommit: typeof chain.baseCommit === 'string' ? chain.baseCommit : null,
+        features: (document?.features ?? []).filter(feature => mine.has(feature.id)),
+        unreviewed: this.unreviewedFeatures(chain, store, document, []).filter(id => mine.has(id)),
+        evidence: typeof chain.review?.evidence === 'string' ? chain.review.evidence : '',
+        sources: this.sourcesForPrompt(chain),
+      })
+      await controller.prompt({
+        requestId: `relay-review-${chainId}-${round}-part${index + 1}-${randomUUID().slice(0, 8)}`,
+        sessionId: createdSessionId,
+        mode: 'queue',
+        content: [{ type: 'text', text }],
+      }, AbortSignal.timeout(60_000))
+      this.statusCache = null
+      this.record(store, chainId, { kind: 'review.part-started', actor: 'system', detail: { round, part: index + 1, sessionId: createdSessionId, features: mine.size, promptChars: text.length } })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      try {
+        this.failSplitReview(store, chainId, mainSessionId, `review part ${index + 1} could not be started: ${message}`, createdSessionId)
+      } catch (writeError) {
+        this.warn(`could not record the failed review part of ${chainId}: ${writeError instanceof Error ? writeError.message : String(writeError)}`)
+      }
+      this.record(store, chainId, { kind: 'review.failed', actor: 'system', detail: { round, part: index + 1, error: message, sessionId: createdSessionId ?? null } })
+    }
+  },
+
+  /**
+   * GitHub #94 suggestion 1: a split review that cannot go on (a part did not start, or the review could not be
+   * concluded) pauses the chain as review-failed, for the panel to run it again, and lets every session of it go.
+   * @private
+   */
+  failSplitReview(store, chainId, mainSessionId, reason, extraSessionId) {
+    const now = new Date().toISOString()
+    const live = []
+    store.update(chainId, (record) => {
+      if (record.status !== 'reviewing' || record.review?.sessionId !== mainSessionId) return
+      record.status = 'paused'
+      record.pausedBy = 'review-failed'
+      record.lastError = reason
+      if (record.review != null) delete record.review.waitingForPlace
+      for (const session of record.sessions) {
+        if (session.role !== 'reviewer' || typeof session.featureReview === 'string' || (session.retiredAt !== null && session.retiredAt !== undefined)) continue
+        session.retiredAt = now
+        session.retireReason = 'review-failed'
+        live.push(session.sessionId)
+      }
+    })
+    this.statusCache = null
+    const controller = this.ctx.get('sessionController')
+    for (const sessionId of new Set([...live, ...(typeof extraSessionId === 'string' ? [extraSessionId] : [])])) controller?.retire?.(sessionId)
+  },
+
+  /**
+   * GitHub #94 suggestion 1: the parts waiting for a session place show as the review's wait (a to-do in the panel and on
+   * Feishu), as the main reviewer's does; `reason` null takes part `index` off.
+   * @private
+   */
+  markPartWaiting(store, chainId, mainSessionId, index, reason) {
+    try {
+      store.update(chainId, (record) => {
+        if (record.review?.sessionId !== mainSessionId) return
+        const parts = (record.review.waitingForPlace?.parts ?? []).filter(part => part !== index + 1)
+        if (reason !== null) record.review.waitingForPlace = { since: record.review.waitingForPlace?.since ?? new Date().toISOString(), reason: `review part: ${reason}`.slice(0, 300), parts: [...parts, index + 1] }
+        else if (parts.length > 0) record.review.waitingForPlace = { ...record.review.waitingForPlace, parts }
+        else delete record.review.waitingForPlace
+      })
+      this.statusCache = null
+    } catch { /* the chain is gone or held: its to-do goes with its status */ }
+  },
+
+  /**
+   * GitHub #94 suggestion 1: at a Host start, the parts of a split review the Host before it had not opened yet (one
+   * waiting for a session place, say) are opened, so the review is not left waiting on nobody.
+   * @private
+   */
+  resumeReviewParts(chain, store) {
+    const parts = Array.isArray(chain.review?.parts) ? chain.review.parts : []
+    if (typeof chain.review?.sessionId !== 'string' || this.reviewPartOpenings?.has(chain.chainId)) return
+    const missing = parts.filter(part => part.sessionId == null)
+    if (missing.length === 0) return
+    if (chain.review.waitingForPlace?.parts != null) {
+      store.update(chain.chainId, (record) => { if (record.review != null) delete record.review.waitingForPlace })
+    }
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    const round = chain.review.round ?? 1
+    this.record(store, chain.chainId, { kind: 'review.parts-resumed', actor: 'system', detail: { round, parts: missing.map(part => part.index + 1) } })
+    const opening = Promise.all(missing.map(part => this.openReviewPart(chain.chainId, round, chain.review.sessionId, part.index, this.presetFor(head), head)))
+    ;(this.reviewPartOpenings ??= new Map()).set(chain.chainId, opening)
+  },
+}

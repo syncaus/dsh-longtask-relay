@@ -795,10 +795,16 @@ const gateBoot = boot({
         { command: 'node e2e.mjs', features: ['F002'], full: true, approved: false },
       ],
       missingVerify: [],
+      projectDefaultsPending: { file: '.relay/defaults.json', defaults: { standingRulings: 'tests green -> push', planChecks: ['node check.mjs'] } },
+      sourcesView: { file: '.relay/sets/s.json', set: 's', total: 1, needsConfirm: 'start', seen: 'hash:hash', items: [{ id: 'A1', title: 'item', bar: 'bar' }], excluded: [] },
+      verifyFull: 'npm run full',
+      verifyProposals: [{ id: 'F001', label: 'F001', command: 'npm run check', previous: 'npm test', drops: [], by: 'session-1', at: '' }],
+      rulings: [{ id: 'R1', summary: 'use option A', status: 'pending', userVisible: true }],
       features: [{ id: 'F001', title: 'first', passes: true, evidence: null, verify: 'npm test', coverage: 'full', acceptedBy: null, verification: { command: 'npm test', exitCode: 0, at: '2026-11-24T00:00:00.000Z', head: 'abcdef1234' } }],
       sessions: [
         { sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 },
         { sessionId: 'session-review', role: 'reviewer', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.1, retiredAt: '2026-11-24T00:00:00.000Z' },
+        { sessionId: 'session-w1', role: 'worker', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.1, blocker: { kind: 'decision', action: 'choose A or B', options: ['A', 'B'], recommend: { index: 0, why: 'faster' } } },
       ],
     },
   },
@@ -806,7 +812,7 @@ const gateBoot = boot({
 const gatePanel = gateBoot.registrations.find(entry => entry.options.name === 'main')
 let gateTree = await gateBoot.react.settle(gatePanel.component, {})
 const gateText = collectText(gateTree)
-for (const key of ['tamperTitle', 'tamperSealed', 'tamperDisk', 'tamperRestore', 'tamperAdopt', 'commandsTitle', 'commandPending', 'commandApproved', 'acceptTitle', 'reviewPassed', 'acceptChain', 'rejectChain', 'attnTamper', 'attnAccept', 'attnCommands', 'attnCommandsCount', 'status_awaiting_acceptance']) {
+for (const key of ['tamperTitle', 'tamperSealed', 'tamperDisk', 'tamperRestore', 'tamperAdopt', 'commandsTitle', 'commandPending', 'commandApproved', 'acceptTitle', 'reviewPassed', 'acceptChain', 'rejectChain', 'attnTamper', 'attnAccept', 'attnCommands', 'attnCommandsCount', 'status_awaiting_acceptance', 'sourcesTitle', 'sourcesConfirm', 'defaultsTitle', 'defaultsApprove', 'proposalsTitle', 'verifyProposalApprove', 'rulingsTitle', 'rulingsConfirmAll', 'workerBlockersTitle', 'answerOption', 'recommended', 'standingTitle', 'waiverButton']) {
   assert.ok(gateText.some(text => text.includes(key)), `the gate panel must show ${key}`)
 }
 assert.ok(gateText.some(text => text.includes('verifiedByPlugin')), 'a feature verified by the plugin must say so')

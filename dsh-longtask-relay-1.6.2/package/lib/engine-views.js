@@ -1,0 +1,945 @@
+/**
+ * OPT27: RelayEngine methods for the views and lookups the pane and the tools read (status, detail, sessions, documents, audit, diff, recall), and raising a chain's handoff limit.
+ * Moved out of engine.js unchanged; engine.js installs them on RelayEngine.prototype, so `this` is the engine.
+ * Import lib/engine.js, never this module on its own: the two import each other, and engine.js must load first.
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { RELAY_CODES, RelayError, coverageAccepted, featureProgress, isChainId } from './chain-store.js'
+import { estimateChain } from './estimate.js'
+import { diffSince } from './worktree.js'
+import { displayRole, chainSummary, overlapPath, workspaceKey, claimsOf, isGateCommand, readAgainOnce, contentStamp, HANDOFF_LIMIT_ACTION } from './engine.js'
+
+export const viewMethods = {
+  /**
+   * File signature the panel payload was built from.
+   * Chain records and the host index change on every write, so their content is
+   * enough to detect a stale cache without reading features.json again. The
+   * records are small; their mtimes cannot be used, see `contentStamp`.
+   * @returns {string} signature.
+   */
+  statusSignature() {
+    const parts = [contentStamp(this.chainIndex.file)]
+    for (const [truthDir, store] of this.stores) {
+      parts.push(truthDir)
+      let ids = []
+      try {
+        ids = store.listChainIds()
+        parts.push(contentStamp(join(truthDir, 'index.json')))
+      } catch {
+        parts.push('0')
+      }
+      for (const chainId of ids) {
+        let chainFile
+        try {
+          chainFile = store.paths(chainId).chain
+        } catch {
+          parts.push(`${chainId}:0`)
+          continue
+        }
+        parts.push(`${chainId}:${contentStamp(chainFile)}`)
+      }
+    }
+    return parts.join('|')
+  },
+
+  /**
+   * What the panel shows about one chain session.
+   * The list, the chain detail, and the session tabs all read this, so a
+   * session cannot show three different peaks. The peak counts the live
+   * reading as well: the in-memory peak is lost on a plugin reload.
+   * @param {object} session - session entry from the chain record.
+   * @returns {object} snapshot.
+   */
+  sessionSnapshot(session) {
+    const live = this.ctx.get('agents')?.get(session.sessionId)
+    const stats = this.stats.get(session.sessionId)
+    const pressure = live === undefined ? { tokens: 0, window: 0, ratio: 0 } : this.pressure(live.session)
+    return {
+      sessionId: session.sessionId,
+      role: displayRole(session),
+      index: session.index,
+      parentSessionId: session.parentSessionId ?? null,
+      joinedAt: session.joinedAt ?? null,
+      retiredAt: session.retiredAt ?? null,
+      retireReason: session.retireReason ?? null,
+      loaded: live !== undefined,
+      running: live?.status === 'running',
+      // GitHub #91: running, but its turn is over and it waits only for these background tasks of its own.
+      ...(Array.isArray(live?.lingeringTasks) && live.lingeringTasks.length > 0 ? { lingeringTasks: live.lingeringTasks } : {}),
+      compactions: stats?.compactions ?? session.compactions ?? 0,
+      peakRatio: Number(Math.max(stats?.peakRatio ?? 0, session.peakPressureRatio ?? 0, pressure.ratio).toFixed(3)),
+      pressureRatio: Number(pressure.ratio.toFixed(3)),
+      pressureTokens: pressure.tokens,
+      contextWindow: pressure.window,
+      blocker: session.blocker ?? null,
+    }
+  },
+
+  /**
+   * What the panel needs to know about the chain's current session beyond its
+   * snapshot: its goal, whether it is in plan mode, and whether the plugin is
+   * holding or pausing the goal. The panel reads this to explain a chain that
+   * looks stuck (plan mode, held goal) and to show the shared round budget.
+   * @param {object} chain - chain record.
+   * @returns {{ goal: object|null, planMode: boolean, goalHeld: boolean, goalPausedByRelay: boolean }} head state.
+   */
+  headState(chain) {
+    const goalPausedByRelay = chain.goalPausedByRelay !== null && chain.goalPausedByRelay !== undefined
+    const agent = this.ctx.get('agents')?.get(chain.currentSessionId)
+    if (agent === undefined) return { goal: null, planMode: false, goalHeld: false, goalPausedByRelay }
+    const goal = this.goalViewOf(agent)
+    return {
+      goal,
+      planMode: this.planActive(agent),
+      goalHeld: goal !== null && goal.phase === 'active' && goal.activation === 'disarmed' && this.isWrapping(chain),
+      goalPausedByRelay,
+    }
+  },
+
+  /**
+   * K35: what a chain waits for a human to do: approve commands or proposals, accept partial coverage, merge
+   * groups that are done, or clear an external blocker.
+   * @param {object} chain - chain record.
+   * @param {object|undefined} document - its features.
+   * @param {() => { commands: Array<object> }} [commands] - the chain's `commandsOf`, when the caller reads it too (one read per view).
+   * @returns {Array<'blocker'|'commands'|'verify-proposals'|'coverage'|'merge'>} the waits.
+   */
+  humanWaits(chain, document, commands = () => this.commandsOf(chain.chainId, document)) {
+    const waits = []
+    if (chain.blocker?.kind === 'external') waits.push('blocker')
+    if (document === undefined) return waits
+    if (this.config.pluginVerify && this.config.requireCommandApproval && commands().commands.some(entry => !entry.approved && !entry.deferred && isGateCommand(entry))) waits.push('commands')
+    if (this.verifyProposalsOf(chain, document).length > 0) waits.push('verify-proposals')
+    if (this.sourceReleasesOf(chain).length > 0) waits.push('source-releases')
+    if (Object.keys(chain.reviewDisputes ?? {}).length > 0) waits.push('review-disputes')
+    if (chain.projectDefaults?.status === 'pending') waits.push('project-defaults')
+    // SB3/SB5: a baseline waiting for the human's confirmation holds the freeze (before the list is frozen a changed
+    // baseline does too); after the freeze a changed baseline or new exclusions only hold the finish, so they count as
+    // a wait once every feature passes (until then the head is at work).
+    if (chain.sources != null && !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)) {
+      const loaded = this.baselineFor(chain)
+      const pending = loaded?.baseline === undefined ? null : this.sourcesConfirmation(chain, loaded.baseline, document)
+      const frozen = this.fingerprints.get(chain.chainId) !== undefined || this.guard.armed(chain.chainId)
+      if (pending === 'start' || (pending === 'baseline' && !frozen)
+        || (pending !== null && document.features.length > 0 && document.features.every(feature => feature.passes === true))) waits.push('sources')
+    }
+    if (this.config.requireHumanAcceptedCoverage && document.features.some(feature => feature.passes === true && feature.coverage !== undefined && feature.coverage !== 'full' && !coverageAccepted(feature))) waits.push('coverage')
+    const passing = new Set(document.features.filter(feature => feature.passes === true).map(feature => feature.id))
+    const groups = new Map((chain.launchPlan?.groups ?? []).map(group => [group.id, group.features ?? []]))
+    const done = (chain.launchPlan?.results ?? []).some(item => item.launched === true && item.worktree !== undefined && item.merge?.status !== 'merged'
+      && (groups.get(item.id) ?? []).length > 0 && (groups.get(item.id) ?? []).every(id => passing.has(id)))
+    if (done) waits.push('merge')
+    return waits
+  },
+
+  /**
+   * How long the chain head has been running without writing to its truth source.
+   * A session blocked inside one long command or background job keeps the `running`
+   * status and appends no checkpoints, so the chain looks live while nothing moves.
+   * @param {object} chain - chain record.
+   * @param {object|undefined} document - its features.
+   * @param {Array<string>} [waits] - the chain's `humanWaits`, when the caller has them.
+   * @returns {{ minutes: number }|null} the stall, or null when the head is not running or has progress.
+   */
+  stallOf(chain, document, waits) {
+    if (chain.status !== 'active') return null
+    // K35: a head that waits for the panel is not stuck.
+    // GitHub #82 C10: an unmerged finished group is not a wait the head sits in (finish merges it): the head can still be stuck.
+    if ((waits ?? this.humanWaits(chain, document)).some(wait => wait !== 'merge')) return null
+    const agent = this.ctx.get('agents')?.get(chain.currentSessionId)
+    if (agent === undefined || agent.status !== 'running') return null
+    const written = Date.parse(chain.updatedAt)
+    if (!Number.isFinite(written)) return null
+    const active = Math.max(written, this.stats.get(chain.currentSessionId)?.lastEventAt ?? 0, this.recentActivity.get(chain.currentSessionId) ?? 0)
+    const minutes = Math.floor((Date.now() - active) / 60000)
+    return minutes >= this.config.stallMinutes ? { minutes } : null
+  },
+
+  /**
+   * Paths this chain shares with another chain in the same workspace.
+   * Scopes are file-level, so two chains touching one file conflict even when
+   * they edit different functions; a feature that passes stops claiming, and a
+   * chain that is done or failed is no longer building anything.
+   * @param {object} chain - chain record.
+   * @param {{ features?: Array<object> }|undefined} document - this chain's features.
+   * @param {Map<string, object>} [peers] - what was read of the other chains, kept by a caller that asks for every chain
+   *   in turn (`status`), so each chain's record and features are read once, not once per other chain.
+   * @returns {Array<{ chainId: string, title: string, paths: Array<string>, features: { mine: Array<string>, other: Array<string> } }>} conflicts.
+   */
+  crossChainConflicts(chain, document, peers = new Map()) {
+    const key = workspaceKey(chain.cwd)
+    const mine = claimsOf(document, chain.cwd)
+    if (key === null || mine.length === 0) return []
+    this.ensureStores()
+    const found = []
+    for (const [, store] of this.stores) {
+      let ids = []
+      try {
+        ids = store.listChainIds()
+      } catch {
+        continue
+      }
+      for (const otherId of ids) {
+        if (otherId === chain.chainId) continue
+        const slot = `${store.truthDir}\n${otherId}`
+        let other = peers.get(slot)
+        if (other === undefined) {
+          const record = store.readChain(otherId)
+          const building = record !== undefined && record.status !== 'done' && record.status !== 'failed'
+          other = { key: building ? workspaceKey(record.cwd) : null, cwd: record?.cwd, title: record?.title, claims: undefined }
+          peers.set(slot, other)
+        }
+        if (other.key !== key) continue
+        const theirs = (other.claims ??= claimsOf(store.readFeatures(otherId), other.cwd))
+        if (theirs.length === 0) continue
+        const paths = []
+        const mineIds = []
+        const theirIds = []
+        for (const a of mine) {
+          for (const b of theirs) {
+            const path = overlapPath(a.paths, b.paths)
+            if (path === undefined) continue
+            if (!paths.includes(path)) paths.push(path)
+            if (!mineIds.includes(a.id)) mineIds.push(a.id)
+            if (!theirIds.includes(b.id)) theirIds.push(b.id)
+          }
+        }
+        // One entry per other chain: the panel names the chain once, with the
+        // paths and features that collide.
+        if (paths.length > 0) found.push({ chainId: otherId, title: other.title, paths, features: { mine: mineIds, other: theirIds } })
+      }
+    }
+    return found
+  },
+
+  /** Make every truth directory the index knows about readable, as `status()` needs. */
+  ensureStores() {
+    let indexed = []
+    try {
+      indexed = this.chainIndex.entries()
+    } catch (error) {
+      this.warn(`cannot read the chain index: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    for (const entry of indexed) {
+      if (!this.stores.has(entry.truthDir)) this.stores.set(entry.truthDir, this.storeFor(entry.truthDir))
+    }
+  },
+
+  /**
+   * Background jobs the chain still runs.
+   * A session that started a long command as a job ends its turn and reports
+   * `idle` while the job keeps working, so the agent status alone cannot tell
+   * "nothing left to do" from "waiting on a job". Jobs of every session in the
+   * chain count: one may outlive the session that started it.
+   * @param {object} chain - chain record.
+   * @returns {{ running: number, labels: Array<string> }|null} the running jobs, or null when there are none.
+   */
+  jobsOf(chain) {
+    const registry = this.ctx.get('jobs')
+    if (registry === undefined || typeof registry.list !== 'function') return null
+    const sessions = Array.isArray(chain.sessions) ? chain.sessions : []
+    const ordered = [chain.currentSessionId, ...sessions.map(session => session.sessionId)]
+    const seen = new Set()
+    const labels = []
+    let running = 0
+    for (const sessionId of ordered) {
+      let listed = []
+      try {
+        listed = registry.list(sessionId)
+      } catch {
+        // A session without a live agent is a normal case, not a reason to fail a read.
+        continue
+      }
+      for (const job of listed) {
+        if (job.status !== 'running' && job.status !== 'stopping') continue
+        // An unowned job is listed for every caller, so count each id once.
+        if (seen.has(job.id)) continue
+        seen.add(job.id)
+        running += 1
+        if (labels.length < 3) labels.push(job.label)
+      }
+    }
+    return running === 0 ? null : { running, labels }
+  },
+
+  /** Snapshot every chain this Host knows about. */
+  status() {
+    const signature = this.statusSignature()
+    if (this.statusCache !== null && this.statusCache.signature === signature
+      && Date.now() - this.statusCache.at < 1000) {
+      return this.statusCache.items
+    }
+    // The index is the authority for which chains exist; the stores are only
+    // the ones this lifetime has touched.
+    this.ensureStores()
+    const seen = new Set()
+    const items = []
+    let incomplete = false
+    const peers = new Map()
+    for (const [truthDir, store] of this.stores) {
+      let chainIds = []
+      try {
+        chainIds = store.listChainIds()
+      } catch (error) {
+        this.warn(`cannot list chains in ${truthDir}: ${error instanceof Error ? error.message : String(error)}`)
+        continue
+      }
+      for (const chainId of chainIds) {
+        if (seen.has(chainId)) continue
+        seen.add(chainId)
+        try {
+          const raw = readAgainOnce(() => store.readChain(chainId))
+          if (raw === undefined) continue
+          const chain = this.normalizeLocation(raw, store)
+          const document = readAgainOnce(() => store.readFeatures(chainId))
+          const progress = document === undefined ? undefined : featureProgress(document)
+          // One read of the chain's commands and waits for the whole entry (each reads and hashes the verify scripts).
+          let listed
+          const commands = () => (listed ??= this.commandsOf(chainId, document))
+          const waitingOn = this.humanWaits(chain, document, commands)
+          items.push({
+            ...chainSummary(chain, {
+              progress,
+              stall: this.stallOf(chain, document, waitingOn),
+              waitingOn,
+              conflicts: this.crossChainConflicts(chain, document, peers),
+              jobs: this.jobsOf(chain),
+              tamper: this.guard.tamperOf(chainId),
+            }),
+            // GitHub #82 C5: the launched groups, where each works and how it stands, for relay_status.
+            groups: groupsOf(chain.launchPlan, document),
+            // Verify commands waiting for a human's approval, for the attention list. A chain that is
+            // done, under review, or waiting for acceptance has no approval left to take.
+            commandsPending: this.config.pluginVerify && this.config.requireCommandApproval && document !== undefined
+              && (chain.status === 'planning' || chain.status === 'active' || chain.status === 'paused' || chain.status === 'initializing')
+              ? commands().commands.filter(entry => !entry.approved && !entry.deferred).length
+              : 0,
+            // K33: verify commands a session proposed for features that have one, waiting for the human.
+            verifyProposalsPending: this.verifyProposalsOf(chain, document).length,
+            // GitHub #51: sources a session proposed to take off a feature, waiting for the human.
+            sourceReleasesPending: this.sourceReleasesOf(chain).length,
+            reviewDisputesPending: Object.keys(chain.reviewDisputes ?? {}).length,
+            // GitHub #98: rulings sessions made on their own, waiting for a human's look (none stops for them).
+            ...(() => {
+              const waiting = Object.values(chain.rulings ?? {}).filter(ruling => ruling.status === 'pending')
+              return { rulingsPending: waiting.length, rulingsPendingUserVisible: waiting.filter(ruling => ruling.userVisible === true).length }
+            })(),
+            // GitHub #62: the workspace's .relay/defaults.json, while it waits for the human.
+            projectDefaultsPending: chain.projectDefaults?.status === 'pending' ? { file: chain.projectDefaults.file, defaults: chain.projectDefaults.defaults } : null,
+            // SB9: the source baseline, its counts, and what a human still has to confirm.
+            sourcesView: chain.sources == null ? null : this.sourcesView(chain, store, document),
+            // GitHub #27: where the mapping review before coding stands.
+            mappingReview: this.mappingReviewView(chain.mappingReview, chainId) ?? null,
+            // GitHub #43: an independent review that could not run, until a reviewer answers again.
+            reviewFault: this.liveReviewFault(chain),
+            // GitHub #48: the branch and how many of its commits are not pushed, by git's last answer.
+            push: this.pushStates?.of(chain.cwd) ?? null,
+            // P9: what the background sessions cost (the interactive head's cost is not reported), and the quota last seen.
+            costUsd: chain.costUsd ?? 0,
+            rateLimit: chain.rateLimit ?? null,
+            // A finish owns the chain until its commands settle; the panel disables the actions
+            // the engine would refuse anyway.
+            finishing: this.finishingChains.has(chainId),
+            // GitHub #17: how far the final run has got ({ done, total, command }), while it runs.
+            finishProgress: this.finishProgress.get(chainId) ?? null,
+            // K37: what holds the chain now (a merge, a cleanup, a handoff), or null.
+            busy: this.busyChains.labelOf(chainId),
+            // K32: a worker's open features tell "done" from "stopped" in relay_status.
+            sessionsDetail: chain.sessions.map(session => ({
+              ...this.sessionSnapshot(session),
+              openFeatures: (document?.features ?? []).filter(feature => feature.assignedSessionId === session.sessionId && !feature.passes).map(feature => feature.id),
+              costUsd: chain.sessionCosts?.[session.sessionId] ?? null,
+            })),
+            head: this.headState(chain),
+          })
+        } catch (error) {
+          incomplete = true
+          this.warn(`cannot read chain ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+    // GitHub #44: a finished chain whose directory was removed (its worktree deleted) stays listed, read-only, from its
+    // seal, saying its truth directory is gone; it does not drop out of relay_status without a word. GitHub #45: so does
+    // one not finished, whose sessions it still holds until a person deletes it.
+    let indexed = []
+    try { indexed = this.chainIndex.entries() } catch { /* warned by ensureStores */ }
+    for (const entry of indexed) {
+      if (seen.has(entry.chainId) || existsSync(join(entry.truthDir, entry.chainId))) continue
+      const seal = this.seals.get(entry.chainId)
+      if (seal?.trashed === true) continue
+      let chain
+      try { chain = JSON.parse(seal?.relay ?? 'null') } catch { chain = null }
+      if (typeof chain?.status !== 'string' || !Array.isArray(chain.sessions)) continue
+      seen.add(entry.chainId)
+      items.push({ ...chainSummary(chain), truthDir: entry.truthDir, truthMissing: true })
+    }
+    items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+    // A list missing a chain it could not read is not kept: the next read tries that chain again (L31).
+    this.statusCache = incomplete ? null : { signature, at: Date.now(), items }
+    return items
+  },
+
+  /**
+   * Keep a chain record consistent with where it was actually found.
+   * A moved or renamed workspace leaves stale absolute paths in relay.json;
+   * the store that found the chain wins.
+   * @param {object} chain - chain record as read from its own file.
+   * @param {import('./chain-store.js').ChainStore} store - the store holding it.
+   * @returns {object} the normalized record.
+   */
+  normalizeLocation(chain, store) {
+    const actualTruthDir = store.truthDir
+    const actualCwd = typeof store.cwd === 'string' ? store.cwd : dirname(actualTruthDir)
+    if (chain.truthDir === actualTruthDir && chain.cwd === actualCwd) return chain
+    let updated
+    try {
+      updated = store.update(chain.chainId, record => {
+        record.truthDir = actualTruthDir
+        record.cwd = actualCwd
+      })
+    } catch (error) {
+      this.warn(`cannot normalize the location of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      return chain
+    }
+    try {
+      this.chainIndex.remember(updated)
+    } catch (error) {
+      this.warn(`cannot refresh the index entry of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return updated
+  },
+
+  /**
+   * Raise a chain's handoff cap after it ran out.
+   * @param {{ chainId: string, maxHandoffs: number }} input - the new cap.
+   * @returns {object} the new status.
+   */
+  raiseHandoffLimit({ chainId, maxHandoffs }) {
+    if (typeof chainId !== 'string' || chainId.length === 0) {
+      throw new RelayError(RELAY_CODES.invalid, 'chainId is required')
+    }
+    if (!Number.isInteger(maxHandoffs) || maxHandoffs < 1 || maxHandoffs > 1000) {
+      throw new RelayError(RELAY_CODES.invalid, 'maxHandoffs must be an integer from 1 to 1000')
+    }
+    const { chain, store } = this.findChain(chainId)
+    if (maxHandoffs <= chain.handoffCount) {
+      throw new RelayError(RELAY_CODES.invalid, `maxHandoffs must exceed the ${chain.handoffCount} handoffs already used`)
+    }
+    store.update(chain.chainId, record => {
+      record.maxHandoffs = maxHandoffs
+      if (record.pausedBy === 'handoff-limit') {
+        record.status = 'active'
+        record.pausedBy = null
+        record.lastError = null
+      }
+    })
+    // GitHub #82 E-F4: only the limit's own blocker goes; another one (deploy X) waits for what it asks.
+    if (chain.blocker?.kind === 'external' && String(chain.blocker.action ?? '').startsWith(HANDOFF_LIMIT_ACTION)) this.recordBlocker(store, chain.chainId, null)
+    this.record(store, chain.chainId, { kind: 'handoff.limit-raised', actor: 'host', detail: { maxHandoffs } })
+    this.syncWorkerGoals(chain, store)
+    // And the handoff the limit held runs now, not when the head next reports idle.
+    if (store.readChain(chain.chainId)?.status === 'active') this.restartSupervision(chain.chainId, store)
+    return { chainId: chain.chainId, maxHandoffs, status: store.readChain(chain.chainId)?.status ?? chain.status }
+  },
+
+  /** Find one chain among the stores this Host has touched, then the index. */
+  findChain(chainId) {
+    if (!isChainId(chainId)) {
+      throw new RelayError(RELAY_CODES.invalid, 'chainId must look like chain-<uuid>')
+    }
+    for (const [, store] of this.stores) {
+      let chain
+      try {
+        chain = store.readChain(chainId)
+      } catch {
+        continue
+      }
+      if (chain !== undefined) return { chain: this.normalizeLocation(chain, store), store }
+    }
+    const truthDir = this.chainIndex.locate(chainId)
+    if (truthDir !== undefined) {
+      const store = this.storeFor(truthDir)
+      const chain = store.readChain(chainId)
+      if (chain !== undefined) {
+        this.stores.set(truthDir, store)
+        return { chain: this.normalizeLocation(chain, store), store }
+      }
+    }
+    throw new RelayError(RELAY_CODES.notFound, `chain ${chainId} is not known to this Host`)
+  },
+
+  /** @private The finish estimate of a chain; null when its audit cannot be read. */
+  estimateOf(chainId, store, document) {
+    try {
+      return estimateChain({ features: document?.features ?? [], audit: store.readAudit(chainId, 2000), now: Date.now() })
+    } catch (error) {
+      this.warn(`could not estimate chain ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  },
+
+  /**
+   * Full view of one chain for the panel and the status tool.
+   * @param {string} chainId - chain identity.
+   * @returns {object} detail.
+   */
+  detail(chainId) {
+    const { chain, store } = this.findChain(chainId)
+    const document = store.readFeatures(chainId)
+    const listed = this.commandsOf(chainId, document)
+    const waitingOn = this.humanWaits(chain, document, () => listed)
+    // One baseline read feeds both the plan view and the confirmation view.
+    const sourceReport = chain.sources == null ? undefined : this.refreshSources(chain, store, document, { write: false })
+    return {
+      chain: chainSummary(chain, {
+        progress: document === undefined ? undefined : featureProgress(document),
+        stall: this.stallOf(chain, document, waitingOn),
+        waitingOn,
+        conflicts: this.crossChainConflicts(chain, document),
+        jobs: this.jobsOf(chain),
+        tamper: this.guard.tamperOf(chainId),
+      }),
+      // Sealed and on-disk text of each changed file, for the human's decision.
+      tamperDetail: this.guard.tamperDetail(chainId, store),
+      // What the plugin will run to verify each feature, and whether a human approved it.
+      ...(() => {
+        const { commands, missing } = listed
+        return { commands: this.config.pluginVerify ? commands : [], missingVerify: this.config.pluginVerify ? missing : [] }
+      })(),
+      verifyProposals: this.verifyProposalsOf(chain, document),
+      sourceReleases: this.sourceReleasesOf(chain),
+      reviewDisputes: Object.entries(chain.reviewDisputes ?? {}).map(([featureId, dispute]) => ({ featureId, ...dispute })),
+      // GitHub #98: every ruling, decided or not.
+      rulings: this.rulingsOf(chain),
+      verifyFull: String(document?.verifyFull ?? ''),
+      // GitHub #49: the panel edits these too.
+      verifyFast: String(document?.verifyFast ?? ''),
+      statusCheck: String(document?.statusCheck ?? ''),
+      // S2-5: the set across chains, item by item, for the plan view.
+      sourcesPlan: chain.sources == null ? null : this.planView(chain, store, document, sourceReport),
+      verifyFullWaiver: chain.verifyFullWaiver ?? null,
+      standingRulings: chain.standingRulings ?? null,
+      features: (document?.features ?? []).map(feature => ({
+        id: feature.id,
+        title: feature.title,
+        priority: feature.priority,
+        passes: feature.passes,
+        evidence: feature.evidence,
+        verify: feature.verify,
+        notes: feature.notes,
+        // Exposed for the panel only; both fields already live on the record.
+        coverage: feature.coverage ?? null,
+        // OPT5/OPT6: why the plugin recorded smoke for it, and the run that found a verify already green.
+        coverageCap: chain.coverageCaps?.[feature.id] ?? null,
+        greenBeforeWork: chain.greenBeforeWork?.[feature.id] ?? null,
+        // Its feature review is in line or running: the inbox holds its coverage card until the verdict.
+        // GitHub #78: its reviewer's session on the record counts too: across a Host restart, before the review is
+        // taken up again, the in-memory queue is empty while the review still runs.
+        reviewPending: this.featureReviewPending.has(`${chainId}\n${feature.id}`)
+          || chain.sessions.some(session => session.featureReview === feature.id && (session.retiredAt === null || session.retiredAt === undefined)),
+        acceptance: feature.acceptance ?? [],
+        acceptedBy: feature.acceptedBy ?? null,
+        assignedSessionId: feature.assignedSessionId ?? null,
+        // Cluster planning scope; empty when the planning session wrote none.
+        files: feature.files ?? [],
+        dependsOn: feature.dependsOn ?? [],
+        // The plugin's own run of the verify command.
+        verification: feature.verification ?? null,
+      })),
+      mode: chain.mode ?? 'relay',
+      launchPlan: chain.launchPlan ?? null,
+      // EFF2: the MCP servers its head chose for its workers, null when it left that to the setting.
+      workerMcp: chain.workerMcp ?? null,
+      earlyConflicts: chain.earlyConflicts ?? [],
+      // UI9: when the open features and the chain are expected to finish (`lib/estimate.js`).
+      estimate: this.estimateOf(chainId, store, document),
+      maxClusterSessions: this.config.maxClusterSessions,
+      // DSH panel: the status() projection carries these on each row; the
+      // selected chain's detail repeats them so its cards need one read.
+      projectDefaultsPending: chain.projectDefaults?.status === 'pending' ? { file: chain.projectDefaults.file, defaults: chain.projectDefaults.defaults } : null,
+      sourcesView: chain.sources == null ? null : this.sourcesView(chain, store, document, sourceReport),
+      mappingReview: this.mappingReviewView(chain.mappingReview, chainId) ?? null,
+      handoff: store.readHandoff(chainId).slice(0, 8000),
+      truthDir: join(store.truthDir, chainId),
+      // Whether the current session wrote the brief a successor would receive.
+      handoffFreshness: this.handoffFreshness(chain, store, chain.sessions.find(session => session.sessionId === chain.currentSessionId)),
+      sessions: chain.sessions.map(session => this.sessionSnapshot(session)),
+      head: this.headState(chain),
+    }
+  },
+
+  /**
+   * One session's goal, trimmed for the session tabs.
+   * @param {object|undefined} agent - live agent, or undefined when unloaded.
+   * @returns {object|null} goal summary, or null when the session has none.
+   */
+  goalViewOf(agent) {
+    if (agent === undefined) return null
+    try {
+      const view = this.ctx.get('goals')?.get?.(agent)
+      if (view === undefined) return null
+      return {
+        phase: view.phase,
+        activation: view.activation,
+        roundsStarted: view.roundsStarted,
+        maxGoalRounds: view.maxGoalRounds,
+        blockedCode: view.blockedReason?.code ?? null,
+        blockedMessage: view.blockedReason?.message ?? null,
+      }
+    } catch {
+      return null
+    }
+  },
+
+  /**
+   * One session's place in its chain, for the session-scoped tabs.
+   * @param {string} sessionId - session to describe.
+   * @returns {object|undefined} view, or undefined when the session is not in a chain.
+   */
+  sessionView(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0) {
+      throw new RelayError(RELAY_CODES.invalid, 'sessionId is required')
+    }
+    let membership
+    // A loaded session rediscovers its chain from its own working directory.
+    // Right after a plugin reload or Host restart the in-memory stores are
+    // empty, and the panel that fills them may never have been opened.
+    const agent = this.ctx.get('agents')?.get(sessionId)
+    if (agent !== undefined) {
+      const located = this.locate(agent.session)
+      const self = located?.chain.sessions.find(session => session.sessionId === sessionId)
+      if (located !== undefined && self !== undefined) membership = { chain: located.chain, store: located.store, self }
+    }
+    if (membership === undefined) {
+      let fallback
+      for (const [, store] of this.stores) {
+        for (const chainId of store.listChainIds()) {
+          let chain
+          try {
+            chain = store.readChain(chainId)
+          } catch {
+            continue
+          }
+          if (chain === undefined) continue
+          const self = chain.sessions.find(session => session.sessionId === sessionId)
+          if (self === undefined) continue
+          // A chain that retired this session or is finished gives way to one it still works on.
+          if ((self.retiredAt !== null && self.retiredAt !== undefined) || chain.status === 'done') {
+            if (fallback === undefined || (fallback.chain.status === 'done' && chain.status !== 'done')) fallback = { chain, store, self }
+            continue
+          }
+          membership = { chain, store, self }
+          break
+        }
+        if (membership !== undefined) break
+      }
+      membership ??= fallback
+    }
+    if (membership === undefined) {
+      const deleted = this.deletedChainForSession(sessionId)
+      return deleted === undefined ? undefined : { chain: null, deleted }
+    }
+    const { chain, store, self } = membership
+    const document = store.readFeatures(chain.chainId)
+    const features = document?.features ?? []
+    const describe = session => ({
+      ...this.sessionSnapshot(session),
+      goal: this.goalViewOf(this.ctx.get('agents')?.get(session.sessionId)),
+      planMode: this.planActive(this.ctx.get('agents')?.get(session.sessionId)),
+    })
+    const brief = feature => ({
+      id: feature.id,
+      title: feature.title,
+      passes: feature.passes,
+      evidence: feature.evidence,
+      verify: feature.verify,
+      coverage: feature.coverage ?? null,
+      acceptedBy: feature.acceptedBy ?? null,
+      assignedSessionId: feature.assignedSessionId ?? null,
+    })
+    const children = chain.sessions
+      .filter((session) => {
+        if (session.parentSessionId === sessionId) return true
+        // A cluster head inherits the workers its predecessors launched: they
+        // were spawned by an earlier leg, and the current head still verifies
+        // and reclaims them.
+        return chain.mode === 'cluster' && chain.currentSessionId === sessionId
+          && session.parentSessionId !== null && session.parentSessionId !== undefined
+      })
+      .map(session => {
+        const owned = features.filter(feature => feature.assignedSessionId === session.sessionId)
+        return {
+          ...describe(session),
+          features: owned.map(feature => feature.id),
+          featuresPassed: owned.filter(feature => feature.passes).length,
+          // Titles and pass state, so the tab does not show bare ids.
+          featureList: owned.map(feature => ({ id: feature.id, title: feature.title, passes: feature.passes })),
+        }
+      })
+    const mainlineIds = new Set(chain.sessions
+      .filter(session => session.parentSessionId === null || session.parentSessionId === undefined)
+      .map(session => session.sessionId))
+    // A feature a retired mainline leg still owns belongs to the mainline, not to
+    // a downstream worker. The old definition (unassigned only) hid it from both
+    // tabs once that leg retired.
+    const mainlineFeatures = features
+      .filter((feature) => {
+        const owner = typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0
+          ? feature.assignedSessionId
+          : null
+        return owner === null || mainlineIds.has(owner)
+      })
+      .map(brief)
+    const waitingOn = this.humanWaits(chain, document)
+    return {
+      chain: chainSummary(chain, {
+        progress: document === undefined ? undefined : featureProgress(document),
+        stall: this.stallOf(chain, document, waitingOn),
+        waitingOn,
+        conflicts: this.crossChainConflicts(chain, document),
+        jobs: this.jobsOf(chain),
+      }),
+      head: this.headState(chain),
+      self: describe(self),
+      parent: self.parentSessionId === null || self.parentSessionId === undefined
+        ? null
+        : chain.sessions.find(session => session.sessionId === self.parentSessionId) === undefined
+          ? { sessionId: self.parentSessionId }
+          : describe(chain.sessions.find(session => session.sessionId === self.parentSessionId)),
+      children,
+      assignedFeatures: features
+        .filter(feature => feature.assignedSessionId === sessionId)
+        .map(brief),
+      // Features nobody was delegated: the chain's main-line session works on these.
+      openFeatures: features
+        .filter(feature => typeof feature.assignedSessionId !== 'string' || feature.assignedSessionId.length === 0)
+        .map(brief),
+      // What the mainline tab shows: open features plus anything a mainline leg
+      // (current or retired) owns, so a handing-off head never hides its work.
+      // Only a mainline session needs it; a worker reads assignedFeatures.
+      mainlineFeatures: self.parentSessionId === null || self.parentSessionId === undefined ? mainlineFeatures : [],
+    }
+  },
+
+  /**
+   * One truth-source document of a chain, for the panel's document reader.
+   * Long ledgers return their newest part: the tail is what a reader wants from
+   * an append-only file.
+   * @param {string} chainId - chain identity.
+   * @param {'handoff'|'progress'|'history'|'decisions'|'traps'|'plan'|'spec'} name - which document.
+   * @returns {{ name: string, text: string, truncated: boolean }} document text.
+   */
+  doc(chainId, name) {
+    if (!['handoff', 'progress', 'history', 'decisions', 'traps', 'plan', 'spec'].includes(name)) {
+      throw new RelayError(RELAY_CODES.invalid, `unknown document ${String(name)}`)
+    }
+    const { store } = this.findChain(chainId)
+    let text = ''
+    try {
+      text = readFileSync(store.paths(chainId)[name], 'utf8')
+    } catch {
+      /* a document that was never written reads as empty */
+    }
+    const limit = 16000
+    return { name, text: text.length > limit ? text.slice(-limit) : text, truncated: text.length > limit }
+  },
+
+  /**
+   * Newest audit records for one chain.
+   * @param {string} chainId - chain identity.
+   * @param {number} [limit] - newest records to return.
+   * @returns {Array<object>} records, oldest first within the returned window.
+   */
+  audit(chainId, limit) {
+    if (typeof chainId !== 'string' || chainId.length === 0) {
+      throw new RelayError(RELAY_CODES.invalid, 'chainId is required')
+    }
+    const { store } = this.findChain(chainId)
+    return store.readAudit(chainId, limit)
+  },
+
+  /**
+   * How many handoffs the history file already records.
+   * @param {import('./chain-store.js').ChainStore} store - chain store.
+   * @param {string} chainId - chain identity.
+   * @returns {number} entry count.
+   */
+  historyEntries(store, chainId) {
+    try {
+      return (store.readHistory(chainId).match(/^## Handoff #/gm) ?? []).length
+    } catch {
+      return 0
+    }
+  },
+
+  /**
+   * Append the brief the retiring session wrote, so a later session can still
+   * read it after HANDOFF.md is overwritten.
+   * @param {import('./chain-store.js').ChainStore} store - chain store.
+   * @param {object} chain - chain record.
+   * @param {{ from: string, to: string, handoffNo: number, reason: string, handoff: string }} entry - handoff facts.
+   * @returns {void}
+   */
+  appendHistory(store, chain, entry) {
+    const brief = entry.handoff.trim()
+    const body = [
+      `## Handoff #${entry.handoffNo} — ${entry.from} → ${entry.to} — ${new Date().toISOString()}`,
+      `Reason: ${entry.reason}`,
+      '',
+      brief.length === 0 ? '(the previous session wrote no handoff brief)' : brief,
+    ].join('\n')
+    try {
+      store.appendHistory(chain.chainId, body)
+    } catch (error) {
+      this.warn(`could not append the handoff history for ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  },
+
+  /**
+   * OPT3: what the chain changed since it started, for a review session that has no shell.
+   * @param {{ agent?: object, chainId?: string, path?: string }} input - optional path narrows it to one file or folder.
+   * @returns {Promise<{ chainId: string, base: string, path: string|null, truncated: boolean, text: string }>} the diff.
+   */
+  async diff({ agent, chainId, path }) {
+    const { chain, store } = this.resolveChain(agent, chainId)
+    if (typeof chain.baseCommit !== 'string' || chain.baseCommit.length === 0) {
+      throw new RelayError(RELAY_CODES.invalid, 'This chain has no start commit (its workspace was not a git repository when it started); compare the files with SPEC.md and PLAN.md directly.')
+    }
+    const narrowed = typeof path === 'string' && path.trim().length > 0 ? path.trim() : null
+    // OPT11: a feature reviewer of a worktree group's feature sees that group's worktree.
+    const callerId = agent?.session?.id ?? agent?.id
+    const reviewCwd = chain.sessions.find(session => session.sessionId === callerId)?.reviewCwd
+    const { text, truncated } = await diffSince({ cwd: typeof reviewCwd === 'string' ? reviewCwd : (store.cwd ?? chain.cwd), base: chain.baseCommit, path: narrowed ?? undefined })
+    return {
+      chainId: chain.chainId,
+      base: chain.baseCommit,
+      path: narrowed,
+      truncated,
+      ...(truncated ? { hint: 'Cut off; call relay_diff again with path set to one file or folder from the summary.' } : {}),
+      text,
+    }
+  },
+
+  /**
+   * Search this chain's memory for lines containing every word of the query.
+   * The ledgers grow across handoffs, so recall lets a session look things up
+   * instead of reading every file in full.
+   * @param {{ agent?: object, chainId?: string, query: string, limit?: number }} input - recall input.
+   * @returns {{ chainId: string, query: string, total: number, returned: number, truncated: boolean, matches: Array<object> }} matches.
+   */
+  recall({ agent, chainId, query, limit }) {
+    if (typeof query !== 'string' || query.trim().length === 0) {
+      throw new RelayError(RELAY_CODES.invalid, 'query is required')
+    }
+    const { chain, store } = this.resolveChain(agent, chainId)
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 30
+    const paths = store.paths(chain.chainId)
+    const matches = []
+    let total = 0
+
+    /** Match one line at a time; used for JSON where a paragraph has no meaning. */
+    const collectLines = (name, file) => {
+      let text
+      try {
+        text = readFileSync(file, 'utf8')
+      } catch {
+        return
+      }
+      for (const [index, line] of text.split(/\r?\n/).entries()) {
+        if (!words.every(word => line.toLowerCase().includes(word))) continue
+        total += 1
+        if (matches.length < cap) matches.push({ file: name, line: index + 1, text: line.trim().slice(0, 240) })
+      }
+    }
+
+    /** Match a blank-line separated block and report the block's first line. */
+    const collectParagraphs = (name, file) => {
+      let text
+      try {
+        text = readFileSync(file, 'utf8')
+      } catch {
+        return
+      }
+      let start = -1
+      let buffer = []
+      const flush = () => {
+        if (buffer.length === 0) return
+        const body = buffer.join('\n')
+        if (words.every(word => body.toLowerCase().includes(word))) {
+          total += 1
+          if (matches.length < cap) {
+            matches.push({ file: name, line: start, text: body.trim().replace(/\s+/g, ' ').slice(0, 240) })
+          }
+        }
+        start = -1
+        buffer = []
+      }
+      for (const [index, line] of text.split(/\r?\n/).entries()) {
+        if (line.trim().length === 0) {
+          flush()
+          continue
+        }
+        if (buffer.length === 0) start = index + 1
+        buffer.push(line)
+      }
+      flush()
+    }
+
+    collectParagraphs('PLAN.md', paths.plan)
+    collectParagraphs('HANDOFF.md', paths.handoff)
+    collectParagraphs('history.md', paths.history)
+    collectParagraphs('PROGRESS.md', paths.progress)
+    collectParagraphs('decisions.md', paths.decisions)
+    collectParagraphs('traps.md', paths.traps)
+    collectLines('features.json', paths.features)
+    // The audit log can grow without bound; only its tail is searchable.
+    try {
+      for (const record of store.readAudit(chain.chainId, 500)) {
+        const body = JSON.stringify(record)
+        if (!words.every(word => body.toLowerCase().includes(word))) continue
+        total += 1
+        if (matches.length < cap) matches.push({ file: 'audit.jsonl', line: null, text: body.slice(0, 240) })
+      }
+    } catch {
+      /* the audit log is optional */
+    }
+    return {
+      chainId: chain.chainId,
+      query: query.trim(),
+      total,
+      returned: matches.length,
+      truncated: total > matches.length,
+      matches,
+    }
+  },
+}
+
+/**
+ * GitHub #82 C5: the groups a cluster launch opened, as relay_status shows them: each one's features, where it works
+ * (a worktree and its branch) and how it stands. Null before a launch.
+ * GitHub #85: a group that did not open but whose features other sessions passed or took on reads `taken-over`.
+ * @param {object|null|undefined} plan - the chain's launchPlan.
+ * @param {{ features: Array<object> }} [document] - the chain's features.
+ * @returns {Array<object>|null} the groups.
+ */
+export function groupsOf(plan, document) {
+  if (!Array.isArray(plan?.results)) return null
+  const byId = new Map((plan.groups ?? []).map(group => [group.id, group]))
+  return plan.results.map((result) => {
+    const group = byId.get(result.id) ?? {}
+    const own = (group.features ?? []).map(id => document?.features?.find(feature => feature.id === id))
+    const takenOver = own.length > 0 && own.every(feature => feature !== undefined && (feature.passes === true || (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId !== '')))
+    const state = result.waiting === true ? 'waiting' : result.launched !== true ? (takenOver ? 'taken-over' : 'failed') : result.merge?.status === 'merged' ? 'merged' : result.merge?.status === 'conflict' ? 'conflict' : 'open'
+    return {
+      id: result.id,
+      ...(typeof group.title === 'string' ? { title: group.title } : {}),
+      features: group.features ?? [],
+      state,
+      ...(typeof result.sessionId === 'string' ? { sessionId: result.sessionId } : {}),
+      ...(result.worktree === undefined ? {} : { worktree: result.worktree.path, branch: result.worktree.branch }),
+      ...(state === 'failed' || state === 'waiting' || state === 'taken-over' ? { reason: String(result.reason ?? '').slice(0, 200) } : {}),
+    }
+  })
+}

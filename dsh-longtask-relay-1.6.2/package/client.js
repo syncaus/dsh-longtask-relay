@@ -260,6 +260,55 @@ window.__ModuleLoader__.load({
       commandPending: '待批准',
       attnCommands: '验证命令待批准',
       attnCommandsCount: '{count} 条命令',
+      attnSources: '来源基线待确认',
+      attnDefaults: '项目默认文件待批准',
+      attnVerifyProposal: '验证命令改动提议',
+      attnSourceRelease: '来源移出提议',
+      attnDisputes: '评审与已接受覆盖有分歧',
+      attnRulings: '裁定待确认',
+      attnWorkerBlocker: '工作会话阻塞',
+      sourcesTitle: '来源基线',
+      sourcesConfirmNote: '开链时导入的来源基线需要你确认；确认前清单不会冻结。基线之后改动过或排除项变了，也要重新确认。',
+      sourcesConfirm: '确认来源基线',
+      sourcesExcluded: '本链不做',
+      sourcesOriginChanged: '基线生成之后来源文档改过，可能漏了新条目：{path}',
+      defaultsTitle: '项目默认文件待批准',
+      defaultsNote: '工作区里的 {file} 要你批准才生效（会话也能改它）；批准前清单不会冻结。',
+      defaultsApprove: '批准并采用',
+      defaultsIgnore: '这条链不用',
+      proposalsTitle: '会话提议',
+      verifyProposalNote: '会话提议把 {label} 的验证命令换成下面这条（旧命令保留作对照）；批准后原来的通过会重开。',
+      verifyProposalApprove: '批准新命令',
+      verifyProposalDeny: '拒绝',
+      sourceReleaseNote: '会话提议把来源 {id} 从功能 {feature} 移出并列入「本链不做」：{reason}',
+      sourceReleaseApprove: '批准移出',
+      sourceReleaseDeny: '拒绝',
+      disputeTitle: '评审与人已接受的部分覆盖有分歧',
+      disputeReopen: '打回重开',
+      disputeKeep: '维持通过',
+      rulingsTitle: '待确认的裁定',
+      rulingsNote: '会话自己做的决定（记录在 decisions.md）。确认或写明替代做法驳回。',
+      rulingsConfirm: '确认',
+      rulingsConfirmAll: '全部确认',
+      rulingsOverturn: '驳回',
+      rulingsOverturnNote: '驳回时写替代做法（会发给链头会话）',
+      workerBlockersTitle: '工作会话的阻塞',
+      answerOption: '选择',
+      recommended: '推荐',
+      sayWords: '发送原话',
+      sayWordsHint: '这项需要你在会话里亲口说。可以在下面原样发送给你的会话：',
+      sayWordsPlaceholder: '要发送的原话',
+      clearBlockerNote: '解除阻塞并转告会话（可选说明）',
+      clearBlockerSend: '解除并转告',
+      standingTitle: '常设裁定与整体验证',
+      standingNote: '整条链有效的裁定（保存即通知在跑的会话）。verifyFull 卡住时可以写明理由豁免一次。',
+      standingSave: '保存裁定',
+      standingPlaceholder: '例如：测试全绿可直接推 main',
+      waiverPlaceholder: '豁免 verifyFull 一次的理由',
+      waiverButton: '豁免一次',
+      mergeGroup: '合并到工作区',
+      relaunchGroup: '重开这一组',
+      featureReviewPending: '功能评审中',
       reviewTitle: '独立评审',
       reviewRunning: '评审会话正在对照 SPEC.md / PLAN.md 核验交付，结论出来前链不会推进。',
       reviewRestart: '重新评审',
@@ -667,6 +716,55 @@ window.__ModuleLoader__.load({
       commandPending: 'Pending',
       attnCommands: 'Verify commands to approve',
       attnCommandsCount: '{count} commands',
+      attnSources: 'Source baseline needs confirmation',
+      attnDefaults: 'Project defaults need approval',
+      attnVerifyProposal: 'Verify command proposal',
+      attnSourceRelease: 'Source release proposal',
+      attnDisputes: 'Review dispute to settle',
+      attnRulings: 'Rulings to confirm',
+      attnWorkerBlocker: 'Worker blocker',
+      sourcesTitle: 'Source baseline',
+      sourcesConfirmNote: 'The source baseline imported at the start needs your confirmation; the feature list is not frozen before it. A later change to the baseline or its exclusions also needs a new confirmation.',
+      sourcesConfirm: 'Confirm source baseline',
+      sourcesExcluded: 'Not in this chain',
+      sourcesOriginChanged: 'The source document changed after the baseline was generated; items may be missing: {path}',
+      defaultsTitle: 'Project defaults need approval',
+      defaultsNote: 'The workspace file {file} takes effect only with your approval (sessions can edit it too); the feature list is not frozen before that.',
+      defaultsApprove: 'Approve and use',
+      defaultsIgnore: 'Do not use for this chain',
+      proposalsTitle: 'Proposals from sessions',
+      verifyProposalNote: 'A session proposes changing the verify command of {label} to the one below (the old command stays for comparison); approving reopens a pass decided under the old command.',
+      verifyProposalApprove: 'Approve new command',
+      verifyProposalDeny: 'Reject',
+      sourceReleaseNote: 'A session proposes moving source {id} off feature {feature} into "not in this chain": {reason}',
+      sourceReleaseApprove: 'Approve release',
+      sourceReleaseDeny: 'Reject',
+      disputeTitle: 'Review disputes a partial coverage you accepted',
+      disputeReopen: 'Reopen the feature',
+      disputeKeep: 'Keep it passed',
+      rulingsTitle: 'Rulings to confirm',
+      rulingsNote: 'Decisions sessions made on their own (recorded in decisions.md). Confirm them, or overturn with what to do instead.',
+      rulingsConfirm: 'Confirm',
+      rulingsConfirmAll: 'Confirm all',
+      rulingsOverturn: 'Overturn',
+      rulingsOverturnNote: 'What to do instead (sent to the chain head)',
+      workerBlockersTitle: 'Worker blockers',
+      answerOption: 'Choose',
+      recommended: 'Recommended',
+      sayWords: 'Send the words',
+      sayWordsHint: 'This blocker waits for your own words in the session. You can send them verbatim here:',
+      sayWordsPlaceholder: 'The words to send',
+      clearBlockerNote: 'Clear and tell the session what you did (optional note)',
+      clearBlockerSend: 'Clear and tell',
+      standingTitle: 'Standing rulings and full verification',
+      standingNote: 'Rulings for the whole chain (saving tells the live sessions). A stuck verifyFull can be waived once with a reason.',
+      standingSave: 'Save rulings',
+      standingPlaceholder: 'e.g. push to main when all tests pass',
+      waiverPlaceholder: 'Why waive verifyFull once',
+      waiverButton: 'Waive once',
+      mergeGroup: 'Merge into workspace',
+      relaunchGroup: 'Reopen this group',
+      featureReviewPending: 'In feature review',
       reviewTitle: 'Independent review',
       reviewRunning: 'A review session is checking the delivery against SPEC.md / PLAN.md; the chain waits for its verdict.',
       reviewRestart: 'Restart review',
@@ -906,6 +1004,15 @@ window.__ModuleLoader__.load({
       {
         title: '验收与阻塞',
         fields: [
+          { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
+          { key: 'requireCommandApproval', label: '验证命令需人工批准', kind: 'boolean', hint: '每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令）' },
+          { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 1, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
+          { key: 'independentReview', label: '独立评审', kind: 'boolean', hint: 'finish 后开只读评审会话对照 SPEC / PLAN 核验交付' },
+          { key: 'featureReview', label: '功能级评审', kind: 'boolean', hint: '每个功能通过后开只读会话单独审它，不符即重开（需独立评审）' },
+          { key: 'requireAcceptance', label: '要求验收条目', kind: 'boolean', hint: '冻结和追加功能时每个功能至少一条 acceptance（可观察的结果）' },
+          { key: 'maxReviewRounds', label: '评审轮数上限', kind: 'int', min: 1, hint: '评审连续不通过几轮后交给人决定' },
+          { key: 'requireHumanFinish', label: '完成后需人工确认', kind: 'boolean', hint: '评审通过后等人在面板确认完成；关掉后评审通过即完成' },
+          { key: 'autoMergeOnFinish', label: '结束时自动合并 worktree 组', kind: 'boolean', hint: '功能全部通过、只差合并时由结束流程合并；关掉则在面板逐组合并' },
           { key: 'requireStrongEvidence', label: '要求命令输出作证据', kind: 'boolean', hint: '功能通过必须附带像命令结果的证据；验证输出是自由文本的项目可以关掉' },
           { key: 'requireHumanAcceptedCoverage', label: '部分验证需人工接受', kind: 'boolean', hint: '只做到部分验证的功能，要人工接受后链才能完成' },
           { key: 'pauseOnExternalBlocker', label: '等待人工时暂停', kind: 'boolean', hint: '遇到只有人能解决的阻塞时暂停这条链，不再消耗交接次数' },
@@ -2813,23 +2920,306 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
          * Without this they would vanish from the panel between the launch
          * and the moment the Host opens their session.
          */
-        function WaitingGroupsCard({ detail }) {
+        function WaitingGroupsCard({ chain, detail, onAct, busy }) {
           const plan = detail.launchPlan ?? null
-          const results = Array.isArray(plan?.results) ? plan.results.filter(result => result.waiting === true) : []
+          const results = Array.isArray(plan?.results) ? plan.results : []
           if (results.length === 0) return null
           const groups = Array.isArray(plan.groups) ? plan.groups : []
+          const features = Array.isArray(detail.features) ? detail.features : []
           return h('section', { className: 'relay-card' },
-            h(CardTitle, { icon: true, sub: t('launchWaitingSub') }, t('launchWaitingTitle')),
+            h(CardTitle, { icon: true, sub: String(results.length) }, t('launchGroupsUnit')),
             results.map((result) => {
               const group = groups.find(candidate => candidate.id === result.id)
+              const groupFeatures = Array.isArray(group?.features) ? group.features : []
+              const taken = groupFeatures.length > 0 && groupFeatures.every(id => {
+                const feature = features.find(entry => entry.id === id)
+                return feature !== undefined && (feature.passes === true || (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0))
+              })
+              const worktree = group?.isolation === 'worktree'
+              const merged = result.merge?.status === 'merged'
               return h('div', { key: result.id, className: 'relay-launch-group' },
                 h('div', { className: 'relay-launch-head' },
                   h('span', { className: 'relay-launch-name' }, group?.title ?? result.id),
-                  h('span', { className: 'relay-chip' }, `${t('launchWaitsFor')} ${(result.waitsFor ?? []).join(', ')}`),
-                  h('span', { className: 'relay-tag' }, (group?.features ?? []).join(', ')),
+                  result.waiting === true
+                    ? h('span', { className: 'relay-chip' }, `${t('launchWaitsFor')} ${(result.waitsFor ?? []).join(', ')}`)
+                    : result.launched === true
+                      ? h('span', { className: 'relay-chip is-success' }, shortId(result.sessionId ?? ''))
+                      : h('span', { className: 'relay-chip is-warn' }, String(result.reason ?? 'not launched')),
+                  h('span', { className: 'relay-tag' }, groupFeatures.join(', ')),
+                  worktree ? h('span', { className: 'relay-tag' }, t('launchWorktree')) : null,
+                  result.merge?.status === 'conflict'
+                    ? h('span', { className: 'relay-chip is-warn' }, `conflict: ${(result.merge.files ?? []).join(', ')}`)
+                    : merged ? h('span', { className: 'relay-chip is-success' }, 'merged') : null,
+                ),
+                typeof result.reason === 'string' && result.reason.length > 0 && result.launched !== true
+                  ? h('div', { className: 'relay-text' }, result.reason)
+                  : null,
+                h('div', { className: 'relay-actions' },
+                  worktree && result.launched === true && !merged && typeof onAct === 'function'
+                    ? h(ConfirmButton, {
+                      disabled: busy === true,
+                      confirmLabel: t('confirm'),
+                      onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) },
+                    }, t('mergeGroup'))
+                    : null,
+                  result.launched === false && result.waiting !== true && !taken && typeof onAct === 'function'
+                    ? h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup'))
+                    : null,
                 ),
               )
             }),
+          )
+        }
+
+        /**
+         * A blocker's human actions: pick one of the offered options, send the
+         * user's own words, or clear it with an optional note.
+         */
+        function BlockerActions({ chainId, sessionId, blocker, busy, onAct }) {
+          const [note, setNote] = useState('')
+          const [words, setWords] = useState('')
+          if (blocker === null || blocker === undefined) return null
+          const options = Array.isArray(blocker.options) ? blocker.options : []
+          const recommend = blocker.recommend !== null && typeof blocker.recommend === 'object' ? blocker.recommend : null
+          const recIndex = recommend === null ? -1 : (Number.isInteger(recommend.index) ? recommend.index : Number.isInteger(recommend.option) ? recommend.option - 1 : -1)
+          const userWords = typeof blocker.userWords === 'string' && blocker.userWords.trim().length > 0
+          const optionLabel = (option) => {
+            if (typeof option === 'string') return option
+            const label = typeof option?.label === 'string' ? option.label : ''
+            if (option?.does && typeof option.does === 'object') {
+              if (typeof option.does.acceptCoverage === 'string') return `${label}（${t('acceptCoverage')} ${option.does.acceptCoverage}）`
+              if (typeof option.does.waiveVerifyFull === 'string') return `${label}（${t('waiverButton')}：${option.does.waiveVerifyFull}）`
+            }
+            return label
+          }
+          const target = typeof sessionId === 'string' ? sessionId : null
+          if (userWords) {
+            return h('div', { className: 'relay-blocker-actions' },
+              h('div', { className: 'relay-text is-warn' }, t('sayWordsHint')),
+              h('form', {
+                className: 'relay-finish',
+                onSubmit: (event) => {
+                  event.preventDefault()
+                  if (words.trim().length > 0) void onAct('relay/sayToSession', { chainId, sessionId: target, text: words.trim() })
+                },
+              },
+                h('input', {
+                  className: 'relay-input',
+                  value: words,
+                  placeholder: t('sayWordsPlaceholder'),
+                  'aria-label': t('sayWordsPlaceholder'),
+                  onChange: event => setWords(event.target.value),
+                }),
+                h('button', { type: 'submit', className: 'relay-btn is-primary', disabled: busy || words.trim().length === 0 }, t('sayWords')),
+              ),
+            )
+          }
+          if (options.length > 0) {
+            return h('div', { className: 'relay-blocker-actions' },
+              h('div', { className: 'relay-actions' }, options.map((option, index) => h('button', {
+                key: `option-${index}`,
+                type: 'button',
+                className: `relay-btn is-small${index === recIndex ? ' is-primary' : ''}`,
+                disabled: busy,
+                title: index === recIndex ? `${t('recommended')}: ${recommend.why ?? ''}` : undefined,
+                onClick: () => { void onAct('relay/answerBlocker', { chainId, sessionId: target, choice: index }) },
+              }, `${t('answerOption')} ${index + 1}: ${optionLabel(option)}${index === recIndex ? `（${t('recommended')}）` : ''}`))),
+              recommend !== null ? h('div', { className: 'relay-text' }, `${t('recommended')}：${recommend.why ?? ''}`) : null,
+            )
+          }
+          return h('form', {
+            className: 'relay-finish',
+            onSubmit: (event) => {
+              event.preventDefault()
+              void onAct('relay/clearBlocker', { chainId, ...(target === null ? {} : { sessionId: target }), note: note.trim() })
+            },
+          },
+            target === null
+              ? h('input', {
+                className: 'relay-input',
+                value: note,
+                placeholder: t('clearBlockerNote'),
+                'aria-label': t('clearBlockerNote'),
+                onChange: event => setNote(event.target.value),
+              })
+              : null,
+            h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy }, target === null ? t('clearBlockerSend') : t('clearBlocker')),
+          )
+        }
+
+        function SourcesCard({ chain, detail, onAct, busy }) {
+          const view = detail.sourcesView ?? null
+          if (view === null || view.needsConfirm === null || view.needsConfirm === undefined) return null
+          const items = Array.isArray(view.items) ? view.items : []
+          const excluded = Array.isArray(view.excluded) ? view.excluded : []
+          return h('section', { className: 'relay-card relay-gate is-warn' },
+            h(CardTitle, { sub: view.set ?? '' }, t('sourcesTitle')),
+            h('div', { className: 'relay-text' }, t('sourcesConfirmNote')),
+            h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, view.file ?? ''), ` · ${items.length || view.total || 0}`),
+            typeof view.originChanged === 'string' && view.originChanged.length > 0
+              ? h('div', { className: 'relay-text is-warn' }, t('sourcesOriginChanged').replace('{path}', view.originChanged))
+              : null,
+            items.length > 0 ? h('ul', { className: 'relay-list' }, items.slice(0, 30).map(item => h('li', { key: item.id, className: 'relay-text' },
+              h('span', { className: 'relay-mono' }, item.id), ` ${item.title ?? ''}`, typeof item.bar === 'string' && item.bar.length > 0 ? ` — ${item.bar}` : ''))) : null,
+            excluded.length > 0 ? h('div', { className: 'relay-text' }, `${t('sourcesExcluded')}: ${excluded.map(entry => entry?.id ?? String(entry)).join(', ')}`) : null,
+            h('div', { className: 'relay-actions' },
+              h(ConfirmButton, {
+                primary: true,
+                disabled: busy,
+                confirmLabel: t('confirm'),
+                onConfirm: () => { void onAct('relay/confirmSources', { chainId: chain.chainId, seen: view.seen }) },
+              }, t('sourcesConfirm')),
+            ),
+          )
+        }
+
+        function DefaultsCard({ chain, detail, onAct, busy }) {
+          const pending = detail.projectDefaultsPending ?? null
+          if (pending === null) return null
+          const defaults = pending.defaults ?? {}
+          return h('section', { className: 'relay-card relay-gate is-warn' },
+            h(CardTitle, {}, t('defaultsTitle')),
+            h('div', { className: 'relay-text' }, t('defaultsNote').replace('{file}', pending.file ?? '.relay/defaults.json')),
+            typeof defaults.standingRulings === 'string' && defaults.standingRulings.length > 0
+              ? h('div', { className: 'relay-text' }, defaults.standingRulings)
+              : null,
+            Array.isArray(defaults.planChecks) && defaults.planChecks.length > 0
+              ? h('pre', { className: 'relay-gate-pre' }, defaults.planChecks.join('\n'))
+              : null,
+            Number.isFinite(defaults.verifyTimeoutSeconds)
+              ? h('div', { className: 'relay-text' }, `verifyTimeoutSeconds: ${defaults.verifyTimeoutSeconds}`)
+              : null,
+            h('div', { className: 'relay-actions' },
+              h('button', { type: 'button', className: 'relay-btn is-primary', disabled: busy, onClick: () => { void onAct('relay/decideProjectDefaults', { chainId: chain.chainId, approve: true }) } }, t('defaultsApprove')),
+              h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: () => { void onAct('relay/decideProjectDefaults', { chainId: chain.chainId, approve: false }) } }, t('defaultsIgnore')),
+            ),
+          )
+        }
+
+        function ProposalsCard({ chain, detail, onAct, busy }) {
+          const verifyProposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
+          const sourceReleases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
+          const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
+          if (verifyProposals.length === 0 && sourceReleases.length === 0 && disputes.length === 0) return null
+          return h('section', { className: 'relay-card relay-gate is-warn' },
+            h(CardTitle, {}, t('proposalsTitle')),
+            verifyProposals.map(entry => h('div', { key: `verify:${entry.id}`, className: 'relay-launch-group' },
+              h('div', { className: 'relay-text' }, t('verifyProposalNote').replace('{label}', entry.label ?? entry.id)),
+              h('code', { className: 'relay-gate-command' }, entry.command),
+              typeof entry.previous === 'string' && entry.previous.length > 0
+                ? h('div', { className: 'relay-text' }, h('span', { className: 'relay-tag' }, entry.previous))
+                : null,
+              Array.isArray(entry.drops) && entry.drops.length > 0
+                ? h('div', { className: 'relay-text is-warn' }, entry.drops.join('; '))
+                : null,
+              h('div', { className: 'relay-actions' },
+                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideVerifyProposal', { chainId: chain.chainId, featureId: entry.id, approve: true, seen: entry.command }) } }, t('verifyProposalApprove')),
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideVerifyProposal', { chainId: chain.chainId, featureId: entry.id, approve: false, seen: entry.command }) } }, t('verifyProposalDeny')),
+              ),
+            )),
+            sourceReleases.map(entry => h('div', { key: `release:${entry.key}`, className: 'relay-launch-group' },
+              h('div', { className: 'relay-text' }, t('sourceReleaseNote').replace('{id}', entry.id ?? '').replace('{feature}', entry.feature ?? '').replace('{reason}', entry.reason ?? '')),
+              h('div', { className: 'relay-actions' },
+                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideSourceRelease', { chainId: chain.chainId, key: entry.key, approve: true }) } }, t('sourceReleaseApprove')),
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideSourceRelease', { chainId: chain.chainId, key: entry.key, approve: false }) } }, t('sourceReleaseDeny')),
+              ),
+            )),
+            disputes.map(entry => h('div', { key: `dispute:${entry.featureId}`, className: 'relay-launch-group' },
+              h('div', { className: 'relay-text' }, `${t('disputeTitle')}: ${entry.featureId} — ${entry.verdict ?? ''}`),
+              typeof entry.findings === 'string' && entry.findings.length > 0
+                ? h('div', { className: 'relay-text is-warn' }, entry.findings)
+                : null,
+              h('div', { className: 'relay-actions' },
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideReviewDispute', { chainId: chain.chainId, featureId: entry.featureId, reopen: true }) } }, t('disputeReopen')),
+                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideReviewDispute', { chainId: chain.chainId, featureId: entry.featureId, reopen: false }) } }, t('disputeKeep')),
+              ),
+            )),
+          )
+        }
+
+        function RulingsCard({ chain, detail, onAct, busy }) {
+          const [note, setNote] = useState('')
+          const pending = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending')
+          if (pending.length === 0) return null
+          const ids = pending.map(ruling => ruling.id)
+          return h('section', { className: 'relay-card relay-gate' },
+            h(CardTitle, { sub: String(pending.length) }, t('rulingsTitle')),
+            h('div', { className: 'relay-text' }, t('rulingsNote')),
+            pending.map(ruling => h('div', { key: ruling.id, className: 'relay-launch-group' },
+              h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, ruling.id), ` ${ruling.summary ?? ''}`),
+              ruling.userVisible === true ? h('span', { className: 'relay-chip is-warn' }, 'user-visible') : null,
+              h('div', { className: 'relay-actions' },
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: true }) } }, t('rulingsConfirm')),
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy || note.trim().length === 0, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: false, note: note.trim() }) } }, t('rulingsOverturn')),
+              ),
+            )),
+            h('input', {
+              className: 'relay-input',
+              value: note,
+              placeholder: t('rulingsOverturnNote'),
+              'aria-label': t('rulingsOverturnNote'),
+              onChange: event => setNote(event.target.value),
+            }),
+            h('div', { className: 'relay-actions' },
+              h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids, confirm: true }) } }, t('rulingsConfirmAll')),
+            ),
+          )
+        }
+
+        function WorkerBlockersCard({ chain, detail, onAct, busy }) {
+          const sessions = (Array.isArray(detail.sessions) ? detail.sessions : []).filter(session => session.blocker !== null && session.blocker !== undefined)
+          if (sessions.length === 0) return null
+          return h('section', { className: 'relay-card relay-gate is-warn' },
+            h(CardTitle, { sub: String(sessions.length) }, t('workerBlockersTitle')),
+            sessions.map(session => h('div', { key: session.sessionId, className: 'relay-launch-group' },
+              h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, shortId(session.sessionId)), ` ${session.blocker.action ?? ''}`),
+              h(BlockerActions, { chainId: chain.chainId, sessionId: session.sessionId, blocker: session.blocker, busy, onAct }),
+            )),
+          )
+        }
+
+        function StandingCard({ chain, detail, onAct, busy }) {
+          const current = typeof detail.standingRulings?.text === 'string' ? detail.standingRulings.text : ''
+          const [text, setText] = useState(current)
+          const [reason, setReason] = useState('')
+          useEffect(() => { setText(current) }, [current])
+          return h('section', { className: 'relay-card' },
+            h(CardTitle, {}, t('standingTitle')),
+            h('div', { className: 'relay-text' }, t('standingNote')),
+            h('form', {
+              className: 'relay-finish',
+              onSubmit: (event) => {
+                event.preventDefault()
+                void onAct('relay/setStandingRulings', { chainId: chain.chainId, text: text.trim() })
+              },
+            },
+              h('input', {
+                className: 'relay-input',
+                value: text,
+                placeholder: t('standingPlaceholder'),
+                'aria-label': t('standingPlaceholder'),
+                onChange: event => setText(event.target.value),
+              }),
+              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy }, t('standingSave')),
+            ),
+            typeof detail.verifyFull === 'string' && detail.verifyFull.trim().length > 0
+              ? h('form', {
+                className: 'relay-finish',
+                onSubmit: (event) => {
+                  event.preventDefault()
+                  if (reason.trim().length > 0) void onAct('relay/waiveVerifyFull', { chainId: chain.chainId, reason: reason.trim() })
+                },
+              },
+                h('input', {
+                  className: 'relay-input',
+                  value: reason,
+                  placeholder: t('waiverPlaceholder'),
+                  'aria-label': t('waiverPlaceholder'),
+                  onChange: event => setReason(event.target.value),
+                }),
+                h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || reason.trim().length === 0 }, t('waiverButton')),
+              )
+              : null,
           )
         }
 
@@ -3002,12 +3392,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   blocker.who ? h('span', { className: 'relay-tag' }, blocker.who) : null,
                   goalOwned
                     ? h('span', { className: 'relay-blocker-hint' }, t('goalBlockerHint'))
-                    : h('button', {
-                      type: 'button',
-                      className: 'relay-btn is-small',
-                      disabled: busy,
-                      onClick: () => { void onAct('relay/clearBlocker', { chainId: chain.chainId }) },
-                    }, t('clearBlocker')),
+                    : h(BlockerActions, { chainId: chain.chainId, sessionId: null, blocker, busy, onAct }),
                 ),
               finishable
                 ? h(FinishForm, { busy, onFinish: (evidence) => { void onAct('relay/finishChain', { chainId: chain.chainId, evidence }) } })
@@ -3058,7 +3443,13 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               : h(TamperCard, { chain, detail, onAct, busy }),
             h(ReviewCard, { chain, detail, onAct, busy }),
             h(CommandsCard, { chain, detail, onAct, busy }),
-            isPlanning ? h(LaunchCard, { chain, detail, onAct, busy }) : h(WaitingGroupsCard, { detail }),
+            h(SourcesCard, { chain, detail, onAct, busy }),
+            h(DefaultsCard, { chain, detail, onAct, busy }),
+            h(ProposalsCard, { chain, detail, onAct, busy }),
+            h(RulingsCard, { chain, detail, onAct, busy }),
+            h(WorkerBlockersCard, { chain, detail, onAct, busy }),
+            isPlanning ? h(LaunchCard, { chain, detail, onAct, busy }) : h(WaitingGroupsCard, { chain, detail, onAct, busy }),
+            h(StandingCard, { chain, detail, onAct, busy }),
             h('section', { className: 'relay-card' },
               h(CardTitle, { icon: true, sub: `${chain.handoffCount ?? 0}/${handoffCap} ${t('statHandoffs')}` }, t('track')),
               sessions.length === 0
@@ -4234,6 +4625,49 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 tone: 'warn',
                 kind: t('attnCommands'),
                 text: t('attnCommandsCount').replace('{count}', String(chain.commandsPending)),
+                meta: chain.title ?? '',
+                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
+              })
+            }
+            if (chain.sourcesView?.needsConfirm != null) {
+              attention.push({
+                key: `sources:${chain.chainId}`,
+                tone: 'warn',
+                kind: t('attnSources'),
+                text: `${chain.sourcesView.set ?? ''} · ${chain.sourcesView.total ?? 0}`,
+                meta: chain.title ?? '',
+                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
+              })
+            }
+            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) {
+              attention.push({
+                key: `defaults:${chain.chainId}`,
+                tone: 'warn',
+                kind: t('attnDefaults'),
+                text: chain.projectDefaultsPending.file ?? '',
+                meta: chain.title ?? '',
+                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
+              })
+            }
+            for (const [field, kindKey] of [['verifyProposalsPending', 'attnVerifyProposal'], ['sourceReleasesPending', 'attnSourceRelease'], ['reviewDisputesPending', 'attnDisputes'], ['rulingsPendingUserVisible', 'attnRulings']]) {
+              if ((chain[field] ?? 0) > 0) {
+                attention.push({
+                  key: `${field}:${chain.chainId}`,
+                  tone: 'warn',
+                  kind: t(kindKey),
+                  text: `${chain[field]}`,
+                  meta: chain.title ?? '',
+                  action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
+                })
+              }
+            }
+            const blockedWorkers = sessionsOf(chain).filter(session => session.blocker !== null && session.blocker !== undefined)
+            if (blockedWorkers.length > 0) {
+              attention.push({
+                key: `worker-blockers:${chain.chainId}`,
+                tone: 'warn',
+                kind: t('attnWorkerBlocker'),
+                text: blockedWorkers.map(session => shortId(session.sessionId)).join(', '),
                 meta: chain.title ?? '',
                 action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
               })

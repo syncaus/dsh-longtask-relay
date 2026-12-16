@@ -1,0 +1,95 @@
+/**
+ * OPT23: the rules the prompts and the relay-chain skill share, written once.
+ * The prompts render them with the chain's paths; scripts/gen-skill.mjs renders them into
+ * skills/relay-chain/SKILL.md with the bare file names, and test/skill-sync.test.mjs keeps the two equal.
+ */
+
+/**
+ * The wrap-up steps.
+ * @param {{ progress: string, decisions: string, plan: string, traps: string, handoff: string, history: string }} paths - file names to show.
+ * @param {{ upkeep?: Array<string>|null, upkeepSelf?: Array<string>, commitTruth?: boolean|null }} options - what the plugin runs itself
+ *   (null: the skill, which describes both cases), and whether the truth source is committed (null: both cases).
+ * @returns {Array<string>} the steps, without numbers; continuation lines are indented three spaces.
+ */
+export function wrapupSteps(paths, options = {}) {
+  const upkeep = options.upkeep
+  const self = options.upkeepSelf ?? []
+  const check = upkeep === null || upkeep === undefined
+    ? null
+    : upkeep.length > 0
+      ? `The plugin is running ${upkeep.join(' and ')} now; it appends the tails to ${paths.progress} and sends them to you.${self.length > 0 ? ` Run ${self.join(' and ')} yourself (not approved for the plugin yet) and paste its tail there too.` : ''}\n`
+        + '   If a count there disagrees with them, fix that line in PROGRESS.md — the command wins, the prose is wrong.'
+      : `Run the project's statusCheck and verifyFast commands once and paste the tail of both outputs\n`
+        + `   (the counts and the failure lines, not the whole log) into ${paths.progress}. If a count there\n`
+        + '   disagrees with statusCheck, fix that line in PROGRESS.md — the command wins, the prose is wrong.'
+  const commit = options.commitTruth === false
+    ? 'Do not commit; record the truth-source sha256 in PROGRESS.md.'
+    : options.commitTruth === true || options.commitTruth === undefined
+      ? 'Commit the workspace state if it is a git repository; otherwise record the truth-source sha256 in PROGRESS.md.'
+      : 'Commit the workspace state if it is a git repository; otherwise, or when the `commitTruth` setting is off, record the truth-source sha256 in PROGRESS.md instead.'
+  return [
+    'Finish the feature you are on, or stop at a clean boundary and record what remains.',
+    (check ?? `Run statusCheck and verifyFast once and paste the tail of both outputs (the counts and the failure lines) into ${paths.progress}.\n`
+      + '   Once a human approved them for the plugin, it runs them itself at the wrap-up, appends the tails and sends them to you;\n'
+      + '   then only run the ones it says are not approved. Where a count in PROGRESS.md disagrees, the command wins.')
+      + '\n   features.json, PLAN.md and SPEC.md are sealed: change the list only through relay_checkpoint, and\n'
+      + '   propose a plan or spec change in decisions.md for a human.',
+    `Rewrite ${paths.progress}: Done / In progress (exactly what remains) / Next (the next feature id) / Errors / Notes.`,
+    `Append to ${paths.decisions} every decision this session made that the next one must not silently undo\n`
+      + '   (a skipped item, an accepted difference, a trade-off), as "what — why — what would make it wrong".\n'
+      + `   ${paths.plan} is sealed: propose a change in decisions.md; only a human changes the plan.`,
+    `Append to ${paths.traps} every trap that cost real time, with the exact command or syntax.`,
+    `Rewrite ${paths.handoff} (60 lines or fewer) inside a \`<!-- relay:state -->\` block: what you completed,\n`
+      + '   the exact next action, the verification commands, how to reach the environment (credential variable\n'
+      + '   names only), and the traps that will bite again. The plugin refuses ready=true while the block lacks the\n'
+      + '   next action or the verification commands.\n'
+      + `   The plugin appends this brief to ${paths.history} automatically; earlier briefs stay searchable with relay_recall.`,
+    commit,
+    'Do not begin another feature. Do not change the set of features except by appending discovered work.\n'
+      + '   Stop the background processes you started (a dev server, a stand-in service, a watcher): they stop with your\n'
+      + `   session at the handoff, and the next leg starts again what it needs (say how in ${paths.handoff}).`,
+    'Then call relay_checkpoint with ready=true and a one-paragraph summary.',
+  ]
+}
+
+/**
+ * How the planning session groups the features of a cluster for relay_propose.
+ * @returns {Array<string>} one rule per entry; continuation lines are indented two spaces.
+ */
+export function clusterGroupRules() {
+  return [
+    'features whose "files" do not overlap may go to different "shared" groups;',
+    'overlapping files, or features that each need the full test suite, get "worktree" (each group builds on its own branch\n  and is merged at finish or from the relay panel);',
+    'dependent features go in the same group, in order; a dependency between two different groups is refused;',
+    'a feature other groups depend on sits in the same group as its dependents, or in no group: then this session does it\n  first after the launch and the groups waiting for it open automatically once it passes;',
+    'features left out of every group stay with this session;',
+    'every group needs a one-sentence reason.',
+  ]
+}
+
+/**
+ * What the final review decides for each feature.
+ * @returns {Array<string>} one verdict per entry.
+ */
+export function reviewVerdicts() {
+  return [
+    'match: the delivered code does what the design asks for this feature, and meets every acceptance item listed under it;',
+    'mismatch: it was built differently from the design (name what differs and where);',
+    'missing: the code for it is absent or only stubbed.',
+  ]
+}
+
+/**
+ * Rules every review session works under.
+ * @returns {Array<string>} one rule per entry; continuation lines are indented two spaces.
+ */
+export function reviewRules() {
+  return [
+    'Read only. Do not edit files, commit, or run commands that change the workspace; relay_diff shows what changed.',
+    'Judge from the code and the design, not from PROGRESS.md or HANDOFF.md: those are the implementers\' claims.',
+    'decisions.md is the implementers\' own record, not the design. A deviation written there is still a mismatch:\n  name it, quote the decision, and let the human weigh it. Only SPEC.md and PLAN.md define what was asked.',
+    'Every mismatch or missing verdict needs concrete findings with file paths.',
+    // GitHub #94: a verdict nobody can check was taken on trust (72 seconds for 78 features, 13 gaps found after).
+    'Every match verdict needs evidence: for each acceptance item, the file and place (path:line, or path and symbol) you\n  read that meets it. A feature you did not read is not a match: read it, or say in the summary which you could not.',
+  ]
+}

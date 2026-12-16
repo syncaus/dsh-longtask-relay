@@ -13,6 +13,9 @@
     "raiseHandoffLimit": "调高交接上限",
     "handoffTitle": "{title} · 接力 {n}",
     "subtaskTitle": "{title} · 子任务",
-    "reviewTitle": "独立评审 第{n}轮 · {title}"
+    "reviewTitle": "独立评审 第{n}轮 · {title}",
+    "reviewPartTitle": "独立评审 第{n}轮分段 · {title}",
+    "featureReviewTitle": "功能评审 · {title}",
+    "mappingReviewTitle": "映射评审 · {title}"
   }
 }

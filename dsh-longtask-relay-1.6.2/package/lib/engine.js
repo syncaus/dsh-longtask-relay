@@ -7,30 +7,58 @@
  * rebuilds the same picture from the files on disk.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { ChainIndex, ChainStore, ChainTrashIndex, RELAY_CODES, RelayError, featureProgress, isChainId, skeletonTruth, validateChain as validateChainRecord } from './chain-store.js'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { ChainIndex, ChainStore, ChainTrashIndex, HANDOFF_AUTO_RE, RELAY_CODES, RelayError, coverageAccepted, featureProgress, isChainId, skeletonTruth, validateChain as validateChainRecord } from './chain-store.js'
 import { ChainFingerprints } from './fingerprints.js'
 import { evidenceIssue } from './evidence.js'
 import { SealStore, TruthGuard } from './seals.js'
-import { sessionTitle } from './labels.js'
-import { gitHead, resolveVerify, runVerifyCommand } from './verify.js'
+import { RelayLocks } from './locks.js'
+import { contentFingerprint, gitHead, lineBreakOf, resolveVerify, ROOT_COMMANDS, ROOT_SLOTS, runVerifyCommand, SLOT_OF, stopVerifyRuns } from './verify.js'
+// claude-relay: worktree groups (spec §7.4); upstream never implemented them.
+import { cleanupGroupWorktree, commitPaths, removeFolder, worktreeIsDirty } from './worktree.js'
 import {
-  renderClusterGroupOpenedNotice, renderClusterLaunchedNotice, renderClusterPlanningPrompt,
-  renderContinuePrompt, renderDelegationPrompt, renderHandoffPrompt, renderInitializerPrompt,
-  renderReclaimNotice, renderRetireNotice, renderReviewNotice, renderReviewOutcomeNotice, renderReviewPrompt,
-  renderWorkerReportNotice, renderWorkerWrapupPrompt, renderWrapupPrompt,
+  renderClusterPlanningPrompt, renderContinuePrompt, renderHandoffPrompt, renderInitializerPrompt, renderReclaimNotice, renderRetireNotice, clipFeatureText, renderWorkerReturnedNotice, renderWorkerWrapupPrompt, renderWrapupPrompt,
 } from './prompts.js'
+import { verifyMethods } from './engine-verify.js'
+import { reviewMethods } from './engine-review.js'
+import { clusterMethods } from './engine-cluster.js'
+import { viewMethods } from './engine-views.js'
+import { sourcesMethods } from './engine-sources.js'
+import { mappingMethods } from './engine-mapping.js'
+import { loadBaseline } from './sources.js'
+import { createIssueStates } from './issue-state.js'
+import { createPushStates, prePushHook, pushLine } from './push-state.js'
+import { tmpdir } from 'node:os'
+import { sessionTitle } from './labels.js'
 
 /** The end of a command's output, short enough for a tool result. */
-function clipTail(text) {
+export function clipTail(text) {
   const value = String(text ?? '')
   return value.length > 800 ? `…${value.slice(-800)}` : value
 }
 
+/**
+ * GitHub #49: project-level commands a session proposes (`commands` of relay_checkpoint), as proposals by slot.
+ * @param {object|undefined} commands - { statusCheck?, verifyFast?, verifyFull? }.
+ * @returns {Array<{ id: string, command: string }>} the proposals.
+ */
+export function commandProposals(commands) {
+  if (commands === undefined || commands === null) return []
+  if (typeof commands !== 'object' || Array.isArray(commands)) throw new RelayError(RELAY_CODES.invalid, 'commands is an object: { statusCheck?, verifyFast?, verifyFull? }')
+  return Object.entries(commands).map(([name, value]) => {
+    if (!ROOT_COMMANDS.includes(name)) throw new RelayError(RELAY_CODES.invalid, `commands.${name}: only statusCheck, verifyFast and verifyFull are project-level commands`)
+    const text = typeof value === 'string' ? value.trim() : ''
+    if (text.length === 0) throw new RelayError(RELAY_CODES.invalid, `commands.${name} must be a non-empty command line`)
+    const broken = lineBreakOf(text)
+    if (broken !== null) throw new RelayError(RELAY_CODES.invalid, `commands.${name} is one line; it has a line break at character ${broken.at}. Without the line breaks it reads: ${broken.joined.slice(0, 2000)}`)
+    return { id: SLOT_OF[name], command: text }
+  })
+}
+
 /** One verify run as the audit records it: no output, just the facts. */
-function runSummary(run) {
-  return { command: run.command, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs, head: run.head }
+export function runSummary(run) {
+  return { command: run.command, exitCode: run.exitCode, timedOut: run.timedOut, durationMs: run.durationMs, head: run.head, ...(run.reused === true ? { reused: true } : {}), ...(Array.isArray(run.reusedParts) && run.reusedParts.length > 0 ? { reusedParts: run.reusedParts } : {}) }
 }
 
 /** Freeze one value and everything below it. */
@@ -43,12 +71,58 @@ function deepFreeze(value) {
 }
 
 /**
+ * GitHub #17: what many features failing at once at a finish have in common, when it shows: one failure kind for all,
+ * and commands or the scripts they run that compare against a ref a merge moves (origin/main..HEAD is empty once the
+ * branch is merged into main).
+ * @param {Array<{command: string, exitCode: number|null, timedOut?: boolean}>} regressed - the reopened features' runs.
+ * @param {string} cwd - where the commands ran.
+ * @returns {Array<string>} sentences for the refusal.
+ */
+export function regressionCause(regressed, cwd) {
+  const notes = []
+  // Per command: several features sharing one failing command are one failure, not a pattern.
+  const commands = new Set(regressed.map(item => item.command))
+  const kinds = new Set(regressed.map(item => (item.timedOut ? 'timed out' : `exit ${item.exitCode ?? 'none'}`)))
+  if (commands.size >= 3 && kinds.size === 1) {
+    notes.push(`All ${commands.size} commands failed the same way (${[...kinds][0]}): look for one shared cause, such as a script every command runs, before fixing them one by one.`)
+  }
+  const moving = /origin\/(?:main|master|HEAD)\b|@\{u(?:pstream)?\}|\bFETCH_HEAD\b/
+  const read = new Map()
+  const found = new Set()
+  for (const command of new Set(regressed.map(item => item.command))) {
+    if (moving.test(command)) found.add(command.length > 80 ? `${command.slice(0, 77)}...` : command)
+    for (const word of command.split(/\s+/)) {
+      const name = word.replace(/^['"]|['"]$/g, '')
+      if (!/[./\\]/.test(name) || name.startsWith('-')) continue
+      if (!read.has(name)) {
+        let text = ''
+        try {
+          // Only files of the workspace: a command word like ../x is not followed out of it.
+          const path = resolve(cwd, name)
+          const inside = relative(cwd, path)
+          if (inside.length > 0 && inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside) && existsSync(path) && statSync(path).isFile() && statSync(path).size < 512 * 1024) text = readFileSync(path, 'utf8')
+        } catch {}
+        read.set(name, text)
+      }
+      if (moving.test(read.get(name))) found.add(name)
+    }
+  }
+  if (found.size > 0) {
+    notes.push(`${[...found].slice(0, 5).join(', ')} compare against a ref that moves when the branch is merged (origin/main, @{u}): after the merge a range like origin/main..HEAD is empty. Use $RELAY_BASE, the commit the chain started from, which the plugin sets for every verify command.`)
+  }
+  return notes
+}
+
+/**
  * Build one relay user message.
  * The LLM package's `createUserMessage` is unavailable here (the profile cannot
  * resolve it), so this reproduces the same committed shape.
  * @param {string} text - message body.
  * @returns {object} frozen user message.
  */
+/** P5: audit kinds that mean a chain waits for a human, besides a blocker (see recordBlocker). */
+const NOTICE_KINDS = new Set(['chain.head-gone', 'session.continue-limit', 'chain.awaiting-acceptance'])
+
 export function relayMessage(text) {
   return deepFreeze({
     id: `relay-${randomUUID()}`,
@@ -64,7 +138,20 @@ export function relayMessage(text) {
  * @param {{ progress?: { total: number, done: number }, stall?: { minutes: number }|null, conflicts?: Array<object>, jobs?: { running: number, labels: Array<string> }|null }} [state] - readings the panel shows beside the record.
  * @returns {object} summary.
  */
-function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = null, tamper = null } = {}) {
+/**
+ * K35: the role a person reads for a session. The record keeps the upstream names (every leg after the
+ * initializer is a `worker`); a delegated worker is told apart by its parent, so a later leg of the chain
+ * itself is shown as the head.
+ * @param {object|undefined} session - session entry.
+ * @returns {string|null} initializer, head, worker, reviewer or leader.
+ */
+export function displayRole(session) {
+  if (session === undefined || session === null) return null
+  if (session.role === 'reviewer' || session.role === 'leader' || session.role === 'initializer') return session.role
+  return session.parentSessionId !== null && session.parentSessionId !== undefined ? 'worker' : 'head'
+}
+
+export function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [] } = {}) {
   const current = chain.sessions.find(session => session.sessionId === chain.currentSessionId)
   return {
     chainId: chain.chainId,
@@ -77,7 +164,9 @@ function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = nu
     featuresTotal: progress?.total ?? 0,
     featuresDone: progress?.done ?? 0,
     currentSessionId: chain.currentSessionId,
-    currentRole: current?.role ?? null,
+    currentRole: displayRole(current),
+    // K35: what the chain waits for a human to do in the panel; no stall is reported meanwhile.
+    waitingOn,
     sessions: chain.sessions.length,
     createdAt: chain.createdAt ?? null,
     updatedAt: chain.updatedAt,
@@ -88,12 +177,14 @@ function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = nu
     lastError: chain.lastError,
     blocker: chain.blocker ?? null,
     pausedBy: chain.pausedBy ?? null,
+    pauseReason: chain.pauseReason ?? null,
     // How much of the finished work is actually proven: a feature that only reached its
     // error paths still counts as done, but the panel and status must show the gap.
     coveragePartial: progress?.partial ?? 0,
     // `cluster` chains plan first and wait for a human to confirm the parallel launch.
     mode: chain.mode ?? 'relay',
-    launchPending: chain.status === 'planning' && Array.isArray(chain.launchPlan?.groups) && chain.launchPlan.launchedAt === undefined,
+    // While the plugin launches the plan by itself (`maybeAutoLaunch`) nobody is asked to.
+    launchPending: chain.status === 'planning' && Array.isArray(chain.launchPlan?.groups) && chain.launchPlan.launchedAt === undefined && chain.launchPlan.auto?.status !== 'running',
     // A head that is running but has not touched the truth source for a while is
     // either inside one long command or stuck; status alone cannot tell them apart.
     stall,
@@ -106,6 +197,10 @@ function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = nu
     tamper,
     // The independent review of a finished chain, and whether it ran at all.
     review: chain.review ?? null,
+    // GitHub #96: passes held on other sessions' uncommitted work, run again once those files change.
+    heldPasses: Object.entries(chain.heldPasses ?? {}).map(([id, entry]) => ({ id, files: entry.files, sessionId: entry.sessionId })),
+    // GitHub #95: delegations waiting for a background session place, first in first.
+    delegationQueue: (chain.delegationQueue ?? []).map((entry, index) => ({ position: index + 1, features: entry.features, at: entry.at })),
   }
 }
 
@@ -148,7 +243,7 @@ function scopePath(path, cwd) {
  * @param {Array<string>} right - canonical paths of the other.
  * @returns {string|undefined} the covering path, or undefined when the scopes are apart.
  */
-function overlapPath(left, right) {
+export function overlapPath(left, right) {
   for (const a of left) {
     for (const b of right) {
       // An empty path is the working directory, which holds everything.
@@ -165,7 +260,7 @@ function overlapPath(left, right) {
  * @param {string} cwd - the chain's working directory.
  * @returns {string|null} the key, or null when the directory is unknown.
  */
-function workspaceKey(cwd) {
+export function workspaceKey(cwd) {
   if (typeof cwd !== 'string' || cwd.length === 0) return null
   return cwd.replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase()
 }
@@ -178,7 +273,7 @@ function workspaceKey(cwd) {
  * @param {string} cwd - the chain's working directory, to resolve relative scopes.
  * @returns {Array<{ id: string, paths: Array<string> }>} claims.
  */
-function claimsOf(document, cwd) {
+export function claimsOf(document, cwd) {
   const claims = []
   for (const feature of document?.features ?? []) {
     if (feature.passes === true) continue
@@ -236,8 +331,91 @@ export function clusterConflicts(document, groups, cwd) {
   return conflicts
 }
 
-/** Why a worktree group is not opened yet; the planning session works its features in order. */
-const WORKTREE_UNAVAILABLE = 'worktree isolation is not available yet; the planning session works these features in order'
+/**
+ * GitHub #23: the quota use a rate_limit_info reports. Below the warning threshold the SDK sends no top-level
+ * utilization, only `unifiedWindows`; the most used window is the one shown and checked against pauseAtUtilization.
+ * @param {any} info - rate_limit_info as the SDK sent it.
+ * @returns {{ rateLimitType?: string, utilization: number, status?: string, resetsAt?: number }|undefined} the quota, or undefined when none is given.
+ */
+export function quotaOf(info) {
+  if (info === null || typeof info !== 'object') return undefined
+  let best = typeof info.utilization === 'number' ? info : undefined
+  const windows = info.unifiedWindows !== null && typeof info.unifiedWindows === 'object' ? info.unifiedWindows : {}
+  for (const [type, window] of Object.entries(windows)) {
+    if (typeof window?.utilization !== 'number' || (best !== undefined && window.utilization <= best.utilization)) continue
+    best = { rateLimitType: type, utilization: window.utilization, status: window.status, resetsAt: window.resetsAt }
+  }
+  return best
+}
+
+// claude-relay: the blocker a conflicting worktree merge records starts with this, so a later clean merge can clear exactly it.
+export const MERGE_CONFLICT_PREFIX = 'worktree merge conflict:'
+/**
+ * OPT20: what a HANDOFF state block lacks of the two things the next session cannot work without: the next action
+ * and how to verify. Matched loosely, in English or Chinese, on the block's text.
+ * @param {string} text - HANDOFF.md.
+ * @returns {Array<string>} 'next action' and/or 'verification', empty when both are there.
+ */
+function stateBlockLacks(text, allPass = false) {
+  const body = /<!--\s*relay:state\s*-->([\s\S]*?)(?:<!--\s*\/relay:state\s*-->|$)/.exec(text)?.[1] ?? ''
+  // OPT29: a keyword counts only on a line that says something after it; the initializer prompt's unfilled template
+  // line ("done / next action / verification commands / traps") does not.
+  const lines = body.split(/\r?\n/).filter(line => !/next action \/ verification commands/i.test(line))
+  const said = keyword => lines.some((line) => {
+    const at = line.search(keyword)
+    return at >= 0 && (line.slice(at).replace(keyword, '').match(/[\p{L}\p{N}]/gu) ?? []).length >= 3
+  })
+  const lacks = []
+  // With every feature passing, what is left is finishing; the brief need not name a next feature.
+  if (!allPass && !said(/\bnext\b|下一步|接下来|待办/i)) lacks.push('next action')
+  if (!said(/verif\w*|\btests?\b|验证|测试|检查命令/i)) lacks.push('verification')
+  return lacks
+}
+/**
+ * OPT28: acceptance items too vague to judge ("works", "handles errors"): no concrete token (a number, a quote, a path,
+ * a call, a comparison) and either a stock phrase or only a few words. A hint, never a refusal: a short item can be exact.
+ * @param {Array<object>} features - features to look at.
+ * @returns {Array<{ id: string, item: string }>} the vague items, at most 10.
+ */
+export function vagueAcceptance(features) {
+  const STOCK = /^(it |should |must )?(works?|working|is correct|correctly|handles? (all )?(errors?|edge cases)|is (done|complete|implemented)|no (bugs|errors)|as expected|properly|正常|正确|没问题|完成|可用|符合预期|处理(好)?(错误|异常|边界))[.。!！]?$/i
+  const CONCRETE = /[0-9"'`「」“”/\\()=<>→:：]|->|\b[A-Z]{2,}\b/
+  const out = []
+  for (const feature of features ?? []) {
+    for (const raw of Array.isArray(feature?.acceptance) ? feature.acceptance : []) {
+      const item = String(raw ?? '').trim()
+      if (item.length === 0 || CONCRETE.test(item)) continue
+      const words = item.split(/\s+/).length
+      const cjk = (item.match(/[\u4e00-\u9fff]/g) ?? []).length
+      if (STOCK.test(item) || (cjk === 0 ? words < 4 : cjk < 6)) out.push({ id: String(feature.id), item })
+    }
+  }
+  return out.slice(0, 10)
+}
+
+/** OPT22: paths of test files: a test folder, or a *.test / *.spec / *_test file. */
+export const GUARD_FILE = /(^|\/)(tests?|__tests__|spec|specs)\/|\.(test|spec)\.[a-z0-9]+$|_test\.[a-z0-9]+$/i
+/** OPT19: a command the finish gate runs and waits on: a feature's or verifyFull, not only an upkeep one. */
+export function isGateCommand(entry) {
+  return entry.features.length > 0 || entry.full === true
+}
+/** OPT19: the upkeep commands the plugin runs at every wrap-up, with the approval use each is recorded under. */
+export const UPKEEP_COMMANDS = Object.freeze([['statusCheck', '@status'], ['verifyFast', '@fast']])
+/** OPT19: the last lines of an upkeep run, enough for counts and failures. */
+export function upkeepTail(run) {
+  const text = String(run.outputTail ?? '').trim()
+  return text.split(/\r?\n/).slice(-15).join('\n').slice(-1500)
+}
+/** OPT11: how long one feature review may take before the next one opens; the final review still judges the feature. */
+export const FEATURE_REVIEW_TIMEOUT_MS = 20 * 60_000
+/** GitHub #19: how often a feature review that found every session place taken tries again. */
+export const FEATURE_REVIEW_RETRY_MS = 30_000
+/** GitHub #85: an open refused because every background session place is taken (maxConcurrentSessions); it is waited out, not failed. */
+export function isSlotRefusal(error) {
+  return /maxConcurrentSessions/.test(error instanceof Error ? error.message : String(error))
+}
+/** OPT5: told to a session whose pass was recorded as smoke coverage. */
+const COVERAGE_CAP_NOTE = 'recorded as smoke coverage (self-proof): its verify only runs a truth-source script that calls no test or build, so it proves the claim, not the code. Propose a command that exercises the feature (features[].verify), or a human accepts the coverage in the panel.'
 
 /**
  * Clock slack for the legacy freshness check, in milliseconds.
@@ -254,7 +432,22 @@ const HANDOFF_MTIME_SLACK_MS = 1000
  * @returns {string} sha256 hex digest.
  */
 function handoffHash(text) {
-  return createHash('sha256').update(String(text ?? '').replace(/\r\n/g, '\n').trim()).digest('hex')
+  // K15: the block the plugin refreshes on its own is not the session's writing.
+  return createHash('sha256').update(String(text ?? '').replace(HANDOFF_AUTO_RE, '').replace(/\r\n/g, '\n').trim()).digest('hex')
+}
+
+/**
+ * Read once more after a failure: on Windows a reader can meet the instant a writer replaces the file.
+ * @template T
+ * @param {() => T} read - the read.
+ * @returns {T} what the read returned.
+ */
+export function readAgainOnce(read) {
+  try {
+    return read()
+  } catch {
+    return read()
+  }
 }
 
 /**
@@ -264,7 +457,7 @@ function handoffHash(text) {
  * @param {string} file - absolute path.
  * @returns {string} sha256 hex digest, or `0` when the file cannot be read.
  */
-function contentStamp(file) {
+export function contentStamp(file) {
   try {
     return createHash('sha256').update(readFileSync(file)).digest('hex')
   } catch {
@@ -273,7 +466,74 @@ function contentStamp(file) {
 }
 
 /** Prefix that marks a blocker as owned by a blocked goal, not by the model. */
-const GOAL_BLOCKER_PREFIX = 'goal blocked:'
+export const GOAL_BLOCKER_PREFIX = 'goal blocked:'
+
+/**
+ * GitHub #61: what an option may do when the human picks it, beside answering: the actions the panel's own buttons
+ * take, done with the human's press. Null for anything else.
+ * @param {unknown} does - an option's `does`.
+ * @returns {{ acceptCoverage: string }|{ waiveVerifyFull: string }|null} the action.
+ */
+export function optionAction(does) {
+  if (does === null || typeof does !== 'object' || Array.isArray(does) || Object.keys(does).length !== 1) return null
+  if (typeof does.acceptCoverage === 'string' && does.acceptCoverage.trim() !== '') return { acceptCoverage: does.acceptCoverage.trim() }
+  if (typeof does.waiveVerifyFull === 'string' && does.waiveVerifyFull.trim() !== '') return { waiveVerifyFull: does.waiveVerifyFull.trim().slice(0, 300) }
+  return null
+}
+
+/** The choices a blocker offers, as reported: a text, or `{ label, does }` (GitHub #61); null when fewer than 2. */
+function optionEntries(blocker) {
+  const entries = (Array.isArray(blocker?.options) ? blocker.options : []).map((option) => {
+    // A stored option already carries the plugin's words after its label (up to 300 + ~330 characters): read whole.
+    if (typeof option === 'string') return option.trim().length > 0 ? { label: option.trim().slice(0, 700), does: null } : null
+    const label = typeof option?.label === 'string' ? option.label.trim().slice(0, 300) : ''
+    return label.length > 0 ? { label, does: optionAction(option.does) } : null
+  }).filter(Boolean)
+  return entries.length >= 2 ? entries.slice(0, 4) : null
+}
+
+/** What the plugin adds after an option's label: what pressing it does, in the plugin's words, not the session's. */
+const actionSuffix = does => (does === null ? '' : 'acceptCoverage' in does ? `（按下即接受 ${does.acceptCoverage} 的部分覆盖）` : `（按下即豁免整体验证一次，理由：${does.waiveVerifyFull}）`)
+
+/** The choices a blocker offers the human (2 to 4 short texts, with what a press does), or null when it offers none. */
+export function blockerOptions(blocker) {
+  return optionEntries(blocker)?.map(entry => `${entry.label}${actionSuffix(entry.does)}`) ?? null
+}
+
+/**
+ * The option the session recommends, with why: the human mostly takes it, and with the reason in front of them they see
+ * at once when not to. Null when the blocker offers no options or names none.
+ * @param {object|null|undefined} blocker - the blocker as reported (`recommend.option` from 1) or stored (`recommend.index` from 0).
+ * @returns {{ index: number, why: string }|null} the recommendation, index from 0.
+ */
+export function blockerRecommend(blocker) {
+  const count = optionEntries(blocker)?.length ?? 0
+  const given = blocker?.recommend
+  if (count === 0 || given === null || typeof given !== 'object') return null
+  const index = Number.isInteger(given.index) ? given.index : Number.isInteger(given.option) ? given.option - 1 : -1
+  const why = typeof given.why === 'string' ? given.why.trim().slice(0, 300) : ''
+  return index >= 0 && index < count && why.length > 0 ? { index, why } : null
+}
+
+/** GitHub #61: per option, what a press does (null: it only answers), or null when no option does anything. */
+export function blockerOptionActions(blocker) {
+  const actions = optionEntries(blocker)?.map(entry => entry.does) ?? null
+  return actions !== null && actions.some(action => action !== null) ? actions : null
+}
+
+/**
+ * GitHub #53: the sentence the user must say in the session itself, for an action the permission check stopped: a pick
+ * in the pane or the bot reaches the session as the plugin's message, not the user's own words, and authorizes nothing.
+ * @param {object|null|undefined} blocker - the blocker as reported or stored.
+ * @returns {string|null} the sentence, or null when a pick or a clear in the pane answers the blocker.
+ */
+/** A blocker's question, cut to the length a sentence to say keeps (GitHub #53). */
+const clipWords = text => (typeof text === 'string' && text.trim() !== '' ? text.trim().slice(0, 300) : 'authorize what the blocker asks')
+
+export function blockerUserWords(blocker) {
+  const words = typeof blocker?.userWords === 'string' ? blocker.userWords.trim().slice(0, 300) : ''
+  return words === '' ? null : words
+}
 
 /** Whether a blocker record is the mirror of a blocked goal. */
 function isGoalOwnedBlocker(blocker) {
@@ -284,7 +544,21 @@ function isGoalOwnedBlocker(blocker) {
 }
 
 /** Prefix of the blocker recorded when a session used up its automatic continuations. */
-const CONTINUE_LIMIT_BLOCKER_PREFIX = 'auto-continue limit'
+export const CONTINUE_LIMIT_BLOCKER_PREFIX = 'auto-continue limit'
+/**
+ * GitHub #82 C1: the patch that hands a reopened feature back to the chain when the worker it was assigned to is gone
+ * (retired, or never in the chain): its head picks it up instead of nobody.
+ * @param {object} chain - chain record.
+ * @param {object} feature - the feature.
+ * @returns {object} `{ assignedSessionId: null }` or nothing.
+ */
+export function releaseIfOwnerGone(chain, feature) {
+  if (typeof feature?.assignedSessionId !== 'string') return {}
+  const owner = chain.sessions.find(session => session.sessionId === feature.assignedSessionId)
+  return owner === undefined || (owner.retiredAt !== null && owner.retiredAt !== undefined) ? { assignedSessionId: null } : {}
+}
+/** GitHub #82 E-F4: how the blocker of a reached handoff limit begins, so raising the limit clears that one only. */
+export const HANDOFF_LIMIT_ACTION = 'raise maxHandoffs above'
 
 /** Process-local per-session supervisor state. */
 function newStats() {
@@ -309,6 +583,58 @@ function newStats() {
 }
 
 /** The relay engine. */
+/** K14: minutes between nudges to a head that made no progress since the last one, by how many came before. */
+export const CONTINUE_BACKOFF_MINUTES = [1, 2, 5, 15]
+
+/** K21: how long a merge press waits for another operation to let go of the chain. */
+export const MERGE_WAIT_MS = 60_000
+
+/** K22: minutes an operation may hold a chain before the hold is reported as stuck. */
+const BUSY_STUCK_MINUTES = 10
+
+/** K22: the chains an operation holds, with when it took each, so a hold that never ends can be told and reported. */
+class BusyChains extends Set {
+  constructor() {
+    super()
+    this.since = new Map()
+    this.reported = new Set()
+  }
+
+  /** @param {string} chainId - chain. @param {string} [label] - K37: what holds it, for refusals and relay_status. */
+  add(chainId, label) {
+    if (!this.has(chainId)) this.since.set(chainId, Date.now())
+    if (label !== undefined) (this.labels ??= new Map()).set(chainId, label)
+    this.onChange?.()
+    return super.add(chainId)
+  }
+
+  /** K37: what holds the chain, or null. */
+  labelOf(chainId) {
+    return this.has(chainId) ? this.labels?.get(chainId) ?? 'busy' : null
+  }
+
+  delete(chainId) {
+    this.labels?.delete(chainId)
+    this.onChange?.()
+    this.since.delete(chainId)
+    this.reported.delete(chainId)
+    return super.delete(chainId)
+  }
+
+  /** Whole minutes the chain has been held; 0 when it is free. */
+  heldMinutes(chainId) {
+    const at = this.since.get(chainId)
+    return at === undefined ? 0 : Math.floor((Date.now() - at) / 60_000)
+  }
+
+  /** ` (held for N minutes)` for a refusal message, once the hold has lasted a minute. */
+  heldNote(chainId) {
+    const minutes = this.heldMinutes(chainId)
+    const label = this.labels?.get(chainId)
+    return (label === undefined ? '' : ` (${label})`) + (minutes >= 1 ? ` (held for ${minutes} minutes; past ${BUSY_STUCK_MINUTES} the operation is likely stuck: restarting the Host frees it)` : '')
+  }
+}
+
 export class RelayEngine {
   /**
    * @param {object} ctx - plugin context.
@@ -318,24 +644,74 @@ export class RelayEngine {
   constructor(ctx, config, options = {}) {
     this.ctx = ctx
     this.config = config
+    /** GitHub #43: a review fault from before this process (Host restarted, perhaps on a reinstalled plugin) is not shown. */
+    this.startedAt = new Date().toISOString()
     /** @type {Map<string, ChainStore>} */
     this.stores = new Map()
     /** @type {Map<string, { chainId: string, truthDir: string }>} */
     this.members = new Map()
     /** @type {Map<string, ReturnType<typeof newStats>>} */
     this.stats = new Map()
+    /**
+     * Last event time for sessions that are not known chain members yet (a
+     * reloaded head is located lazily). Bounded so the per-event hook cannot
+     * grow a record for every unrelated session in the Host forever.
+     * @type {Map<string, number>}
+     */
+    this.recentActivity = new Map()
     /** Sessions currently inside `evaluate`. @type {Set<string>} */
     this.busyAgents = new Set()
     /** Pending re-evaluations keyed by session id. @type {Map<string, { handle: object, due: number }>} */
     this.timers = new Map()
     /** Sessions already known not to belong to any chain, so locate skips the scan. @type {Set<string>} */
     this.misses = new Set()
+    /** K8: whether a session's interactive window is gone; Host sets it, an engine without one never judges so. @type {((sessionId: string) => boolean) | undefined} */
+    this.headGone = undefined
+    /** P8: locks sessions take before heavy work; a waiter is told when the lock is theirs. */
+    this.locks = new RelayLocks({
+      path: options.locksPath,
+      warn: message => this.warn(message),
+      // GitHub #82 E-F11: a waiter whose turn came while memory was short is told, not left waiting.
+      short: (sessionId, lock) => {
+        this.ctx.get('agents')?.get(sessionId)?.followup(relayMessage(`<relay_lock_short>\nThe lock "${lock.name}" (${lock.scope}) came to you, but only ${lock.freeGb} GB of memory is free and you asked for ${lock.minFreeMemoryGb} GB: you left its queue. Do other work and acquire it again later.\n</relay_lock_short>`))
+      },
+      alive: sessionId => this.ctx.get('agents')?.get(sessionId) !== undefined,
+      grant: (sessionId, lock) => {
+        this.ctx.get('agents')?.get(sessionId)?.followup(relayMessage(`<relay_lock_granted>\nThe lock "${lock.name}" (${lock.scope}) is yours until ${lock.expiresAt}. Do the heavy work now, renew with relay_lock action=acquire if it takes longer, and release it with relay_lock action=release as soon as you are done.\n</relay_lock_granted>`))
+      },
+    })
     /** Last `status()` payload and the file signature it was built from. */
     this.statusCache = null
-    /** Chains currently handing off. @type {Set<string>} */
-    this.busyChains = new Set()
+    /** Chains an operation holds (a handoff, a worker opening, a group launch, merge or cleanup). @type {BusyChains} */
+    this.busyChains = new BusyChains()
+    // K37: relay_status shows what holds a chain; a hold that starts or ends changes no file the cache keys on.
+    this.busyChains.onChange = () => { this.statusCache = null }
     /** Chains inside a finish: their head must not hand off while the commands run. @type {Set<string>} */
     this.finishingChains = new Set()
+    /** GitHub #82 C8: chains whose plan this Host is launching by itself now. @type {Set<string>} */
+    this.autoLaunching = new Set()
+    /** GitHub #17: chain id → the final run's step ({ done, total, command }). */
+    this.finishProgress = new Map()
+    /** EFF1: chain id → the commands its last final run passed, with the workspace fingerprint they passed at. */
+    this.finalPasses = new Map()
+    /** GitHub #57: chain id → its last failed verifyFull ({ command, fingerprint, timeoutSeconds, timedOut, at }), until a run passes. */
+    this.fullFailures = new Map()
+    /** The last queued pass of settleMergedGroups, by chain: passes run one after another, two at once race on the same worktree (L33). @type {Map<string, Promise<void>>} */
+    this.settlingChains = new Map()
+    /** K37 / K39: folders of cleaned groups being deleted off the lock, and those already said to be stuck. */
+    this.droppingFolders = new Map()
+    // K40: per chain, the features a session reported done that wait for a human's answer (verify_unapproved /
+    // verify_proposed); nudging their session to go on with them only repeats the refusal.
+    this.awaitingHuman = new Map()
+    // GitHub #27: the chains whose mapping review this process is running (its timer and reviewer live here).
+    this.mappingRuns = new Set()
+    // GitHub #29: per chain, the approved commands whose scripts changed since and that the plugin was asked to run
+    // (a checkpoint passes, a finish, a merge re-run): only these go back to the human; a script still being written
+    // does not ask on every save.
+    this.scriptAsks = new Map()
+    /** Test seam: how a left folder is deleted. */
+    this.removeFolder = folder => removeFolder(folder)
+    this.leftoverNoted = new Set()
     /** Cross-lifetime chain index. */
     this.chainIndex = options.chainIndex ?? ChainIndex.default()
     /** Cross-lifetime tombstones for chains moved to a workspace's `.trash`. */
@@ -344,6 +720,10 @@ export class RelayEngine {
     this.fingerprints = options.fingerprints ?? ChainFingerprints.default()
     /** Host-side copies of every chain's sealed truth files. */
     this.seals = options.seals ?? SealStore.default()
+    /** GitHub #50: how the issues deferred source items point to stand, asked of GitHub in the background. */
+    this.issueStates = options.issueStates ?? createIssueStates()
+    /** GitHub #48: whether each workspace's commits reached its upstream, asked of git in the background. */
+    this.pushStates = options.pushStates ?? createPushStates()
     this.guard = new TruthGuard(this.seals, {
       isFrozen: chainId => this.fingerprints.get(chainId) !== undefined,
       onTamper: (chainId, files, store) => this.handleTamper(chainId, files, store),
@@ -351,12 +731,55 @@ export class RelayEngine {
         this.record(store, chainId, { kind: 'truth.sealed', actor: 'system', detail })
       },
       makeError: (code, message) => new RelayError(code, message),
+      warn: message => this.warn(message),
     })
 
     /** Runs one verify command; a test seam. */
-    this.runCommand = options.runCommand ?? runVerifyCommand
+    // KR10 (GitHub #82 V13): a command with a line break, however it was written (features.json by hand), is not run: a
+    // shell would run its lines as separate commands, and the approval gate that once caught it is off by default.
+    const run = options.runCommand ?? runVerifyCommand
+    /** GitHub #88: per workspace directory, how many verify commands run in it now. @type {Map<string, number>} */
+    this.commandsRunning = new Map()
+    /** GitHub #83: finish failures this process already let stand once as a suspected change of environment. @type {Set<string>} */
+    this.environmentSuspects = new Set()
+    this.runCommand = (command, runOptions) => {
+      const broken = lineBreakOf(command)
+      if (broken === null) {
+        const key = resolve(runOptions?.cwd ?? '.')
+        this.commandsRunning.set(key, (this.commandsRunning.get(key) ?? 0) + 1)
+        const done = () => {
+          const left = (this.commandsRunning.get(key) ?? 1) - 1
+          if (left > 0) this.commandsRunning.set(key, left)
+          else this.commandsRunning.delete(key)
+        }
+        try {
+          // GitHub #83: which Host process ran it and where its temporary files went, so a finish can tell a
+          // failure in another environment from a failure in the code.
+          return Promise.resolve(run(command, runOptions)).then(record => (record !== null && typeof record === 'object' ? { ...record, pid: process.pid, tempRoot: tmpdir() } : record)).finally(done)
+        } catch (error) {
+          done()
+          throw error
+        }
+      }
+      return Promise.resolve({ command, exitCode: null, timedOut: false, durationMs: 0, at: new Date().toISOString(), head: null, by: 'plugin', outputTail: `[relay] not run: the command has a line break at character ${broken.at}; write it on one line: ${broken.joined}` })
+    }
     /** The verify work queued per chain, so runs in one workspace never overlap. @type {Map<string, Promise<unknown>>} */
     this.verifyQueues = new Map()
+    /** OPT11: per chain, the feature reviews in line; and per review session, what its verdict resolves. */
+    this.featureReviewQueues = new Map()
+    this.featureReviewWaits = new Map()
+    /** GitHub #85: per `chainId\nhandoff` or `chainId\ngroup\nG2`, when it last found every session place taken. */
+    this.slotWaiters = new Map()
+    /** GitHub #85: per chain, the timer that tries its groups waiting for a session place again. */
+    this.groupSlotTimers = new Map()
+    /** GitHub #95: per chain, the timer that tries its queued delegations again. */
+    this.delegationTimers = new Map()
+    /** GitHub #96: per chain, the timer that looks at its held passes again. */
+    this.heldPassTimers = new Map()
+    /** Per `chainId\nfeatureId`, how many of its feature reviews are in line or running: its coverage card waits for them. */
+    this.featureReviewPending = new Map()
+    /** OPT8: per chain, the merge probe in flight. */
+    this.conflictProbes = new Map()
     this.unloaded = false
   }
 
@@ -503,7 +926,7 @@ export class RelayEngine {
     const current = store.readChain(chain.chainId)
     this.resumeTamperPausedGoal(current, store)
     this.restartSupervision(chain.chainId, store)
-    return { chainId: chain.chainId, action, files, status: current?.status ?? chain.status }
+    return { chainId: chain.chainId, action, files, status: current?.status ?? chain.status, woken: this.wakeWorkers(chain.chainId, `tamper-${action}`) }
   }
 
   /**
@@ -558,6 +981,49 @@ export class RelayEngine {
       store.appendAudit(chainId, event)
     } catch (error) {
       this.warn(`audit append failed for ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (NOTICE_KINDS.has(event?.kind)) this.notice(chainId, event.kind, event.detail ?? {})
+    // P8: a retired session gives its locks up at once, without waiting for the lease.
+    if (event?.kind === 'worker.retired' && typeof event.detail?.sessionId === 'string') this.locks.releaseAll(event.detail.sessionId)
+    if (event?.kind === 'handoff.completed' && typeof event.detail?.from === 'string') this.locks.releaseAll(event.detail.from)
+  }
+
+  /**
+   * P8: the relay_lock tool of a chain member.
+   * @param {{ agent: object, chainId?: string, action: 'acquire'|'release'|'status', name?: string, scope?: 'machine'|'chain', leaseMinutes?: number, minFreeMemoryGb?: number }} input - request.
+   * @returns {object} the outcome.
+   */
+  lock({ agent, chainId, action, name = 'heavy', scope = 'machine', leaseMinutes, minFreeMemoryGb }) {
+    const { chain } = this.resolveChain(agent, chainId)
+    const self = this.memberSession(chain, agent)
+    if (typeof name !== 'string' || !/^[\w.-]{1,40}$/.test(name)) throw new RelayError(RELAY_CODES.invalid, 'name must be 1-40 letters, digits, dot, dash or underscore')
+    if (scope !== 'machine' && scope !== 'chain') throw new RelayError(RELAY_CODES.invalid, 'scope must be machine or chain')
+    const request = { sessionId: self.sessionId, chainId: chain.chainId, name, scope }
+    if (action === 'status') return { chainId: chain.chainId, locks: this.locks.status(chain.chainId) }
+    if (action === 'release') return { chainId: chain.chainId, ...this.locks.release(request) }
+    if (action !== 'acquire') throw new RelayError(RELAY_CODES.invalid, 'action must be acquire, release, or status')
+    const outcome = this.locks.acquire({ ...request, leaseMinutes, minFreeMemoryGb })
+    const message = outcome.held
+      ? 'the lock is yours; release it as soon as the heavy work is done'
+      : outcome.reason === 'memory'
+        ? `only ${outcome.freeGb} GB of memory is free (you asked for ${minFreeMemoryGb}); try again later`
+        : `${outcome.holder} holds it; you are number ${outcome.position} in the queue and get a <relay_lock_granted> message when it is yours: do other work meanwhile, do not poll`
+    return { chainId: chain.chainId, ...outcome, message }
+  }
+
+  /**
+   * P5: hand a "the chain waits for a human" event to whoever relays it off the machine (Host sets onNotice).
+   * @param {string} chainId - chain.
+   * @param {string} kind - event kind.
+   * @param {object} detail - event detail.
+   * @returns {void}
+   */
+  notice(chainId, kind, detail) {
+    if (typeof this.onNotice !== 'function') return
+    try {
+      this.onNotice({ chainId, kind, detail })
+    } catch (error) {
+      this.warn(`notice for ${chainId} failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -632,6 +1098,19 @@ export class RelayEngine {
   }
 
   /**
+   * Forget what is kept per session for one the host dropped (L26): it reported nothing for a day
+   * and no chain uses it, so its membership cache, its "in no chain" mark and its stats only grow.
+   * A session that reports again is located afresh.
+   * @param {string} sessionId - the relay id.
+   */
+  forgetSession(sessionId) {
+    this.members.delete(sessionId)
+    this.misses.delete(sessionId)
+    this.stats.delete(sessionId)
+    this.recentActivity.delete(sessionId)
+  }
+
+  /**
    * Resolve a session's chain membership.
    * The in-memory map answers first; otherwise the workspace `.relay` index is
    * scanned once, which is how a restarted Host finds chains again.
@@ -644,8 +1123,16 @@ export class RelayEngine {
     if (known !== undefined) {
       const store = this.storeFor(known.truthDir)
       const chain = store.readChain(known.chainId)
-      if (chain !== undefined) return { chain, store }
+      // A finished chain is kept only while no chain still at work has this session (it may have joined one since).
+      if (chain !== undefined && chain.status !== 'done') return { chain, store }
       this.members.delete(session.id)
+      if (chain !== undefined) {
+        const found = this.locate(session)
+        if (found !== undefined && found.chain.status !== 'done') return found
+        this.misses.delete(session.id)
+        this.members.set(session.id, known)
+        return { chain, store }
+      }
     }
     const cwd = session.header?.cwd
     if (typeof cwd !== 'string' || cwd.length === 0) return undefined
@@ -662,6 +1149,9 @@ export class RelayEngine {
       this.warn(`cannot read ${store.truthDir}: ${error instanceof Error ? error.message : String(error)}`)
       return undefined
     }
+    // Retro P1: a session may be in several chains (it handed one off, then started another); the chain it still works
+    // for wins over one that retired it, whatever order the directory lists them in.
+    let fallback
     for (const chainId of chainIds) {
       let chain
       try {
@@ -670,30 +1160,49 @@ export class RelayEngine {
         continue
       }
       if (chain === undefined) continue
-      if (chain.sessions.some(entry => entry.sessionId === session.id)) {
-        const normalized = this.normalizeLocation(chain, store)
-        this.remember(normalized, store)
-        this.misses.delete(session.id)
-        return { chain: normalized, store }
+      const entry = chain.sessions.find(joined => joined.sessionId === session.id)
+      if (entry === undefined) continue
+      // A finished chain gives way too: a window that finished one and started another shows the one it works on now.
+      if ((entry.retiredAt !== null && entry.retiredAt !== undefined) || chain.status === 'done') {
+        if (fallback === undefined || (fallback.chain.status === 'done' && chain.status !== 'done')) fallback = { chain, store }
+        continue
       }
+      const normalized = this.normalizeLocation(chain, store)
+      this.remember(normalized, store)
+      this.misses.delete(session.id)
+      return { chain: normalized, store }
     }
+
     // A chain may live in a different directory than the session that works on
     // it (relay_start accepts an explicit cwd), so the workspace scan above
     // cannot be the only discovery path.
     try {
       for (const entry of this.chainIndex.entries()) {
         if (entry.truthDir === store.truthDir) continue
+        // A deleted workspace holds no chain to join; reading it would flag the missing files as tampering.
+        if (!existsSync(entry.truthDir)) continue
         const indexed = this.storeFor(entry.truthDir)
         const chain = indexed.readChain(entry.chainId)
-        if (chain !== undefined && chain.sessions.some(joined => joined.sessionId === session.id)) {
-          const normalized = this.normalizeLocation(chain, indexed)
-          this.members.set(session.id, { chainId: normalized.chainId, truthDir: indexed.truthDir })
-          this.misses.delete(session.id)
-          return { chain: normalized, store: indexed }
+        const joined = chain?.sessions.find(member => member.sessionId === session.id)
+        if (joined === undefined) continue
+        if ((joined.retiredAt !== null && joined.retiredAt !== undefined) || chain.status === 'done') {
+          if (fallback === undefined || (fallback.chain.status === 'done' && chain.status !== 'done')) fallback = { chain, store: indexed }
+          continue
         }
+        const normalized = this.normalizeLocation(chain, indexed)
+        this.members.set(session.id, { chainId: normalized.chainId, truthDir: indexed.truthDir })
+        this.misses.delete(session.id)
+        return { chain: normalized, store: indexed }
       }
     } catch (error) {
       this.warn(`cannot scan the chain index for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (fallback !== undefined) {
+      const normalized = this.normalizeLocation(fallback.chain, fallback.store)
+      if (fallback.store === store) this.remember(normalized, store)
+      else this.members.set(session.id, { chainId: normalized.chainId, truthDir: fallback.store.truthDir })
+      this.misses.delete(session.id)
+      return { chain: normalized, store: fallback.store }
     }
     this.misses.add(session.id)
     return undefined
@@ -740,7 +1249,26 @@ export class RelayEngine {
       actor: actor ?? 'system',
       detail: { features: snapshot.length },
     })
+    // GitHub #82 V4: the commands that can run now are tried once, before the work they judge.
+    this.trialRunnable(chain.chainId)
     return true
+  }
+
+  /**
+   * OPT21: the features that would be frozen, or appended, without an acceptance item.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - its store.
+   * @param {Array<object>|undefined} addFeatures - work this checkpoint appends.
+   * @returns {Array<string>} feature ids.
+   */
+  acceptanceLacking(chain, store, addFeatures) {
+    const has = feature => Array.isArray(feature?.acceptance) && feature.acceptance.some(item => typeof item === 'string' && item.trim().length > 0)
+    const lacking = (Array.isArray(addFeatures) ? addFeatures : []).filter(feature => !has(feature)).map(feature => String(feature?.id ?? '?'))
+    const frozen = this.fingerprints.get(chain.chainId) !== undefined || this.guard.armed(chain.chainId)
+    if (!frozen && chain.status !== 'planning') {
+      for (const feature of store.readFeatures(chain.chainId)?.features ?? []) if (!has(feature)) lacking.push(feature.id)
+    }
+    return lacking
   }
 
   /**
@@ -850,6 +1378,39 @@ export class RelayEngine {
     )
   }
 
+  /** GitHub #85: how often a handoff or a group launch that found every session place taken tries again. */
+  slotRetryMs() {
+    return this.featureReviewRetryMs ?? FEATURE_REVIEW_RETRY_MS
+  }
+
+  /** GitHub #85: whether `key` is waiting for a session place now (it tried within the last three retries). */
+  slotWaiting(key) {
+    const at = this.slotWaiters.get(key)
+    return at !== undefined && Date.now() - at < 3 * this.slotRetryMs()
+  }
+
+  /**
+   * GitHub #85: note that `key` found every place taken. The wait lasts until `endSlotWait` (it opened, or failed
+   * otherwise), however late a retry comes; only its priority over feature reviews lapses with the retries.
+   * @returns {boolean} true when this starts a wait (the first refusal), so the caller records it once.
+   */
+  noteSlotWait(key) {
+    const fresh = !this.slotWaiters.has(key)
+    this.slotWaiters.set(key, Date.now())
+    return fresh
+  }
+
+  /** GitHub #85: the wait of `key` is over. */
+  endSlotWait(key) {
+    this.slotWaiters.delete(key)
+  }
+
+  /** GitHub #85: a handoff or a group launch waits for a place; a feature review lets it go first. */
+  prioritySlotWaiting() {
+    for (const key of this.slotWaiters.keys()) if (this.slotWaiting(key)) return true
+    return false
+  }
+
   /**
    * Schedule one later evaluation for a session, keeping only the earliest.
    * The timer is unref'd so a pending re-check never keeps the process alive.
@@ -915,6 +1476,13 @@ export class RelayEngine {
         try {
           let chain = store.readChain(chainId)
           if (chain === undefined) continue
+          // GitHub #82 C8: a launch the Host before this one left running is over: said, and tried again (a launch
+          // that cannot go by itself leaves the card, with why).
+          if (chain.status === 'planning' && chain.launchPlan?.auto?.status === 'running' && !this.autoLaunching.has(chainId)) {
+            store.update(chainId, (record) => { if (record.launchPlan != null) record.launchPlan = { ...record.launchPlan, auto: { status: 'failed', at: new Date().toISOString(), message: 'Host stopped during the launch' } } })
+            void this.maybeAutoLaunch?.(chainId)
+            chain = store.readChain(chainId) ?? chain
+          }
           // A goal-owned blocker may outlive the goal that caused it: the
           // reader resumed or cleared the goal while the plugin was unloading.
           if (isGoalOwnedBlocker(chain.blocker)) {
@@ -925,6 +1493,8 @@ export class RelayEngine {
           if (chain.status === 'paused' && (chain.pausedBy === 'blocker' || chain.pausedBy === 'blocked')) {
             this.pauseHeadGoalForBlock(chain, store, 'blocked')
           }
+          // GitHub #94 suggestion 1: review parts the Host before this one was still opening are opened by this one.
+          if (chain.status === 'reviewing') this.resumeReviewParts(chain, store)
           if (chain.status !== 'active' && chain.status !== 'initializing') continue
           if (chain.currentSessionId === null || chain.currentSessionId === undefined) continue
           const agent = this.ctx.get('agents')?.get(chain.currentSessionId)
@@ -1087,13 +1657,21 @@ export class RelayEngine {
    * reads, edits, runs tests, and waits for jobs long before it writes one. That
    * work is the progress the stall check must see. The marker is process-local,
    * so after a reload the truth-source age decides again until the next event.
-   * Every session is recorded, not just resolved chain members: a reloaded head
-   * is found from its workspace lazily, and the stall check only reads the head.
    * @param {string} sessionId - the session that produced the event.
    * @returns {void}
    */
   noteActivity(sessionId) {
-    this.statsFor(sessionId).lastEventAt = Date.now()
+    const now = Date.now()
+    if (this.stats.has(sessionId) || this.members.has(sessionId)) {
+      this.statsFor(sessionId).lastEventAt = now
+      return
+    }
+    this.recentActivity.delete(sessionId)
+    this.recentActivity.set(sessionId, now)
+    if (this.recentActivity.size > 512) {
+      const oldest = this.recentActivity.keys().next().value
+      if (oldest !== undefined) this.recentActivity.delete(oldest)
+    }
   }
 
   /**
@@ -1147,7 +1725,7 @@ export class RelayEngine {
    * @param {{ cluster: boolean }} options - whether this is the cluster variant.
    * @returns {object} start result.
    */
-  beginChain({ agent, objective, cwd, maxHandoffs }, { cluster }) {
+  beginChain({ agent, objective, cwd, maxHandoffs, sources }, { cluster }) {
     const workspace = cwd ?? agent.session.header?.cwd
     if (typeof workspace !== 'string' || workspace.length === 0) {
       throw new RelayError(RELAY_CODES.invalid, 'the session has no working directory; pass cwd explicitly')
@@ -1159,9 +1737,15 @@ export class RelayEngine {
       throw new RelayError(RELAY_CODES.invalid, 'plan mode is active: finish the plan and have it approved first, then call relay_start and write the approved plan into PLAN.md and features.json')
     }
     const active = this.locate(agent.session)
-    if (active !== undefined && active.chain.status !== 'done' && active.chain.status !== 'failed') {
-      throw new RelayError(RELAY_CODES.invalid, `this session already belongs to chain ${active.chain.chainId}`)
+    // GitHub #82 E-F5: a session the chain retired (it handed the chain to a background head) is free to start another.
+    const retiredFrom = active?.chain.sessions.find(joined => joined.sessionId === agent.session.id)?.retiredAt != null
+    if (active !== undefined && !retiredFrom && active.chain.status !== 'done' && active.chain.status !== 'failed') {
+      // GitHub #45: a chain whose directory went with its workspace holds its sessions until a person deletes it.
+      const gone = !existsSync(join(active.store.truthDir, active.chain.chainId))
+      throw new RelayError(RELAY_CODES.invalid, `this session already belongs to chain ${active.chain.chainId}${gone ? ', whose directory is gone: delete that chain in the relay panel, then start again' : ''}`)
     }
+    // SB1: the baseline is read and checked before anything is written; a bad one creates no chain.
+    const baseline = sources === undefined ? undefined : loadBaseline(workspace, sources)
     const store = this.attach(ChainStore.forCwd(workspace, this.config.truthDir))
     const chain = store.create({
       objective,
@@ -1196,16 +1780,51 @@ export class RelayEngine {
       // stays `planning` until a human launches it.
       record.status = cluster ? 'planning' : 'initializing'
       if (cluster) record.mode = 'cluster'
+      // SB1/SB3: kept in relay.json, which the plugin seals from creation; `confirmed` is written by the plugin at the start, then only by the panel.
+      if (baseline !== undefined) record.sources = { file: baseline.file, set: baseline.set, importHash: baseline.hash, importedAt: joinedAt, confirmed: null }
     })
+    if (baseline !== undefined) {
+      store.appendProgress(chain.chainId, `- [${joinedAt}] source baseline ${baseline.file}: set ${baseline.set}, ${baseline.items.length} items (sha256 ${baseline.hash.slice(0, 12)})\n`)
+      // SB8: a workspace that keeps its truth out of git still commits baselines and ledgers.
+      if (!this.config.commitTruth) this.ensureLedgerGitignore(store)
+    }
+    const ledgerWarning = baseline === undefined ? undefined : this.noteLedgerIgnored(store.readChain(chain.chainId) ?? chain, store, 'start')
     this.remember(updated, store)
     this.members.set(agent.session.id, { chainId: chain.chainId, truthDir: store.truthDir })
     this.misses.delete(agent.session.id)
-    this.statsFor(agent.session.id)
+    // Retro P1: fresh supervisor state; what an earlier chain left here (a wrap-up sent, ready) is not this chain's.
+    this.stats.set(agent.session.id, newStats())
+    // Retro P1: a session an earlier chain retired (handed to a hosted head) works for this one now: without this its
+    // host record stayed retired, every prompt for it was dropped and its handoff could not open.
+    const controller = this.ctx.get('sessionController')
+    try {
+      controller?.adopt?.(agent.session.id)
+    } catch (error) {
+      this.warn(`could not adopt ${agent.session.id} for ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const startPressure = this.pressure(agent.session)
+    let handoffReadiness
+    try {
+      handoffReadiness = controller?.handoffReadiness?.(agent.session.id)
+    } catch (error) {
+      handoffReadiness = { ready: false, reason: error instanceof Error ? error.message : String(error) }
+    }
     this.record(store, chain.chainId, {
       kind: 'chain.started',
       actor: agent.session.id,
-      detail: { objective, maxHandoffs: chain.maxHandoffs, ...(cluster ? { mode: 'cluster' } : {}) },
+      detail: { objective, maxHandoffs: chain.maxHandoffs, ...(cluster ? { mode: 'cluster' } : {}), ...(baseline !== undefined ? { sources: { file: baseline.file, set: baseline.set, items: baseline.items.length } } : {}) },
     })
+    // The baseline as imported is confirmed now: a human confirmed it within seconds every time. A later change to it,
+    // and what this chain leaves out of it, still wait for a human.
+    if (baseline !== undefined) {
+      try {
+        this.confirmSources({ chainId: chain.chainId, by: 'auto' })
+      } catch (error) {
+        this.warn(`could not confirm the baseline of ${chain.chainId} at the start: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // GitHub #62: the workspace's .relay/defaults.json, in effect at once when a human approved this content before.
+    const projectDefaults = this.adoptProjectDefaults(store.readChain(chain.chainId) ?? updated, store)
     if (cluster) {
       // Without the service the planning prompt alone has to keep the session from editing code.
       const planMode = this.ctx.get('planMode')
@@ -1221,9 +1840,10 @@ export class RelayEngine {
       // A follow-up wakes the session: the instructions must run in
       // the next turn, not wait for the human to speak again.
       const truthDir = join(store.truthDir, chain.chainId)
+      const sourceInfo = baseline === undefined ? undefined : { file: baseline.file, set: baseline.set, count: baseline.items.length, origin: baseline.origin }
       agent.followup(relayMessage(cluster
-        ? renderClusterPlanningPrompt({ truthDir, objective, maxSessions: this.config.maxClusterSessions })
-        : renderInitializerPrompt({ truthDir, objective, commitTruth: this.config.commitTruth })))
+        ? renderClusterPlanningPrompt({ truthDir, objective, maxSessions: this.config.maxClusterSessions, sources: sourceInfo })
+        : renderInitializerPrompt({ truthDir, objective, commitTruth: this.config.commitTruth, sources: sourceInfo })))
     } catch (error) {
       this.warn(`could not queue the ${cluster ? 'planning' : 'initializer'} prompt: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -1233,7 +1853,53 @@ export class RelayEngine {
       truthDir: join(store.truthDir, chain.chainId),
       maxHandoffs: chain.maxHandoffs,
       ...(cluster ? { mode: 'cluster' } : {}),
+      ...(handoffReadiness === undefined ? {} : { handoff: handoffReadiness }),
+      // GitHub #65: a session that starts a chain with its context already past the wrap-up line is wrapped up at once.
+      ...(startPressure.ratio >= this.config.wrapupRatio ? { context: { ratio: Math.round(startPressure.ratio * 1000) / 1000, wrapupRatio: this.config.wrapupRatio, note: 'this session\'s context is already past the wrap-up line: write the truth source (features.json, PROGRESS.md, HANDOFF.md) now; the plugin asks for the wrap-up right away and hands the chain to a fresh session once it is written' } } : {}),
+      ...(projectDefaults === undefined ? {} : { projectDefaults }),
+      ...(baseline !== undefined ? { sources: { file: baseline.file, set: baseline.set, items: baseline.items.length, confirmed: 'as imported, at the start; a later change to it and the excludedSources list wait for a human in the relay panel', ...(ledgerWarning !== undefined ? { warning: ledgerWarning } : {}) } } : {}),
+      // GitHub #48: the checks a push runs, which the chain's own checks should cover.
+      ...((hook => hook === null ? {} : { prePushHook: { path: hook, note: `this repository runs ${hook} before every push; read it and fold its checks (lint, type checks, tests) into verifyFull, or statusCheck when they are quick, so the chain runs them before a human pushes, instead of its commits being stopped at the push` } })(prePushHook(workspace))),
     }
+  }
+
+  /**
+   * Ready is the gate the next session depends on: without a structured brief it starts blind. GitHub #82 E-F14: the
+   * relay_checkpoint tool asks it before it runs any verify, so a refused wrap-up writes and runs nothing.
+   * @returns {{ ok: false, code: string, message: string }|undefined} the refusal, or undefined.
+   */
+  readyRefusal(chain, store, self) {
+    const freshness = this.handoffFreshness(chain, store, self)
+    if (!freshness.fresh && freshness.reason === 'missing') {
+      return {
+        ok: false,
+        code: 'handoff_missing',
+        message: 'write HANDOFF.md with a <!-- relay:state --> block before ready=true',
+      }
+    }
+    // The session is still awake here, so asking it to rewrite the brief
+    // costs one more step; handing a stale brief over costs the next session.
+    if (!freshness.fresh && freshness.reason === 'incomplete') {
+      return {
+        ok: false,
+        code: 'handoff_incomplete',
+        message: `the <!-- relay:state --> block in HANDOFF.md has no ${freshness.lacks.join(' and no ')}: write the exact next action and the commands that verify the work before ready=true`,
+      }
+    }
+    if (!freshness.fresh) {
+      return {
+        ok: false,
+        code: 'handoff_stale',
+        message: 'HANDOFF.md is still the brief this session was handed; rewrite its <!-- relay:state --> block with what this session did and the next action before ready=true',
+      }
+    }
+    return undefined
+  }
+
+  /** GitHub #82 E-F14: `readyRefusal` for a session and the chain it names. */
+  readyRefusalOf(agent, chainId) {
+    const { chain, store } = this.resolveChain(agent, chainId)
+    return this.readyRefusal(chain, store, this.memberSession(chain, agent))
   }
 
   /**
@@ -1245,10 +1911,22 @@ export class RelayEngine {
    * }} input - checkpoint input.
    * @returns {object} checkpoint result.
    */
-  checkpoint({ agent, chainId, features, ready, blocked, note, addFeatures, reason, blocker, verified }) {
+  checkpoint({ agent, chainId, features, ready, blocked, note, addFeatures, reason, blocker, verified, excludeSources, commands, releaseSources, rulings }) {
     const resolved = this.resolveChain(agent, chainId)
     const { chain, store } = resolved
-    const self = this.memberSession(chain, agent)
+    const commandList = commandProposals(commands)
+    let self
+    try {
+      self = this.memberSession(chain, agent)
+    } catch (error) {
+      // GitHub #49: a retired session a human still talks to may only propose verify commands, which wait for the human.
+      // GitHub #70: and pass the current head a note (what it learned since: a research result, a file to read).
+      const proposalOnly = [ready, blocked, addFeatures, reason, blocker, verified, excludeSources, releaseSources, rulings].every(value => value === undefined)
+        && (commandList.length > 0 || (Array.isArray(features) && features.length > 0) || (typeof note === 'string' && note.trim().length > 0))
+        && (features ?? []).every(update => update !== null && typeof update === 'object' && typeof update.verify === 'string' && Object.keys(update).every(key => key === 'id' || key === 'verify'))
+      if (!(error instanceof RelayError && error.code === RELAY_CODES.retired && proposalOnly)) throw error
+      return this.proposeFromRetired(chain, store, agent, features ?? [], commandList, note)
+    }
     if (self?.role === 'reviewer') {
       throw new RelayError('reviewer_read_only', 'the reviewer only judges the delivery; submit it with relay_review')
     }
@@ -1256,20 +1934,41 @@ export class RelayEngine {
     if (chain.status === 'reviewing' || chain.status === 'awaiting_acceptance') {
       throw new RelayError('chain_under_review', `chain ${chain.chainId} is ${chain.status}; nothing changes until the review or the human decides`)
     }
+    // GitHub #82 E-F1: a delivered chain stays delivered; a blocker or a pass written now would open it again.
+    if (chain.status === 'done' || chain.status === 'failed') {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; start a new chain for more work`)
+    }
+    // GitHub #98: checked before anything is written.
+    const rulingsProblem = this.rulingsProblem(chain, rulings)
+    if (rulingsProblem !== undefined) throw new RelayError(RELAY_CODES.invalid, rulingsProblem)
     // The verification record is the plugin's, never the model's.
     if (Array.isArray(features) && features.some(update => update !== null && typeof update === 'object' && 'verification' in update)) {
       throw new RelayError(RELAY_CODES.invalid, 'verification is written by the plugin when it runs the verify command')
     }
     let patches = features
+    const capped = []
     if (Array.isArray(features) && features.length > 0) {
       patches = features.map((update) => {
         if (update === null || typeof update !== 'object') return update
+        // GitHub #82 V2: the plugin's cap (self-proof → smoke) is lifted only by a pass on a command that runs the code.
+        if (update.passes !== true && chain.coverageCaps?.[update.id] !== undefined && update.coverage !== undefined && update.coverage !== 'smoke') {
+          throw new RelayError(RELAY_CODES.invalid, `${update.id}: its coverage is capped at smoke (${chain.coverageCaps[update.id]}): its verify only reads what the sessions wrote. Give it a verify that runs the code and pass it again, or ask the human to accept the coverage`)
+        }
         if (update.passes === false) return { ...update, verification: null }
         if (update.passes !== true || !this.config.pluginVerify) return update
         const run = verified instanceof Map ? verified.get(update.id) : undefined
         if (run === undefined || run.exitCode !== 0) {
           throw new RelayError('verification_required', `${update.id}: a feature passes only after the plugin ran its verify command and it exited 0`)
         }
+        // OPT5: a command that only reads the sessions' own claims proves no more than smoke.
+        const cap = this.coverageCap(chain, store, update.id, update.verify)
+        if (cap !== undefined) {
+          capped.push({ id: update.id, reason: cap })
+          return { ...update, verification: run, coverage: 'smoke' }
+        }
+        // OPT16: capped before, not now (its command was changed to one that runs the code): back to what the
+        // session claims, full when it claims nothing, instead of the smoke left from the capped pass.
+        if (chain.coverageCaps?.[update.id] !== undefined && update.coverage === undefined) return { ...update, verification: run, coverage: 'full' }
         return { ...update, verification: run }
       })
     }
@@ -1278,6 +1977,9 @@ export class RelayEngine {
       if (ready === true) throw new RelayError(RELAY_CODES.workerReadOnly, 'a delegated worker cannot mark the session ready')
       if (Array.isArray(addFeatures) && addFeatures.length > 0) {
         throw new RelayError(RELAY_CODES.workerReadOnly, 'a delegated worker cannot add features')
+      }
+      if (Array.isArray(excludeSources) && excludeSources.length > 0) {
+        throw new RelayError(RELAY_CODES.workerReadOnly, 'a delegated worker cannot exclude source items')
       }
     }
     // acceptedBy is the human's signature, never the model's.
@@ -1296,30 +1998,80 @@ export class RelayEngine {
         }
       }
     }
+    // K33: a new command for a feature that has one is not written: it waits as a proposal a human approves.
+    const proposed = []
+    if (Array.isArray(patches) && patches.some(update => typeof update?.verify === 'string')) {
+      const current = store.readFeatures(chain.chainId)
+      patches = patches.map((update) => {
+        if (update === null || typeof update !== 'object' || typeof update.verify !== 'string') return update
+        const feature = current?.features.find(entry => entry.id === update.id)
+        if (feature === undefined || feature.verify.trim().length === 0 || feature.verify.trim() === update.verify.trim()) return update
+        proposed.push({ id: update.id, command: update.verify.trim() })
+        const { verify: _proposal, ...rest } = update
+        return rest
+      })
+    }
     // Structural edits are checked before any write, so a drifted file never
     // gets a partial patch applied on top of it.
     this.verifyFrozen(chain, store)
+    // GitHub #49: a project-level command is never written by a session: it always waits for a human.
+    const roots = store.readFeatures(chain.chainId)
+    if (commandList.length > 0 && roots === undefined) throw new RelayError(RELAY_CODES.invalid, 'there is no features.json yet: write statusCheck, verifyFast and verifyFull into it with the feature list')
+    for (const entry of commandList) {
+      if (String(roots?.[ROOT_SLOTS[entry.id]] ?? '').trim() !== entry.command) proposed.push(entry)
+    }
     // Ready is the gate the next session depends on: without a structured
     // brief it starts blind, so refuse before writing anything.
     if (ready === true) {
-      const freshness = this.handoffFreshness(chain, store, self)
-      if (!freshness.fresh && freshness.reason === 'missing') {
+      const refused = this.readyRefusal(chain, store, self)
+      if (refused !== undefined) return refused
+    }
+    let deferFreeze = false
+    // OPT21: a list is frozen only with acceptance items on every feature, and work appended later brings its own:
+    // they are what the reviews judge, and a feature without one can drift unnoticed.
+    if (this.config.requireAcceptance) {
+      const lacking = this.acceptanceLacking(chain, store, addFeatures)
+      // Only a note or a blocker, nothing about features: let it through, and leave the list unfrozen.
+      const aboutFeatures = (Array.isArray(patches) && patches.length > 0) || (Array.isArray(addFeatures) && addFeatures.length > 0) || ready === true
+      if (lacking.length > 0 && !aboutFeatures) deferFreeze = true
+      else if (lacking.length > 0) {
         return {
           ok: false,
-          code: 'handoff_missing',
-          message: 'write HANDOFF.md with a <!-- relay:state --> block before ready=true',
-        }
-      }
-      // The session is still awake here, so asking it to rewrite the brief
-      // costs one more step; handing a stale brief over costs the next session.
-      if (!freshness.fresh) {
-        return {
-          ok: false,
-          code: 'handoff_stale',
-          message: 'HANDOFF.md is still the brief this session was handed; rewrite its <!-- relay:state --> block with what this session did and the next action before ready=true',
+          code: 'acceptance_missing',
+          message: `every feature needs at least one acceptance item (an observable result that proves it) before the list is frozen or appended to; missing on ${lacking.slice(0, 20).join(', ')}${lacking.length > 20 ? ` and ${lacking.length - 20} more` : ''}. Write them in features.json (or in addFeatures) and checkpoint again.`,
         }
       }
     }
+    // OPT28: whether this checkpoint is the one that freezes the list, to look at every acceptance item once.
+    const frozenBefore = this.fingerprints.get(chain.chainId) !== undefined || this.guard.armed(chain.chainId)
+    // SB2–SB4: unknown ids are refused; the freeze waits for the human's confirmation of the baseline and a full mapping.
+    const exclusions = Array.isArray(excludeSources) ? excludeSources : []
+    let freezeHeld
+    {
+      // ready=true alone leaves the list unfrozen rather than refused: what is missing is often the human's confirmation,
+      // which the session cannot give, and its wrap-up must still go through.
+      const aboutFeatures = (Array.isArray(patches) && patches.length > 0) || (Array.isArray(addFeatures) && addFeatures.length > 0) || exclusions.length > 0
+      const freezing = !frozenBefore && !deferFreeze && chain.status !== 'planning'
+      // GitHub #62: the project's defaults wait for the human, or their plan checks did not pass on these files.
+      const held = freezing ? this.defaultsHoldFreeze(chain, store) : undefined
+      if (held !== undefined && aboutFeatures) return held
+      if (held !== undefined) { deferFreeze = true; freezeHeld = held.message }
+      const gate = this.sourcesCheckpoint(chain, store, { patches, addFeatures, excludeSources: exclusions, freezing, aboutFeatures })
+      if (gate.refusal !== undefined) return gate.refusal
+      if (gate.defer === true) deferFreeze = true
+    }
+    // GitHub #27: a list ready to freeze waits for the mapping review to pass it; the review opens once this
+    // checkpoint's changes are written.
+    let mappingPending = !frozenBefore && !deferFreeze && chain.status !== 'planning' && !this.mappingAllowsFreeze(chain, store)
+    if (mappingPending) deferFreeze = true
+    // GitHub #82 E-F14: proposals are written only once nothing above refused this checkpoint.
+    // One that keeps the old command whole and only adds checks after it is approved at once (`extendsCommand`).
+    const autoApproved = proposed.length > 0 ? this.proposeVerify(chain, store, agent?.session?.id ?? 'host', proposed) : []
+    const waiting = proposed.filter(entry => !autoApproved.includes(entry.id))
+    // GitHub #51: taking a source off a feature waits for a human, like a new verify command.
+    const released = releaseSources === undefined ? [] : this.proposeSourceRelease(chain, store, agent?.session?.id ?? 'host', releaseSources)
+    // GitHub #98: rulings wait for a human's look; nobody stops for them.
+    const ruled = rulings === undefined ? [] : this.recordRulings(chain, store, agent?.session?.id ?? 'host', rulings)
     // Snapshot before the write so the audit can name exactly what changed.
     const before = store.readFeatures(chain.chainId)?.features ?? []
     const beforePasses = new Map(before.map(feature => [feature.id, feature.passes]))
@@ -1335,16 +2087,36 @@ export class RelayEngine {
       ? store.appendFeatures(chain.chainId, addFeatures, reason ?? '').appended
       : []
     if (appended.length > 0) {
+      this.joinSplitGroups(store, chain.chainId, addFeatures)
       const document = store.readFeatures(chain.chainId)
       progress = document === undefined ? progress : featureProgress(document)
     }
+    if (exclusions.length > 0) {
+      const list = store.excludeSources(chain.chainId, exclusions.map(entry => ({ id: entry.id.trim(), reason: entry.reason.trim(), kind: entry.kind, ref: entry.ref })))
+      this.record(store, chain.chainId, { kind: 'sources.excluded', actor: agent?.session?.id ?? 'host', detail: { ids: exclusions.map(entry => entry.id.trim()), total: list.length } })
+    }
     // The initializer's first accepted list freezes it; an announced append
     // refreshes the fingerprint so it stays the frozen contract.
-    this.freezeFeatures(chain, store, agent?.session?.id, verified)
-    if (appended.length > 0) this.updateFingerprint(chain, store)
+    // The writes above may have changed what a passed review judged (appended features, sources, exclusions).
+    if (!deferFreeze && !frozenBefore && chain.status !== 'planning' && !this.mappingAllowsFreeze(store.readChain(chain.chainId) ?? chain, store)) {
+      deferFreeze = true
+      mappingPending = true
+    }
+    if (!deferFreeze) this.freezeFeatures(chain, store, agent?.session?.id, verified)
+    // Only a frozen list has a fingerprint to refresh: one written while the freeze waits (the baseline's confirmation,
+    // the mapping review) would read as frozen and keep the real freeze from ever happening.
+    if (appended.length > 0 && (frozenBefore || !deferFreeze)) this.updateFingerprint(chain, store)
+    // The list as written now is what the review judges; a list that changed since a passed round is judged again.
+    let mappingState = mappingPending ? this.maybeStartMappingReview(chain.chainId) : null
+    // A review that could not open at all (no session controller) ends at once and no longer holds this freeze.
+    if (mappingPending) {
+      const now = store.readChain(chain.chainId)
+      mappingState = now?.mappingReview ?? mappingState
+      if (now !== undefined && this.mappingAllowsFreeze(now, store) && this.freezeFeatures(now, store, agent?.session?.id, verified)) deferFreeze = false
+    }
     if (typeof note === 'string' && note.trim().length > 0) {
       const stamp = new Date().toISOString()
-      store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}- [${stamp}] ${note.trim()}\n`)
+      store.appendProgress(chain.chainId, `- [${stamp}] ${note.trim()}\n`)
     }
     if (ready === true && agent !== undefined) {
       this.statsFor(agent.session.id).ready = true
@@ -1355,20 +2127,34 @@ export class RelayEngine {
         record.readySessionId = agent.session.id
       })
     }
-    if (blocker !== undefined) this.recordBlocker(store, chain.chainId, blocker)
-    if (blocked === true) {
+    // A worker's blocker is its own (noteWorkerBlocker, below): the chain's single slot holds its head's question, which a
+    // worker's would replace (kadda eddde125: a worker asking the head to reclaim it twice wiped the head's open question).
+    if (blocker !== undefined && !worker) this.recordBlocker(store, chain.chainId, blocker)
+    // A blocked worker stops itself and its head is told; the chain and the other workers go on.
+    if (blocked === true && !worker) {
       store.update(chain.chainId, record => {
         if (record.status === 'planning') {
           // Planning ends only by launch or delete; the note stays visible without pausing.
           record.lastError = typeof note === 'string' && note.trim().length > 0 ? note.trim() : 'blocked by a session'
           return
         }
+        // GitHub #82 E-F8: a chain a human (or a limit) already paused stays paused by them: answering this blocker must
+        // not let go of their pause.
+        const heldByOther = record.status === 'paused' && record.pausedBy != null && record.pausedBy !== 'blocker' && record.pausedBy !== 'blocked'
         record.status = 'paused'
         // A blocker and blocked=true usually arrive together; the blocker owns
         // the pause so clearing it can release the chain.
-        record.pausedBy = record.blocker?.kind === 'external' ? 'blocker' : 'blocked'
+        if (!heldByOther) record.pausedBy = record.blocker?.kind === 'external' ? 'blocker' : 'blocked'
         record.lastError = typeof note === 'string' && note.trim().length > 0 ? note.trim() : 'blocked by a session'
       })
+      // blocked=true alone (no blocker object) also leaves the chain waiting for a person; a blocker already raised one.
+      // GitHub #82 E-F9: it becomes a blocker of its own, so the pane and the bot have something to clear it with.
+      const unblocked = store.readChain(chain.chainId)
+      if ((blocker === undefined || blocker === null) && unblocked?.status === 'paused' && unblocked.pausedBy === 'blocked' && unblocked.blocker == null) {
+        this.recordBlocker(store, chain.chainId, { kind: 'code', who: 'human', action: typeof note === 'string' && note.trim().length > 0 ? note.trim() : 'blocked by a session' })
+      } else if (blocker === undefined || blocker === null) {
+        this.notice(chain.chainId, 'blocker', { action: typeof note === 'string' && note.trim().length > 0 ? note.trim() : 'blocked by a session' })
+      }
     } else if (chain.status === 'planning') {
       // A blocked note must not stay on the chain for the whole planning phase.
       store.update(chain.chainId, record => { if (record.status === 'planning') record.lastError = null })
@@ -1404,8 +2190,10 @@ export class RelayEngine {
     for (const id of appended) {
       this.record(store, chain.chainId, { kind: 'feature.added', actor, detail: { id, reason } })
     }
+    // The continue limit stops nudges that changed nothing; a feature passing (a worker's too) is progress, so it lifts it.
+    if (after.some(feature => beforePasses.get(feature.id) === false && feature.passes)) this.liftContinueLimit(store, chain.chainId)
     this.releaseWaitingGroups(updated)
-    if (blocked === true && updated !== undefined && updated.status === 'paused') {
+    if (blocked === true && !worker && updated !== undefined && updated.status === 'paused') {
       // A session that reports itself blocked pauses the chain; its own goal
       // must stop too, or the goal driver sends it straight back to work.
       this.pauseHeadGoalForBlock(updated, store, 'blocked')
@@ -1418,64 +2206,143 @@ export class RelayEngine {
         detail: blocker === null || blocker === undefined ? {} : { kind: blocker.kind, action: blocker.action ?? null },
       })
     }
+    if (worker && (blocked === true || blocker !== undefined)) this.noteWorkerBlocker(chain, store, self, { blocker, note })
     // A pause, or features that passed or changed hands, change what the workers' goals should be doing.
-    this.syncWorkerGoals(chain, store)
+    // The calling worker is in its turn: it is retired when it goes idle (`evaluate`), not mid-call.
+    this.syncWorkerGoals(chain, store, agent?.session?.id)
     const passedNow = after.filter(feature => beforePasses.get(feature.id) === false && feature.passes)
-    if (worker && chain.mode === 'cluster' && passedNow.length > 0 && (updated?.status ?? chain.status) === 'active') {
-      this.notifyClusterHead(updated ?? chain, store, agent, after, passedNow)
+    const cappedNow = capped.filter(item => passedNow.some(feature => feature.id === item.id))
+    // GitHub #47: a pass whose verify leaves the code it changed untouched is said, not stopped.
+    const uncovered = this.config.pluginVerify ? this.uncoveredChanges(chain, store, after, passedNow.filter(feature => !cappedNow.some(item => item.id === feature.id))) : []
+    for (const item of uncovered) this.record(store, chain.chainId, { kind: 'verify.uncovered', actor, detail: item })
+    const uncapped = passedNow.filter(feature => chain.coverageCaps?.[feature.id] !== undefined && !cappedNow.some(item => item.id === feature.id))
+    if (cappedNow.length > 0 || uncapped.length > 0) {
+      store.update(chain.chainId, record => {
+        record.coverageCaps = { ...(record.coverageCaps ?? {}) }
+        for (const item of cappedNow) record.coverageCaps[item.id] = item.reason
+        for (const feature of uncapped) delete record.coverageCaps[feature.id]
+      })
+      for (const item of cappedNow) this.record(store, chain.chainId, { kind: 'coverage.capped', actor, detail: item })
     }
+    // GitHub #55: where it was passed from, so a group feature reworked outside its worktree is read where the work is.
+    const passedIn = typeof agent?.session?.header?.cwd === 'string' ? agent.session.header.cwd : undefined
+    // A group feature passed from outside its unmerged worktree: its verify still runs in the worktree, so say so now,
+    // not after a review found the worktree without the work.
+    const outsideGroup = passedIn === undefined ? [] : passedNow.flatMap((feature) => {
+      const planned = (chain.launchPlan?.groups ?? []).find(candidate => candidate.isolation === 'worktree' && candidate.features.includes(feature.id))
+      const group = planned === undefined ? undefined : (chain.launchPlan.results ?? []).find(result => result.id === planned.id)
+      if (group?.launched !== true || typeof group.worktree?.path !== 'string' || group.merge?.status === 'merged') return []
+      const here = resolve(passedIn)
+      if (here === resolve(group.worktree.path) || (typeof group.worktree.sessionCwd === 'string' && here === resolve(group.worktree.sessionCwd))) return []
+      return [`${feature.id} belongs to worktree group ${planned.id} (branch ${group.worktree.branch}, ${group.worktree.path}), not merged yet: its verify runs in that worktree, not here. Work done here is not on the group branch: commit it there (cherry-pick), or have the group merged first; its feature review reads this workspace and the worktree both`]
+    })
+    // OPT11: each feature that passed now is reviewed on its own while its builder still knows the code.
+    // GitHub #59: a feature whose acceptance needs another one first (a deploy) lists it in dependsOn; its review waits
+    // until every feature it depends on passes, instead of failing it for what cannot be seen yet.
+    const reviewWaits = []
+    if (this.config.featureReview && this.config.independentReview && chain.status !== 'planning') {
+      const passing = new Set(after.filter(feature => feature.passes).map(feature => feature.id))
+      const waitingFor = feature => (feature.dependsOn ?? []).filter(id => id !== feature.id && !passing.has(id) && after.some(other => other.id === id))
+      const deferred = { ...(store.readChain(chain.chainId)?.deferredReviews ?? {}) }
+      let changed = false
+      for (const feature of passedNow) {
+        const waits = waitingFor(feature)
+        if (waits.length === 0) { void this.queueFeatureReview(chain.chainId, feature.id, { passedIn }); continue }
+        deferred[feature.id] = { waitingFor: waits, ...(passedIn === undefined ? {} : { passedIn }), at: new Date().toISOString() }
+        changed = true
+        reviewWaits.push(`${feature.id} is reviewed once ${waits.join(', ')} pass${waits.length === 1 ? 'es' : ''} (its dependsOn)`)
+        this.record(store, chain.chainId, { kind: 'feature-review.deferred', actor: 'system', detail: { id: feature.id, waitingFor: waits } })
+      }
+      for (const [id, entry] of Object.entries(deferred)) {
+        if (passedNow.some(feature => feature.id === id)) continue
+        const feature = after.find(candidate => candidate.id === id)
+        // Reopened since: it is reviewed when it passes again.
+        if (feature?.passes !== true) { delete deferred[id]; changed = true; continue }
+        if (waitingFor(feature).length > 0) continue
+        delete deferred[id]
+        changed = true
+        void this.queueFeatureReview(chain.chainId, id, { passedIn: typeof entry?.passedIn === 'string' ? entry.passedIn : undefined })
+      }
+      if (changed) store.update(chain.chainId, (record) => { record.deferredReviews = deferred })
+    }
+    // OPT8: a pass changes a group branch; try its merges now rather than at the end.
+    if (chain.mode === 'cluster' && passedNow.length > 0) void this.probeClusterConflicts(chain.chainId)
+    // GitHub #82 C7: a worker of a single chain reports too; its head, idle once its own work is done, learns of it here.
+    if (worker && passedNow.length > 0 && (updated?.status ?? chain.status) === 'active') {
+      this.notifyClusterHead(updated ?? chain, store, agent, { features: after }, passedNow)
+    }
+    // K15: a takeover in the middle of a leg reads the brief: its mechanical part follows every checkpoint.
+    if (chain.status !== 'planning') this.refreshHandoffAuto(store.readChain(chain.chainId) ?? chain, store)
+    // SB7: the count the plugin computed, never one a session writes.
+    const sourcesReport = chain.sources == null ? undefined : this.refreshSources(store.readChain(chain.chainId) ?? chain, store, undefined, { write: false })
+    // GitHub #82 V4: a command this checkpoint set (or the freeze it made) is tried once before the work.
+    this.trialRunnable(chain.chainId)
     return {
       chainId: chain.chainId,
       status: updated?.status ?? chain.status,
       paused: updated?.status === 'paused',
       blocker: updated?.blocker ?? null,
       appended,
+      ...(ruled.length > 0
+        ? { rulingsRecorded: ruled, rulingsNote: 'recorded in decisions.md and listed for a human in the relay panel (待确认裁定); go on with the work: nobody waits for them. If a human overturns one, you are told with what they want instead' }
+        : {}),
+      ...(released.length > 0
+        ? { sourcesReleaseProposed: released, sourcesReleaseNote: 'nothing changed yet: a human approves or turns down each in the relay panel (待办) or the Feishu card, and you are told when they decide; until then the feature still delivers the item' }
+        : {}),
+      ...(autoApproved.length > 0
+        ? { verifyApproved: autoApproved, verifyApprovedNote: 'each new command keeps the old one whole and only adds checks after it, so the plugin approved it at once: it is the feature\'s verify from now on (a feature that was passing under the old command is open again: pass it with passes=true)' }
+        : {}),
+      ...(waiting.length > 0
+        ? { verifyProposed: waiting.map(entry => entry.id), verifyProposedNote: 'a feature that has a verify command keeps it, and a project-level command (commands: @full verifyFull, @fast verifyFast, @status statusCheck) is never written by a session; the new command waits for a human to approve it in the panel, and you are told when they decide' }
+        : {}),
+      ...(cappedNow.length > 0
+        ? { coverageCapped: cappedNow, coverageCappedNote: COVERAGE_CAP_NOTE }
+        : {}),
+      ...(uncovered.length > 0
+        ? { verifyMissesChanges: uncovered, verifyMissesChangesNote: 'these features passed, but their verify command names none of the code files they changed and runs no project-wide check (statusCheck, verifyFast, verifyFull, a test or lint script), so a lint error or a broken test there goes unseen until a push hook or a human finds it: run the project\'s checks on those files now, and propose a verify that exercises them (features[].verify) if it can' }
+        : {}),
+      ...(() => {
+        const looked = !frozenBefore && !deferFreeze && chain.status !== 'planning'
+          ? (store.readFeatures(chain.chainId)?.features ?? [])
+          : (Array.isArray(addFeatures) ? addFeatures : [])
+        const vague = vagueAcceptance(looked)
+        return vague.length > 0
+          ? { vagueAcceptance: vague, vagueAcceptanceNote: 'these acceptance items name no observable result a reviewer can check (a value, a message, a status, a file); they are sealed with the list, so if one is too vague, say so in decisions.md for a human rather than building to a guess' }
+          : {}
+      })(),
       featuresTotal: progress.total,
       featuresDone: progress.done,
       pending: progress.pending.map(feature => feature.id).slice(0, 20),
+      ...(sourcesReport === undefined ? {} : {
+        sources: sourcesReport.line,
+        ...(chain.sources?.confirmed == null ? { sourcesWaiting: 'a human confirms the baseline in the relay panel before the list is frozen; you are told when' } : {}),
+        ...(deferFreeze && !frozenBefore && chain.status !== 'planning' ? { frozen: false } : {}),
+      }),
+      ...(mappingState == null ? {} : {
+        mappingReview: this.mappingReviewView(mappingState),
+        mappingReviewNote: mappingState.status === 'running'
+          ? 'an independent reviewer is checking every acceptance item against its source before the list is frozen; do not start building, you are told the outcome in <relay_mapping_review>'
+          : mappingState.status === 'failed'
+            ? 'the mapping review found gaps (see <relay_mapping_review> and PROGRESS.md); change what it named (acceptance items, files, or the "## Code map" in PLAN.md) and checkpoint again; the same content is not judged again'
+            : undefined,
+      }),
+      ...(outsideGroup.length === 0 ? {} : { outsideGroup }),
+      ...(reviewWaits.length === 0 ? {} : { reviewWaits }),
+      ...(freezeHeld === undefined ? {} : { listNotFrozen: freezeHeld }),
+      // A head asked the human to accept partial coverage through a blocker option, which accepts nothing: the human
+      // then had to accept it in the pane as well.
+      ...(() => {
+        const open = passedNow.filter(feature => typeof feature.coverage === 'string' && feature.coverage !== 'full' && !coverageAccepted(feature)).map(feature => feature.id)
+        return open.length === 0 ? {} : { coverageToAccept: `${open.join(', ')} passed with reduced coverage: partial coverage is accepted when its feature review finds it a match (the human sees what it left out at the delivery); smoke coverage, or partial coverage without a feature review, is the human's to accept in the relay panel and the bot, as a to-do of its own. Do not raise a blocker for it (a text option the human picks accepts nothing); go on, and call relay_finish when the rest is done: it waits for the acceptance.` }
+      })(),
+      // GitHub #43: an independent review that could not run, until a reviewer answers again.
+      ...(() => {
+        const fault = this.liveReviewFault(store.readChain(chain.chainId))
+        return fault == null ? {} : { reviewsNotRunning: `${fault.what} did not run (${fault.reason})${fault.install ? '; independent reviews cannot open sessions here, usually a damaged plugin install: tell the human to reinstall the plugin' : '; tell the human if it keeps happening'}` }
+      })(),
       // Another chain in this workspace is building the same paths right now:
       // the session cannot pause it, so this is for the model to report upward.
       conflicts: this.crossChainConflicts(updated ?? chain, store.readFeatures(chain.chainId)),
-    }
-  }
-
-  /**
-   * Wake the cluster head when a worker gets features passing.
-   * A worker's evidence is a claim; the head has to re-run the verify commands,
-   * so it gets a short notice instead of discovering the pass on its next poll.
-   * @param {object} chain - chain record.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {object|undefined} agent - the worker that reported.
-   * @param {{ features?: Array<object> }|undefined} document - the updated features.
-   * @param {Array<object>} passed - features that flipped to passing in this checkpoint.
-   * @returns {void}
-   */
-  notifyClusterHead(chain, store, agent, document, passed) {
-    if (agent === undefined) return
-    const workerId = agent.session?.id ?? agent.id
-    if (typeof workerId !== 'string' || workerId.length === 0) return
-    const headId = chain.currentSessionId
-    if (typeof headId !== 'string' || headId === workerId) return
-    const head = this.ctx.get('agents')?.get(headId)
-    if (head === undefined) return
-    const features = document?.features ?? []
-    const owned = features.filter(feature => feature.assignedSessionId === workerId)
-    const remaining = owned.filter(feature => !feature.passes).map(feature => feature.id)
-    try {
-      head.followup(relayMessage(renderWorkerReportNotice({
-        chainId: chain.chainId,
-        truthDir: join(store.truthDir, chain.chainId),
-        workerSessionId: workerId,
-        passed: passed.map(feature => ({
-          id: feature.id,
-          title: feature.title ?? '',
-          coverage: feature.coverage ?? null,
-        })),
-        remaining,
-        total: owned.length,
-      })))
-    } catch (error) {
-      this.warn(`could not queue the worker report to ${headId}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -1515,6 +2382,109 @@ export class RelayEngine {
   }
 
   /**
+   * K15: the part of HANDOFF.md the plugin knows better than any session: progress, what is left, the workers,
+   * the blocker and the last progress lines, as of now. Written between `relay:auto` markers, which the freshness
+   * check ignores, so the session's own brief is still judged on what the session wrote.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - its store.
+   * @returns {void}
+   */
+  refreshHandoffAuto(chain, store) {
+    try {
+      const document = store.readFeatures(chain.chainId)
+      if (document === undefined) return
+      const features = document.features
+      const open = features.filter(feature => !feature.passes)
+      const next = open.filter(feature => feature.assignedSessionId === null || feature.assignedSessionId === undefined)
+        .sort((a, b) => Number(a.priority ?? 0) - Number(b.priority ?? 0))[0]
+      const workers = (chain.sessions ?? []).filter(session => typeof session.parentSessionId === 'string' && session.role !== 'reviewer'
+        && (session.retiredAt === null || session.retiredAt === undefined))
+      const tail = store.readProgress(chain.chainId).split(/\r?\n/).filter(line => line.trim().startsWith('- ')).slice(-5)
+      const blocker = chain.blocker
+      const lines = [
+        '<!-- relay:auto -->',
+        `## Current state (kept by the plugin, ${new Date().toISOString()}; the rest of this file is the sessions' brief)`,
+        `- Progress: ${features.length - open.length}/${features.length} features passing`,
+        ...(next === undefined ? [] : [`- Next unassigned feature: ${next.id} — ${clipFeatureText(next.title, 100)}`]),
+        ...(open.length === 0 ? [] : [`- Not passing: ${open.slice(0, 15).map(feature => feature.assignedSessionId ? `${feature.id} (${feature.assignedSessionId})` : feature.id).join(', ')}${open.length > 15 ? `, ${open.length - 15} more` : ''}`]),
+        ...workers.slice(0, 8).map(worker => {
+          const mine = features.filter(feature => feature.assignedSessionId === worker.sessionId)
+          return `- Worker ${worker.sessionId}: ${mine.filter(feature => feature.passes).length}/${mine.length} passed${worker.blocker ? `; blocked (${worker.blocker.kind ?? 'unspecified'}): ${clipFeatureText(worker.blocker.action, 160)}` : ''}`
+        }),
+        ...(blocker === null || blocker === undefined ? [] : [`- Blocker (${blocker.kind}, waits on ${blocker.who}): ${clipFeatureText(blocker.action || '(no action recorded)', 200)}`]),
+        // SB7: what the baseline says is left, computed here; the ledger file is written with it.
+        ...(() => {
+          const report = chain.sources == null ? undefined : this.refreshSources(chain, store, document)
+          return report === undefined ? [] : [`- ${report.line}`]
+        })(),
+        // GitHub #27: a list waiting for its mapping review is not to be built on yet.
+        ...(chain.mappingReview == null || this.fingerprints.get(chain.chainId) !== undefined ? [] : [(() => {
+          const state = chain.mappingReview
+          if (state.status === 'running' && !this.mappingRuns.has(chain.chainId)) return `- Mapping review (before the list is frozen): round ${state.round} was interrupted by a restart; checkpoint again (relay_propose in a cluster plan) to run it again`
+          return `- Mapping review (before the list is frozen): round ${state.round} ${state.status}${state.status === 'running' ? ': do not start building; wait for <relay_mapping_review>' : state.status === 'failed' ? ': fix the acceptance items it named (PROGRESS.md) and checkpoint again' : ''}`
+        })()]),
+        ...(tail.length === 0 ? [] : ['- Last progress lines:', ...tail.map(line => `  ${clipFeatureText(line.trim(), 200)}`)]),
+        '<!-- /relay:auto -->',
+      ]
+      store.writeHandoffAuto(chain.chainId, lines.join('\n'))
+    } catch (error) {
+      this.warn(`could not refresh the handoff brief of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * K32: a worker's blocker is kept on its own session entry, where relay_status shows it whatever later happens to
+   * the chain's single blocker, and the head is woken with it, as it is for a pass. `blocker: null` clears it.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - chain store.
+   * @param {{ sessionId: string }} self - the worker's session entry.
+   * @param {{ blocker?: { kind?: string, who?: string, action?: string }|null, note?: string }} input - what it reported.
+   * @returns {void}
+   */
+  noteWorkerBlocker(chain, store, self, { blocker, note }) {
+    const text = typeof note === 'string' ? note.trim() : ''
+    const userWords = blockerUserWords(blocker)
+    const options = userWords === null ? blockerOptions(blocker) : null
+    const optionActions = userWords === null ? blockerOptionActions(blocker) : null
+    const recommend = userWords === null ? blockerRecommend(blocker) : null
+    const entry = blocker === null ? null : {
+      kind: blocker?.kind ?? null,
+      who: userWords !== null ? 'human' : blocker?.who ?? (blocker?.kind === 'external' || options !== null ? 'human' : blocker === undefined ? null : 'model'),
+      action: blocker?.action || text || 'blocked',
+      ...(options === null ? {} : { options }),
+      ...(optionActions === null ? {} : { optionActions }),
+      ...(recommend === null ? {} : { recommend }),
+      ...(userWords === null ? {} : { userWords }),
+      since: new Date().toISOString(),
+    }
+    store.update(chain.chainId, record => {
+      const session = record.sessions.find(item => item.sessionId === self.sessionId)
+      if (session !== undefined) session.blocker = entry
+    })
+    if (entry === null) return
+    const human = entry.kind === 'external' || entry.who === 'human'
+    // The inbox lists a worker that waits on a human from its session entry; this makes it look now.
+    if (human) this.notice(chain.chainId, 'blocker', entry)
+    const open = (store.readFeatures(chain.chainId)?.features ?? [])
+      .filter(feature => feature.assignedSessionId === self.sessionId && !feature.passes).map(feature => feature.id)
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    try {
+      head?.followup(relayMessage([
+        '<relay_worker_blocked>',
+        `Worker ${self.sessionId} of chain ${chain.chainId} is blocked and stopped working${open.length > 0 ? ` on ${open.join(', ')}` : ''}.`,
+        `Blocker: ${entry.kind ?? 'unspecified'}, waits on ${entry.who ?? 'unspecified'}: ${entry.action}`,
+        ...(text.length > 0 && text !== entry.action ? [`Its note: ${text}`] : []),
+        human
+          ? 'Only a human can clear it: tell the human what is needed (the relay panel shows it), or settle it yourself if you can.'
+          : 'Answer it with relay_control action=continue sessionId=' + self.sessionId + ' note=<what it needs> (that clears its blocker and sets it to work), or take its features back with relay_control action=reclaim sessionId=' + self.sessionId + '.',
+        '</relay_worker_blocked>',
+      ].join('\n')))
+    } catch (error) {
+      this.warn(`could not tell the head that worker ${self.sessionId} is blocked: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
    * Store the current blocker on the chain record and pause external ones.
    * A blocker only a human can clear must stop the handoff chain: fresh sessions
    * cannot make progress and would burn the handoff budget.
@@ -1550,25 +2520,42 @@ export class RelayEngine {
     if (kind !== 'external' && kind !== 'code' && kind !== 'decision') {
       throw new RelayError(RELAY_CODES.invalid, 'blocker.kind must be external, code, or decision')
     }
+    const userWords = blockerUserWords(blocker)
+    const options = userWords === null ? blockerOptions(blocker) : null
+    const optionActions = userWords === null ? blockerOptionActions(blocker) : null
+    const recommend = userWords === null ? blockerRecommend(blocker) : null
     const description = {
       kind,
-      who: typeof blocker.who === 'string' ? blocker.who : kind === 'external' ? 'human' : 'model',
+      who: userWords !== null ? 'human' : typeof blocker.who === 'string' ? blocker.who : kind === 'external' || options !== null ? 'human' : 'model',
       action: typeof blocker.action === 'string' ? blocker.action : '',
+      // A choice the human makes with a button; the pick goes back to the session that asked (answerBlocker).
+      ...(options === null ? {} : { options }),
+      // GitHub #61: what a press of each option does beside answering (accept coverage, waive verifyFull).
+      ...(optionActions === null ? {} : { optionActions }),
+      // The option the session recommends and why, marked on the card and in the pane.
+      ...(recommend === null ? {} : { recommend }),
+      // GitHub #53: what only the user's own words in the session authorize; no button stands for them.
+      ...(userWords === null ? {} : { userWords }),
       since: new Date().toISOString(),
     }
+    this.notice(chainId, 'blocker', description)
     store.update(chainId, record => {
       record.blocker = description
       // A planning chain leaves `planning` only through launch or delete, so its blocker is recorded without a pause.
       // A review or a delivery already waits for a human; pausing it would step out of the state
       // machine, where only the panel can move those two states.
-      if (kind === 'external' && this.config.pauseOnExternalBlocker
+      // A chain a human paused stays paused by that human: clearing the blocker must not resume it.
+      if (kind === 'external' && this.config.pauseOnExternalBlocker && record.status !== 'paused'
         && record.status !== 'planning' && record.status !== 'reviewing' && record.status !== 'awaiting_acceptance') {
         record.status = 'paused'
         record.pausedBy = 'blocker'
         record.lastError = `external blocker: ${description.action || 'waiting for a human'}`
+      } else if (kind === 'external' && record.status === 'paused' && record.pausedBy === 'blocker') {
+        // A newer external blocker on a chain its blocker paused: the reason shown is the newer one.
+        record.lastError = `external blocker: ${description.action || 'waiting for a human'}`
       }
     })
-    store.writeProgress(chainId, `${store.readProgress(chainId).replace(/\s*$/, '\n')}- [${description.since}] blocked (${kind}, waits on ${description.who}): ${description.action || '(no action recorded)'}\n`)
+    store.appendProgress(chainId, `- [${description.since}] blocked (${kind}, waits on ${description.who}): ${description.action || '(no action recorded)'}\n`)
     store.appendLedger(chainId, 'decisions', `- [${description.since}] blocked (${kind}, waits on ${description.who}): ${description.action || '(no action recorded)'}`)
     const paused = store.readChain(chainId)
     // The chain is paused but its goal is not: a goal-round driver would keep
@@ -1583,13 +2570,73 @@ export class RelayEngine {
    * Clear a chain's blocker on a human's word that the blocking action is done.
    * A blocker mirrored from a blocked goal is owned by that goal: clearing it here
    * would only be undone by the next evaluation, so it is refused with the way out.
-   * @param {{ chainId: string }} input - chain identity.
+   * The session that raised it is told, with the human's note when they left one (what they did): a session told
+   * nothing only resumed, read its own blocker in PROGRESS and raised it again.
+   * @param {{ chainId: string, workers?: boolean, note?: string, tell?: boolean }} input - chain identity; workers:
+   *   also the workers' own blockers; note: what the human did; tell: false when the caller tells the session itself.
    * @returns {{ chainId: string, status: string, cleared: boolean }} the new status.
    */
-  clearBlocker({ chainId }) {
+  clearBlocker({ chainId, sessionId = null, workers: andWorkers = true, note = '', tell = true }) {
     const { chain, store } = this.findChain(chainId)
     const blocker = chain.blocker ?? null
-    if (blocker === null) return { chainId: chain.chainId, status: chain.status, cleared: false }
+    const said = typeof note === 'string' ? note.trim().slice(0, 1000) : ''
+    // GitHub #52: the human's word goes to the session that asked, and into the ledgers the next sessions read.
+    const tellCleared = (sessionId, cleared) => {
+      if (!tell) return
+      const now = new Date().toISOString()
+      const line = `human cleared the blocker${sessionId === chain.currentSessionId ? '' : ` of ${sessionId}`} (asked: ${cleared.action ?? ''})${said === '' ? ' with no note' : `: ${said}`}`
+      store.appendLedger(chain.chainId, 'decisions', `- [${now}] ${line}`)
+      store.appendProgress(chain.chainId, `- [${now}] ${line}\n`)
+      const text = ['<relay_blocker_cleared>', `A human cleared your blocker: ${cleared.action ?? ''}`, ...(said === ''
+        ? ['They left no note. Before going on, check whether what it waited for is done now (look, do not assume). If it still holds, ask again in other words, with options when it is a choice, rather than raising the same blocker again.']
+        : [`Their note: ${said}`, 'Go on accordingly; do not raise the same blocker again.']), '</relay_blocker_cleared>'].join('\n')
+      try {
+        const live = typeof sessionId === 'string' ? this.ctx.get('agents')?.get(sessionId) : undefined
+        if (live !== undefined) live.followup(relayMessage(text))
+        else this.keepUntold(store, chain.chainId, sessionId === chain.currentSessionId ? 'head' : sessionId, text)
+      } catch (error) {
+        this.warn(`could not tell ${sessionId} the blocker is cleared: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // One worker's blocker, cleared from its own item: the head's question and the other workers' stay open.
+    if (typeof sessionId === 'string' && sessionId.length > 0) {
+      const owner = chain.sessions.find(session => session.sessionId === sessionId)
+      if (owner === undefined || !this.isWorker(owner)) throw new RelayError(RELAY_CODES.invalid, `${sessionId} is not a delegated worker of chain ${chain.chainId}`)
+      const own = owner.blocker ?? null
+      if (own === null) return { chainId: chain.chainId, status: chain.status, cleared: false, woken: [] }
+      store.update(chain.chainId, record => {
+        const session = record.sessions.find(item => item.sessionId === sessionId)
+        if (session !== undefined) session.blocker = null
+      })
+      this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { sessionId, kind: own.kind, action: own.action, ...(said === '' ? {} : { note: said }) } })
+      tellCleared(sessionId, own)
+      this.statusCache = null
+      this.syncWorkerGoals(chain, store)
+      const woken = this.wakeWorkers(chain.chainId, 'blocker-cleared')
+      return { chainId: chain.chainId, status: chain.status, cleared: true, woken }
+    }
+    // K32: the human's word answers the workers' own blockers too (not when it answered only the chain's question).
+    const workers = andWorkers ? chain.sessions.filter(session => session.blocker !== null && session.blocker !== undefined) : []
+    if (workers.length > 0) {
+      store.update(chain.chainId, record => { for (const session of record.sessions) session.blocker = null })
+      for (const session of workers) {
+        this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { sessionId: session.sessionId, kind: session.blocker.kind, action: session.blocker.action, ...(said === '' ? {} : { note: said }) } })
+        tellCleared(session.sessionId, session.blocker)
+      }
+    }
+    // GitHub #82 E-F9: a chain left paused by blocked=true after its blocker went (blocker: null) is let go here too.
+    if (blocker === null && chain.status === 'paused' && chain.pausedBy === 'blocked') {
+      store.update(chain.chainId, record => {
+        if (record.status === 'paused' && record.pausedBy === 'blocked') Object.assign(record, { status: 'active', pausedBy: null, lastError: null })
+      })
+      this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { kind: null, action: chain.lastError ?? null, ...(said === '' ? {} : { note: said }) } })
+      tellCleared(chain.currentSessionId, { action: chain.lastError ?? '' })
+      const current = this.restartSupervision(chain.chainId, store)
+      const woken = this.wakeWorkers(chain.chainId, 'blocker-cleared')
+      this.nudgeFinish(chain.chainId, 'cleared the blocker')
+      return { chainId: chain.chainId, status: current?.status ?? 'active', cleared: true, woken }
+    }
+    if (blocker === null) return { chainId: chain.chainId, status: chain.status, cleared: workers.length > 0, woken: workers.length > 0 ? this.wakeWorkers(chain.chainId, 'blocker-cleared') : [] }
     if (typeof blocker.action === 'string' && blocker.action.startsWith(GOAL_BLOCKER_PREFIX)) {
       throw new RelayError(RELAY_CODES.invalid, 'this blocker follows a blocked goal; resume the goal in its session to clear it')
     }
@@ -1610,9 +2657,201 @@ export class RelayEngine {
       && typeof chain.currentSessionId === 'string') {
       this.statsFor(chain.currentSessionId).autoContinues = 0
     }
-    this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { kind: blocker.kind, action: blocker.action } })
+    this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { kind: blocker.kind, action: blocker.action, ...(said === '' ? {} : { note: said }) } })
+    tellCleared(chain.currentSessionId, blocker)
     const current = this.restartSupervision(chain.chainId, store)
-    return { chainId: chain.chainId, status: current?.status ?? chain.status, cleared: true }
+    const woken = this.wakeWorkers(chain.chainId, 'blocker-cleared')
+    this.nudgeFinish(chain.chainId, 'cleared the blocker')
+    return { chainId: chain.chainId, status: current?.status ?? chain.status, cleared: true, woken }
+  }
+
+  /**
+   * GitHub #53: the user answers a blocker only their own words answer, from the pane or the bot: the text goes to the
+   * background session that asked as a prompt of its own, word for word (as if typed there), and the blocker is cleared.
+   * @param {{ chainId: string, sessionId?: string|null, text: string, by?: string }} input - chain; the worker whose
+   *   blocker it is (none for the chain's); the user's words; who sent them (pane, or feishu:<open_id>).
+   * @returns {{ chainId: string, sessionId: string }} the session the words went to.
+   */
+  sayToSession({ chainId, sessionId = null, text, by = 'pane' }) {
+    const { chain, store } = this.findChain(chainId)
+    const words = typeof text === 'string' ? text.trim() : ''
+    if (words.length === 0 || words.length > 2000) throw new RelayError(RELAY_CODES.invalid, 'the words to say must be 1 to 2000 characters')
+    const owner = typeof sessionId === 'string' && sessionId.length > 0 ? chain.sessions.find(session => session.sessionId === sessionId) : null
+    if (owner === undefined) throw new RelayError(RELAY_CODES.invalid, `session ${sessionId} is not in chain ${chain.chainId}`)
+    const blocker = owner === null ? chain.blocker ?? null : owner.blocker ?? null
+    if (blockerUserWords(blocker) === null) throw new RelayError(RELAY_CODES.invalid, 'this blocker does not wait for the user\'s own words (it was answered or replaced)')
+    const target = owner === null ? chain.currentSessionId : owner.sessionId
+    const live = typeof target === 'string' ? this.ctx.get('agents')?.get(target) : undefined
+    if (live === undefined) {
+      throw new RelayError(RELAY_CODES.invalid, `${target ?? 'the session'} is not loaded: say it in its own window`)
+    }
+    if (live.background === true && typeof live.say === 'function') {
+      live.say(words)
+    } else if (typeof live.followup === 'function') {
+      // DSH sessions are interactive: deliver the human's words as the next
+      // prompt, with nothing of the plugin's around them.
+      live.followup({ id: `relay-words-${randomUUID()}`, role: 'user', content: [{ type: 'text', text: words }] })
+    } else {
+      throw new RelayError(RELAY_CODES.invalid, `${target ?? 'the session'} is not loaded: say it in its own window`)
+    }
+    const now = new Date().toISOString()
+    const line = `the user said in ${target} (${by}): ${words.slice(0, 300)} (asked: ${blocker.action ?? ''})`
+    this.record(store, chain.chainId, { kind: 'blocker.user-said', actor: 'human', detail: { sessionId: target, by, text: words.slice(0, 300), action: blocker.action } })
+    store.appendLedger(chain.chainId, 'decisions', `- [${now}] ${line}`)
+    store.appendProgress(chain.chainId, `- [${now}] ${line}\n`)
+    // The words are the answer: nothing of the plugin's is added to them.
+    if (owner === null) this.clearBlocker({ chainId: chain.chainId, workers: false, tell: false })
+    else {
+      store.update(chain.chainId, record => {
+        const session = record.sessions.find(item => item.sessionId === owner.sessionId)
+        if (session !== undefined) session.blocker = null
+      })
+      this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { sessionId: owner.sessionId, kind: blocker.kind, action: blocker.action } })
+      // Its goal stopped for its blocker (syncWorkerGoal) goes on with the answer.
+      this.syncWorkerGoals(chain, store)
+      this.statusCache = null
+    }
+    return { chainId: chain.chainId, sessionId: target }
+  }
+
+  /**
+   * GitHub #53: tool calls the permission check refused in a background session's turn. Recorded on the chain; and the
+   * blocker that session raised in that same turn is about what was refused, so no pick in the pane can answer it: it
+   * becomes one the user answers in the session (userWords), and its buttons go away.
+   * @param {string} relayId - the background session.
+   * @param {Array<{ tool: string, input: string }>} denied - the refused calls.
+   * @param {string} [turnStartedAt] - when the turn began (ISO).
+   * @returns {void}
+   */
+  noteDenied(relayId, denied, turnStartedAt) {
+    const membership = this.locate({ id: relayId })
+    if (membership === undefined) return
+    const { chain, store } = membership
+    this.record(store, chain.chainId, { kind: 'session.permission-denied', actor: 'system', detail: { sessionId: relayId, tools: denied } })
+    const raisedThisTurn = blocker => blocker != null && blockerUserWords(blocker) === null && typeof turnStartedAt === 'string'
+      && typeof blocker.since === 'string' && blocker.since >= turnStartedAt && !(typeof blocker.action === 'string' && blocker.action.startsWith(GOAL_BLOCKER_PREFIX))
+    const tools = [...new Set(denied.map(item => item.tool))].slice(0, 5)
+    const convert = blocker => {
+      const rest = { ...blocker }
+      delete rest.options
+      delete rest.optionActions
+      delete rest.recommend
+      return { ...rest, who: 'human', userWords: clipWords(blocker.action), denied: tools }
+    }
+    let changed = false
+    store.update(chain.chainId, record => {
+      if (record.currentSessionId === relayId && raisedThisTurn(record.blocker)) { record.blocker = convert(record.blocker); changed = true }
+      const own = record.sessions.find(session => session.sessionId === relayId)
+      if (own !== undefined && raisedThisTurn(own.blocker)) { own.blocker = convert(own.blocker); changed = true }
+    })
+    if (changed) {
+      this.record(store, chain.chainId, { kind: 'blocker.needs-user-words', actor: 'system', detail: { sessionId: relayId, tools } })
+      this.statusCache = null
+    }
+  }
+
+  /**
+   * A human picked one of the options a blocker offered. The pick is recorded (audit, decisions ledger, PROGRESS) and
+   * sent to the session that asked: the chain's current session for the chain's blocker, the worker for its own. The
+   * blocker is then cleared; for the chain's blocker the workers' own questions stay open.
+   * @param {{ chainId: string, sessionId?: string|null, choice: number }} input - chain, the worker whose blocker it
+   *   is (none for the chain's), and the index of the option picked.
+   * @returns {{ chainId: string, option: string, told: boolean }} what was picked and whether a live session was told.
+   */
+  answerBlocker({ chainId, sessionId = null, choice }) {
+    const { chain, store } = this.findChain(chainId)
+    const owner = typeof sessionId === 'string' && sessionId.length > 0 ? chain.sessions.find(session => session.sessionId === sessionId) : null
+    if (owner === undefined) throw new RelayError(RELAY_CODES.invalid, `session ${sessionId} is not in chain ${chain.chainId}`)
+    const blocker = owner === null ? chain.blocker ?? null : owner.blocker ?? null
+    const options = blockerOptions(blocker)
+    if (options === null) throw new RelayError(RELAY_CODES.invalid, 'this blocker offers no options to pick from (it was answered or replaced)')
+    const index = Number(choice)
+    if (!Number.isInteger(index) || index < 0 || index >= options.length) throw new RelayError(RELAY_CODES.invalid, `choice must be 0 to ${options.length - 1}`)
+    const option = options[index]
+    // GitHub #61: an option that does what a panel button does is done first, with this press; when it cannot be done
+    // (the feature does not pass yet, say) the error goes back to the human and the blocker stays.
+    const does = optionAction(Array.isArray(blocker.optionActions) ? blocker.optionActions[index] : null)
+    let did = null
+    if (does !== null && 'acceptCoverage' in does) {
+      this.acceptCoverage({ chainId: chain.chainId, featureId: does.acceptCoverage, accepted: true })
+      did = `accepted the partial coverage of ${does.acceptCoverage}`
+    } else if (does !== null) {
+      this.waiveVerifyFull({ chainId: chain.chainId, reason: does.waiveVerifyFull })
+      did = `waived verifyFull for one finish (reason: ${does.waiveVerifyFull})`
+    }
+    const now = new Date().toISOString()
+    const line = `human chose option ${index + 1} of ${options.length}: ${option} (asked: ${blocker.action})`
+    this.record(store, chain.chainId, { kind: 'blocker.answered', actor: 'human', detail: { ...(owner === null ? {} : { sessionId: owner.sessionId }), choice: index, option, action: blocker.action, ...(does === null ? {} : { does }) } })
+    store.appendLedger(chain.chainId, 'decisions', `- [${now}] ${line}`)
+    store.appendProgress(chain.chainId, `- [${now}] ${line}\n`)
+    if (owner === null) this.clearBlocker({ chainId: chain.chainId, workers: false, tell: false })
+    else {
+      store.update(chain.chainId, record => {
+        const session = record.sessions.find(item => item.sessionId === owner.sessionId)
+        if (session !== undefined) session.blocker = null
+      })
+      this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { sessionId: owner.sessionId, kind: blocker.kind, action: blocker.action } })
+      // Its goal stopped for its blocker (syncWorkerGoal) goes on with the answer.
+      this.syncWorkerGoals(chain, store)
+      this.statusCache = null
+    }
+    // The chain's question was asked by its current session (an earlier leg's question is answered to its successor).
+    const target = owner === null ? chain.currentSessionId : owner.sessionId
+    const live = typeof target === 'string' ? this.ctx.get('agents')?.get(target) : undefined
+    let told = false
+    const answer = [
+          '<relay_blocker_answer>',
+          `The human answered the blocker on chain ${chain.chainId}.`,
+          `Question: ${blocker.action}`,
+          `Chosen: option ${index + 1} — ${option}`,
+          ...(did === null ? [] : [`The plugin did what the option does, with the human's press: it ${did}.`]),
+          'Act on this choice now; it is recorded in the decisions ledger. Do not ask it again.',
+          'This pick reaches you as the plugin\'s message, not as the user\'s own words: if the permission check stops the action, do not retry it; raise a blocker with userWords (the sentence the user should say in this session).',
+          '</relay_blocker_answer>',
+        ].join('\n')
+    if (live !== undefined) {
+      try {
+        live.followup(relayMessage(answer))
+        told = true
+      } catch (error) {
+        this.warn(`could not tell ${target} the answer to its blocker: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // GitHub #82 E-F10: a session not here now gets it when it is next idle (the chain's question: whoever heads it then).
+    if (!told && typeof target === 'string') this.keepUntold(store, chain.chainId, owner === null ? 'head' : target, answer)
+    return { chainId: chain.chainId, option, told, ...(did === null ? {} : { did }) }
+  }
+
+  /**
+   * GitHub #82 E-F10: keep a human's answer for a session that cannot be told now; `deliverUntold` sends it when it is
+   * next idle. 'head' is whichever session heads the chain then.
+   * @param {import('./chain-store.js').ChainStore} store - the chain's store.
+   * @param {string} chainId - chain identity.
+   * @param {string} to - a session id, or 'head'.
+   * @param {string} text - the message.
+   */
+  keepUntold(store, chainId, to, text) {
+    store.update(chainId, (record) => { record.untold = [...(Array.isArray(record.untold) ? record.untold : []), { to, text, at: new Date().toISOString() }].slice(-20) })
+  }
+
+  /**
+   * GitHub #82 E-F10: send an idle session what a human answered while it could not be told.
+   * @returns {boolean} whether anything was sent (it now has a turn to take).
+   */
+  deliverUntold(chain, store, agent) {
+    const untold = Array.isArray(chain.untold) ? chain.untold : []
+    const isHead = chain.currentSessionId === agent.id
+    const mine = untold.filter(item => item.to === agent.id || (item.to === 'head' && isHead))
+    if (mine.length === 0) return false
+    store.update(chain.chainId, (record) => { record.untold = (record.untold ?? []).filter(item => !(item.to === agent.id || (item.to === 'head' && record.currentSessionId === agent.id))) })
+    for (const item of mine) {
+      try {
+        agent.followup(relayMessage(item.text))
+      } catch (error) {
+        this.warn(`could not tell ${agent.id} a human answer: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return true
   }
 
   /**
@@ -1624,6 +2863,102 @@ export class RelayEngine {
    * @param {import('./chain-store.js').ChainStore} store - its store.
    * @returns {object|undefined} the chain record as it is now.
    */
+  /**
+   * GitHub #21: a human removed what held the finish back (cleared a blocker, approved commands, waived verifyFull).
+   * When every feature passes, nothing else would set the idle head to work again, so it is told to finish.
+   * @param {string} chainId - chain identity.
+   * @param {string} why - what the human did, for the head and the audit.
+   * @returns {boolean} whether the head was told.
+   */
+  nudgeIdleFinish(chain, store, agent) {
+    const features = store.readFeatures(chain.chainId)?.features ?? []
+    const state = JSON.stringify(features.map(feature => [feature.id, feature.passes, feature.coverage ?? null, feature.acceptedBy ?? null]))
+    const stats = this.statsFor(agent.id)
+    if (stats.idleFinishState === state) return
+    if (this.nudgeFinish(chain.chainId, 'stands in the way of the finish any more', 'nothing')) stats.idleFinishState = state
+  }
+
+  nudgeFinish(chainId, why, who = 'the human') {
+    const { chain, store } = this.findChain(chainId)
+    if (chain.status !== 'active' || chain.blocker != null || this.finishingChains.has(chain.chainId)) return false
+    const features = store.readFeatures(chain.chainId)?.features ?? []
+    if (features.length === 0 || features.some(feature => feature.passes !== true)) return false
+    // Only when the finish could go through: unmerged groups it merges itself; anything else (coverage, approval) would refuse it again.
+    // A finish it would refuse outright (a list never frozen) is no finish to send it to.
+    let gate
+    try {
+      gate = this.finishGate({ chainId: chain.chainId })
+    } catch {
+      return false
+    }
+    if (gate.refusal?.blockers?.some(blocker => blocker.kind !== 'merge')) return false
+    // GitHub #57 / #61: a verifyFull that failed on this same code, with the same command and time limit and no waiver,
+    // fails again: the head is not sent to run it (a human cleared a blocker that asked for a waiver, say, without one).
+    const failed = this.fullFailureStands(chain, store)
+    if (failed !== null) {
+      this.record(store, chain.chainId, { kind: 'chain.finish-held', actor: 'host', detail: { why, verifyFull: failed.command, timedOut: failed.timedOut } })
+      return false
+    }
+
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    if (head === undefined) return false
+    try {
+      head.followup(relayMessage(`<relay_finish_ready>\nChain ${chain.chainId}: every feature passes and ${who} ${why}. Call relay_finish now.\n</relay_finish_ready>`))
+    } catch (error) {
+      this.warn(`could not tell the head of ${chain.chainId} to finish: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+    this.record(store, chain.chainId, { kind: 'chain.finish-nudged', actor: 'host', detail: { why } })
+    return true
+  }
+
+  /**
+   * GitHub #57: the chain's last failed verifyFull, when nothing a human can change has changed since: the same command,
+   * the same time limit, no waiver, and the workspace at the same fingerprint. A run then ends as it did.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - its store.
+   * @returns {{ command: string, fingerprint: string, timeoutSeconds: number, timedOut: boolean, at: number }|null} the failure, or null.
+   */
+  /**
+   * EFF1 / review of #99: the commands the last final run (or a merged group's re-verify) passed, with the code they
+   * passed on and the parts of them; from memory, or the chain record after a Host restart.
+   * @returns {{ fingerprint: string, runs: Map<string, object>, parts: string[] }|undefined}
+   */
+  finalPassesOf(chainId, store) {
+    const held = this.finalPasses.get(chainId)
+    if (held !== undefined) return held
+    const kept = store.readChain(chainId)?.finalPasses
+    if (kept == null || typeof kept.fingerprint !== 'string') return undefined
+    return { fingerprint: kept.fingerprint, runs: new Map(Object.entries(kept.runs ?? {})), parts: Array.isArray(kept.parts) ? kept.parts : [] }
+  }
+
+  /** Keep (or, with null, forget) a chain's final passes, in memory and on its record (run records cut short). */
+  keepFinalPasses(chainId, store, value) {
+    if (value === null) this.finalPasses.delete(chainId)
+    else this.finalPasses.set(chainId, value)
+    const stored = value === null ? undefined : {
+      fingerprint: value.fingerprint,
+      runs: Object.fromEntries([...value.runs].map(([command, run]) => [command, { command, exitCode: run.exitCode, signal: run.signal ?? null, timedOut: run.timedOut === true, durationMs: run.durationMs, at: run.at, head: run.head ?? null, outputTail: String(run.outputTail ?? '').slice(-500) }])),
+      parts: value.parts ?? [],
+    }
+    try {
+      store.update(chainId, (record) => {
+        if (stored === undefined) delete record.finalPasses
+        else record.finalPasses = stored
+      })
+    } catch (error) {
+      this.warn(`could not keep the final passes of ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  fullFailureStands(chain, store) {
+    const failed = this.fullFailures.get(chain.chainId)
+    if (failed === undefined || failed.fingerprint === null || chain.verifyFullWaiver != null) return null
+    if (failed.timeoutSeconds !== this.timeoutOf(chain)) return null
+    if (String(store.readFeatures(chain.chainId)?.verifyFull ?? '').trim() !== failed.command) return null
+    return contentFingerprint(chain.cwd, store.truthDir) === failed.fingerprint ? failed : null
+  }
+
   restartSupervision(chainId, store) {
     const current = store.readChain(chainId)
     // The workers' goals follow the chain, including a chain that is still stopped.
@@ -1654,10 +2989,43 @@ export class RelayEngine {
       throw new RelayError(RELAY_CODES.invalid, 'chainId is required')
     }
     const { chain, store } = this.findChain(chainId)
+    // GitHub #44: a finished chain whose directory is gone (its worktree deleted) has nothing to move to the trash;
+    // what is kept of it here (seal, index entry, fingerprint) is dropped, so it leaves the list. GitHub #45: so is
+    // one not finished, which held its sessions with nothing left to pause; its head's goal stops with it.
+    if (!existsSync(join(store.truthDir, chain.chainId))) {
+      const sessionIds = chain.sessions.map(session => session.sessionId)
+      if (chain.status !== 'done') {
+        const running = sessionIds.filter(sessionId => this.ctx.get('agents')?.get(sessionId)?.status === 'running')
+        if (running.length > 0) throw new RelayError(RELAY_CODES.busy, `session ${running[0]} is running; wait for its turn to end before deleting the chain`)
+        const head = this.headGoal(chain)
+        if (head !== undefined && head.view.phase === 'active' && typeof head.goals.pause === 'function') {
+          try { head.goals.pause(head.agent, { id: head.view.id, revision: head.view.revision }) } catch (error) {
+            this.warn(`could not pause the goal of ${head.agent.id} for deleted: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
+      }
+      this.seals.remove(chain.chainId)
+      try {
+        this.chainIndex.forget(chain.chainId)
+        this.fingerprints.remove(chain.chainId)
+      } catch (error) {
+        this.warn(`chain ${chain.chainId} was deleted but its index entry or fingerprint remains: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      for (const sessionId of sessionIds) {
+        this.members.delete(sessionId)
+        this.stats.delete(sessionId)
+      }
+      this.statusCache = null
+      return { chainId: chain.chainId, status: chain.status, sessions: sessionIds, title: chain.title, deletedAt: new Date().toISOString(), trashDir: null }
+    }
     // A tampered chain cannot be paused (nothing may be written), and it is already stopped.
     const tampered = this.guard.tamperOf(chain.chainId) !== null
     if (!tampered && (chain.status === 'active' || chain.status === 'initializing' || chain.status === 'reviewing')) {
       throw new RelayError(RELAY_CODES.invalid, 'pause the chain before deleting it')
+    }
+    // A finish, a merge or a handoff still writing to the chain would write into the trash, or fail half-way.
+    if (this.finishingChains.has(chain.chainId) || this.busyChains.has(chain.chainId)) {
+      throw new RelayError(RELAY_CODES.busy, `chain ${chain.chainId} is ${this.finishingChains.has(chain.chainId) ? 'finishing' : this.busyChains.labelOf(chain.chainId) ?? 'busy'}; delete it once that is over`)
     }
     const agents = this.ctx.get('agents')
     const running = chain.sessions
@@ -1824,7 +3192,10 @@ export class RelayEngine {
     this.remember(restored, store)
     try {
       const document = store.readFeatures(chainId)
-      if (document !== undefined) this.fingerprints.set(chainId, document.features)
+      // GitHub #82 E-F17: only a list that was frozen before it was deleted; an unfrozen one still freezes at a checkpoint.
+      // The seal says so (its frozen list); a chain with no seal at all (an older plugin's) is taken as frozen, as before.
+      const wasFrozen = this.guard.armed(chainId) || this.guard.seals.get(chainId) === undefined
+      if (document !== undefined && wasFrozen) this.fingerprints.set(chainId, document.features)
     } catch (error) {
       this.warn(`chain ${chainId} was restored but its feature fingerprint could not be rebuilt: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -1861,6 +3232,13 @@ export class RelayEngine {
     if (store.readChain(chainId) !== undefined) {
       throw new RelayError(RELAY_CODES.invalid, `chain ${chainId} is live; delete it before purging`)
     }
+    // K12: the record of the chain's group worktrees goes with the purge; read it first.
+    let groups = []
+    try {
+      const record = JSON.parse(readFileSync(join(store.trashPaths(chainId).dir, 'relay.json'), 'utf8'))
+      groups = (record.launchPlan?.results ?? []).filter(result => typeof result.worktree?.path === 'string' && result.merge?.cleaned !== true)
+        .map(result => ({ id: result.id, cwd: record.cwd, path: result.worktree.path, branch: result.worktree.branch }))
+    } catch { /* no record: nothing to clean */ }
     store.purgeTrash(chainId)
     try {
       this.seals.remove(chainId)
@@ -1872,7 +3250,37 @@ export class RelayEngine {
     } catch (error) {
       this.warn(`chain ${chainId} was purged but its tombstone remains: ${error instanceof Error ? error.message : String(error)}`)
     }
-    return { chainId, purged: true, title: entry.title || entry.objective || chainId }
+    const result = { chainId, purged: true, title: entry.title || entry.objective || chainId }
+    if (groups.length === 0) return result
+    return this.purgeGroupWorktrees(chainId, groups).then(kept => (kept.length === 0 ? result : { ...result, kept }))
+  }
+
+  /**
+   * K12: a purged chain's group worktrees and branches. A clean worktree is removed and a branch already merged into
+   * the workspace is deleted; uncommitted changes or unmerged commits are work nobody else holds, so those stay and
+   * are named in the purge result, and in the log, for the person to settle.
+   * @param {string} chainId - the purged chain.
+   * @param {Array<{ id: string, cwd: string, path: string, branch: string }>} groups - its group worktrees.
+   * @returns {Promise<Array<{ id: string, path: string, branch: string, reason: string }>>} what was kept.
+   */
+  async purgeGroupWorktrees(chainId, groups) {
+    const kept = []
+    for (const group of groups) {
+      try {
+        if (existsSync(join(group.path, '.git')) && await worktreeIsDirty(group.path)) {
+          kept.push({ id: group.id, path: group.path, branch: group.branch, reason: 'uncommitted changes in the worktree' })
+          continue
+        }
+        const { leftover } = await cleanupGroupWorktree({ cwd: group.cwd, path: group.path, branch: group.branch, keepUnmerged: true })
+        if (leftover !== null) void removeFolder(leftover).catch(() => {})
+      } catch (error) {
+        if (typeof error?.leftover === 'string') void removeFolder(error.leftover).catch(() => {})
+        // `git branch -d` refuses a branch that is not merged; the worktree may be gone already.
+        kept.push({ id: group.id, path: group.path, branch: group.branch, reason: error instanceof Error ? error.message : String(error) })
+      }
+    }
+    for (const item of kept) this.warn(`purged chain ${chainId} left group ${item.id} (${item.branch} at ${item.path}): ${item.reason}`)
+    return kept
   }
 
   /**
@@ -1890,13 +3298,24 @@ export class RelayEngine {
         return { ok: false, code: 'verification_required', message: 'finishing runs every verify command first; use finishVerified' }
       }
       const regressed = []
+      const suspects = []
       const patches = []
       for (const feature of document.features) {
         const command = resolveVerify(feature, document)
         const run = finalRun.runs.get(command)
-        if (run === undefined || run.exitCode !== 0) {
+        // GitHub #83: it passed this command on this same commit in another Host process (another temporary
+        // directory, another version) and fails now: once per earlier pass, it is not reopened but named.
+        const before = feature.verification
+        const suspect = run !== undefined && run.exitCode !== 0 && feature.passes === true && before?.exitCode === 0 && before.timedOut !== true
+          && before.command === command && typeof run.head === 'string' && before.head === run.head
+          && Number.isInteger(before.pid) && Number.isInteger(run.pid) && before.pid !== run.pid
+          && !this.environmentSuspects.has(`${chain.chainId}\0${feature.id}\0${before.at}`)
+        if (suspect) {
+          this.environmentSuspects.add(`${chain.chainId}\0${feature.id}\0${before.at}`)
+          suspects.push({ id: feature.id, command, exitCode: run.exitCode, timedOut: run.timedOut === true, head: run.head, before: { pid: before.pid, tempRoot: before.tempRoot ?? null, at: before.at }, now: { pid: run.pid, tempRoot: run.tempRoot ?? null }, outputTail: clipTail(run.outputTail) })
+        } else if (run === undefined || run.exitCode !== 0) {
           regressed.push({ id: feature.id, command, exitCode: run?.exitCode ?? null, timedOut: run?.timedOut === true, outputTail: clipTail(run?.outputTail) })
-          patches.push({ id: feature.id, passes: false, verification: run ?? null })
+          patches.push({ id: feature.id, passes: false, verification: run ?? null, ...releaseIfOwnerGone(chain, feature) })
         } else {
           patches.push({ id: feature.id, verification: run })
         }
@@ -1905,20 +3324,41 @@ export class RelayEngine {
       for (const item of regressed) {
         this.record(store, chain.chainId, { kind: 'feature.regressed', actor: 'system', detail: { id: item.id, command: item.command, exitCode: item.exitCode } })
       }
+      for (const item of suspects) {
+        this.record(store, chain.chainId, { kind: 'feature.environment-suspected', actor: 'system', detail: { id: item.id, command: item.command, exitCode: item.exitCode, head: item.head, before: item.before, now: item.now } })
+      }
       const full = finalRun.full
       const blockers = []
-      if (regressed.length > 0) {
+      if (suspects.length > 0) {
+        const first = suspects[0]
+        const where = (side) => `Host pid ${side.pid}${side.tempRoot === null ? '' : `, temporary directory ${side.tempRoot}`}`
         blockers.push({
-          kind: 'regressed',
-          message: `${regressed.length} features no longer pass their verify command at the current state and were reopened.`,
-          items: regressed.slice(0, 20),
+          kind: 'environment',
+          message: `${suspects.length} features (${suspects.map(item => item.id).slice(0, 10).join(', ')}) passed their verify command on this same commit (${String(first.head).slice(0, 9)}) in another Host process (${where(first.before)}) and fail now (${where(first.now)}); they were not reopened, as the cause may be the environment rather than the code. Read the output: a test that depends on the temporary directory, the user or a program on the PATH points to the environment. If the code changed since (uncommitted work), fix it. Finishing again runs them once more: a second failure reopens them.`,
+          items: suspects.slice(0, 20),
         })
       }
-      if (full !== null && full.exitCode !== 0) {
+      if (regressed.length > 0) {
+        const cause = regressionCause(regressed, chain.cwd)
+        blockers.push({
+          kind: 'regressed',
+          message: [`${regressed.length} features no longer pass their verify command at the current state and were reopened.`, ...cause].join(' '),
+          items: regressed.slice(0, 20),
+          ...(cause.length > 0 ? { cause } : {}),
+        })
+      }
+      // K45 (GitHub #15): a human may let a failing verifyFull pass for one finish, with a reason, in the panel.
+      // GitHub #82 V5: a waiver given for another verifyFull command does not cover this one.
+      const waiver = chain.verifyFullWaiver != null && (chain.verifyFullWaiver.command === undefined || chain.verifyFullWaiver.command === full?.command) ? chain.verifyFullWaiver : null
+      const waived = full !== null && full.exitCode !== 0 && waiver !== null
+      if (full !== null && full.exitCode !== 0 && !waived) {
         blockers.push({
           kind: 'verifyFull',
-          message: `verifyFull failed (exit ${full.exitCode ?? 'none'}${full.timedOut ? ', timed out' : ''}).`,
-          items: [{ command: full.command, exitCode: full.exitCode, outputTail: clipTail(full.outputTail) }],
+          // GitHub #57: a command killed at the time limit did not fail; what gets past it differs.
+          message: full.timedOut === true
+            ? `verifyFull timed out: it was still running after ${this.timeoutOf(chain)} s (verifyTimeoutSeconds) and was killed, so it neither passed nor failed. Running it again on the same code times out again. Only a human gets past it, in the relay panel: raise 「verify 命令超时（秒）」 on the settings page (it takes effect at once), change the verifyFull command on the 功能 page, or waive it for one finish there with a reason (「豁免整体验证一次」). To ask, offer the waiver as a blocker option that does it (options[].does.waiveVerifyFull). Clearing a blocker does none of these.`
+            : `verifyFull failed (exit ${full.exitCode ?? 'none'}). Only a human gets past it, in the relay panel: change the verifyFull command on the 功能 page, or waive it for one finish there with a reason (「豁免整体验证一次」); to ask, offer the waiver as a blocker option that does it (options[].does.waiveVerifyFull). Clearing a blocker does neither.`,
+          items: [{ command: full.command, exitCode: full.exitCode, ...(full.timedOut === true ? { timedOut: true, timeoutSeconds: this.timeoutOf(chain) } : {}), outputTail: clipTail(full.outputTail) }],
         })
       }
       if (blockers.length > 0) {
@@ -1931,7 +3371,14 @@ export class RelayEngine {
         }
       }
     }
-    store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}- [${new Date().toISOString()}] finish requested: ${evidence}\n`)
+    // K45: a waiver is good for one finish that gets this far, whether it was needed or not.
+    if (chain.verifyFullWaiver != null) store.update(chain.chainId, (record) => { delete record.verifyFullWaiver })
+    if (this.config.pluginVerify && finalRun?.full != null && finalRun.full.exitCode !== 0 && chain.verifyFullWaiver != null) {
+      const waiver = chain.verifyFullWaiver
+      this.record(store, chain.chainId, { kind: 'verify.full-waived', actor: 'human', detail: { command: finalRun.full.command, exitCode: finalRun.full.exitCode, reason: waiver.reason, by: waiver.by, at: waiver.at } })
+      store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] verifyFull failed (exit ${finalRun.full.exitCode ?? 'none'}) and was waived for this finish: ${waiver.reason}\n`)
+    }
+    store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] finish requested: ${evidence}\n`)
     this.record(store, chain.chainId, {
       kind: 'chain.finish-requested',
       actor,
@@ -1997,8 +3444,17 @@ export class RelayEngine {
     if (chain.status === 'reviewing' || chain.status === 'awaiting_acceptance' || chain.status === 'done') {
       throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; it is already past finishing`)
     }
+    // GitHub #82 E-F13: a chain a human paused, or that waits on them, finishes once they let it go on.
+    if (chain.status === 'paused' && !['session', 'blocked'].includes(chain.pausedBy ?? '')) {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is paused (${chain.pausedBy ?? 'by a human'}); it finishes after the human resumes it`)
+    }
     const document = store.readFeatures(chain.chainId)
     if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
+    // GitHub #82 V1: a list never frozen skipped the freeze's checks (acceptance, the reset of passes written by hand,
+    // the project defaults, the mapping review): a relay_checkpoint freezes it first.
+    if (this.fingerprints.get(chain.chainId) === undefined && !this.guard.armed(chain.chainId)) {
+      throw new RelayError(RELAY_CODES.incomplete, `the feature list of ${chain.chainId} was never frozen; call relay_checkpoint (it freezes the list, or says what holds it), then finish`)
+    }
     this.verifyFrozen(chain, store)
     const progress = featureProgress(document)
     if (progress.total === 0) {
@@ -2024,7 +3480,8 @@ export class RelayEngine {
           items: missing.slice(0, 20).map(id => ({ id })),
         })
       }
-      const unapproved = commands.filter(entry => !entry.approved)
+      const unapproved = commands.filter(entry => !entry.approved && isGateCommand(entry))
+      this.askScriptApproval(chain.chainId, unapproved)
       if (unapproved.length > 0) {
         blockers.push({
           kind: 'approval',
@@ -2048,23 +3505,41 @@ export class RelayEngine {
         })
       }
     }
+    // claude-relay: a worktree group's code reaches the workspace only when its branch is merged;
+    // a verify that passes in the workspace without it proves nothing about that group.
+    const unmerged = (Array.isArray(chain.launchPlan?.results) ? chain.launchPlan.results : [])
+      .filter(item => item.launched === true && item.worktree !== undefined && item.merge?.status !== 'merged')
+    if (unmerged.length > 0) {
+      blockers.push({
+        kind: 'merge',
+        message: `${unmerged.length} worktree groups are not merged into the workspace yet; a finish merges each one whose features all pass (autoMergeOnFinish), or merge them in the panel (a branch merged with git counts by itself once it is part of HEAD and its worktree is clean on that branch).`,
+        items: unmerged.slice(0, 20).map(item => ({ group: item.id, branch: item.worktree.branch, merge: item.merge?.status ?? null })),
+      })
+    }
     // Partial coverage counts only when the panel wrote `human` and stamped
     // `acceptedAt`. Free text typed into features.json, or a hand-written
     // `human` without the stamp, does not release the gate.
     const partial = this.config.requireHumanAcceptedCoverage
-      ? document.features.filter(feature => feature.coverage !== 'full'
-        && (feature.acceptedBy !== 'human' || typeof feature.acceptedAt !== 'string'))
+      ? document.features.filter(feature => feature.coverage !== 'full' && !coverageAccepted(feature))
       : []
+    // SB5: every baseline item has somewhere to go, and a human confirmed what changed or is left out.
+    const sourcesBlocker = this.sourcesFinishBlocker(chain, document)
+    if (sourcesBlocker !== undefined) blockers.push(sourcesBlocker)
     if (partial.length > 0) {
       blockers.push({
         kind: 'coverage',
-        message: `${partial.length} features only reach partial coverage and are not accepted by a human yet; accept them in the panel (a hand-edited acceptedBy does not count).`,
+        message: `${partial.length} features only reach partial coverage and are not accepted yet (a human accepts them in the panel; a feature review that finds a partial one a match accepts it; a hand-edited acceptedBy does not count).`,
         items: partial.slice(0, 20).map(feature => ({
           id: feature.id,
           coverage: feature.coverage,
           acceptedBy: typeof feature.acceptedBy === 'string' ? feature.acceptedBy.slice(0, 60) : null,
         })),
       })
+    }
+    // GitHub #54: a feature review a human has not settled yet (keep the accepted partial coverage, or reopen).
+    const disputed = Object.keys(chain.reviewDisputes ?? {})
+    if (disputed.length > 0) {
+      blockers.push({ kind: 'review-disputes', message: `a feature review found ${disputed.join(', ')} wrong after a human accepted its partial coverage; the human keeps or reopens it in the panel, and you are told`, items: disputed.slice(0, 20).map(id => ({ id })) })
     }
     if (blockers.length > 0) {
       return {
@@ -2091,7 +3566,18 @@ export class RelayEngine {
    * @returns {Promise<object>} finish result or a refusal.
    */
   async finishVerified({ agent, chainId, evidence }) {
-    const gate = this.finishGate({ agent, chainId })
+    let gate = this.finishGate({ agent, chainId })
+    // K26 (GitHub #5): a group branch already merged with git is recorded as merged instead of refusing the finish.
+    if (gate.refusal?.blockers?.some(blocker => blocker.kind === 'merge') && await this.adoptMergedBranches(gate.chain, gate.store) > 0) {
+      gate = this.finishGate({ agent, chainId })
+    }
+    // Every feature passes and only worktree groups are left to merge: the finish merges them itself, as the
+    // panel's merge button does (a conflict still aborts and goes to the head as a decision blocker).
+    if (this.config.autoMergeOnFinish !== false && gate.refusal?.blockers?.length > 0 && gate.refusal.blockers.every(blocker => blocker.kind === 'merge')) {
+      const failures = await this.mergePassedGroups(gate.chain, gate.store)
+      gate = this.finishGate({ agent, chainId })
+      if (gate.refusal !== undefined && failures.length > 0) gate = { ...gate, refusal: { ...gate.refusal, message: `${gate.refusal.message} ${failures.join(' ')}`, mergeFailures: failures } }
+    }
     if (gate.refusal !== undefined) return gate.refusal
     // Two finishers (a human in the panel and the head's own relay_finish) must not both run the
     // commands and race for the state.
@@ -2102,16 +3588,53 @@ export class RelayEngine {
     // the record this finish is about to move into review.
     this.finishingChains.add(gate.chain.chainId)
     try {
+      // GitHub #57: a verifyFull that timed out on this same code, command and time limit times out again: 15 minutes
+      // and more spent for the same answer, three times on one chain. Refused at once, with what gets past it.
+      const stood = this.config.pluginVerify ? this.fullFailureStands(gate.chain, gate.store) : null
+      if (stood !== null && stood.timedOut) {
+        const minutes = Math.max(1, Math.round((Date.now() - stood.at) / 60_000))
+        const message = `verifyFull timed out ${minutes} min ago on this same code, with the same command and time limit (${stood.timeoutSeconds} s), and was not run again: it would time out again. Only a human gets past it, in the relay panel: raise 「verify 命令超时（秒）」 on the settings page (it takes effect at once), change the verifyFull command on the 功能 page, or waive it for one finish there with a reason (「豁免整体验证一次」). To ask, offer the waiver as a blocker option that does it (options[].does.waiveVerifyFull).`
+        this.record(gate.store, gate.chain.chainId, { kind: 'verify.final-skipped', actor: agent?.session?.id ?? 'host', detail: { command: stood.command, timeoutSeconds: stood.timeoutSeconds } })
+        return { ok: false, code: 'verify_failed', message, blockers: [{ kind: 'verifyFull', message, items: [{ command: stood.command, exitCode: null, timedOut: true, timeoutSeconds: stood.timeoutSeconds }] }], features: [] }
+      }
       let finalRun
       if (this.config.pluginVerify) {
         const { commands } = this.commandsOf(gate.chain.chainId, gate.document)
-        const runs = await this.runSerialized(gate.chain.chainId, () => this.runCommands(gate.chain, commands.map(entry => entry.command)))
+        const wanted = commands.filter(isGateCommand).map(entry => entry.command)
+        // EFF1: a finish refused (verifyFull failed, say) and asked again on the same code re-ran every command that had
+        // just passed (28 commands, 14.5 minutes, on a real chain). A pass at an equal workspace fingerprint is kept.
+        // Review of #99: by content (a commit of the same code, or of the truth files alone, keeps it), and kept on the
+        // chain record, so a Host restart in the middle of a final run does not start it again from nothing.
+        const fingerprint = contentFingerprint(gate.chain.cwd, gate.store.truthDir)
+        const earlier = this.finalPassesOf(gate.chain.chainId, gate.store)
+        const same = fingerprint !== null && earlier?.fingerprint === fingerprint
+        const kept = same ? earlier.runs : new Map()
+        const passed = new Map(kept)
+        // GitHub #17: relay_status shows how far the final run has got.
+        // GitHub #99: and a part (typecheck, lint) shared by many commands runs once while the code stays as it is.
+        const reuse = {
+          fingerprint: () => contentFingerprint(gate.chain.cwd, gate.store.truthDir),
+          passed: new Set(same ? earlier.parts : []),
+          onDone: (command, run) => {
+            if (run.exitCode !== 0 || run.timedOut === true || fingerprint === null || reuse.at !== fingerprint) return
+            passed.set(command, run)
+            this.keepFinalPasses(gate.chain.chainId, gate.store, { fingerprint, runs: passed, parts: [...reuse.passed] })
+          },
+        }
+        const fresh = await this.runSerialized(gate.chain.chainId, () => this.runCommands(gate.chain, wanted.filter(command => !kept.has(command)), gate.chain.cwd, (step) => { this.finishProgress.set(gate.chain.chainId, step) }, reuse))
+        const runs = new Map(wanted.map(command => [command, fresh.get(command) ?? { ...kept.get(command), reused: true }]))
+        // Kept only when the code did not move while the commands waited and ran: a pass then belongs to no one state.
+        if (fingerprint === null || contentFingerprint(gate.chain.cwd, gate.store.truthDir) !== fingerprint) this.keepFinalPasses(gate.chain.chainId, gate.store, null)
+        else this.keepFinalPasses(gate.chain.chainId, gate.store, { fingerprint, runs: new Map([...runs].filter(([, run]) => run.exitCode === 0 && run.timedOut !== true).map(([command, run]) => [command, fresh.get(command) ?? kept.get(command)])), parts: [...reuse.passed] })
         const full = String(gate.document.verifyFull ?? '').trim()
         finalRun = { runs, full: full.length > 0 ? runs.get(full) ?? null : null }
+        if (finalRun.full != null && finalRun.full.exitCode !== 0) this.fullFailures.set(gate.chain.chainId, { command: full, fingerprint, timeoutSeconds: this.timeoutOf(gate.chain), timedOut: finalRun.full.timedOut === true, at: Date.now() })
+        else this.fullFailures.delete(gate.chain.chainId)
         this.record(gate.store, gate.chain.chainId, {
           kind: 'verify.final',
           actor: agent?.session?.id ?? 'host',
-          detail: { runs: [...runs.values()].map(runSummary) },
+          // GitHub #83: where the commands kept their temporary files, which a test that passed before can depend on.
+          detail: { runs: [...runs.values()].map(runSummary), tempRoot: tmpdir() },
         })
       }
       const result = this.finish({ agent, chainId: gate.chain.chainId, evidence, finalRun })
@@ -2122,6 +3645,43 @@ export class RelayEngine {
       return result
     } finally {
       this.finishingChains.delete(gate.chain.chainId)
+      this.finishProgress.delete(gate.chain.chainId)
+    }
+  }
+
+  /**
+   * GitHub #17: relay_finish for a session. A final run over many commands outlasts the tool call (the caller saw
+   * Host_unreachable after 600 s while the run went on): when it has not settled after 60 s the call answers that the
+   * finish goes on, and the result reaches the session as a <relay_finish_result> message. (`config.finishReplyMs` is a
+   * test seam, not a setting: config.js does not accept it.)
+   * @param {{ agent: object, chainId?: string, evidence: string }} input - finish input.
+   * @returns {Promise<object>} the finish result, or that it is still running.
+   */
+  async finishForSession({ agent, chainId, evidence }) {
+    const settled = this.finishVerified({ agent, chainId, evidence }).then(result => ({ result }), error => ({ error }))
+    let timer
+    const first = await Promise.race([settled, new Promise((resolve) => { timer = setTimeout(resolve, this.config.finishReplyMs ?? 60_000, null) })])
+    clearTimeout(timer)
+    if (first !== null) {
+      if (first.error !== undefined) throw first.error
+      return first.result
+    }
+    const sessionId = agent.session.id
+    void settled.then(({ result, error }) => {
+      if (error !== undefined && !(error instanceof RelayError)) this.warn(`finish for ${sessionId} failed: ${error instanceof Error ? error.message : String(error)}`)
+      const body = result ?? { ok: false, code: error instanceof RelayError ? error.code : 'internal', message: error instanceof Error ? error.message : String(error) }
+      try {
+        this.ctx.get('agents')?.get(sessionId)?.followup(relayMessage(`<relay_finish_result>\n${JSON.stringify(body)}\n</relay_finish_result>`))
+      } catch (failure) {
+        // The session may have closed while the final run went on; relay_status still shows the outcome.
+        this.warn(`could not send the finish result to ${sessionId}: ${failure instanceof Error ? failure.message : String(failure)}`)
+      }
+    })
+    const step = this.finishProgress.get(chainId ?? this.members.get(sessionId)?.chainId)
+    return {
+      ok: true,
+      status: 'finishing',
+      message: `The final run is still going${step === undefined ? '' : ` (${step.done} of ${step.total} commands done)`}. Its result arrives as a <relay_finish_result> message; relay_status shows finishProgress meanwhile. Do not call relay_finish again while relay_status shows finishing: true; if it shows false and no result has arrived (Host restarted), call relay_finish again.`,
     }
   }
 
@@ -2143,7 +3703,10 @@ export class RelayEngine {
       record.lastError = null
       record.goalPausedByRelay = null
     })
-    store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}- [${new Date().toISOString()}] completed${typeof evidence === 'string' && evidence.length > 0 ? `: ${evidence}` : ''}\n`)
+    store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] completed${typeof evidence === 'string' && evidence.length > 0 ? `: ${evidence}` : ''}\n`)
+    // SB7: the final ledger (committed below) and the line that says what the whole set still lacks.
+    const sources = chain.sources == null ? undefined : this.refreshSources(store.readChain(chain.chainId) ?? chain, store)
+    if (sources !== undefined) store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] ${sources.line}\n`)
     this.record(store, chain.chainId, {
       kind: 'chain.finished',
       actor,
@@ -2154,6 +3717,36 @@ export class RelayEngine {
     this.completeChainGoal(chain, store)
     // The workers' own goals end with the chain too; a worker that is not loaded now is reconciled by its first evaluation.
     this.syncWorkerGoals(chain, store)
+    // The last round of the truth (and the completion line above) has nobody else to commit it:
+    // the head session may already be gone, and the prompts only ask sessions to commit while they work (L32).
+    // SB8: a chain with a baseline commits its ledger even where the truth source stays out of git.
+    if (this.config.commitTruth || chain.sources != null) void this.commitFinalTruth(chain, store)
+  }
+
+  /**
+   * Commit a finished chain's truth directory in its workspace, and nothing else the person staged.
+   * The chain is already done; a refusal only costs a warning.
+   * @param {object} chain - chain record.
+   * @param {ChainStore} store - its store.
+   * @returns {Promise<void>}
+   */
+  async commitFinalTruth(chain, store) {
+    const cwd = store.cwd ?? chain.cwd
+    // SB8: whatever commitTruth says, a ledger the ignore rules keep out is reported, not dropped in silence.
+    this.noteLedgerIgnored(chain, store, 'finish')
+    // SB8: without commitTruth only the ledger and the baseline travel; the truth root's .gitignore lets them through.
+    const baselineFile = typeof chain.sources?.file === 'string' ? [join(cwd, chain.sources.file)] : []
+    const paths = (this.config.commitTruth
+      ? [join(store.truthDir, chain.chainId), join(store.truthDir, 'index.json'), join(store.truthDir, '.gitignore'), ...baselineFile]
+      : [join(store.truthDir, chain.chainId, 'ledger.json'), join(store.truthDir, '.gitignore'), ...baselineFile])
+      .filter(path => existsSync(path))
+      .map(path => relative(cwd, path))
+    try {
+      const outcome = await commitPaths({ cwd, paths, anchor: relative(cwd, join(store.truthDir, chain.chainId)), message: `relay: ${chain.title ?? chain.chainId} — truth at completion (${chain.chainId})` })
+      if (outcome.committed) this.record(store, chain.chainId, { kind: 'truth.committed', actor: 'system', detail: { commit: outcome.commit } })
+    } catch (error) {
+      this.warn(`could not commit the truth of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -2180,552 +3773,49 @@ export class RelayEngine {
   }
 
   /**
-   * Each distinct verify command of a chain, the features that use it, and whether it may run.
-   * @param {string} chainId - chain identity.
-   * @param {object|undefined} document - normalized features.
-   * @param {Map<string, string>} [overrides] - verify text a pending checkpoint sets, by feature id.
-   * @returns {{ commands: Array<{ command: string, features: Array<string>, full: boolean, approved: boolean }>, missing: Array<string> }} commands.
-   */
-  commandsOf(chainId, document, overrides) {
-    // Approval is per use: approving `npm test` for F001 does not approve it for a feature added later.
-    const approved = this.guard.approvedCommands(chainId)
-    const byCommand = new Map()
-    const missing = []
-    for (const feature of document?.features ?? []) {
-      const override = overrides?.get(feature.id)
-      const command = resolveVerify(override === undefined ? feature : { verify: override }, document)
-      if (command.length === 0) {
-        missing.push(feature.id)
-        continue
-      }
-      const entry = byCommand.get(command) ?? { command, features: [], full: false }
-      entry.features.push(feature.id)
-      byCommand.set(command, entry)
-    }
-    const full = String(document?.verifyFull ?? '').trim()
-    if (full.length > 0) {
-      const entry = byCommand.get(full) ?? { command: full, features: [], full: false }
-      entry.full = true
-      byCommand.set(full, entry)
-    }
-    return {
-      commands: [...byCommand.values()].map((entry) => {
-        const uses = [...entry.features, ...(entry.full ? ['@full'] : [])]
-        const seen = approved.get(entry.command) ?? new Set()
-        return {
-          ...entry,
-          uses,
-          approved: !this.config.requireCommandApproval || uses.every(use => seen.has(use)),
-        }
-      }),
-      missing,
-    }
-  }
-
-  /**
-   * A human's approval of verify commands; only the panel calls this.
-   * @param {{ chainId: string, commands: Array<string> }} input - exact command lines.
-   * @returns {{ chainId: string, approved: number, commands: Array<object> }} result.
-   */
-  approveCommands({ chainId, commands }) {
-    if (!Array.isArray(commands) || commands.length === 0 || commands.some(command => typeof command !== 'string' || command.trim().length === 0)) {
-      throw new RelayError(RELAY_CODES.invalid, 'commands must be a non-empty array of command lines')
-    }
-    const { chain, store } = this.findChain(chainId)
-    const document = store.readFeatures(chain.chainId)
-    const known = new Map(this.commandsOf(chain.chainId, document).commands.map(entry => [entry.command, entry.uses]))
-    const unknown = commands.filter(command => !known.has(command))
-    if (unknown.length > 0) {
-      throw new RelayError(RELAY_CODES.invalid, `not a verify command of this chain: ${unknown[0]}`)
-    }
-    // The approval covers the uses the human saw now; a later feature reusing a command asks again.
-    const approvals = commands.map(command => ({ command, uses: known.get(command) }))
-    this.guard.approveCommands(chain.chainId, approvals)
-    this.statusCache = null
-    this.record(store, chain.chainId, { kind: 'commands.approved', actor: 'human', detail: { approvals } })
-    return { chainId: chain.chainId, approved: commands.length, commands: this.commandsOf(chain.chainId, document).commands }
-  }
-
-  /**
-   * Run tasks for one chain one at a time, so two sessions never run tests in one workspace at once.
-   * @template T
-   * @param {string} chainId - chain identity.
-   * @param {() => Promise<T>} task - work to run.
-   * @returns {Promise<T>} its result.
-   */
-  runSerialized(chainId, task) {
-    const previous = this.verifyQueues.get(chainId) ?? Promise.resolve()
-    const next = previous.catch(() => {}).then(task)
-    const settled = next.catch(() => {})
-    this.verifyQueues.set(chainId, settled)
-    void settled.then(() => {
-      if (this.verifyQueues.get(chainId) === settled) this.verifyQueues.delete(chainId)
-    })
-    return next
-  }
-
-  /**
-   * Run each command line once, in order.
-   * @param {object} chain - chain record (its cwd).
-   * @param {Array<string>} commands - command lines.
-   * @returns {Promise<Map<string, object>>} run records by command.
-   */
-  async runCommands(chain, commands) {
-    const runs = new Map()
-    for (const command of commands) {
-      if (runs.has(command)) continue
-      runs.set(command, await this.runCommand(command, { cwd: chain.cwd, timeoutMs: this.config.verifyTimeoutSeconds * 1000 }))
-    }
-    return runs
-  }
-
-  /**
-   * Write the verify commands a checkpoint is adding now, before approval is checked.
-   * Approval is per command, and the panel can only list a command that is on disk:
-   * a command that lives only in this call's overrides could never be approved, so the
-   * checkpoint would keep failing with `verify_unapproved` and nothing to approve.
-   * Only the features the caller may change are written here; everything else stays a refusal.
-   * @param {{ agent?: object, store: object, chain: object, document: object|undefined, ids: Array<string>, overrides?: Map<string, string>, workerSessionId?: string }} input - pending commands.
-   * @returns {object|undefined} the document after the write.
-   */
-  saveVerifyDrafts({ agent, store, chain, document, ids, overrides, workerSessionId }) {
-    if (document === undefined || overrides === undefined || overrides.size === 0) return document
-    const wanted = new Set(ids)
-    const drafts = []
-    for (const [id, text] of overrides) {
-      if (!wanted.has(id)) continue
-      const feature = document.features.find(entry => entry.id === id)
-      // A delegated worker may only touch its own features; the caller refuses the rest anyway.
-      if (feature === undefined || (workerSessionId !== undefined && feature.assignedSessionId !== workerSessionId)) continue
-      // Changing a command that already exists stays a human decision (patchFeatures enforces it).
-      if (feature.verify.trim().length > 0) continue
-      const command = String(text ?? '').trim()
-      if (command.length === 0) continue
-      drafts.push({ id, verify: command })
-    }
-    if (drafts.length === 0) return document
-    store.patchFeatures(chain.chainId, drafts)
-    this.statusCache = null
-    this.record(store, chain.chainId, {
-      kind: 'feature.verify-set',
-      actor: agent?.session?.id ?? 'host',
-      detail: { ids: drafts.map(draft => draft.id) },
-    })
-    return store.readFeatures(chain.chainId) ?? document
-  }
-
-  /**
-   * Run the verify commands of the features a checkpoint wants to mark passing.
-   * A verify the caller is adding is written to features.json first (see `saveVerifyDrafts`);
-   * the pass itself is not written here: the checkpoint attaches the run records.
-   * @param {{ agent?: object, chainId?: string, ids: Array<string>, overrides?: Map<string, string> }} input - features to verify.
-   * @returns {Promise<{ ok: true, verified: Map<string, object> } | { ok: false, code: string, message: string, items: Array<object> }>} outcome.
-   */
-  async verifyFeatures({ agent, chainId, ids, overrides }) {
-    const { chain, store } = this.resolveChain(agent, chainId)
-    const self = this.memberSession(chain, agent)
-    if (self?.role === 'reviewer') throw new RelayError('reviewer_read_only', 'the reviewer only judges the delivery; it cannot mark features passing')
-    this.assertUntampered(chain)
-    if (chain.status === 'reviewing' || chain.status === 'awaiting_acceptance') {
-      throw new RelayError('chain_under_review', `chain ${chain.chainId} is ${chain.status}; nothing changes until the review or the human decides`)
-    }
-    const worker = this.isWorker(self)
-    const document = this.saveVerifyDrafts({
-      agent,
-      store,
-      chain,
-      document: store.readFeatures(chain.chainId),
-      ids,
-      overrides,
-      workerSessionId: worker ? self.sessionId : undefined,
-    })
-    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
-    const approval = new Map(this.commandsOf(chain.chainId, document, overrides).commands.map(entry => [entry.command, entry.approved]))
-    const plan = new Map()
-    const refusals = []
-    for (const id of ids) {
-      const feature = document.features.find(entry => entry.id === id)
-      if (feature === undefined) {
-        refusals.push({ id, code: RELAY_CODES.invalid, message: `feature ${id} does not exist` })
-        continue
-      }
-      // Checked before anything runs: a worker's command for someone else's feature would be wasted.
-      if (worker && feature.assignedSessionId !== self.sessionId) {
-        refusals.push({ id, code: RELAY_CODES.workerReadOnly, message: `feature ${id} is not assigned to this worker` })
-        continue
-      }
-      const override = overrides?.get(id)
-      // An existing command is changed by a human, never by a checkpoint: without this refusal the
-      // new command would be checked for approval but could never reach the file to be approved.
-      if (override !== undefined && feature.verify.trim().length > 0 && feature.verify.trim() !== String(override).trim()) {
-        refusals.push({ id, code: 'verify_locked', message: `feature ${id} already has a verify command and a human changes it in the panel; retry without a new command` })
-        continue
-      }
-      const command = resolveVerify(override === undefined ? feature : { verify: override }, document)
-      if (command.length === 0) {
-        refusals.push({ id, code: 'verify_missing', message: `feature ${id} has no verify command; set features[].verify in the same relay_checkpoint` })
-        continue
-      }
-      if (approval.get(command) !== true) {
-        refusals.push({ id, code: 'verify_unapproved', command, message: `the verify command of ${id} is recorded but waits for a human's approval in the panel; keep working and retry after they approve it` })
-        continue
-      }
-      plan.set(command, [...(plan.get(command) ?? []), id])
-    }
-    if (refusals.length > 0) {
-      if (refusals.some(item => item.code === 'verify_unapproved')) this.statusCache = null
-      return { ok: false, code: refusals[0].code, message: refusals.map(item => item.message).join(' '), items: refusals }
-    }
-    const runs = await this.runSerialized(chain.chainId, () => this.runCommands(chain, [...plan.keys()]))
-    const verified = new Map()
-    const failed = []
-    for (const [command, run] of runs) {
-      for (const id of plan.get(command)) {
-        verified.set(id, run)
-        if (run.exitCode !== 0) failed.push({ id, command, exitCode: run.exitCode, timedOut: run.timedOut, outputTail: clipTail(run.outputTail) })
-      }
-    }
-    this.record(store, chain.chainId, {
-      kind: 'verify.ran',
-      actor: agent?.session?.id ?? 'host',
-      detail: { features: ids, runs: [...runs.values()].map(runSummary) },
-    })
-    if (failed.length > 0) {
-      return {
-        ok: false,
-        code: 'verify_failed',
-        message: `${failed.length} of ${ids.length} features failed their verify command and stay not passing.`,
-        items: failed,
-      }
-    }
-    return { ok: true, verified }
-  }
-
-  /**
-   * Open the independent review session for a chain that is `reviewing`.
-   * A failure leaves the chain paused with the reason, so the panel can retry it.
-   * @param {string} chainId - chain identity.
-   * @returns {Promise<{ started: boolean, sessionId?: string, round?: number, reason?: string }>} outcome.
-   */
-  async startReview(chainId) {
-    const { chain, store } = this.findChain(chainId)
-    if (chain.status !== 'reviewing') throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}, not reviewing`)
-    const round = chain.review?.round ?? 1
-    const controller = this.ctx.get('sessionController')
-    if (controller === undefined) {
-      // Without a way to open a session the review cannot happen; the human sees that it was skipped.
-      store.update(chain.chainId, (record) => {
-        record.status = this.config.requireHumanFinish ? 'awaiting_acceptance' : record.status
-        record.review = { ...record.review, skipped: 'unavailable' }
-      })
-      this.record(store, chain.chainId, { kind: 'review.skipped', actor: 'system', detail: { round, reason: 'unavailable' } })
-      if (!this.config.requireHumanFinish) this.completeChain(store.readChain(chain.chainId), store, 'system', chain.review?.evidence)
-      return { started: false, reason: 'unavailable' }
-    }
-    const now = new Date().toISOString()
-    let createdSessionId
-    try {
-      const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
-      const preset = this.presetFor(head)
-      const created = await controller.create({ cwd: chain.cwd, ...(preset === undefined ? {} : { agentPreset: preset }) })
-      createdSessionId = created.sessionId
-      // The wait can outlast the review: a human may have cancelled it, or another start won.
-      const settledBefore = store.readChain(chain.chainId)
-      if (settledBefore?.status !== 'reviewing' || (settledBefore.review?.sessionId !== null && settledBefore.review?.sessionId !== undefined && settledBefore.review.sessionId !== chain.review?.sessionId)) {
-        this.record(store, chain.chainId, { kind: 'review.superseded', actor: 'system', detail: { round, sessionId: createdSessionId } })
-        return { started: false, reason: 'superseded', sessionId: createdSessionId }
-      }
-      store.update(chain.chainId, (record) => {
-        for (const session of record.sessions) {
-          if (session.role === 'reviewer' && (session.retiredAt === null || session.retiredAt === undefined)) {
-            session.retiredAt = now
-            session.retireReason = 'review-restarted'
-          }
-        }
-        record.sessions.push({
-          sessionId: createdSessionId,
-          role: 'reviewer',
-          index: record.sessions.length,
-          joinedAt: now,
-          compactions: 0,
-          parentSessionId: null,
-          reviewRound: round,
-        })
-        record.review = { ...record.review, sessionId: createdSessionId, startedAt: now }
-      })
-      const settled = store.readChain(chain.chainId)
-      if (settled !== undefined) this.remember(settled, store)
-      this.members.set(createdSessionId, { chainId: chain.chainId, truthDir: store.truthDir })
-      this.misses.delete(createdSessionId)
-      const reviewer = this.ctx.get('agents')?.get(createdSessionId)
-      if (reviewer !== undefined) {
-        this.inheritPermission(chain, store, head, reviewer)
-        this.applyWorkerPolicy(reviewer)
-        // Read-only by construction where the Host offers plan mode; the prompt says so either way.
-        const planMode = this.ctx.get('planMode')
-        if (typeof planMode?.set === 'function') {
-          try {
-            planMode.set(reviewer, true)
-          } catch (error) {
-            this.warn(`could not switch reviewer ${createdSessionId} into plan mode: ${error instanceof Error ? error.message : String(error)}`)
-          }
-        }
-        try {
-          this.ctx.get('sessionTitle')?.rename(reviewer.session, sessionTitle('review', { title: chain.title, index: round }))
-        } catch {
-          /* naming is advisory */
-        }
-        // The window pops up by itself; without a first message the reader has to
-        // guess why a new conversation started.
-        try {
-          reviewer.inject(relayMessage(renderReviewNotice({
-            chainId: chain.chainId,
-            title: typeof chain.title === 'string' && chain.title.length > 0 ? chain.title : chain.chainId,
-            round,
-          })))
-        } catch (error) {
-          this.warn(`could not leave the review notice in ${createdSessionId}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-      const document = store.readFeatures(chain.chainId)
-      await controller.prompt({
-        requestId: `relay-review-${chain.chainId}-${round}-${randomUUID().slice(0, 8)}`,
-        sessionId: createdSessionId,
-        mode: 'queue',
-        content: [{ type: 'text', text: renderReviewPrompt({
-          chain,
-          truthDir: join(store.truthDir, chain.chainId),
-          round,
-          baseCommit: typeof chain.baseCommit === 'string' ? chain.baseCommit : null,
-          features: document?.features ?? [],
-        }) }],
-      }, AbortSignal.timeout(60_000))
-      this.statusCache = null
-      this.record(store, chain.chainId, { kind: 'review.started', actor: 'system', detail: { round, sessionId: createdSessionId } })
-      return { started: true, sessionId: createdSessionId, round }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      try {
-        store.update(chain.chainId, (record) => {
-          // A chain that left review meanwhile keeps whatever state it moved to.
-          if (record.status !== 'reviewing') return
-          record.status = 'paused'
-          record.pausedBy = 'review-failed'
-          record.lastError = `the review session could not be started: ${message}`
-        })
-      } catch (writeError) {
-        this.warn(`could not record the failed review of ${chain.chainId}: ${writeError instanceof Error ? writeError.message : String(writeError)}`)
-      }
-      this.record(store, chain.chainId, { kind: 'review.failed', actor: 'system', detail: { round, error: message, sessionId: createdSessionId ?? null } })
-      return { started: false, reason: message }
-    }
-  }
-
-  /**
-   * The reviewer's verdict on a delivery.
-   * @param {{
-   *   agent: object,
-   *   verdicts: Array<{ id: string, verdict: 'match'|'mismatch'|'missing', findings?: string }>,
-   *   uncovered?: Array<string>,
-   *   summary: string,
-   * }} input - review result.
-   * @returns {object} outcome.
-   */
-  submitReview({ agent, verdicts, uncovered, summary }) {
-    const membership = this.locate(agent.session)
-    if (membership === undefined) throw new RelayError(RELAY_CODES.notFound, 'this session does not belong to a chain')
-    const { chain, store } = membership
-    const entry = chain.sessions.find(session => session.sessionId === agent.session.id)
-    if (entry === undefined || entry.role !== 'reviewer' || (entry.retiredAt !== null && entry.retiredAt !== undefined)) {
-      throw new RelayError('reviewer_only', 'only the chain\'s current reviewer may submit a review')
-    }
-    if (chain.status !== 'reviewing' || chain.review?.sessionId !== entry.sessionId) {
-      throw new RelayError(RELAY_CODES.invalid, 'this review is no longer open')
-    }
-    this.assertUntampered(chain)
-    const document = store.readFeatures(chain.chainId)
-    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
-    const ids = new Set(document.features.map(feature => feature.id))
-    const seen = new Set()
-    for (const item of verdicts) {
-      if (!ids.has(item.id)) throw new RelayError(RELAY_CODES.invalid, `feature ${item.id} does not exist`)
-      if (seen.has(item.id)) throw new RelayError(RELAY_CODES.invalid, `feature ${item.id} is judged twice`)
-      seen.add(item.id)
-      if (item.verdict !== 'match' && (typeof item.findings !== 'string' || item.findings.trim().length === 0)) {
-        throw new RelayError(RELAY_CODES.invalid, `${item.id}: a ${item.verdict} verdict needs findings`)
-      }
-    }
-    const unjudged = [...ids].filter(id => !seen.has(id))
-    if (unjudged.length > 0) throw new RelayError(RELAY_CODES.invalid, `every feature needs a verdict; missing: ${unjudged.slice(0, 20).join(', ')}`)
-    const gaps = (uncovered ?? []).map(item => String(item).trim()).filter(item => item.length > 0)
-    const failing = verdicts.filter(item => item.verdict !== 'match')
-    const round = chain.review?.round ?? 1
-    const now = new Date().toISOString()
-    const outcome = failing.length === 0 && gaps.length === 0 ? 'passed' : 'failed'
-    const counts = {
-      match: verdicts.filter(item => item.verdict === 'match').length,
-      mismatch: verdicts.filter(item => item.verdict === 'mismatch').length,
-      missing: verdicts.filter(item => item.verdict === 'missing').length,
-      uncovered: gaps.length,
-    }
-    const reviewFile = store.paths(chain.chainId).review
-    let current = ''
-    try {
-      current = readFileSync(reviewFile, 'utf8')
-    } catch {
-      current = '# Reviews\n\nWritten by the plugin from each independent review. Append-only.\n'
-    }
-    const block = [
-      `## Round ${round} — ${outcome} (${now}, reviewer ${entry.sessionId})`,
-      '',
-      summary.trim(),
-      '',
-      ...verdicts.map(item => `- ${item.id}: ${item.verdict}${item.verdict === 'match' ? '' : ` — ${item.findings.trim()}`}`),
-      ...(gaps.length === 0 ? [] : ['', 'Requirements no feature covers:', ...gaps.map(item => `- ${item}`)]),
-    ].join('\n')
-    store.writeText(reviewFile, `${current.replace(/\s*$/, '\n\n')}${block}\n`)
-    const review = {
-      ...chain.review,
-      outcome,
-      submittedAt: now,
-      summary: summary.trim().slice(0, 2000),
-      counts,
-      failedRounds: (chain.review?.failedRounds ?? 0) + (outcome === 'failed' ? 1 : 0),
-    }
-    const retire = (record) => {
-      const own = record.sessions.find(session => session.sessionId === entry.sessionId)
-      if (own !== undefined) {
-        own.retiredAt = now
-        own.retireReason = 'review'
-      }
-    }
-    if (outcome === 'passed') {
-      store.update(chain.chainId, (record) => {
-        record.review = review
-        if (this.config.requireHumanFinish) record.status = 'awaiting_acceptance'
-        retire(record)
-      })
-      this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
-      if (!this.config.requireHumanFinish) this.completeChain(store.readChain(chain.chainId), store, entry.sessionId, chain.review?.evidence)
-      this.statusCache = null
-      return { chainId: chain.chainId, outcome, status: store.readChain(chain.chainId)?.status ?? chain.status, counts }
-    }
-    const byId = new Map(document.features.map(feature => [feature.id, feature]))
-    store.patchFeatures(chain.chainId, failing.map(item => ({
-      id: item.id,
-      passes: false,
-      verification: null,
-      notes: `${byId.get(item.id).notes}${byId.get(item.id).notes.length > 0 ? '\n' : ''}[review r${round}] ${item.verdict}: ${item.findings.trim()}`,
-    })))
-    if (gaps.length > 0) {
-      store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}${gaps.map(item => `- [${now}] review r${round}: uncovered requirement — ${item}`).join('\n')}\n`)
-    }
-    store.update(chain.chainId, (record) => {
-      record.review = review
-      record.status = 'active'
-      record.pausedBy = null
-      retire(record)
-    })
-    for (const item of failing) {
-      this.record(store, chain.chainId, { kind: 'feature.reopened', actor: entry.sessionId, detail: { id: item.id, by: 'review', verdict: item.verdict } })
-    }
-    this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
-    this.sendBack(store.readChain(chain.chainId), store, {
-      by: 'review',
-      round,
-      reopened: failing.map(item => ({ id: item.id, verdict: item.verdict, findings: item.findings.trim().slice(0, 300) })),
-      uncovered: gaps,
-    })
-    return { chainId: chain.chainId, outcome, status: 'active', counts, reopened: failing.map(item => item.id) }
-  }
-
-  /**
-   * Wake the chain head with what the review or the human sent back, and let it run again.
-   * @param {object} chain - chain record, now active.
-   * @param {ChainStore} store - its store.
-   * @param {object} notice - review outcome notice input.
+   * P9: add what a background session cost to its chain, keep the quota use it saw, and block the chain when
+   * a cap set in the config is reached. The interactive head's cost is not reported to the plugin.
+   * @param {string} sessionId - relay id of the background session.
+   * @param {{ totalCostUsd?: number, rateLimit?: { status?: string, rateLimitType?: string, utilization?: number, resetsAt?: number } }} report - usage: the session's running cost total (K48) and its quota use.
    * @returns {void}
    */
-  sendBack(chain, store, notice) {
-    this.statusCache = null
-    this.releasePausedGoal(chain, store, 'system')
-    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
-    if (head !== undefined) {
-      try {
-        head.followup(relayMessage(renderReviewOutcomeNotice({ chainId: chain.chainId, truthDir: join(store.truthDir, chain.chainId), ...notice })))
-      } catch (error) {
-        this.warn(`could not notify the head of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+  noteUsage(sessionId, { totalCostUsd, rateLimit } = {}) {
+    const membership = this.locate({ id: sessionId })
+    if (membership === undefined) return
+    const { chain, store } = membership
+    // K48: a session's running total; what it grew by since the last one is the cost. A total lower than the last
+    // one started again from 0, so all of it is new. The last total is kept on the chain, so a Host restart
+    // does not count a session's whole total a second time.
+    const total = typeof totalCostUsd === 'number' && Number.isFinite(totalCostUsd) && totalCostUsd >= 0 ? totalCostUsd : undefined
+    const mark = chain.costMarks?.[sessionId] ?? 0
+    const cost = total === undefined ? 0 : (total >= mark ? total - mark : total)
+    const quota = quotaOf(rateLimit)
+    if (cost === 0 && quota === undefined && (total === undefined || total === mark)) return
+    const updated = store.update(chain.chainId, (record) => {
+      if (total !== undefined) record.costMarks = { ...(record.costMarks ?? {}), [sessionId]: total }
+      if (cost > 0) {
+        record.costUsd = Math.round(((record.costUsd ?? 0) + cost) * 1e6) / 1e6
+        record.sessionCosts = { ...(record.sessionCosts ?? {}) }
+        record.sessionCosts[sessionId] = Math.round(((record.sessionCosts[sessionId] ?? 0) + cost) * 1e6) / 1e6
       }
-    }
-    this.restartSupervision(chain.chainId, store)
-  }
-
-  /**
-   * A human confirms a delivered chain; only the panel calls this.
-   * @param {{ chainId: string }} input - chain.
-   * @returns {{ chainId: string, status: string }} result.
-   */
-  acceptChain({ chainId }) {
-    const { chain, store } = this.findChain(chainId)
-    this.assertUntampered(chain)
-    if (chain.status !== 'awaiting_acceptance') {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a delivered chain can be confirmed`)
-    }
-    store.update(chain.chainId, (record) => { record.review = { ...record.review, acceptedAt: new Date().toISOString(), acceptedBy: 'human' } })
-    this.completeChain(store.readChain(chain.chainId), store, 'human', chain.review?.evidence)
-    this.statusCache = null
-    return { chainId: chain.chainId, status: 'done' }
-  }
-
-  /**
-   * A human sends a delivered chain back to work; only the panel calls this.
-   * The review rounds start over, since a human just looked at the result.
-   * @param {{ chainId: string, reason: string }} input - chain and why.
-   * @returns {{ chainId: string, status: string }} result.
-   */
-  rejectChain({ chainId, reason }) {
-    if (typeof reason !== 'string' || reason.trim().length === 0) {
-      throw new RelayError(RELAY_CODES.invalid, 'rejecting a delivery needs a reason')
-    }
-    const { chain, store } = this.findChain(chainId)
-    this.assertUntampered(chain)
-    if (chain.status !== 'awaiting_acceptance') {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a delivered chain can be rejected`)
-    }
-    const text = reason.trim()
-    store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}- [${new Date().toISOString()}] delivery rejected by a human: ${text}\n`)
-    store.update(chain.chainId, (record) => {
-      record.status = 'active'
-      record.pausedBy = null
-      record.review = { ...record.review, outcome: 'rejected', rejectedAt: new Date().toISOString(), rejectReason: text.slice(0, 2000), round: 0, failedRounds: 0 }
+      if (quota !== undefined) {
+        record.rateLimit = { type: String(quota.rateLimitType ?? ''), utilization: quota.utilization, status: String(quota.status ?? ''), resetsAt: typeof quota.resetsAt === 'number' ? quota.resetsAt : null, at: new Date().toISOString() }
+      }
     })
-    this.record(store, chain.chainId, { kind: 'chain.rejected', actor: 'human', detail: { reason: text } })
-    this.sendBack(store.readChain(chain.chainId), store, { by: 'human', reopened: [], uncovered: [], reason: text })
-    return { chainId: chain.chainId, status: 'active' }
-  }
-
-  /**
-   * Start the review again after its session failed or got stuck; only the panel calls this.
-   * @param {{ chainId: string }} input - chain.
-   * @returns {Promise<object>} the review start outcome.
-   */
-  async restartReview({ chainId }) {
-    const { chain, store } = this.findChain(chainId)
-    this.assertUntampered(chain)
-    const stuck = chain.status === 'reviewing'
-    const failed = chain.status === 'paused' && chain.pausedBy === 'review-failed'
-    if (!stuck && !failed) {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; there is no review to restart`)
+    this.statusCache = null
+    const cap = this.config.maxChainCostUsd ?? 0
+    const pauseAt = this.config.pauseAtUtilization ?? 0
+    let action
+    if (cap > 0 && (updated.costUsd ?? 0) >= cap) {
+      action = `the background sessions of this chain cost $${(updated.costUsd ?? 0).toFixed(2)}, the cap maxChainCostUsd is $${cap}; raise the cap in the panel settings, then clear this blocker`
+    } else if (pauseAt > 0 && quota !== undefined && quota.utilization >= pauseAt) {
+      action = `the subscription quota (${quota.rateLimitType ?? 'limit'}) is ${Math.round(quota.utilization * 100)}% used, pauseAtUtilization is ${Math.round(pauseAt * 100)}%; clear this blocker when it resets or after raising the setting`
     }
-    if (failed) {
-      store.update(chain.chainId, (record) => {
-        record.status = 'reviewing'
-        record.pausedBy = null
-        record.lastError = null
-      })
-    }
-    this.record(store, chain.chainId, { kind: 'review.restarted', actor: 'human', detail: { round: chain.review?.round ?? 1 } })
-    return this.startReview(chain.chainId)
+    // GitHub #82 E-F3: only a pause for the human already in place stands in for it; a code blocker left set does not.
+    if (action === undefined || updated.blocker?.kind === 'external' || updated.blocker?.kind === 'decision') return
+    if (updated.status !== 'active' && updated.status !== 'initializing') return
+    this.recordBlocker(store, chain.chainId, { kind: 'external', who: 'human', action })
+    this.record(store, chain.chainId, { kind: 'blocker.set', actor: 'system', detail: { kind: 'external', action, cap: cap > 0 ? cap : null, costUsd: updated.costUsd ?? 0, utilization: quota?.utilization ?? null } })
   }
 
   /**
@@ -2762,6 +3852,7 @@ export class RelayEngine {
       actor: 'human',
       detail: { id: featureId, coverage: feature.coverage },
     })
+    if (value === 'human') this.nudgeFinish(chain.chainId, 'accepted the partial coverage')
     const progress = featureProgress(store.readFeatures(chain.chainId))
     return {
       chainId: chain.chainId,
@@ -2795,7 +3886,7 @@ export class RelayEngine {
     const targets = document.features.filter(feature => feature.passes === true
       && feature.coverage !== undefined && feature.coverage !== 'full'
       // A hand-written `human` without the panel's stamp is re-accepted here.
-      && (feature.acceptedBy !== 'human' || typeof feature.acceptedAt !== 'string')
+      && !coverageAccepted(feature)
       && (wanted.size === 0 || wanted.has(feature.id)))
     const acceptedAt = new Date().toISOString()
     if (targets.length > 0) {
@@ -2805,6 +3896,8 @@ export class RelayEngine {
         actor: 'human',
         detail: { ids: targets.map(feature => feature.id) },
       })
+      // A finish refused for this coverage goes through now: the head waits for no one else to say so.
+      this.nudgeFinish(chain.chainId, 'accepted the partial coverage')
     }
     const progress = featureProgress(store.readFeatures(chain.chainId))
     return {
@@ -2822,7 +3915,7 @@ export class RelayEngine {
    * @param {{ agent?: object, chainId?: string, paused: boolean }} input - toggle input.
    * @returns {object} new status.
    */
-  setPaused({ agent, chainId, paused }) {
+  setPaused({ agent, chainId, paused, reason }) {
     const { chain, store } = this.resolveChain(agent, chainId)
     this.assertWriter(chain, agent)
     // A pause during the final run would be overwritten by the finish that already owns the chain.
@@ -2848,6 +3941,16 @@ export class RelayEngine {
     if (chain.status === 'reviewing' && agent !== undefined) {
       throw new RelayError('chain_under_review', `chain ${chain.chainId} is being reviewed; only a human can cancel the review`)
     }
+    // GitHub #56: a session's pause nobody can read the reason of left a chain stopped for hours.
+    const said = paused && agent !== undefined && typeof reason === 'string' ? reason.trim() : null
+    if (paused && agent !== undefined && (said === null || said.length === 0 || said.length > 500)) {
+      throw new RelayError('invalid_arguments', 'a pause needs reason (1 to 500 characters): what the chain waits for and what lets it go on; the human sees it as a to-do with a resume button. Waiting on a human\'s choice or authorization is better a relay_checkpoint blocker (options or userWords).')
+    }
+    // GitHub #82 E-F2: a session lets go only of a pause of its own (relay_control pause, blocked=true); a human's pause,
+    // an external blocker, the handoff or cost limit, a failed handoff or review wait for the human.
+    if (!paused && agent !== undefined && chain.status === 'paused' && !['session', 'blocked'].includes(chain.pausedBy ?? '')) {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is paused (${chain.pausedBy ?? 'by a human'}); only a human resumes it, in the relay panel`)
+    }
     const cancelReview = chain.status === 'reviewing' && paused
     store.update(chain.chainId, record => {
       if (cancelReview) {
@@ -2862,17 +3965,22 @@ export class RelayEngine {
       }
       if (paused) {
         record.status = 'paused'
-        record.pausedBy = 'manual'
+        // GitHub #56: a session's own pause says why; the human sees it as a to-do with a resume button.
+        record.pausedBy = agent === undefined ? 'manual' : 'session'
+        record.pauseReason = said
       } else if (record.status === 'paused' || record.status === 'initializing') {
         record.status = 'active'
         record.pausedBy = null
+        record.pauseReason = null
         record.lastError = null
       }
     })
     this.record(store, chain.chainId, {
       kind: paused ? 'chain.paused' : 'chain.resumed',
       actor: agent?.session?.id ?? 'host',
+      ...(said === null ? {} : { detail: { reason: said } }),
     })
+    if (said !== null) store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] ${agent.session.id} paused the chain: ${said}\n`)
     if (paused) this.clearChainTimers(chain)
     try {
       if (paused && agent === undefined) {
@@ -2953,7 +4061,7 @@ export class RelayEngine {
     if (chain.status === 'planning') {
       throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is planning; there is no work to hand off yet`)
     }
-    if (chain.status === 'reviewing' || chain.status === 'awaiting_acceptance') {
+    if (chain.status === 'reviewing' || chain.status === 'awaiting_acceptance' || chain.status === 'done' || chain.status === 'failed') {
       throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; there is no work to hand off`)
     }
     // A finish is running its commands; the successor would land in a delivered chain.
@@ -2995,6 +4103,31 @@ export class RelayEngine {
   }
 
   /**
+   * claude-relay: a person continues a chain whose head window is gone, in a session of their own; the host
+   * routes the successor there. No wrap-up is asked first and the head's state is not checked: the head cannot
+   * answer, and a window closed mid-turn keeps reading `running`. The host checked that the head is gone.
+   * @param {{ chainId: string }} input - the chain.
+   * @returns {Promise<object>} the handoff result.
+   */
+  async takeOver({ chainId }) {
+    const { chain, store } = this.resolveChain(undefined, chainId)
+    this.assertWriter(chain, undefined)
+    if (chain.status === 'planning' || chain.status === 'reviewing' || chain.status === 'awaiting_acceptance' || chain.status === 'done') {
+      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; there is no leg to take over`)
+    }
+    if (this.finishingChains.has(chain.chainId)) {
+      throw new RelayError(RELAY_CODES.busy, `chain ${chain.chainId} is finishing; wait until it settles`)
+    }
+    const current = chain.currentSessionId === null ? undefined : this.ctx.get('agents')?.get(chain.currentSessionId)
+    if (current === undefined) {
+      throw new RelayError(RELAY_CODES.notFound, `the current session of ${chain.chainId} is not known`)
+    }
+    const entry = chain.sessions.find(session => session.sessionId === current.session.id)
+    const freshness = this.handoffFreshness(chain, store, entry)
+    return this.handoff(chain, current, 'takeover', store, { stale: !freshness.fresh })
+  }
+
+  /**
    * The chain session entry for one calling agent.
    * @param {object} chain - chain record.
    * @param {object|undefined} agent - calling agent, when any.
@@ -3008,7 +4141,8 @@ export class RelayEngine {
       throw new RelayError(RELAY_CODES.notMember, `session ${sessionId ?? '(unknown)'} does not belong to chain ${chain.chainId}`)
     }
     if (session.retiredAt !== null && session.retiredAt !== undefined) {
-      throw new RelayError(RELAY_CODES.retired, `session ${sessionId} is retired; this chain is read-only for it`)
+      // GitHub #49: a human talking to a retired session still has the pane; the refusal says what is left there.
+      throw new RelayError(RELAY_CODES.retired, `session ${sessionId} is retired; this chain is read-only for it (its current session is ${chain.currentSessionId ?? 'none'}). It may still propose verify commands, which wait for the human: relay_checkpoint with only features[].verify or commands (statusCheck, verifyFast, verifyFull); and pass the current session a note (relay_checkpoint with a note, alone or with those), what it learned for the chain since. Tell the human what else is left to them in the relay panel instead of retrying: pause or resume the chain on the 概览 tab (a pause lets the running turn finish, then nothing new starts until resumed; nothing stops a turn already running), change a feature's verify command, or verifyFull / verifyFast / statusCheck, on the 功能 tab, clear a blocker or pick one of its options on the 待办 tab`)
     }
     return session
   }
@@ -3072,1505 +4206,6 @@ export class RelayEngine {
     return membership
   }
 
-  /**
-   * File signature the panel payload was built from.
-   * Chain records and the host index change on every write, so their content is
-   * enough to detect a stale cache without reading features.json again. The
-   * records are small; their mtimes cannot be used, see `contentStamp`.
-   * @returns {string} signature.
-   */
-  statusSignature() {
-    const parts = [contentStamp(this.chainIndex.file)]
-    for (const [truthDir, store] of this.stores) {
-      parts.push(truthDir)
-      let ids = []
-      try {
-        ids = store.listChainIds()
-        parts.push(contentStamp(join(truthDir, 'index.json')))
-      } catch {
-        parts.push('0')
-      }
-      for (const chainId of ids) {
-        let chainFile
-        try {
-          chainFile = store.paths(chainId).chain
-        } catch {
-          parts.push(`${chainId}:0`)
-          continue
-        }
-        parts.push(`${chainId}:${contentStamp(chainFile)}`)
-      }
-    }
-    return parts.join('|')
-  }
-
-  /**
-   * What the panel shows about one chain session.
-   * The list, the chain detail, and the session tabs all read this, so a
-   * session cannot show three different peaks. The peak counts the live
-   * reading as well: the in-memory peak is lost on a plugin reload.
-   * @param {object} session - session entry from the chain record.
-   * @returns {object} snapshot.
-   */
-  sessionSnapshot(session) {
-    const live = this.ctx.get('agents')?.get(session.sessionId)
-    const stats = this.stats.get(session.sessionId)
-    const pressure = live === undefined ? { tokens: 0, window: 0, ratio: 0 } : this.pressure(live.session)
-    return {
-      sessionId: session.sessionId,
-      role: session.role,
-      index: session.index,
-      parentSessionId: session.parentSessionId ?? null,
-      joinedAt: session.joinedAt ?? null,
-      retiredAt: session.retiredAt ?? null,
-      retireReason: session.retireReason ?? null,
-      loaded: live !== undefined,
-      running: live?.status === 'running',
-      compactions: stats?.compactions ?? session.compactions ?? 0,
-      peakRatio: Number(Math.max(stats?.peakRatio ?? 0, session.peakPressureRatio ?? 0, pressure.ratio).toFixed(3)),
-      pressureRatio: Number(pressure.ratio.toFixed(3)),
-      pressureTokens: pressure.tokens,
-      contextWindow: pressure.window,
-    }
-  }
-
-  /**
-   * What the panel needs to know about the chain's current session beyond its
-   * snapshot: its goal, whether it is in plan mode, and whether the plugin is
-   * holding or pausing the goal. The panel reads this to explain a chain that
-   * looks stuck (plan mode, held goal) and to show the shared round budget.
-   * @param {object} chain - chain record.
-   * @returns {{ goal: object|null, planMode: boolean, goalHeld: boolean, goalPausedByRelay: boolean }} head state.
-   */
-  headState(chain) {
-    const goalPausedByRelay = chain.goalPausedByRelay !== null && chain.goalPausedByRelay !== undefined
-    const agent = this.ctx.get('agents')?.get(chain.currentSessionId)
-    if (agent === undefined) return { goal: null, planMode: false, goalHeld: false, goalPausedByRelay }
-    const goal = this.goalViewOf(agent)
-    return {
-      goal,
-      planMode: this.planActive(agent),
-      goalHeld: goal !== null && goal.phase === 'active' && goal.activation === 'disarmed' && this.isWrapping(chain),
-      goalPausedByRelay,
-    }
-  }
-
-  /**
-   * How long the chain head has been running with neither a truth-source write
-   * nor a session event. The truth source records finished features, not the
-   * work in flight, so a head inside one feature — reading, editing, running
-   * tests, waiting for a job — writes nothing for longer than the threshold and
-   * still is not stuck. Only a head that also produces no event is stalled.
-   * @param {object} chain - chain record.
-   * @returns {{ minutes: number }|null} the stall, or null when the head is not running or has progress.
-   */
-  stallOf(chain) {
-    if (chain.status !== 'active') return null
-    const agent = this.ctx.get('agents')?.get(chain.currentSessionId)
-    if (agent === undefined || agent.status !== 'running') return null
-    const written = Date.parse(chain.updatedAt)
-    if (!Number.isFinite(written)) return null
-    const active = Math.max(written, this.stats.get(chain.currentSessionId)?.lastEventAt ?? 0)
-    const minutes = Math.floor((Date.now() - active) / 60000)
-    return minutes >= this.config.stallMinutes ? { minutes } : null
-  }
-
-  /**
-   * Paths this chain shares with another chain in the same workspace.
-   * Scopes are file-level, so two chains touching one file conflict even when
-   * they edit different functions; a feature that passes stops claiming, and a
-   * chain that is done or failed is no longer building anything.
-   * @param {object} chain - chain record.
-   * @param {{ features?: Array<object> }|undefined} document - this chain's features.
-   * @returns {Array<{ chainId: string, title: string, paths: Array<string>, features: { mine: Array<string>, other: Array<string> } }>} conflicts.
-   */
-  crossChainConflicts(chain, document) {
-    const key = workspaceKey(chain.cwd)
-    const mine = claimsOf(document, chain.cwd)
-    if (key === null || mine.length === 0) return []
-    this.ensureStores()
-    const found = []
-    for (const [, store] of this.stores) {
-      let ids = []
-      try {
-        ids = store.listChainIds()
-      } catch {
-        continue
-      }
-      for (const otherId of ids) {
-        if (otherId === chain.chainId) continue
-        const other = store.readChain(otherId)
-        if (other === undefined || other.status === 'done' || other.status === 'failed') continue
-        if (workspaceKey(other.cwd) !== key) continue
-        const theirs = claimsOf(store.readFeatures(otherId), other.cwd)
-        if (theirs.length === 0) continue
-        const paths = []
-        const mineIds = []
-        const theirIds = []
-        for (const a of mine) {
-          for (const b of theirs) {
-            const path = overlapPath(a.paths, b.paths)
-            if (path === undefined) continue
-            if (!paths.includes(path)) paths.push(path)
-            if (!mineIds.includes(a.id)) mineIds.push(a.id)
-            if (!theirIds.includes(b.id)) theirIds.push(b.id)
-          }
-        }
-        // One entry per other chain: the panel names the chain once, with the
-        // paths and features that collide.
-        if (paths.length > 0) found.push({ chainId: otherId, title: other.title, paths, features: { mine: mineIds, other: theirIds } })
-      }
-    }
-    return found
-  }
-
-  /** Make every truth directory the index knows about readable, as `status()` needs. */
-  ensureStores() {
-    let indexed = []
-    try {
-      indexed = this.chainIndex.entries()
-    } catch (error) {
-      this.warn(`cannot read the chain index: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    for (const entry of indexed) {
-      if (!this.stores.has(entry.truthDir)) this.stores.set(entry.truthDir, this.storeFor(entry.truthDir))
-    }
-  }
-
-  /**
-   * Background jobs the chain still runs.
-   * A session that started a long command as a job ends its turn and reports
-   * `idle` while the job keeps working, so the agent status alone cannot tell
-   * "nothing left to do" from "waiting on a job". Jobs of every session in the
-   * chain count: one may outlive the session that started it.
-   * @param {object} chain - chain record.
-   * @returns {{ running: number, labels: Array<string> }|null} the running jobs, or null when there are none.
-   */
-  jobsOf(chain) {
-    const registry = this.ctx.get('jobs')
-    if (registry === undefined || typeof registry.list !== 'function') return null
-    const sessions = Array.isArray(chain.sessions) ? chain.sessions : []
-    const ordered = [chain.currentSessionId, ...sessions.map(session => session.sessionId)]
-    const seen = new Set()
-    const labels = []
-    let running = 0
-    for (const sessionId of ordered) {
-      let listed = []
-      try {
-        listed = registry.list(sessionId)
-      } catch {
-        // A session without a live agent is a normal case, not a reason to fail a read.
-        continue
-      }
-      for (const job of listed) {
-        if (job.status !== 'running' && job.status !== 'stopping') continue
-        // An unowned job is listed for every caller, so count each id once.
-        if (seen.has(job.id)) continue
-        seen.add(job.id)
-        running += 1
-        if (labels.length < 3) labels.push(job.label)
-      }
-    }
-    return running === 0 ? null : { running, labels }
-  }
-
-  /** Snapshot every chain this Host knows about. */
-  status() {
-    const signature = this.statusSignature()
-    if (this.statusCache !== null && this.statusCache.signature === signature
-      && Date.now() - this.statusCache.at < 1000) {
-      return this.statusCache.items
-    }
-    // The index is the authority for which chains exist; the stores are only
-    // the ones this lifetime has touched.
-    this.ensureStores()
-    const seen = new Set()
-    const items = []
-    for (const [truthDir, store] of this.stores) {
-      let chainIds = []
-      try {
-        chainIds = store.listChainIds()
-      } catch (error) {
-        this.warn(`cannot list chains in ${truthDir}: ${error instanceof Error ? error.message : String(error)}`)
-        continue
-      }
-      for (const chainId of chainIds) {
-        if (seen.has(chainId)) continue
-        seen.add(chainId)
-        try {
-          const raw = store.readChain(chainId)
-          if (raw === undefined) continue
-          const chain = this.normalizeLocation(raw, store)
-          const document = store.readFeatures(chainId)
-          const progress = document === undefined ? undefined : featureProgress(document)
-          items.push({
-            ...chainSummary(chain, {
-              progress,
-              stall: this.stallOf(chain),
-              conflicts: this.crossChainConflicts(chain, document),
-              jobs: this.jobsOf(chain),
-              tamper: this.guard.tamperOf(chainId),
-            }),
-            // Verify commands waiting for a human's approval, for the attention list. A chain that is
-            // done, under review, or waiting for acceptance has no approval left to take.
-            commandsPending: this.config.pluginVerify && this.config.requireCommandApproval && document !== undefined
-              && (chain.status === 'active' || chain.status === 'paused' || chain.status === 'initializing')
-              ? this.commandsOf(chainId, document).commands.filter(entry => !entry.approved).length
-              : 0,
-            // A finish owns the chain until its commands settle; the panel disables the actions
-            // the engine would refuse anyway.
-            finishing: this.finishingChains.has(chainId),
-            sessionsDetail: chain.sessions.map(session => this.sessionSnapshot(session)),
-            head: this.headState(chain),
-          })
-        } catch (error) {
-          this.warn(`cannot read chain ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-    }
-    items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
-    this.statusCache = { signature, at: Date.now(), items }
-    return items
-  }
-
-  /**
-   * Keep a chain record consistent with where it was actually found.
-   * A moved or renamed workspace leaves stale absolute paths in relay.json;
-   * the store that found the chain wins.
-   * @param {object} chain - chain record as read from its own file.
-   * @param {import('./chain-store.js').ChainStore} store - the store holding it.
-   * @returns {object} the normalized record.
-   */
-  normalizeLocation(chain, store) {
-    const actualTruthDir = store.truthDir
-    const actualCwd = typeof store.cwd === 'string' ? store.cwd : dirname(actualTruthDir)
-    if (chain.truthDir === actualTruthDir && chain.cwd === actualCwd) return chain
-    let updated
-    try {
-      updated = store.update(chain.chainId, record => {
-        record.truthDir = actualTruthDir
-        record.cwd = actualCwd
-      })
-    } catch (error) {
-      this.warn(`cannot normalize the location of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-      return chain
-    }
-    try {
-      this.chainIndex.remember(updated)
-    } catch (error) {
-      this.warn(`cannot refresh the index entry of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    return updated
-  }
-
-  /**
-   * Raise a chain's handoff cap after it ran out.
-   * @param {{ chainId: string, maxHandoffs: number }} input - the new cap.
-   * @returns {object} the new status.
-   */
-  raiseHandoffLimit({ chainId, maxHandoffs }) {
-    if (typeof chainId !== 'string' || chainId.length === 0) {
-      throw new RelayError(RELAY_CODES.invalid, 'chainId is required')
-    }
-    if (!Number.isInteger(maxHandoffs) || maxHandoffs < 1 || maxHandoffs > 1000) {
-      throw new RelayError(RELAY_CODES.invalid, 'maxHandoffs must be an integer from 1 to 1000')
-    }
-    const { chain, store } = this.findChain(chainId)
-    if (maxHandoffs <= chain.handoffCount) {
-      throw new RelayError(RELAY_CODES.invalid, `maxHandoffs must exceed the ${chain.handoffCount} handoffs already used`)
-    }
-    store.update(chain.chainId, record => {
-      record.maxHandoffs = maxHandoffs
-      if (record.pausedBy === 'handoff-limit') {
-        record.status = 'active'
-        record.pausedBy = null
-        record.lastError = null
-      }
-    })
-    if (chain.blocker?.kind === 'external') this.recordBlocker(store, chain.chainId, null)
-    this.record(store, chain.chainId, { kind: 'handoff.limit-raised', actor: 'host', detail: { maxHandoffs } })
-    this.syncWorkerGoals(chain, store)
-    return { chainId: chain.chainId, maxHandoffs, status: store.readChain(chain.chainId)?.status ?? chain.status }
-  }
-
-  /** Find one chain among the stores this Host has touched, then the index. */
-  findChain(chainId) {
-    if (!isChainId(chainId)) {
-      throw new RelayError(RELAY_CODES.invalid, 'chainId must look like chain-<uuid>')
-    }
-    for (const [, store] of this.stores) {
-      let chain
-      try {
-        chain = store.readChain(chainId)
-      } catch {
-        continue
-      }
-      if (chain !== undefined) return { chain: this.normalizeLocation(chain, store), store }
-    }
-    const truthDir = this.chainIndex.locate(chainId)
-    if (truthDir !== undefined) {
-      const store = this.storeFor(truthDir)
-      const chain = store.readChain(chainId)
-      if (chain !== undefined) {
-        this.stores.set(truthDir, store)
-        return { chain: this.normalizeLocation(chain, store), store }
-      }
-    }
-    throw new RelayError(RELAY_CODES.notFound, `chain ${chainId} is not known to this Host`)
-  }
-
-  /**
-   * Full view of one chain for the panel and the status tool.
-   * @param {string} chainId - chain identity.
-   * @returns {object} detail.
-   */
-  detail(chainId) {
-    const { chain, store } = this.findChain(chainId)
-    const document = store.readFeatures(chainId)
-    return {
-      chain: chainSummary(chain, {
-        progress: document === undefined ? undefined : featureProgress(document),
-        stall: this.stallOf(chain),
-        conflicts: this.crossChainConflicts(chain, document),
-        jobs: this.jobsOf(chain),
-        tamper: this.guard.tamperOf(chainId),
-      }),
-      // Sealed and on-disk text of each changed file, for the human's decision.
-      tamperDetail: this.guard.tamperDetail(chainId, store),
-      // What the plugin will run to verify each feature, and whether a human approved it.
-      ...(() => {
-        const { commands, missing } = this.commandsOf(chainId, document)
-        return { commands: this.config.pluginVerify ? commands : [], missingVerify: this.config.pluginVerify ? missing : [] }
-      })(),
-      features: (document?.features ?? []).map(feature => ({
-        id: feature.id,
-        title: feature.title,
-        priority: feature.priority,
-        passes: feature.passes,
-        evidence: feature.evidence,
-        verify: feature.verify,
-        notes: feature.notes,
-        // Exposed for the panel only; both fields already live on the record.
-        coverage: feature.coverage ?? null,
-        acceptedBy: feature.acceptedBy ?? null,
-        assignedSessionId: feature.assignedSessionId ?? null,
-        // Cluster planning scope; empty when the planning session wrote none.
-        files: feature.files ?? [],
-        dependsOn: feature.dependsOn ?? [],
-        // The plugin's own run of the verify command.
-        verification: feature.verification ?? null,
-      })),
-      mode: chain.mode ?? 'relay',
-      launchPlan: chain.launchPlan ?? null,
-      maxClusterSessions: this.config.maxClusterSessions,
-      handoff: store.readHandoff(chainId).slice(0, 8000),
-      truthDir: join(store.truthDir, chainId),
-      // Whether the current session wrote the brief a successor would receive.
-      handoffFreshness: this.handoffFreshness(chain, store, chain.sessions.find(session => session.sessionId === chain.currentSessionId)),
-      sessions: chain.sessions.map(session => this.sessionSnapshot(session)),
-      head: this.headState(chain),
-    }
-  }
-
-  /**
-   * Create a child session and hand it a slice of the chain's features.
-   * Only the chain's current session may delegate, so a delegated session
-   * cannot fan out further and a stale session cannot take over.
-   * @param {{ agent: object, features: string[], note?: string, agentPreset?: string }} input - spawn input.
-   * @returns {Promise<object>} the created child session.
-   */
-  async spawn({ agent, features, note, agentPreset }) {
-    const membership = this.locate(agent.session)
-    if (membership === undefined) throw new RelayError(RELAY_CODES.notFound, 'this session does not belong to a chain')
-    const { chain, store } = membership
-    if (chain.currentSessionId !== agent.session.id) {
-      throw new RelayError(RELAY_CODES.invalid, 'only the chain\'s current session can delegate work')
-    }
-    if (chain.status !== 'active' && chain.status !== 'initializing') {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; resume it before delegating`)
-    }
-    if (!Array.isArray(features) || features.length === 0) {
-      throw new RelayError(RELAY_CODES.invalid, 'features must name at least one feature to delegate')
-    }
-    const document = store.readFeatures(chain.chainId)
-    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
-    const byId = new Map(document.features.map(feature => [feature.id, feature]))
-    const selected = []
-    for (const id of features) {
-      const feature = byId.get(id)
-      if (feature === undefined) throw new RelayError(RELAY_CODES.invalid, `feature ${id} does not exist`)
-      if (feature.passes) throw new RelayError(RELAY_CODES.invalid, `feature ${id} already passes`)
-      if (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0) {
-        throw new RelayError(RELAY_CODES.invalid, `feature ${id} is already delegated to ${feature.assignedSessionId}`)
-      }
-      selected.push(feature)
-    }
-
-    const controller = this.ctx.get('sessionController')
-    if (controller === undefined) throw new RelayError(RELAY_CODES.invalid, 'this Host cannot create sessions')
-
-    this.busyChains.add(chain.chainId)
-    try {
-      return await this.spawnWorker(chain, store, agent, selected, { note, agentPreset, actor: agent.session.id })
-    } finally {
-      this.busyChains.delete(chain.chainId)
-    }
-  }
-
-  /**
-   * Create one worker session, hand it the selected features, and deliver its delegation prompt.
-   * Shared by `spawn` (a model delegating) and `launchCluster` (a human confirming a plan), so
-   * the two cannot drift apart. The caller validated the features and owns `busyChains`.
-   * On failure the delegation is released again and `delegation.failed` is recorded.
-   * @param {object} chain - chain record.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {object} parentAgent - live session the worker continues; it supplies the preset and is the parent.
-   * @param {Array<object>} selected - feature objects the worker owns.
-   * @param {{ note?: string, agentPreset?: string, actor: string, cluster?: boolean }} options - audit actor; `cluster` lets the worker use subagents and skips plan mode inheritance.
-   * @returns {Promise<object>} the created worker session.
-   */
-  async spawnWorker(chain, store, parentAgent, selected, { note, agentPreset, actor, cluster }) {
-    const controller = this.ctx.get('sessionController')
-    if (controller === undefined) throw new RelayError(RELAY_CODES.invalid, 'this Host cannot create sessions')
-    let createdSessionId
-    try {
-      const preset = agentPreset ?? this.presetFor(parentAgent)
-      const created = await controller.create({
-        cwd: chain.cwd,
-        ...(preset === undefined ? {} : { agentPreset: preset }),
-      })
-      createdSessionId = created.sessionId
-      const joinedAt = new Date().toISOString()
-
-      store.patchFeatures(chain.chainId, selected.map(feature => ({
-        id: feature.id,
-        assignedSessionId: createdSessionId,
-      })))
-      for (const feature of selected) {
-        this.record(store, chain.chainId, {
-          kind: 'feature.assigned',
-          actor,
-          detail: { id: feature.id, from: null, to: createdSessionId },
-        })
-      }
-      store.update(chain.chainId, record => {
-        record.sessions.push({
-          sessionId: createdSessionId,
-          role: 'worker',
-          index: record.sessions.length,
-          joinedAt,
-          compactions: 0,
-          parentSessionId: parentAgent.session.id,
-        })
-        record.lastError = null
-      })
-      const settled = store.readChain(chain.chainId)
-      if (settled !== undefined) this.remember(settled, store)
-      this.members.set(createdSessionId, { chainId: chain.chainId, truthDir: store.truthDir })
-      this.misses.delete(createdSessionId)
-      this.statsFor(createdSessionId)
-
-      const child = this.ctx.get('agents')?.get(createdSessionId)
-      if (child !== undefined) {
-        const inheritedPreset = this.inheritPermission(chain, store, parentAgent, child)
-        // A cluster launch happens after the plan was approved, so the worker must not start in plan mode.
-        if (cluster !== true) this.inheritPlanMode(chain, store, parentAgent, child)
-        if (inheritedPreset !== undefined) {
-          store.update(chain.chainId, record => {
-            const entry = record.sessions.find(session => session.sessionId === createdSessionId)
-            if (entry !== undefined) entry.permissionPreset = inheritedPreset
-          })
-        }
-        this.applyWorkerPolicy(child)
-        try {
-          this.ctx.get('sessionTitle')?.rename(child.session, sessionTitle('subtask', { title: chain.title }))
-        } catch {
-          /* naming is advisory */
-        }
-      }
-
-      const prompt = renderDelegationPrompt({
-        chain,
-        truthDir: join(store.truthDir, chain.chainId),
-        parentSessionId: parentAgent.session.id,
-        features: selected,
-        note: typeof note === 'string' ? note : '',
-        cluster: cluster === true,
-      })
-      await controller.prompt({
-        requestId: `relay-spawn-${chain.chainId}-${createdSessionId}-${randomUUID().slice(0, 8)}`,
-        sessionId: createdSessionId,
-        mode: 'queue',
-        content: [{ type: 'text', text: prompt }],
-      }, AbortSignal.timeout(60_000))
-
-      this.record(store, chain.chainId, {
-        kind: 'delegation.created',
-        actor,
-        detail: { childSessionId: createdSessionId, features: selected.map(feature => feature.id), note: note ?? '' },
-      })
-      return {
-        chainId: chain.chainId,
-        sessionId: createdSessionId,
-        features: selected.map(feature => feature.id),
-        parentSessionId: parentAgent.session.id,
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      // Release the delegation so the parent can retry with the same features.
-      if (createdSessionId !== undefined) {
-        try {
-          store.patchFeatures(chain.chainId, selected.map(feature => ({ id: feature.id, assignedSessionId: null })))
-          store.update(chain.chainId, record => {
-            record.sessions = record.sessions.filter(session => session.sessionId !== createdSessionId)
-          })
-        } catch (cleanupError) {
-          this.warn(`could not release delegation ${createdSessionId}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`)
-        }
-      }
-      this.record(store, chain.chainId, {
-        kind: 'delegation.failed',
-        actor,
-        detail: { features: selected.map(feature => feature.id), error: message },
-      })
-      throw error instanceof RelayError ? error : new RelayError(RELAY_CODES.io, `spawn failed: ${message}`)
-    }
-  }
-
-  /**
-   * Check a cluster launch plan against the feature list and name its groups.
-   * The model's proposal and a human's edit in the panel go through the same rules.
-   * @param {{ features: Array<object> }} document - normalized features.
-   * @param {unknown} groups - candidate groups `{ title, features, isolation, reason }`.
-   * @returns {Array<{ id: string, title: string, features: Array<string>, isolation: string, reason: string }>} groups with ids `G1`... by position.
-   */
-  validateClusterGroups(document, groups) {
-    const [first] = this.clusterGroupIssues(document, groups)
-    if (first !== undefined) throw new RelayError(RELAY_CODES.invalid, first.message)
-    return groups.map((group, index) => (
-      { id: `G${index + 1}`, title: group.title.trim(), features: group.features.slice(), isolation: group.isolation, reason: group.reason.trim() }
-    ))
-  }
-
-  /**
-   * Every rule a launch plan breaks, not only the first. The one implementation behind `validateClusterGroups`
-   * (which throws the first) and `launchIssues` (which lists them all). `index` is the position in `groups`.
-   * @param {{ features: Array<object> }} document - normalized features.
-   * @param {unknown} groups - candidate groups `{ title, features, isolation, reason }`.
-   * @returns {Array<{ code: string, message: string }>} issues in rule order; empty when the plan is valid.
-   */
-  clusterGroupIssues(document, groups) {
-    const max = this.config.maxClusterSessions
-    if (!Array.isArray(groups) || groups.length === 0) {
-      return [{ code: 'invalid-groups', message: 'groups must be a non-empty array' }]
-    }
-    const issues = []
-    if (groups.length > max) {
-      issues.push({ code: 'invalid-groups', message: `a cluster launch may open at most ${max} groups, got ${groups.length}` })
-    }
-    const byId = new Map(document.features.map(feature => [feature.id, feature]))
-    /** Feature id to the position of the group that owns it. @type {Map<string, number>} */
-    const owner = new Map()
-    /** Positions of the groups that are shaped well enough to look inside. @type {Array<number>} */
-    const readable = []
-    groups.forEach((group, index) => {
-      const label = `groups[${index}]`
-      const malformed = message => issues.push({ code: 'invalid-groups', message, index })
-      if (group === null || typeof group !== 'object') return malformed(`${label} must be an object`)
-      if (typeof group.title !== 'string' || group.title.trim().length === 0) malformed(`${label}.title must be a non-empty string`)
-      const featuresOk = Array.isArray(group.features) && group.features.length > 0 && group.features.every(item => typeof item === 'string')
-      if (!featuresOk) malformed(`${label}.features must be a non-empty array of feature ids`)
-      if (group.isolation !== 'shared' && group.isolation !== 'worktree') malformed(`${label}.isolation must be shared or worktree`)
-      if (typeof group.reason !== 'string' || group.reason.trim().length === 0) malformed(`${label}.reason must be a non-empty string`)
-      if (!featuresOk) return undefined
-      readable.push(index)
-      for (const featureId of group.features) {
-        const feature = byId.get(featureId)
-        if (feature === undefined) {
-          issues.push({ code: 'unknown-feature', message: `feature ${featureId} does not exist`, feature: featureId, index })
-          continue
-        }
-        if (feature.passes) {
-          issues.push({ code: 'feature-passes', message: `feature ${featureId} already passes`, feature: featureId, index })
-        } else if (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0) {
-          issues.push({
-            code: 'feature-delegated',
-            message: `feature ${featureId} is already delegated to ${feature.assignedSessionId}`,
-            feature: featureId,
-            index,
-          })
-        }
-        if (owner.has(featureId)) {
-          issues.push({
-            code: 'duplicate-feature',
-            message: `feature ${featureId} appears in more than one group (G${owner.get(featureId) + 1} and G${index + 1})`,
-            feature: featureId,
-            index,
-          })
-        } else {
-          owner.set(featureId, index)
-        }
-      }
-      return undefined
-    })
-    const checked = new Set()
-    for (const index of readable) {
-      for (const featureId of groups[index].features) {
-        if (!byId.has(featureId) || checked.has(featureId)) continue
-        checked.add(featureId)
-        for (const dependency of byId.get(featureId).dependsOn ?? []) {
-          if (!byId.has(dependency)) {
-            issues.push({
-              code: 'missing-dependency',
-              message: `feature ${featureId} depends on ${dependency}, which is not in features.json`,
-              feature: featureId,
-              dependency,
-              index,
-            })
-            continue
-          }
-          const dependencyIndex = owner.get(dependency)
-          if (dependencyIndex !== undefined && dependencyIndex !== index) {
-            issues.push({
-              code: 'cross-group-dependency',
-              message: `feature ${featureId} (group G${index + 1}) depends on ${dependency} (group G${dependencyIndex + 1}); put both in the same group`,
-              feature: featureId,
-              dependency,
-              index,
-              dependencyIndex,
-            })
-          }
-        }
-      }
-    }
-    return issues
-  }
-
-  /**
-   * Record the launch plan the planning session proposes; a human confirms it later.
-   * Opens nothing: the only way to start the sessions is `launchCluster`, which no tool reaches.
-   * @param {{ agent: object, groups: Array<object>, note?: string }} input - proposal.
-   * @returns {object} the stored plan and its conflicts.
-   */
-  proposeCluster({ agent, groups, note }) {
-    const membership = this.locate(agent.session)
-    if (membership === undefined) throw new RelayError(RELAY_CODES.invalid, 'this session does not belong to a chain')
-    const { chain, store } = membership
-    if (chain.currentSessionId !== agent.session.id) {
-      throw new RelayError(RELAY_CODES.invalid, 'only the chain\'s current session can propose a launch')
-    }
-    if (chain.status !== 'planning') {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a planning chain can take a launch proposal`)
-    }
-    if (this.planActive(agent)) {
-      throw new RelayError(RELAY_CODES.invalid, 'the plan is not approved yet; present it through exit_plan_mode first')
-    }
-    const document = store.readFeatures(chain.chainId)
-    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
-    const validated = this.validateClusterGroups(document, groups)
-    const conflicts = clusterConflicts(document, validated, chain.cwd)
-    store.update(chain.chainId, record => {
-      record.launchPlan = {
-        proposedAt: new Date().toISOString(),
-        proposedBy: agent.session.id,
-        groups: validated,
-        note: typeof note === 'string' ? note : '',
-        conflicts,
-      }
-      record.lastError = null
-    })
-    this.record(store, chain.chainId, {
-      kind: 'cluster.proposed',
-      actor: agent.session.id,
-      detail: { groups: validated.length, conflicts: conflicts.length },
-    })
-    return { chainId: chain.chainId, groups: validated, conflicts, waitingFor: 'human' }
-  }
-
-  /**
-   * The blocker a launch has to respect. A blocker mirrored from a blocked goal only holds while that goal is
-   * blocked: when the planning head is loaded and its goal let go (or is gone), the mirror is stale and does not count,
-   * even though no evaluation has cleared it yet.
-   * @param {object} chain - chain record.
-   * @returns {{ action?: string }|null} the effective blocker, or null.
-   */
-  effectiveLaunchBlocker(chain) {
-    const blocker = chain.blocker ?? null
-    if (blocker === null) return null
-    if (typeof blocker.action === 'string' && blocker.action.startsWith(GOAL_BLOCKER_PREFIX)) {
-      const head = this.ctx.get('agents')?.get(chain.currentSessionId)
-      if (head !== undefined && this.goalOf(head)?.phase !== 'blocked') return null
-    }
-    return blocker
-  }
-
-  /**
-   * Everything that stands between a planning chain and its launch: the preconditions of the chain first, and
-   * only when none is broken, every rule the plan itself breaks. `launchCluster` throws the first, the panel
-   * shows them all through `previewCluster`. Writes nothing.
-   * @param {object} chain - chain record.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {Array<object>} [groups] - the plan as a human edited it; the stored plan when absent.
-   * @returns {Array<{ code: string, message: string }>} issues with `code` one of `no-plan`, `busy`, `not-loaded`,
-   *   `plan-pending`, `blocker` (`action`), `invalid-groups` (`index`), `unknown-feature`, `feature-passes`,
-   *   `feature-delegated`, `duplicate-feature` (`feature`, `index`), `missing-dependency` (`feature`, `dependency`, `index`),
-   *   `cross-group-dependency` (`feature`, `dependency`, `index`, `dependencyIndex`).
-   */
-  launchIssues(chain, store, groups) {
-    const issues = []
-    if (!Array.isArray(chain.launchPlan?.groups) || chain.launchPlan.groups.length === 0) {
-      issues.push({ code: 'no-plan', message: `chain ${chain.chainId} has no launch plan yet; the planning session must call relay_propose first` })
-    }
-    if (this.busyChains.has(chain.chainId)) {
-      issues.push({ code: 'busy', message: `chain ${chain.chainId} is busy with another operation; try again in a moment` })
-    }
-    const head = this.ctx.get('agents')?.get(chain.currentSessionId)
-    if (head === undefined) {
-      issues.push({ code: 'not-loaded', message: 'the planning session is not loaded; open the planning session first' })
-    } else if (this.planActive(head)) {
-      issues.push({ code: 'plan-pending', message: 'the plan is not approved yet; approve it in the planning session first' })
-    }
-    const blocker = this.effectiveLaunchBlocker(chain)
-    if (blocker !== null) {
-      issues.push({
-        code: 'blocker',
-        message: `chain ${chain.chainId} has an open blocker ("${blocker.action ?? ''}"); clear it before launching`,
-        action: blocker.action ?? '',
-      })
-    }
-    if (issues.length > 0) return issues
-    const document = store.readFeatures(chain.chainId)
-    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
-    // The stored plan is checked again too: features may have passed or moved since it was proposed.
-    return this.clusterGroupIssues(document, groups ?? chain.launchPlan.groups)
-  }
-
-  /**
-   * What a launch plan would run into, with the same rules `launchCluster` applies, and without writing anything.
-   * The panel asks this while a human edits the plan, so it never has to carry a second copy of the rules.
-   * @param {{ chainId: string, groups?: Array<object> }} input - chain, and the plan as the human edited it; the stored plan when absent.
-   * @returns {{ issues: Array<object>, conflicts: Array<object>, waiting: Array<{ index: number, waitsFor: Array<string> }> }}
-   *   `issues` is the full `launchIssues` list (a launch would be refused with the first); `conflicts` are
-   *   `clusterConflicts` entries; `waiting` names the shared groups (by position) that would wait for features outside them.
-   *   `conflicts` and `waiting` stay empty while there are issues.
-   */
-  previewCluster({ chainId, groups }) {
-    const { chain, store } = this.findChain(chainId)
-    if (chain.status !== 'planning') {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a planning chain can be launched`)
-    }
-    const input = Array.isArray(groups) ? groups : undefined
-    const issues = this.launchIssues(chain, store, input)
-    if (issues.length > 0) return { issues, conflicts: [], waiting: [] }
-    const document = store.readFeatures(chain.chainId)
-    const plan = this.validateClusterGroups(document, input ?? chain.launchPlan.groups)
-    const waiting = []
-    plan.forEach((group, index) => {
-      if (group.isolation !== 'shared') return
-      const waitsFor = this.unmetDependencies(document, group)
-      if (waitsFor.length > 0) waiting.push({ index, waitsFor })
-    })
-    return { issues, conflicts: clusterConflicts(document, plan, chain.cwd), waiting }
-  }
-
-  /**
-   * Open the sessions of a proposed launch plan. Human only: the panel and `/relay launch` call this,
-   * and there is deliberately no tool for it.
-   * `shared` groups each get a worker; `worktree` groups are not opened in this version and their
-   * features stay with the planning session. One group failing does not stop the others.
-   * @param {{ chainId: string, groups?: Array<object> }} input - chain, and the plan as the human edited it.
-   * @returns {Promise<{ chainId: string, status: string, results: Array<object> }>} what happened to each group.
-   */
-  async launchCluster({ chainId, groups }) {
-    const { chain, store } = this.findChain(chainId)
-    if (chain.status !== 'planning') {
-      throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}; only a planning chain can be launched`)
-    }
-    const input = Array.isArray(groups) ? groups : undefined
-    const [issue] = this.launchIssues(chain, store, input)
-    if (issue !== undefined) throw new RelayError(issue.code === 'not-loaded' ? RELAY_CODES.notFound : RELAY_CODES.invalid, issue.message)
-    // A blocker mirrored from a goal that no longer blocks is stale; clear it before going on.
-    if (chain.blocker !== null && chain.blocker !== undefined && this.effectiveLaunchBlocker(chain) === null) {
-      this.recordBlocker(store, chain.chainId, null)
-    }
-    const head = this.ctx.get('agents').get(chain.currentSessionId)
-    const document = store.readFeatures(chain.chainId)
-    const plan = this.validateClusterGroups(document, input ?? chain.launchPlan.groups)
-    const conflicts = clusterConflicts(document, plan, chain.cwd)
-    const snapshot = document.features.map(({ id, title }) => ({ id, title }))
-
-    this.busyChains.add(chain.chainId)
-    try {
-      const results = []
-      for (const group of plan) {
-        if (group.isolation === 'worktree') {
-          results.push({ id: group.id, launched: false, reason: WORKTREE_UNAVAILABLE })
-          continue
-        }
-        // A worker must not start on work whose foundation does not exist yet.
-        const waitsFor = this.unmetDependencies(store.readFeatures(chain.chainId), group)
-        if (waitsFor.length > 0) {
-          results.push({ id: group.id, launched: false, waiting: true, waitsFor, reason: `waits for ${waitsFor.join(', ')} to pass` })
-          continue
-        }
-        try {
-          results.push(await this.openClusterGroup(chain, store, head, group))
-        } catch (error) {
-          results.push({ id: group.id, launched: false, reason: error instanceof Error ? error.message : String(error) })
-        }
-      }
-      const sharedIds = new Set(plan.filter(group => group.isolation === 'shared').map(group => group.id))
-      const failed = results.filter(result => !result.launched && !result.waiting && sharedIds.has(result.id))
-      const openable = results.filter(result => !result.waiting && sharedIds.has(result.id))
-      if (openable.length > 0 && failed.length === openable.length) {
-        throw new RelayError(RELAY_CODES.io, `no cluster group could be launched: ${failed[0].reason}`)
-      }
-      const launchedAt = new Date().toISOString()
-      const headGoalId = this.config.clusterGoals && this.goalOf(head) === undefined
-        ? this.createChainGoal(chain, store, head)
-        : undefined
-      // The list that was validated is frozen with the state flip, not while planning and not before the groups opened:
-      // a launch that opened nothing must leave the list editable. The sessions exist by now, so a fingerprint
-      // that cannot be written only warns.
-      try {
-        // Passes written by hand while planning are claims; they go back to false before the seal.
-        const planned = store.readFeatures(chain.chainId)
-        if (planned !== undefined) this.resetUnverifiedPasses(chain, store, planned)
-        this.fingerprints.set(chain.chainId, snapshot)
-        this.guard.arm(chain.chainId, store)
-      } catch (error) {
-        this.warn(`could not freeze the feature list of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-      }
-      this.record(store, chain.chainId, { kind: 'features.frozen', actor: 'host', detail: { features: snapshot.length } })
-      store.update(chain.chainId, record => {
-        record.status = 'active'
-        record.launchedAt = launchedAt
-        record.launchPlan = { ...record.launchPlan, groups: plan, conflicts, results, launchedAt }
-        record.lastError = failed.length === 0 ? null : `cluster groups not launched: ${failed.map(result => result.id).join(', ')}`
-        const entry = record.sessions.find(session => session.sessionId === head.id)
-        if (entry !== undefined && typeof headGoalId === 'string') {
-          entry.goalId = headGoalId
-          entry.goalSeeded = true
-        }
-      })
-      const settled = store.readChain(chain.chainId)
-      if (settled !== undefined) this.remember(settled, store)
-      this.record(store, chain.chainId, { kind: 'cluster.launched', actor: 'host', detail: { results } })
-
-      // What the planning session still owns, and why, so it does not wait for workers that were never opened.
-      const after = store.readFeatures(chain.chainId)
-      const kept = (after?.features ?? [])
-        .filter(feature => !feature.passes && (typeof feature.assignedSessionId !== 'string' || feature.assignedSessionId.length === 0))
-        .filter(feature => {
-          // A waiting group's features are not the planning session's: the group opens by itself later.
-          const group = plan.find(candidate => candidate.features.includes(feature.id))
-          return results.find(item => item.id === group?.id)?.waiting !== true
-        })
-        .map(feature => {
-          const group = plan.find(candidate => candidate.features.includes(feature.id))
-          const result = group === undefined ? undefined : results.find(item => item.id === group.id)
-          return { id: feature.id, why: result === undefined ? 'it is in no group' : `group ${result.id} was not launched: ${result.reason}` }
-        })
-      try {
-        head.followup(relayMessage(renderClusterLaunchedNotice({
-          chainId: chain.chainId,
-          truthDir: join(store.truthDir, chain.chainId),
-          groups: plan.map(group => ({ ...group, ...results.find(result => result.id === group.id) })),
-          kept,
-        })))
-      } catch (error) {
-        this.warn(`could not queue the cluster launch notice: ${error instanceof Error ? error.message : String(error)}`)
-      }
-      return { chainId: chain.chainId, status: 'active', results }
-    } finally {
-      this.busyChains.delete(chain.chainId)
-    }
-  }
-
-  /**
-   * Start `launchWaitingGroups` in the background when a cluster chain has waiting groups.
-   * The cheap check comes first so other chains pay nothing; the caller never waits for the result.
-   * @param {object|undefined} chain - chain record.
-   * @returns {void}
-   */
-  releaseWaitingGroups(chain) {
-    if (chain?.mode !== 'cluster' || !Array.isArray(chain.launchPlan?.results)
-      || !chain.launchPlan.results.some(result => result.waiting === true)) return
-    void this.launchWaitingGroups(chain.chainId).catch(error => {
-      this.warn(`could not release the waiting groups of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-    })
-  }
-
-  /**
-   * Feature ids a launch group is still waiting for.
-   * A dependency in the same group runs in order and does not count; any other dependency must pass first.
-   * A dependency that is not in features.json counts as unmet.
-   * @param {{ features: Array<object> }|undefined} document - normalized features.
-   * @param {{ features: Array<string> }} group - the launch group.
-   * @returns {Array<string>} unmet dependency ids, without repeats.
-   */
-  unmetDependencies(document, group) {
-    const byId = new Map((document?.features ?? []).map(feature => [feature.id, feature]))
-    const own = new Set(group.features)
-    const unmet = []
-    for (const id of group.features) {
-      for (const dependency of byId.get(id)?.dependsOn ?? []) {
-        if (own.has(dependency) || unmet.includes(dependency)) continue
-        if (byId.get(dependency)?.passes !== true) unmet.push(dependency)
-      }
-    }
-    return unmet
-  }
-
-  /**
-   * Open one shared group: select its features, create the worker, and give it a goal.
-   * Used by the launch and by the later release of a waiting group. Throws when the worker cannot be opened.
-   * @param {object} chain - chain record.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {object} head - the live planning session, the worker's parent.
-   * @param {{ id: string, title: string, reason: string, features: Array<string> }} group - the group.
-   * @returns {Promise<{ id: string, launched: true, sessionId: string }>} the result entry.
-   */
-  async openClusterGroup(chain, store, head, group) {
-    const current = store.readFeatures(chain.chainId)
-    const selected = group.features.map(id => current?.features.find(feature => feature.id === id))
-    if (selected.some(feature => feature === undefined)) {
-      throw new RelayError(RELAY_CODES.invalid, `group ${group.id} names a feature that is no longer in features.json`)
-    }
-    const taken = selected.find(feature => feature.passes || (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0))
-    if (taken !== undefined) {
-      throw new RelayError(RELAY_CODES.invalid, `feature ${taken.id} of group ${group.id} already passes or is already delegated`)
-    }
-    const worker = await this.spawnWorker(chain, store, head, selected, {
-      note: `Cluster group ${group.id}: ${group.title}. ${group.reason}`,
-      actor: 'host',
-      cluster: true,
-    })
-    this.seedClusterWorkerGoal(chain, store, worker.sessionId, group)
-    return { id: group.id, launched: true, sessionId: worker.sessionId }
-  }
-
-  /**
-   * Open the launch groups that were waiting for features to pass, once those pass.
-   * Called after checkpoints and evaluations; it never throws for a chain that has nothing to do.
-   * A group that fails to open becomes a plain failure, so it is not retried forever.
-   * @param {string} chainId - chain identity.
-   * @returns {Promise<void>} settles when every releasable group was handled.
-   */
-  async launchWaitingGroups(chainId) {
-    let found
-    try {
-      found = this.findChain(chainId)
-    } catch {
-      return
-    }
-    const { chain, store } = found
-    const stored = chain.launchPlan?.results
-    if (chain.mode !== 'cluster' || chain.status !== 'active' || !Array.isArray(stored) || !stored.some(result => result.waiting === true)) return
-    if (this.busyChains.has(chain.chainId)) return
-    const head = this.ctx.get('agents')?.get(chain.currentSessionId)
-    if (head === undefined) return
-    this.busyChains.add(chain.chainId)
-    try {
-      const document = store.readFeatures(chain.chainId)
-      const results = stored.slice()
-      const opened = []
-      const failed = []
-      for (let index = 0; index < results.length; index += 1) {
-        if (results[index].waiting !== true) continue
-        const group = chain.launchPlan.groups?.find(candidate => candidate.id === results[index].id)
-        if (group === undefined || this.unmetDependencies(document, group).length > 0) continue
-        try {
-          results[index] = await this.openClusterGroup(chain, store, head, group)
-          opened.push({ ...group, sessionId: results[index].sessionId })
-          this.record(store, chain.chainId, { kind: 'cluster.group-launched', actor: 'host', detail: { id: group.id, sessionId: results[index].sessionId } })
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          results[index] = { id: group.id, launched: false, reason: message }
-          failed.push(group.id)
-          this.record(store, chain.chainId, { kind: 'cluster.group-failed', actor: 'host', detail: { id: group.id, error: message } })
-        }
-      }
-      if (opened.length === 0 && failed.length === 0) return
-      store.update(chain.chainId, record => {
-        record.launchPlan = { ...record.launchPlan, results }
-        if (failed.length > 0) record.lastError = `cluster groups not launched: ${failed.join(', ')}`
-      })
-      const settled = store.readChain(chain.chainId)
-      if (settled !== undefined) this.remember(settled, store)
-      if (opened.length > 0) {
-        try {
-          head.followup(relayMessage(renderClusterGroupOpenedNotice({ chainId: chain.chainId, groups: opened })))
-        } catch (error) {
-          this.warn(`could not queue the group-opened notice: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-    } finally {
-      this.busyChains.delete(chain.chainId)
-    }
-  }
-
-  /**
-   * Give a launched cluster worker a goal for its own features, so it does not stop after one turn.
-   * Never throws: a missing goals service or a failed create only costs the worker its goal.
-   * @param {object} chain - chain record.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {string} sessionId - the worker session.
-   * @param {{ title: string, features: Array<string> }} group - the group the worker owns.
-   * @returns {void}
-   */
-  seedClusterWorkerGoal(chain, store, sessionId, group) {
-    if (!this.config.clusterGoals) return
-    const goals = this.ctx.get('goals')
-    const child = this.ctx.get('agents')?.get(sessionId)
-    if (goals === undefined || typeof goals.create !== 'function' || child === undefined) {
-      this.warn(`worker ${sessionId} has no goal: the goals service or the session is unavailable`)
-      return
-    }
-    try {
-      const view = goals.create(child, {
-        objective: `${chain.objective} — cluster group ${group.title}: features ${group.features.join(', ')}`,
-        maxGoalRounds: this.config.goalRoundsPerHandoff,
-      })
-      if (typeof view?.id !== 'string') return
-      store.update(chain.chainId, record => {
-        const entry = record.sessions.find(session => session.sessionId === sessionId)
-        if (entry !== undefined) {
-          entry.goalId = view.id
-          entry.goalSeeded = true
-        }
-      })
-      // The goal was just created armed in this process; a later disarm is somebody's decision (same as a handoff successor).
-      this.statsFor(sessionId).rearmChecked = true
-    } catch (error) {
-      this.warn(`could not create a goal for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  /**
-   * A worker's plugin-created goal with the live session that has it.
-   * Only a goal the plugin recorded on the entry (`goalSeeded`, and the id still matches the live goal)
-   * qualifies: a goal the user set on a worker is the user's.
-   * @param {object|undefined} entry - the worker's session entry.
-   * @returns {{ goals: object, agent: object, view: object }|undefined} undefined when the worker has no such goal or is not loaded.
-   */
-  workerGoalOf(entry) {
-    if (entry?.goalSeeded !== true || typeof entry.goalId !== 'string') return undefined
-    const goals = this.ctx.get('goals')
-    const agent = this.ctx.get('agents')?.get(entry.sessionId)
-    if (goals === undefined || agent === undefined) return undefined
-    const view = this.goalOf(agent)
-    if (view === undefined || view.id !== entry.goalId) return undefined
-    return { goals, agent, view }
-  }
-
-  /**
-   * Bring a worker's plugin-created goal in line with the chain and with the work the worker owns.
-   * The one place that pauses, resumes, re-arms or completes such a goal; callers only say that something
-   * changed. It decides from the current state, so running it twice does nothing the second time, and a
-   * worker that is not loaded is simply looked at again by its next evaluation. A goal a human paused (no
-   * `goalPausedByRelay` on the entry) and a goal the user created are never touched. Never throws.
-   * 1. The chain is done or failed: the goal ends.
-   * 2. The worker owns no unfinished feature, or the chain is paused: the goal is paused and flagged.
-   * 3. The chain is active and the worker owns work: a goal this plugin paused is resumed; a goal left disarmed
-   *    by a reload is re-armed, once per session load.
-   * @param {object} chain - chain record.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {object|undefined} entry - the worker's session entry.
-   * @param {{ features: Array<object> }|undefined} [given] - features.json as the caller already read it; read here when absent.
-   * @returns {void}
-   */
-  syncWorkerGoal(chain, store, entry, given) {
-    try {
-      const found = this.workerGoalOf(entry)
-      if (found === undefined) return
-      const { goals, agent, view } = found
-      const ref = { id: view.id, revision: view.revision }
-      const detail = { sessionId: agent.id, goalId: view.id }
-      const setFlag = value => store.update(chain.chainId, record => {
-        const target = record.sessions.find(session => session.sessionId === entry.sessionId)
-        if (target === undefined) return
-        if (value) target.goalPausedByRelay = true
-        else delete target.goalPausedByRelay
-      })
-      // A goal that is no longer paused was taken over by a human: the flag is spent, and a later pause is theirs.
-      let pausedByRelay = entry.goalPausedByRelay === true
-      if (pausedByRelay && view.phase !== 'paused') {
-        setFlag(false)
-        pausedByRelay = false
-      }
-      if (chain.status === 'done' || chain.status === 'failed') {
-        if (['active', 'paused', 'blocked'].includes(view.phase) && typeof goals.complete === 'function') {
-          goals.complete(agent, ref)
-          this.record(store, chain.chainId, { kind: 'goal.completed', actor: 'system', detail })
-        }
-        if (pausedByRelay) setFlag(false)
-        return
-      }
-      const document = given ?? store.readFeatures(chain.chainId)
-      const owns = (document?.features ?? []).some(feature => feature.assignedSessionId === agent.id && !feature.passes)
-      if (!owns || chain.status === 'paused') {
-        if (view.phase === 'active' && typeof goals.pause === 'function') {
-          goals.pause(agent, ref)
-          setFlag(true)
-          this.record(store, chain.chainId, { kind: 'goal.paused', actor: 'system', detail: { ...detail, why: owns ? 'chain-paused' : 'no-work' } })
-        }
-        return
-      }
-      if (chain.status !== 'active') return
-      const roundsLeft = view.roundsStarted < view.maxGoalRounds
-      if (view.phase === 'paused' && pausedByRelay && roundsLeft && typeof goals.resume === 'function') {
-        goals.resume(agent, ref)
-        setFlag(false)
-        this.record(store, chain.chainId, { kind: 'goal.resumed', actor: 'system', detail })
-        return
-      }
-      // The host disarms goals each time a session is loaded: one re-arm attempt per load, like the head's.
-      const stats = this.statsFor(agent.id)
-      if (!this.config.rearmGoalOnReload || stats.rearmChecked) return
-      stats.rearmChecked = true
-      if (view.phase === 'active' && view.activation === 'disarmed' && stats.wrapupSentAt === 0 && roundsLeft
-        && typeof goals.resume === 'function') {
-        goals.resume(agent, ref)
-        this.record(store, chain.chainId, { kind: 'goal.rearmed', actor: 'system', detail })
-      }
-    } catch (error) {
-      this.warn(`could not sync the goal of worker ${entry?.sessionId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  /**
-   * Reconcile the goals of every worker of a chain after something that can change the chain's status or
-   * who owns which feature. Reads the chain again, so the caller may hold an older record.
-   * @param {object} chain - chain record, for the identity.
-   * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @returns {void}
-   */
-  syncWorkerGoals(chain, store) {
-    try {
-      const current = store.readChain(chain.chainId)
-      if (current === undefined) return
-      const document = store.readFeatures(chain.chainId)
-      for (const entry of current.sessions) {
-        if (this.isWorker(entry) && (entry.retiredAt === null || entry.retiredAt === undefined)) this.syncWorkerGoal(current, store, entry, document)
-      }
-    } catch (error) {
-      this.warn(`could not sync the worker goals of chain ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  /**
-   * One session's goal, trimmed for the session tabs.
-   * @param {object|undefined} agent - live agent, or undefined when unloaded.
-   * @returns {object|null} goal summary, or null when the session has none.
-   */
-  goalViewOf(agent) {
-    if (agent === undefined) return null
-    try {
-      const view = this.ctx.get('goals')?.get?.(agent)
-      if (view === undefined) return null
-      return {
-        phase: view.phase,
-        activation: view.activation,
-        roundsStarted: view.roundsStarted,
-        maxGoalRounds: view.maxGoalRounds,
-        blockedCode: view.blockedReason?.code ?? null,
-        blockedMessage: view.blockedReason?.message ?? null,
-      }
-    } catch {
-      return null
-    }
-  }
-
-  /**
-   * One session's place in its chain, for the session-scoped tabs.
-   * @param {string} sessionId - session to describe.
-   * @returns {object|undefined} view, or undefined when the session is not in a chain.
-   */
-  sessionView(sessionId) {
-    if (typeof sessionId !== 'string' || sessionId.length === 0) {
-      throw new RelayError(RELAY_CODES.invalid, 'sessionId is required')
-    }
-    let membership
-    // A loaded session rediscovers its chain from its own working directory.
-    // Right after a plugin reload or Host restart the in-memory stores are
-    // empty, and the panel that fills them may never have been opened.
-    const agent = this.ctx.get('agents')?.get(sessionId)
-    if (agent !== undefined) {
-      const located = this.locate(agent.session)
-      const self = located?.chain.sessions.find(session => session.sessionId === sessionId)
-      if (located !== undefined && self !== undefined) membership = { chain: located.chain, store: located.store, self }
-    }
-    if (membership === undefined) {
-      for (const [, store] of this.stores) {
-        for (const chainId of store.listChainIds()) {
-          let chain
-          try {
-            chain = store.readChain(chainId)
-          } catch {
-            continue
-          }
-          if (chain === undefined) continue
-          const self = chain.sessions.find(session => session.sessionId === sessionId)
-          if (self === undefined) continue
-          membership = { chain, store, self }
-          break
-        }
-        if (membership !== undefined) break
-      }
-    }
-    if (membership === undefined) {
-      const deleted = this.deletedChainForSession(sessionId)
-      return deleted === undefined ? undefined : { chain: null, deleted }
-    }
-    const { chain, store, self } = membership
-    const document = store.readFeatures(chain.chainId)
-    const features = document?.features ?? []
-    const describe = session => ({
-      ...this.sessionSnapshot(session),
-      goal: this.goalViewOf(this.ctx.get('agents')?.get(session.sessionId)),
-      planMode: this.planActive(this.ctx.get('agents')?.get(session.sessionId)),
-    })
-    const brief = feature => ({
-      id: feature.id,
-      title: feature.title,
-      passes: feature.passes,
-      evidence: feature.evidence,
-      verify: feature.verify,
-      coverage: feature.coverage ?? null,
-      acceptedBy: feature.acceptedBy ?? null,
-      assignedSessionId: feature.assignedSessionId ?? null,
-    })
-    const children = chain.sessions
-      .filter((session) => {
-        if (session.parentSessionId === sessionId) return true
-        // A cluster head inherits the workers its predecessors launched: they
-        // were spawned by an earlier leg, and the current head still verifies
-        // and reclaims them.
-        return chain.mode === 'cluster' && chain.currentSessionId === sessionId
-          && session.parentSessionId !== null && session.parentSessionId !== undefined
-      })
-      .map(session => {
-        const owned = features.filter(feature => feature.assignedSessionId === session.sessionId)
-        return {
-          ...describe(session),
-          features: owned.map(feature => feature.id),
-          featuresPassed: owned.filter(feature => feature.passes).length,
-          // Titles and pass state, so the tab does not show bare ids.
-          featureList: owned.map(feature => ({ id: feature.id, title: feature.title, passes: feature.passes })),
-        }
-      })
-    const mainlineIds = new Set(chain.sessions
-      .filter(session => session.parentSessionId === null || session.parentSessionId === undefined)
-      .map(session => session.sessionId))
-    // A feature a retired mainline leg still owns belongs to the mainline, not to
-    // a downstream worker. The old definition (unassigned only) hid it from both
-    // tabs once that leg retired.
-    const mainlineFeatures = features
-      .filter((feature) => {
-        const owner = typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0
-          ? feature.assignedSessionId
-          : null
-        return owner === null || mainlineIds.has(owner)
-      })
-      .map(brief)
-    return {
-      chain: chainSummary(chain, {
-        progress: document === undefined ? undefined : featureProgress(document),
-        stall: this.stallOf(chain),
-        conflicts: this.crossChainConflicts(chain, document),
-        jobs: this.jobsOf(chain),
-      }),
-      head: this.headState(chain),
-      self: describe(self),
-      parent: self.parentSessionId === null || self.parentSessionId === undefined
-        ? null
-        : chain.sessions.find(session => session.sessionId === self.parentSessionId) === undefined
-          ? { sessionId: self.parentSessionId }
-          : describe(chain.sessions.find(session => session.sessionId === self.parentSessionId)),
-      children,
-      assignedFeatures: features
-        .filter(feature => feature.assignedSessionId === sessionId)
-        .map(brief),
-      // Features nobody was delegated: the chain's main-line session works on these.
-      openFeatures: features
-        .filter(feature => typeof feature.assignedSessionId !== 'string' || feature.assignedSessionId.length === 0)
-        .map(brief),
-      // What the mainline tab shows: open features plus anything a mainline leg
-      // (current or retired) owns, so a handing-off head never hides its work.
-      // Only a mainline session needs it; a worker reads assignedFeatures.
-      mainlineFeatures: self.parentSessionId === null || self.parentSessionId === undefined ? mainlineFeatures : [],
-    }
-  }
-
-  /**
-   * One truth-source document of a chain, for the panel's document reader.
-   * Long ledgers return their newest part: the tail is what a reader wants from
-   * an append-only file.
-   * @param {string} chainId - chain identity.
-   * @param {'handoff'|'progress'|'history'|'decisions'|'traps'|'plan'|'spec'} name - which document.
-   * @returns {{ name: string, text: string, truncated: boolean }} document text.
-   */
-  doc(chainId, name) {
-    if (!['handoff', 'progress', 'history', 'decisions', 'traps', 'plan', 'spec'].includes(name)) {
-      throw new RelayError(RELAY_CODES.invalid, `unknown document ${String(name)}`)
-    }
-    const { store } = this.findChain(chainId)
-    let text = ''
-    try {
-      text = readFileSync(store.paths(chainId)[name], 'utf8')
-    } catch {
-      /* a document that was never written reads as empty */
-    }
-    const limit = 16000
-    return { name, text: text.length > limit ? text.slice(-limit) : text, truncated: text.length > limit }
-  }
-
-  /**
-   * Newest audit records for one chain.
-   * @param {string} chainId - chain identity.
-   * @param {number} [limit] - newest records to return.
-   * @returns {Array<object>} records, oldest first within the returned window.
-   */
-  audit(chainId, limit) {
-    if (typeof chainId !== 'string' || chainId.length === 0) {
-      throw new RelayError(RELAY_CODES.invalid, 'chainId is required')
-    }
-    const { store } = this.findChain(chainId)
-    return store.readAudit(chainId, limit)
-  }
-
-  /**
-   * How many handoffs the history file already records.
-   * @param {import('./chain-store.js').ChainStore} store - chain store.
-   * @param {string} chainId - chain identity.
-   * @returns {number} entry count.
-   */
-  historyEntries(store, chainId) {
-    try {
-      return (store.readHistory(chainId).match(/^## Handoff #/gm) ?? []).length
-    } catch {
-      return 0
-    }
-  }
-
-  /**
-   * Append the brief the retiring session wrote, so a later session can still
-   * read it after HANDOFF.md is overwritten.
-   * @param {import('./chain-store.js').ChainStore} store - chain store.
-   * @param {object} chain - chain record.
-   * @param {{ from: string, to: string, handoffNo: number, reason: string, handoff: string }} entry - handoff facts.
-   * @returns {void}
-   */
-  appendHistory(store, chain, entry) {
-    const brief = entry.handoff.trim()
-    const body = [
-      `## Handoff #${entry.handoffNo} — ${entry.from} → ${entry.to} — ${new Date().toISOString()}`,
-      `Reason: ${entry.reason}`,
-      '',
-      brief.length === 0 ? '(the previous session wrote no handoff brief)' : brief,
-    ].join('\n')
-    try {
-      store.appendHistory(chain.chainId, body)
-    } catch (error) {
-      this.warn(`could not append the handoff history for ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
-
-  /**
-   * Search this chain's memory for lines containing every word of the query.
-   * The ledgers grow across handoffs, so recall lets a session look things up
-   * instead of reading every file in full.
-   * @param {{ agent?: object, chainId?: string, query: string, limit?: number }} input - recall input.
-   * @returns {{ chainId: string, query: string, total: number, returned: number, truncated: boolean, matches: Array<object> }} matches.
-   */
-  recall({ agent, chainId, query, limit }) {
-    if (typeof query !== 'string' || query.trim().length === 0) {
-      throw new RelayError(RELAY_CODES.invalid, 'query is required')
-    }
-    const { chain, store } = this.resolveChain(agent, chainId)
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    const cap = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : 30
-    const paths = store.paths(chain.chainId)
-    const matches = []
-    let total = 0
-
-    /** Match one line at a time; used for JSON where a paragraph has no meaning. */
-    const collectLines = (name, file) => {
-      let text
-      try {
-        text = readFileSync(file, 'utf8')
-      } catch {
-        return
-      }
-      for (const [index, line] of text.split(/\r?\n/).entries()) {
-        if (!words.every(word => line.toLowerCase().includes(word))) continue
-        total += 1
-        if (matches.length < cap) matches.push({ file: name, line: index + 1, text: line.trim().slice(0, 240) })
-      }
-    }
-
-    /** Match a blank-line separated block and report the block's first line. */
-    const collectParagraphs = (name, file) => {
-      let text
-      try {
-        text = readFileSync(file, 'utf8')
-      } catch {
-        return
-      }
-      let start = -1
-      let buffer = []
-      const flush = () => {
-        if (buffer.length === 0) return
-        const body = buffer.join('\n')
-        if (words.every(word => body.toLowerCase().includes(word))) {
-          total += 1
-          if (matches.length < cap) {
-            matches.push({ file: name, line: start, text: body.trim().replace(/\s+/g, ' ').slice(0, 240) })
-          }
-        }
-        start = -1
-        buffer = []
-      }
-      for (const [index, line] of text.split(/\r?\n/).entries()) {
-        if (line.trim().length === 0) {
-          flush()
-          continue
-        }
-        if (buffer.length === 0) start = index + 1
-        buffer.push(line)
-      }
-      flush()
-    }
-
-    collectParagraphs('PLAN.md', paths.plan)
-    collectParagraphs('HANDOFF.md', paths.handoff)
-    collectParagraphs('history.md', paths.history)
-    collectParagraphs('PROGRESS.md', paths.progress)
-    collectParagraphs('decisions.md', paths.decisions)
-    collectParagraphs('traps.md', paths.traps)
-    collectLines('features.json', paths.features)
-    // The audit log can grow without bound; only its tail is searchable.
-    try {
-      for (const record of store.readAudit(chain.chainId, 500)) {
-        const body = JSON.stringify(record)
-        if (!words.every(word => body.toLowerCase().includes(word))) continue
-        total += 1
-        if (matches.length < cap) matches.push({ file: 'audit.jsonl', line: null, text: body.slice(0, 240) })
-      }
-    } catch {
-      /* the audit log is optional */
-    }
-    return {
-      chainId: chain.chainId,
-      query: query.trim(),
-      total,
-      returned: matches.length,
-      truncated: total > matches.length,
-      matches,
-    }
-  }
-
   /** Record one successful compaction for a session and persist the count. */
   noteCompaction(sessionId) {
     const stats = this.statsFor(sessionId)
@@ -4604,11 +4239,17 @@ export class RelayEngine {
   /**
    * Evaluate one idle session and act when it is time to wrap up or hand off.
    * @param {object} agent - live agent.
+   * @param {{ step?: boolean }} [when] - claude-relay: `step` is a tool-call boundary inside a turn, not
+   *   the end of one; a wrap-up may go out there, an automatic continuation may not (the turn is still going).
    * @returns {Promise<void>} settles after any action.
    */
-  async evaluate(agent) {
+  async evaluate(agent, { step = false } = {}) {
     if (this.unloaded) return
-    if (agent.status !== 'idle') return
+    // claude-relay: a step boundary is judged mid-turn on purpose; a background worker stays `running` through it (L42).
+    // GitHub #91: a hosted head whose turn is over and that waits only for background tasks of its own (a dev server it
+    // left running) is judged too, for its handoff only (below).
+    const lingering = !step && agent.status !== 'idle' && Array.isArray(agent.lingeringTasks) && agent.lingeringTasks.length > 0
+    if (!step && agent.status !== 'idle' && !lingering) return
     if (this.busyAgents.has(agent.id)) return
     if (agent.inbox.nextTurn.length > 0 || agent.inbox.nextStep.length > 0) return
     const membership = this.locate(agent.session)
@@ -4619,19 +4260,72 @@ export class RelayEngine {
     if (entry === undefined) return
     // A tampered chain stands still until a human decides; nothing is evaluated on it.
     if (this.guard.tamperOf(chain.chainId) !== null) return
+    // GitHub #82 E-F10: what a human answered while this session could not be told comes first.
+    if (!step && !lingering && this.deliverUntold(chain, store, agent)) return
 
     // A delegated worker only supervises its own phase; the chain head owns handoff.
+    if (lingering && this.isWorker(entry)) return
     if (this.isWorker(entry)) {
       // Whatever the chain's status: a worker of a paused or finished chain still has to be reconciled, and
       // a worker loaded after the change was made is only reached here. `chain` was read a moment ago.
       this.syncWorkerGoal(chain, store, entry)
+      this.hydrateContinues(store, chain.chainId, entry.sessionId, this.statsFor(agent.id), true)
       await this.evaluateWorker(chain, store, entry, agent)
+      if (step) {
+        this.statsFor(agent.id).idleSince = 0 // it is working
+      } else if (this.statsFor(agent.id).returning === true) {
+        this.returnWorker(store.readChain(chain.chainId) ?? chain, store, entry, agent)
+      } else if (!this.retireIdleWorker(store.readChain(chain.chainId) ?? chain, store, entry)) {
+        this.maybeContinueWorker(store.readChain(chain.chainId) ?? chain, store, entry, agent)
+      }
+      // K13: a session that brought its branch into the workspace with git itself (as K26 adopts at finish) shows as
+      // merged as soon as its worker stops, and its worktree is cleaned up like one merged from the panel.
+      if (!step && Array.isArray(chain.launchPlan?.results) && chain.launchPlan.results.some(item => item.launched === true && item.worktree !== undefined && item.merge?.status !== 'merged')) {
+        await this.adoptMergedBranches(store.readChain(chain.chainId) ?? chain, store)
+      }
+      const plan = (store.readChain(chain.chainId) ?? chain).launchPlan
+      const merged = Array.isArray(plan?.results) && plan.results.some(item => item.merge?.status === 'merged' && item.merge.cleaned !== true)
+      // claude-relay: not at a step. The worker's tool result waits for this evaluation, and the git work is the idle path's.
+      if (merged && !step && !this.busyChains.has(chain.chainId)) {
+        this.busyChains.add(chain.chainId, 'cleaning up merged groups')
+        try {
+          await this.settleMergedGroups(store.readChain(chain.chainId) ?? chain, store)
+        } finally {
+          this.busyChains.delete(chain.chainId)
+        }
+      }
       return
     }
     if (chain.currentSessionId !== agent.id) return
+    // GitHub #91: only a head on its way out (it reported ready, or its wrap-up went out) is handed off while its tasks run.
+    if (lingering && this.statsFor(agent.id).ready !== true && !(chain.readySessionId === agent.id && typeof chain.readyAt === 'string') && (chain.wrapupAt === null || chain.wrapupAt === undefined)) return
 
     // A finish is running the verify commands; it owns the chain until it settles.
     if (this.finishingChains.has(chain.chainId)) return
+    // K8: the head's window is gone (Host says so: `headGone`, set by the host). A timeout or stale handoff now
+    // would go to a leg no window takes up and burn it; the panel offers the takeover instead. Said once per head.
+    if (typeof this.headGone === 'function' && this.headGone(agent.id)) {
+      const stats = this.statsFor(agent.id)
+      if (stats.headGoneNoted !== true) {
+        stats.headGoneNoted = true
+        this.record(store, chain.chainId, { kind: 'chain.head-gone', actor: 'host', detail: { sessionId: agent.id } })
+      }
+      return
+    }
+    this.statsFor(agent.id).headGoneNoted = false
+    // K24: another operation holds the chain (a worker's successor opening, a merged group's cleanup): a handoff
+    // decided now would be refused and lost until the session's next idle. Judge again in a moment instead.
+    if (this.busyChains.has(chain.chainId)) {
+      // K22: a hold that outlasts any operation is reported once, with what frees it.
+      if (this.busyChains.heldMinutes(chain.chainId) >= BUSY_STUCK_MINUTES && !this.busyChains.reported.has(chain.chainId)) {
+        this.busyChains.reported.add(chain.chainId)
+        const minutes = this.busyChains.heldMinutes(chain.chainId)
+        this.warn(`chain ${chain.chainId} has been held by one operation for ${minutes} minutes; handoffs and merges wait for it. Restarting Host frees it`)
+        this.record(store, chain.chainId, { kind: 'chain.busy-stuck', actor: 'host', detail: { minutes } })
+      }
+      this.scheduleEvaluate(agent.id, 2000)
+      return
+    }
 
     // A half-finished handoff is reconciled before any policy decision.
     this.reconcilePendingHandoff(chain, store)
@@ -4679,6 +4373,9 @@ export class RelayEngine {
     this.rearmGoal(chain, store, agent, entry)
     // A restart, or features marked passing by editing the file, still releases waiting groups.
     this.releaseWaitingGroups(chain)
+    // A head that went idle with nothing left in the way of its finish (a coverage accepted, a refusal it waited out,
+    // which no message told it of) is told once for this state of the features, so it does not wait for ever.
+    if (!step && !lingering && (chain.wrapupAt === null || chain.wrapupAt === undefined)) this.nudgeIdleFinish(chain, store, agent)
     // A wrap-up that was already sent (a manual handoff on a stale brief, or the
     // switch turned off mid-wrap-up) holds the goal, so it must still reach its handoff.
     // Only a wrap-up that was actually sent passes: a model-reported `ready` alone must not re-enable the automatic policy.
@@ -4696,6 +4393,7 @@ export class RelayEngine {
         if (Number.isFinite(at)) stats.wrapupSentAt = Math.min(at, Date.now())
       }
       if (chain.readySessionId === agent.id && typeof chain.readyAt === 'string') stats.ready = true
+      this.hydrateContinues(store, chain.chainId, agent.id, stats, false)
       stats.hydrated = true
       // A reload in the middle of a wrap-up must still hit the deadline.
       this.scheduleWrapupDeadline(agent)
@@ -4713,6 +4411,13 @@ export class RelayEngine {
     if (pressure.ratio > stats.peakRatio) stats.peakRatio = pressure.ratio
     const freshness = this.handoffFreshness(chain, store, entry)
 
+    // GitHub #91: a handoff decided while its own background tasks run names them, in the decision and in PROGRESS (the
+    // next leg reads its tail): they stop with its session.
+    const lingered = () => {
+      if (!lingering) return {}
+      store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] the leg handed off with background tasks of its own still running, stopped with its session: ${agent.lingeringTasks.map(name => String(name).slice(0, 80)).join('; ')}. Start again whatever the next steps need.\n`)
+      return { lingeringTasks: agent.lingeringTasks }
+    }
     this.busyAgents.add(agent.id)
     try {
       if (stats.compactions >= this.config.hardCompactions) {
@@ -4739,7 +4444,7 @@ export class RelayEngine {
         this.record(store, chain.chainId, {
           kind: 'supervisor.decision',
           actor: 'system',
-          detail: { action: 'handoff', reason: 'compactions', compactions: stats.compactions, ratio: Number(pressure.ratio.toFixed(3)) },
+          detail: { action: 'handoff', reason: 'compactions', compactions: stats.compactions, ratio: Number(pressure.ratio.toFixed(3)), ...lingered() },
         })
         await this.handoff(chain, agent, 'compactions', store, { stale: !freshness.fresh })
         return
@@ -4752,7 +4457,7 @@ export class RelayEngine {
           this.record(store, chain.chainId, {
             kind: 'supervisor.decision',
             actor: 'system',
-            detail: { action: 'handoff', reason: 'checkpoint', ratio: Number(pressure.ratio.toFixed(3)) },
+            detail: { action: 'handoff', reason: 'checkpoint', ratio: Number(pressure.ratio.toFixed(3)), ...lingered() },
           })
           await this.handoff(chain, agent, 'checkpoint', store, { stale: !freshness.fresh })
           return
@@ -4771,12 +4476,30 @@ export class RelayEngine {
           await this.wrapup(chain, store, agent)
           return
         }
-        this.maybeAutoContinue(chain, store, agent, stats)
+        // claude-relay: only at the end of a turn; mid-turn the session is still working.
+        if (!step) this.maybeAutoContinue(chain, store, agent, stats)
         return
       }
       const timedOut = now - stats.wrapupSentAt >= this.config.wrapupTimeoutMinutes * 60_000
       const stale = !freshness.fresh
-      const staleGrace = stale && now - stats.wrapupSentAt >= this.config.staleHandoffMinutes * 60_000
+      // GitHub #73: a session holding a relay_lock is in the middle of heavy work (a deploy, a full run): its brief is not
+      // judged stale under it; the lease bounds the wait, and wrapupTimeoutMinutes still hands off. Its grace starts again
+      // when the lock goes, so the brief can be written after the heavy work.
+      const graceMs = this.config.staleHandoffMinutes * 60_000
+      const held = stale ? this.locks.status(chain.chainId).filter(lock => lock.holder === agent.session.id) : []
+      const locked = held.length > 0
+      if (locked) {
+        if (stats.staleLocked !== true) this.record(store, chain.chainId, { kind: 'supervisor.decision', actor: 'system', detail: { action: 'stale-deferred', by: 'lock', locks: held.map(lock => lock.name) } })
+        stats.staleLocked = true
+        stats.staleLockSeenAt = now
+      } else if (stats.staleLocked === true) {
+        // GitHub #80: from when the release is seen, so the grace is never shorter than staleHandoffMinutes.
+        stats.staleLocked = false
+        stats.staleLockSeenAt = now
+        this.scheduleEvaluate(agent.id, graceMs)
+      }
+      const staleSince = Math.max(stats.wrapupSentAt, stats.staleLockSeenAt ?? 0)
+      const staleGrace = stale && !locked && now - staleSince >= graceMs
       // A stale brief suppresses the pressure trigger until its grace passes;
       // ready and timeout are stronger signals and keep their meaning.
       const ratioTrigger = pressure.ratio >= this.config.handoffRatio && (!stale || staleGrace)
@@ -4785,7 +4508,7 @@ export class RelayEngine {
         this.record(store, chain.chainId, {
           kind: 'supervisor.decision',
           actor: 'system',
-          detail: { action: 'handoff', reason, ratio: Number(pressure.ratio.toFixed(3)) },
+          detail: { action: 'handoff', reason, ratio: Number(pressure.ratio.toFixed(3)), ...lingered() },
         })
         await this.handoff(chain, agent, reason, store, { stale })
         return
@@ -4793,9 +4516,12 @@ export class RelayEngine {
       // Keep a re-check attached for whichever deadline comes first, so a
       // wrapped-up session never waits for an idle event that will not come.
       const wrapRemaining = this.config.wrapupTimeoutMinutes * 60_000 - (now - stats.wrapupSentAt)
-      const staleRemaining = stale
-        ? this.config.staleHandoffMinutes * 60_000 - (now - stats.wrapupSentAt)
-        : Number.POSITIVE_INFINITY
+      // GitHub #82 E-F12: from when the grace started (a lock released restarts it); under a lock, none (the lease bounds it).
+      // Under a lock: when its lease ends, if no event comes before (the session idle all the while).
+      const leaseRemaining = locked ? Math.min(...held.map(lock => Date.parse(lock.expiresAt) - now).filter(Number.isFinite)) + 1000 : Number.POSITIVE_INFINITY
+      const staleRemaining = stale && !locked
+        ? graceMs - (now - staleSince)
+        : leaseRemaining
       this.scheduleEvaluate(agent.id, Math.max(1000, Math.min(wrapRemaining, staleRemaining)))
     } catch (error) {
       this.warn(`evaluate failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
@@ -4825,7 +4551,12 @@ export class RelayEngine {
     // session was given. A file time cannot say that: a checkout, a stash, or a
     // copied workspace touches the file without anyone rewriting it.
     if (typeof entry?.handoffHashAtJoin === 'string') {
-      return handoffHash(text) === entry.handoffHashAtJoin ? { fresh: false, reason: 'stale' } : { fresh: true }
+      if (handoffHash(text) === entry.handoffHashAtJoin) return { fresh: false, reason: 'stale' }
+      // OPT20: rewritten, but the next session needs the next action and how to check the work.
+      const document = store.readFeatures(chain.chainId)
+      const allPass = (document?.features?.length ?? 0) > 0 && document.features.every(feature => feature.passes === true)
+      const lacks = stateBlockLacks(text, allPass)
+      return lacks.length > 0 ? { fresh: false, reason: 'incomplete', lacks } : { fresh: true }
     }
     // Sessions that joined before the fingerprint was recorded keep the time rule.
     let mtime = 0
@@ -4851,6 +4582,8 @@ export class RelayEngine {
   reconcilePendingHandoff(chain, store) {
     const pending = chain.pendingHandoff
     if (pending === null || pending === undefined || typeof pending.sessionId !== 'string') return
+    // GitHub #82 E-F7: a handoff still under way holds the chain; its successor joins the chain when it is done.
+    if (this.busyChains.has(chain.chainId)) return
     const sessionId = pending.sessionId
     let live
     try {
@@ -4873,6 +4606,32 @@ export class RelayEngine {
     }
     store.update(chain.chainId, record => { record.pendingHandoff = null })
     this.record(store, chain.chainId, { kind: 'handoff.abandoned', actor: 'system', detail: { sessionId } })
+    // GitHub #82 E-F7: a successor opened before the handoff broke off belongs to no chain: it is let go, not left running.
+    if (live !== undefined) {
+      try {
+        this.ctx.get('sessionController')?.discard?.(sessionId)
+      } catch (error) {
+        this.warn(`could not close ${sessionId}, the successor of an abandoned handoff: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+
+  /**
+   * A feature passed: the continue-limit blocker, which only says the nudges changed nothing, no longer holds. It is
+   * cleared (resuming the chain it paused) and the head's nudge budget starts again.
+   * @param {import('./chain-store.js').ChainStore} store - chain store.
+   * @param {string} chainId - chain identity.
+   * @returns {boolean} whether it was lifted.
+   */
+  liftContinueLimit(store, chainId) {
+    const chain = store.readChain(chainId)
+    const blocker = chain?.blocker
+    if (typeof blocker?.action !== 'string' || !blocker.action.startsWith(CONTINUE_LIMIT_BLOCKER_PREFIX)) return false
+    this.recordBlocker(store, chainId, null)
+    this.record(store, chainId, { kind: 'blocker.cleared', actor: 'system', detail: { kind: blocker.kind, action: blocker.action, why: 'a feature passed' } })
+    if (typeof chain.currentSessionId === 'string') this.statsFor(chain.currentSessionId).autoContinues = 0
+    this.statusCache = null
+    return true
   }
 
   /**
@@ -4886,8 +4645,22 @@ export class RelayEngine {
    */
   maybeAutoContinue(chain, store, agent, stats) {
     if (!this.config.autoContinue) return
+    // GitHub #27: a mapping review round a restart interrupted: tell the head the one step that reopens it.
+    if (chain.mappingReview?.status === 'running' && !this.mappingRuns.has(chain.chainId) && this.fingerprints.get(chain.chainId) === undefined && !stats.mappingNudged) {
+      stats.mappingNudged = true
+      try {
+        agent.followup(relayMessage(`<relay_mapping_review>\nChain ${chain.chainId}: the mapping review (round ${chain.mappingReview.round}) was interrupted by a restart. ${chain.status === 'planning' ? 'Call relay_propose again' : 'Call relay_checkpoint again'} to run it again; do not start building before the list is frozen.\n</relay_mapping_review>`))
+      } catch (error) {
+        this.warn(`could not tell ${agent.session?.id} to reopen the mapping review: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return
+    }
     if (stats.ready || stats.wrapupSentAt !== 0) return
     if (chain.blocker !== null && chain.blocker !== undefined) return
+    // GitHub #27: the head waits for the mapping review, whose outcome wakes it.
+    if (chain.mappingReview?.status === 'running' && this.mappingRuns.has(chain.chainId)) return
+    // UI12: the turn ended to wait for its own background work, which wakes it; a nudge now only spends the budget.
+    if (agent.waiting > 0) return
     try {
       const goals = this.ctx.get('goals')
       const view = goals?.get?.(agent)
@@ -4895,6 +4668,13 @@ export class RelayEngine {
       if (view !== undefined && view.phase === 'active' && view.activation === 'armed') return
     } catch {
       /* the goal service is optional */
+    }
+    // The budget counts nudges in a row without progress: a feature that passed since the last one starts it again
+    // (kadda eddde125: a head whose workers kept passing features hit the limit three times in a day).
+    const passedNow = store.readFeatures(chain.chainId)?.features.filter(feature => feature.passes === true).length
+    if (passedNow !== undefined) {
+      if (stats.progressMark !== undefined && passedNow > stats.progressMark) stats.autoContinues = 0
+      stats.progressMark = passedNow
     }
     if (stats.autoContinues >= this.config.maxAutoContinues) {
       this.recordBlocker(store, chain.chainId, {
@@ -4912,26 +4692,55 @@ export class RelayEngine {
     const document = store.readFeatures(chain.chainId)
     if (document === undefined) return
     const progress = featureProgress(document)
+    // claude-relay: a waiting group's features are unassigned too, but not the head's: the group opens by itself later.
+    const waiting = new Set((chain.launchPlan?.results ?? [])
+      .filter(result => result.waiting === true)
+      .flatMap(result => chain.launchPlan.groups?.find(group => group.id === result.id)?.features ?? []))
+    // L45: a feature still waiting on another is not one to continue with; nudged anyway, the session can only
+    // say it waits, and each nudge spends the budget that ends in a blocker.
+    const passing = new Set(document.features.filter(feature => feature.passes === true).map(feature => feature.id))
+    const held = this.heldForHuman(chain, document)
     const next = document.features
-      .filter(feature => !feature.passes && (feature.assignedSessionId === null || feature.assignedSessionId === undefined))
+      .filter(feature => !feature.passes && (feature.assignedSessionId === null || feature.assignedSessionId === undefined) && !waiting.has(feature.id) && !held.has(feature.id)
+        // GitHub #95/#96: a feature waiting in the delegation queue is a worker's, and a held pass is the plugin's to run again.
+        && !(chain.delegationQueue ?? []).some(entry => entry.features.includes(feature.id)) && chain.heldPasses?.[feature.id] === undefined
+        && (feature.dependsOn ?? []).every(id => passing.has(id)))
       .sort((a, b) => Number(a.priority ?? 0) - Number(b.priority ?? 0))[0]
     if (next === undefined) return
+    // K14: a nudge that changed nothing (no feature passed, no note or progress line written) is followed by the
+    // next one only after 1, 2, 5, then 15 minutes; any progress starts the count again.
+    const signature = `${progress.done}|${store.readProgress(chain.chainId).length}|${document.features.map(feature => `${feature.passes ? 1 : 0}${(feature.notes ?? '').length}`).join(',')}`
+    if (stats.continueSignature === signature) {
+      const streak = stats.continueStreak ?? 0
+      const wait = CONTINUE_BACKOFF_MINUTES[Math.min(streak, CONTINUE_BACKOFF_MINUTES.length - 1)] * 60_000 - (Date.now() - (stats.lastContinueAt ?? 0))
+      if (wait > 0) {
+        this.scheduleEvaluate(agent.id, wait)
+        return
+      }
+      stats.continueStreak = streak + 1
+    } else {
+      stats.continueSignature = signature
+      stats.continueStreak = 0
+    }
+    const continueText = relayMessage(renderContinuePrompt({
+      truthDir: join(store.truthDir, chain.chainId),
+      feature: next,
+      done: progress.done,
+      total: progress.total,
+      rulings: chain.standingRulings?.text,
+    }))
     try {
-      agent.followup(relayMessage(renderContinuePrompt({
-        truthDir: join(store.truthDir, chain.chainId),
-        feature: next,
-        done: progress.done,
-        total: progress.total,
-      })))
+      agent.followup(continueText)
     } catch (error) {
       this.warn(`could not queue the continue prompt for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       return
     }
+    stats.lastContinueAt = Date.now()
     stats.autoContinues += 1
     this.record(store, chain.chainId, {
       kind: 'session.continued',
       actor: 'system',
-      detail: { feature: next.id, count: stats.autoContinues },
+      detail: { feature: next.id, count: stats.autoContinues, promptChars: continueText.length },
     })
   }
 
@@ -4960,6 +4769,8 @@ export class RelayEngine {
     if (document === undefined) return
     const owned = document.features.filter(feature => feature.assignedSessionId === entry.sessionId && !feature.passes)
     if (owned.length === 0) return
+    // K51: the features stay with the worker through its wrap-up turn, in which it writes how to split what is left;
+    // then they go back to the chain's current session, which splits them (`returnWorker`).
     try {
       agent.followup(relayMessage(renderWorkerWrapupPrompt({
         truthDir: join(store.truthDir, chain.chainId),
@@ -4970,16 +4781,94 @@ export class RelayEngine {
       return
     }
     stats.wrapupSentAt = Date.now()
-    store.patchFeatures(chain.chainId, owned.map(feature => ({ id: feature.id, assignedSessionId: null })))
+    stats.returning = true
     const stamp = new Date().toISOString()
-    store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}- [${stamp}] returned ${owned.map(feature => feature.id).join(', ')} from worker ${entry.sessionId} (context ${Math.round(pressure.ratio * 100)}%)\n`)
+    store.appendProgress(chain.chainId, `- [${stamp}] returning ${owned.map(feature => feature.id).join(', ')} from worker ${entry.sessionId} (context ${Math.round(pressure.ratio * 100)}%); the parent session splits what is left after its wrap-up\n`)
     this.record(store, chain.chainId, {
       kind: 'delegation.returned',
       actor: 'system',
-      detail: { sessionId: entry.sessionId, features: owned.map(feature => feature.id), ratio: Number(pressure.ratio.toFixed(3)) },
+      detail: { sessionId: entry.sessionId, features: owned.map(feature => feature.id), ratio: Number(pressure.ratio.toFixed(3)), split: true },
     })
-    // The worker owns nothing now: a goal round would only send it back to work it no longer has.
-    this.syncWorkerGoal(chain, store, entry)
+  }
+
+  /**
+   * K51: a worker whose context ran out finished its wrap-up turn: its unfinished features go back to the chain, the
+   * chain's current session is told to split them (with the parts the worker proposed in the progress file), and the
+   * worker is retired. Replaces UI15's successor, which redid the same features in a fresh session and could run out the
+   * same way. Without a loaded head the features still go back; the head finds them when it returns.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - its store.
+   * @param {object} entry - the outgoing worker's session entry.
+   * @param {object|undefined} agent - the live outgoing worker; undefined when Host no longer runs it (its wrap-up is
+   *   over or lost, after a restart), and its features go back all the same.
+   * @returns {void}
+   */
+  returnWorker(chain, store, entry, agent) {
+    const stats = this.statsFor(entry.sessionId)
+    if (stats.wrapupSentAt === 0) return
+    if (agent !== undefined && (agent.status !== 'idle' || agent.hasWork === true)) return // the wrap-up turn is still running
+    // Paused: the return waits for the resume, where syncWorkerGoals comes back to it.
+    if (chain.status !== 'active' && chain.status !== 'initializing') return
+    // A handoff (or a merge) holds the chain: the notice would go to the head being replaced.
+    if (this.busyChains.has(chain.chainId)) {
+      this.scheduleEvaluate(entry.sessionId, 2000)
+      return
+    }
+    stats.returning = false
+    const heldPasses = store.readChain(chain.chainId)?.heldPasses ?? {}
+    const owned = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === entry.sessionId && !feature.passes && heldPasses[feature.id] === undefined)
+    if (owned.length > 0) {
+      store.patchFeatures(chain.chainId, owned.map(feature => ({ id: feature.id, assignedSessionId: null })))
+      const earlier = store.readAudit(chain.chainId, 5000).filter(record => record.kind === 'worker.returned')
+      const features = owned.map(feature => ({ id: feature.id, returns: 1 + earlier.filter(record => record.detail?.features?.includes(feature.id)).length }))
+      const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+      let headNotified = false
+      if (head === undefined) {
+        this.warn(`worker ${entry.sessionId} ran out of context and the head is not loaded: ${owned.map(feature => feature.id).join(', ')} wait for it`)
+      } else {
+        try {
+          head.followup(relayMessage(renderWorkerReturnedNotice({ chainId: chain.chainId, truthDir: join(store.truthDir, chain.chainId), sessionId: entry.sessionId, features })))
+          headNotified = true
+        } catch (error) {
+          this.warn(`could not tell the head about the features worker ${entry.sessionId} returned: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      // GitHub #97: how far the worker got on its context, to size the next delegations (`delegationSize`).
+      const passed = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === entry.sessionId && feature.passes === true).length
+      const ratio = agent !== undefined
+        ? this.pressure(agent.session).ratio
+        : store.readAudit(chain.chainId, 5000).filter(record => record.kind === 'delegation.returned' && record.detail?.sessionId === entry.sessionId).at(-1)?.detail?.ratio
+      this.record(store, chain.chainId, { kind: 'worker.returned', actor: 'system', detail: { sessionId: entry.sessionId, features: owned.map(feature => feature.id), returns: Object.fromEntries(features.map(feature => [feature.id, feature.returns])), headNotified, passed, ...(typeof ratio === 'number' ? { ratio: Number(ratio.toFixed(3)) } : {}) } })
+      // claude-relay (L43): the head may have gone idle long before; nothing else would look at it again until its next turn.
+      if (typeof chain.currentSessionId === 'string') this.scheduleEvaluate(chain.currentSessionId, 0)
+    }
+    this.syncWorkerGoal(store.readChain(chain.chainId) ?? chain, store, entry)
+    this.retireIdleWorker(store.readChain(chain.chainId) ?? chain, store, entry)
+  }
+
+  /**
+   * K51: features appended with `splitFrom` naming a feature of an unmerged worktree group join that group, so that
+   * relay_spawn opens their worker in the group's worktree, where the work they continue is, and the group is merged
+   * only once they pass too.
+   * @param {import('./chain-store.js').ChainStore} store - the chain's store.
+   * @param {string} chainId - chain identity.
+   * @param {Array<object>} entries - the appended features as given.
+   * @returns {void}
+   */
+  joinSplitGroups(store, chainId, entries) {
+    const parts = entries.filter(entry => typeof entry?.splitFrom === 'string' && entry.splitFrom.length > 0)
+    if (parts.length === 0) return
+    store.update(chainId, (record) => {
+      const plan = record.launchPlan
+      if (!Array.isArray(plan?.groups)) return
+      const open = new Set((plan.results ?? []).filter(item => item.worktree !== undefined && item.merge?.status !== 'merged').map(item => item.id))
+      const groups = plan.groups.map(group => ({ ...group, features: [...(group.features ?? [])] }))
+      for (const part of parts) {
+        const group = groups.find(candidate => candidate.isolation === 'worktree' && open.has(candidate.id) && candidate.features.includes(part.splitFrom))
+        if (group !== undefined && !group.features.includes(part.id)) group.features.push(part.id)
+      }
+      record.launchPlan = { ...plan, groups }
+    })
   }
 
   /**
@@ -5009,7 +4898,12 @@ export class RelayEngine {
       store.patchFeatures(chain.chainId, owned.map(feature => ({ id: feature.id, assignedSessionId: null })))
     }
     const stamp = new Date().toISOString()
-    store.writeProgress(chain.chainId, `${store.readProgress(chain.chainId).replace(/\s*$/, '\n')}- [${stamp}] reclaimed ${owned.map(feature => feature.id).join(', ') || '(nothing pending)'} from worker ${sessionId}\n`)
+    store.appendProgress(chain.chainId, `- [${stamp}] reclaimed ${owned.map(feature => feature.id).join(', ') || '(nothing pending)'} from worker ${sessionId}\n`)
+    // K32: what blocked the worker is the head's now.
+    store.update(chain.chainId, record => {
+      const session = record.sessions.find(item => item.sessionId === sessionId)
+      if (session !== undefined) session.blocker = null
+    })
     // Before the notice below, so the goal does not answer it with another round.
     this.syncWorkerGoal(chain, store, entry)
     const live = this.ctx.get('agents')?.get(sessionId)
@@ -5025,7 +4919,9 @@ export class RelayEngine {
       actor: agent?.session?.id ?? 'host',
       detail: { sessionId, features: owned.map(feature => feature.id) },
     })
-    return { chainId: chain.chainId, sessionId, features: owned.map(feature => feature.id) }
+    // GitHub #82 C5: a worktree group's features are worked (and verified) in its worktree, not in the workspace.
+    const trees = owned.map(feature => [feature.id, this.verifyCwdOf(chain, feature.id)]).filter(([, cwd]) => cwd !== chain.cwd)
+    return { chainId: chain.chainId, sessionId, features: owned.map(feature => feature.id), ...(trees.length > 0 ? { worktrees: Object.fromEntries(trees) } : {}) }
   }
 
   /**
@@ -5043,6 +4939,9 @@ export class RelayEngine {
       featuresTotal: progress.total,
       featuresDone: progress.done,
       commitTruth: this.config.commitTruth,
+      upkeep: this.upkeepPlan(chain, document).map(item => item.name),
+      upkeepSelf: UPKEEP_COMMANDS.map(([name]) => name).filter(name => String(document?.[name] ?? '').trim().length > 0 && !this.upkeepPlan(chain, document).some(item => item.name === name)),
+      push: pushLine(this.pushStates.of(chain.cwd)),
     })
     try {
       agent.followup(relayMessage(prompt))
@@ -5051,6 +4950,8 @@ export class RelayEngine {
       return
     }
     this.holdGoal(chain, store, agent, 'wrapup')
+    store.update(chain.chainId, (record) => { record.upkeep = null })
+    void this.runUpkeep(chain.chainId, agent.id)
     this.statsFor(agent.id).wrapupSentAt = Date.now()
     try {
       store.update(chain.chainId, record => { record.wrapupAt = new Date().toISOString() })
@@ -5077,7 +4978,8 @@ export class RelayEngine {
    */
   async handoff(chain, oldAgent, reason, storeOverride, options = {}) {
     if (this.busyChains.has(chain.chainId)) {
-      throw new RelayError(RELAY_CODES.limit, `chain ${chain.chainId} is already handing off`)
+      // K22: not only a handoff holds the chain: a worker opening, a group launch or merge, a merged group's cleanup.
+      throw new RelayError(RELAY_CODES.limit, `chain ${chain.chainId} is busy with another operation (a handoff, a worker opening, a group launch, merge or cleanup); retry in a moment${this.busyChains.heldNote(chain.chainId)}`)
     }
     // The finishing path holds the chain until its commands settle; a handoff would overwrite
     // the review it is about to start.
@@ -5096,17 +4998,25 @@ export class RelayEngine {
     } catch {
       /* the ignore file is advisory */
     }
-    // Freeze an un-frozen list before handing over, then refuse a drifted one.
-    this.freezeFeatures(chain, store, 'system')
+    // Freeze an un-frozen list before handing over, then refuse a drifted one. SB3/SB4: not while the source baseline
+    // waits for the human's confirmation or an item is unmapped; the next session sees why in the brief.
+    // GitHub #62: nor while the project's defaults wait for the human or their plan checks did not pass.
+    // GitHub #82 E-F6: nor with a feature lacking an acceptance item (the next session adds them, then checkpoints).
+    if (chain.status === 'planning' || (this.sourcesAllowFreeze(chain, store) && this.mappingAllowsFreeze(chain, store) && this.defaultsHoldFreeze(chain, store) === undefined
+      && !(this.config.requireAcceptance && this.acceptanceLacking(chain, store, undefined).length > 0))) this.freezeFeatures(chain, store, 'system')
     this.verifyFrozen(chain, store)
+    this.refreshHandoffAuto(chain, store)
     const handoffNo = chain.handoffCount + 1
     if (handoffNo > chain.maxHandoffs) {
-      // Running out of handoffs is a human decision, not a dead chain.
-      this.recordBlocker(store, chain.chainId, {
-        kind: 'external',
-        who: 'human',
-        action: `raise maxHandoffs above ${chain.maxHandoffs}, then resume the chain`,
-      })
+      // Running out of handoffs is a human decision, not a dead chain. GitHub #82 E-F4: a question the head already
+      // asked keeps its place; the pause below says why the chain stopped.
+      if (chain.blocker == null) {
+        this.recordBlocker(store, chain.chainId, {
+          kind: 'external',
+          who: 'human',
+          action: `${HANDOFF_LIMIT_ACTION} ${chain.maxHandoffs}, then resume the chain`,
+        })
+      }
       // The blocker may be configured not to pause; the cap always must.
       store.update(chain.chainId, record => {
         record.status = 'paused'
@@ -5119,13 +5029,19 @@ export class RelayEngine {
     // Before the first await: a goal round must not start on the retiring session
     // while the successor is being created.
     const heldHere = this.holdGoal(chain, store, oldAgent, 'handoff')
+    // How the chain stands as the handoff begins: a pause that lands during the awaits below is told from it.
+    const before = store.readChain(chain.chainId) ?? chain
 
     this.busyChains.add(chain.chainId)
-    this.record(store, chain.chainId, {
-      kind: 'handoff.started',
-      actor: 'system',
-      detail: { from: oldAgent.session.id, reason, handoffNo },
-    })
+    // GitHub #85: a handoff waiting for a session place tries every slotRetryMs; it started once.
+    const slotKey = `${chain.chainId}\nhandoff`
+    if (!this.slotWaiters.has(slotKey)) {
+      this.record(store, chain.chainId, {
+        kind: 'handoff.started',
+        actor: 'system',
+        detail: { from: oldAgent.session.id, reason, handoffNo },
+      })
+    }
     let createdSessionId
     try {
       // A failed handoff may already have created the successor. Reuse it when
@@ -5146,9 +5062,19 @@ export class RelayEngine {
         const preset = this.presetFor(oldAgent)
         const created = await controller.create({
           cwd: chain.cwd,
+          purpose: 'handoff',
+          fromSessionId: oldAgent.session.id,
           ...(preset === undefined ? {} : { agentPreset: preset }),
         })
         createdSessionId = created.sessionId
+        this.endSlotWait(slotKey)
+        // claude-relay: opening a hosted head is the user's standing consent (headMode = hosted, spec §3), so
+        // each one leaves an audit entry; a refused one fell back to a terminal swap and says why (L2, L7).
+        if (created.hosted === true) {
+          this.record(store, chain.chainId, { kind: 'handoff.hosted', actor: 'host', detail: { from: oldAgent.session.id, to: createdSessionId, handoffNo } })
+        } else if (typeof created.hostedRefused === 'string') {
+          this.record(store, chain.chainId, { kind: 'handoff.hosted-refused', actor: 'host', detail: { from: oldAgent.session.id, to: createdSessionId, handoffNo, reason: created.hostedRefused } })
+        }
       }
       const newAgent = this.ctx.get('agents')?.get(createdSessionId)
       const session = newAgent?.session
@@ -5190,11 +5116,15 @@ export class RelayEngine {
         chain,
         features: document,
         handoff: previousHandoff,
+        progress: store.readProgress(chain.chainId),
+        traps: store.readTraps(chain.chainId),
         historyEntries: this.historyEntries(store, chain.chainId),
         handoffNo,
         previousSessionId: oldAgent.session.id,
         truthDir: join(store.truthDir, chain.chainId),
         stale: options.stale === true,
+        upkeep: store.readChain(chain.chainId)?.upkeep ?? null,
+        sources: this.sourcesForPrompt(chain),
       })
       await controller.prompt({
         requestId: `relay-${chain.chainId}-${handoffNo}-${randomUUID().slice(0, 8)}`,
@@ -5241,10 +5171,15 @@ export class RelayEngine {
         }
         record.currentSessionId = createdSessionId
         record.handoffCount = handoffNo
-        record.status = 'active'
-        record.pausedBy = null
+        // A pause or a blocker that landed while the successor was being opened stands: the chain is paused under
+        // its new head. A chain that was paused when this handoff began (a retry, a manual handoff) resumes as before.
+        const pausedMeanwhile = record.status === 'paused' && !(before.status === 'paused' && (before.pausedBy ?? null) === (record.pausedBy ?? null))
+        if (!pausedMeanwhile) {
+          record.status = 'active'
+          record.pausedBy = null
+          record.lastError = null
+        }
         record.pendingHandoff = null
-        record.lastError = null
         record.wrapupAt = null
         record.readyAt = null
         record.readySessionId = null
@@ -5286,11 +5221,25 @@ export class RelayEngine {
       this.record(store, chain.chainId, {
         kind: 'handoff.completed',
         actor: 'system',
-        detail: { from: oldAgent.session.id, to: createdSessionId, reason, handoffNo },
+        detail: { from: oldAgent.session.id, to: createdSessionId, reason, handoffNo, promptChars: prompt.length },
       })
       return { chainId: chain.chainId, newSessionId: createdSessionId, handoffNo, reason }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      // GitHub #85: every session place taken is a wait, not a failure: the chain stays as it is (no pause, no error
+      // card) and the handoff is tried again each slotRetryMs until a place frees; feature reviews let it go first.
+      if (createdSessionId === undefined && isSlotRefusal(error)) {
+        this.releaseHandoffGoal(chain, store, oldAgent, heldHere, 'handoff-waiting')
+        // A press in the pane is answered now; only the supervisor's own handoffs come back on their own.
+        if (reason === 'manual' || reason === 'takeover') throw new RelayError(RELAY_CODES.limit, `the handoff did not start: ${message} The chain goes on under its current session.`)
+        if (this.noteSlotWait(slotKey)) {
+          this.record(store, chain.chainId, { kind: 'handoff.waiting', actor: 'system', detail: { from: oldAgent.session.id, reason, error: message } })
+          this.warn(`the handoff of ${chain.chainId} waits for a background session place: ${message}`)
+        }
+        this.scheduleEvaluate(oldAgent.id, this.slotRetryMs())
+        return { chainId: chain.chainId, waiting: true, reason, message }
+      }
+      this.endSlotWait(slotKey)
       try {
         store.update(chain.chainId, record => {
           if (createdSessionId !== undefined) {
@@ -5313,28 +5262,32 @@ export class RelayEngine {
         actor: 'system',
         detail: { from: oldAgent.session.id, reason, error: message },
       })
-      // This handoff took the continuation away and no wrap-up is waiting for a
-      // retry, so it gives it back. Not once the chain moved on: a failure after
-      // the successor took over must not restart the retired session.
-      if (heldHere && !this.isWrapping(chain) && store.readChain(chain.chainId)?.currentSessionId === oldAgent.id) {
-        const view = this.goalOf(oldAgent)
-        const goals = this.ctx.get('goals')
-        if (view !== undefined && view.phase === 'active' && view.activation === 'disarmed' && typeof goals?.resume === 'function') {
-          try {
-            goals.resume(oldAgent, { id: view.id, revision: view.revision })
-            this.record(store, chain.chainId, {
-              kind: 'goal.released',
-              actor: 'system',
-              detail: { sessionId: oldAgent.id, goalId: view.id, why: 'handoff-failed' },
-            })
-          } catch (releaseError) {
-            this.warn(`could not release the goal of ${oldAgent.id}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`)
-          }
-        }
-      }
+      this.releaseHandoffGoal(chain, store, oldAgent, heldHere, 'handoff-failed')
       throw error instanceof RelayError ? error : new RelayError(RELAY_CODES.io, `handoff failed: ${message}`)
     } finally {
       this.busyChains.delete(chain.chainId)
+    }
+  }
+
+  /**
+   * A handoff that did not happen took the continuation away and no wrap-up is waiting for a retry, so it gives it
+   * back. Not once the chain moved on: a failure after the successor took over must not restart the retired session.
+   * @param {string} why - recorded with the release: handoff-failed, or handoff-waiting (GitHub #85).
+   */
+  releaseHandoffGoal(chain, store, oldAgent, heldHere, why) {
+    if (!heldHere || this.isWrapping(chain) || store.readChain(chain.chainId)?.currentSessionId !== oldAgent.id) return
+    const view = this.goalOf(oldAgent)
+    const goals = this.ctx.get('goals')
+    if (view === undefined || view.phase !== 'active' || view.activation !== 'disarmed' || typeof goals?.resume !== 'function') return
+    try {
+      goals.resume(oldAgent, { id: view.id, revision: view.revision })
+      this.record(store, chain.chainId, {
+        kind: 'goal.released',
+        actor: 'system',
+        detail: { sessionId: oldAgent.id, goalId: view.id, why },
+      })
+    } catch (releaseError) {
+      this.warn(`could not release the goal of ${oldAgent.id}: ${releaseError instanceof Error ? releaseError.message : String(releaseError)}`)
     }
   }
 
@@ -5765,8 +5718,16 @@ export class RelayEngine {
   /** Stop every pending action on unload. */
   dispose() {
     this.unloaded = true
+    this.locks.dispose()
     for (const timer of this.timers.values()) clearTimeout(timer.handle)
     this.timers.clear()
+    for (const handle of this.groupSlotTimers.values()) clearTimeout(handle)
+    this.groupSlotTimers.clear()
+    for (const handle of this.delegationTimers.values()) clearTimeout(handle)
+    this.delegationTimers.clear()
+    for (const handle of this.heldPassTimers.values()) clearTimeout(handle)
+    this.heldPassTimers.clear()
+    this.slotWaiters.clear()
     this.misses.clear()
     this.statusCache = null
     this.busyAgents.clear()
@@ -5775,5 +5736,14 @@ export class RelayEngine {
     this.stats.clear()
     this.members.clear()
     this.stores.clear()
+    // K11: a verify outliving its Host keeps files and ports busy and reports to nobody.
+    stopVerifyRuns()
   }
+}
+
+/** OPT27: the method groups moved to their own modules, installed like class methods (not enumerable). */
+for (const methods of [verifyMethods, reviewMethods, clusterMethods, viewMethods, sourcesMethods, mappingMethods]) {
+  const descriptors = Object.getOwnPropertyDescriptors(methods)
+  for (const descriptor of Object.values(descriptors)) descriptor.enumerable = false
+  Object.defineProperties(RelayEngine.prototype, descriptors)
 }

@@ -8,9 +8,11 @@
 import { Config, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
+import { relayHome } from './lib/home.js'
 import { relaySessionProjection } from './lib/projection.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
+import { join } from 'node:path'
 
 /** Plugin name registered with the Loader. */
 export const name = 'longtask-relay'
@@ -27,7 +29,7 @@ export { Config }
  */
 export function apply(ctx, config) {
   const resolved = resolveConfig(config)
-  const engine = new RelayEngine(ctx, resolved)
+  const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json') })
 
   provideRelay(ctx, new RelayRemote(engine))
 
@@ -78,10 +80,21 @@ export function apply(ctx, config) {
       engine.noteCompaction(session.id)
     })
 
+    // A disposed session leaves no chain behind: drop its per-session caches
+    // so a long-lived Host does not keep state for every session ever opened.
+    const offDisposed = ctx.on('session/disposed', (session) => {
+      try {
+        engine.forgetSession(session.id)
+      } catch (error) {
+        engine.warn(`could not forget disposed session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+
     return () => {
       offCreated()
       offStatus()
       offEvent()
+      offDisposed()
       engine.dispose()
     }
   }, 'longtask-relay lifecycle')

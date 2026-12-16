@@ -18,8 +18,9 @@
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { dshHome } from './home.js'
+import { relayHome } from './home.js'
 import { sameDir } from './seals.js'
+import { assertWritable } from './fence.js'
 
 /** Stable error codes reported by tools. */
 export const RELAY_CODES = Object.freeze({
@@ -64,17 +65,23 @@ const SESSION_ROLES = new Set(['initializer', 'worker', 'reviewer', 'leader'])
 /** Tail window read from an oversized audit log; older lines stay on disk. */
 const AUDIT_TAIL_BYTES = 512 * 1024
 
+/** K15: the block of HANDOFF.md the plugin keeps current; the rest of the brief is the session's. */
+export const HANDOFF_AUTO_RE = /<!--\s*relay:auto\s*-->[\s\S]*?<!--\s*\/relay:auto\s*-->\r?\n?/
+
 /**
  * Write UTF-8 text atomically.
  * @param {string} path - destination file.
  * @param {string} text - complete new content.
  */
 function writeAtomic(path, text) {
+  assertWritable(path)
   const temporary = `${path}.tmp-${process.pid}-${Date.now()}`
   try {
     writeFileSync(temporary, text, 'utf8')
     renameSync(temporary, path)
   } catch (error) {
+    // R6: a rename that failed (the target held open on Windows) leaves no temporary file behind.
+    try { rmSync(temporary, { force: true }) } catch {}
     throw new RelayError(RELAY_CODES.io, `cannot write ${path}: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
@@ -88,7 +95,9 @@ function writeAtomic(path, text) {
  * @param {string} text - complete new content.
  * @param {() => void} seal - refresh the host seal; a no-op without a guard.
  */
-function writeSealed(path, text, seal) {
+function writeSealed(path, text, seal, pend = () => {}) {
+  // GitHub #82 E-F16: the seal knows what is coming before the file changes.
+  pend()
   let previous
   try {
     previous = readFileSync(path, 'utf8')
@@ -216,6 +225,8 @@ function normalizeVerification(value) {
     head: typeof value.head === 'string' ? value.head : null,
     at: typeof value.at === 'string' ? value.at : null,
     by: 'plugin',
+    ...(Number.isInteger(value.pid) ? { pid: value.pid } : {}),
+    ...(typeof value.tempRoot === 'string' ? { tempRoot: value.tempRoot } : {}),
   }
 }
 
@@ -258,7 +269,15 @@ export function normalizeFeatures(document) {
       verification: normalizeVerification(entry.verification),
       // Cluster planning scope: path prefixes the feature changes, and the feature ids it needs first.
       ...optionalStringList(entry.files, 'files'),
+      // Retro P4: the feature changes no code (it opens an issue, checks production): no change is said to be its.
+      ...(entry.noCode === true ? { noCode: true } : {}),
       ...optionalStringList(entry.dependsOn, 'dependsOn'),
+      // OPT7: the observable results that prove the feature; sealed with the list, so only a human changes them.
+      ...optionalStringList(entry.acceptance, 'acceptance'),
+      // K51: the feature this one is a part of, when a returned feature was split (set by addFeatures).
+      ...(typeof entry.splitFrom === 'string' && entry.splitFrom.length > 0 ? { splitFrom: entry.splitFrom } : {}),
+      // SB2: the source baseline items this feature delivers; sealed with the list, so they only grow (patchFeatures).
+      ...optionalStringList(entry.sources, 'sources'),
     }
   })
   return {
@@ -269,7 +288,49 @@ export function normalizeFeatures(document) {
     verifyFast: typeof document.verifyFast === 'string' ? document.verifyFast : '',
     verifyFull: typeof document.verifyFull === 'string' ? document.verifyFull : '',
     features: normalized,
+    // SB2: baseline items this chain does not deliver, each with its reason; a human confirms the list before finishing.
+    ...normalizeExclusions(document.excludedSources),
   }
+}
+
+/**
+ * SB2: keep the `excludedSources` entries that name an item and give a reason; no field when none remain, so a chain
+ * without a baseline keeps a byte-identical features.json. S2-2: `kind` and `ref` are kept as written when given (the
+ * source checks refuse a bad kind or a deferred item without a ref).
+ * @param {unknown} value - candidate list.
+ * @returns {object} `{ excludedSources }` or an empty object.
+ */
+function normalizeExclusions(value) {
+  const seen = new Set()
+  const list = (Array.isArray(value) ? value : [])
+    .filter(entry => entry !== null && typeof entry === 'object' && typeof entry.id === 'string' && entry.id.trim().length > 0
+      && typeof entry.reason === 'string' && entry.reason.trim().length > 0)
+    .map(entry => ({ id: entry.id.trim(), reason: entry.reason.trim(), ...exclusionExtras(entry) }))
+    .filter(entry => !seen.has(entry.id) && seen.add(entry.id))
+  return list.length > 0 ? { excludedSources: list } : {}
+}
+
+/**
+ * S2-2: an exclusion's kind and ref, each only when it is a non-empty string.
+ * @param {object} entry - candidate entry.
+ * @returns {{ kind?: string, ref?: string }} the fields to keep.
+ */
+export function exclusionExtras(entry) {
+  const text = value => (typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined)
+  const kind = text(entry?.kind)
+  const ref = text(entry?.ref)
+  return { ...(kind !== undefined ? { kind } : {}), ...(ref !== undefined ? { ref } : {}) }
+}
+
+/**
+ * Whether a feature's reduced coverage is signed off: by a human in the panel, or by its feature review's match
+ * (`review`, partial coverage only). Only the plugin writes both, with the `acceptedAt` stamp; a hand-edited
+ * `acceptedBy` without it does not count.
+ * @param {{ acceptedBy?: string|null, acceptedAt?: string|null }} feature - a feature.
+ * @returns {boolean} whether it is accepted.
+ */
+export function coverageAccepted(feature) {
+  return (feature?.acceptedBy === 'human' || feature?.acceptedBy === 'review') && typeof feature.acceptedAt === 'string'
 }
 
 /**
@@ -280,7 +341,7 @@ export function normalizeFeatures(document) {
 export function featureProgress(document) {
   const pending = document.features.filter(feature => !feature.passes)
   // Partial coverage is work that passed but was not proven end to end.
-  const partial = document.features.filter(feature => feature.passes && feature.coverage !== 'full' && feature.acceptedBy !== 'human')
+  const partial = document.features.filter(feature => feature.passes && feature.coverage !== 'full' && !coverageAccepted(feature))
   return {
     total: document.features.length,
     done: document.features.length - pending.length,
@@ -445,6 +506,7 @@ export class ChainStore {
       throw new RelayError(RELAY_CODES.io, `chain ${chainId} is already in the trash`)
     }
     try {
+      assertWritable(paths.dir)
       mkdirSync(join(this.truthDir, '.trash'), { recursive: true })
       renameSync(paths.dir, target)
     } catch (error) {
@@ -481,6 +543,7 @@ export class ChainStore {
       throw new RelayError(RELAY_CODES.io, `chain ${chainId} already has a live truth directory`)
     }
     try {
+      assertWritable(paths.dir)
       renameSync(source, paths.dir)
     } catch (error) {
       throw new RelayError(RELAY_CODES.io, `cannot restore chain ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
@@ -508,6 +571,7 @@ export class ChainStore {
     if (!existsSync(target)) {
       throw new RelayError(RELAY_CODES.notFound, `chain ${chainId} is not in the trash`)
     }
+    assertWritable(target)
     rmSync(target, { recursive: true, force: true })
     return target
   }
@@ -555,6 +619,15 @@ export class ChainStore {
   }
 
   /**
+   * SB8: replace the truth root's `.gitignore` (the ledger-only rules of a workspace that does not commit its truth).
+   * @param {string} text - complete content.
+   */
+  writeTruthGitignore(text) {
+    this.ensureRoot()
+    writeAtomic(join(this.truthDir, '.gitignore'), text)
+  }
+
+  /**
    * Make sure the chain directory ignores the host-owned files.
    * `relay.json` and `audit.jsonl` change on every evaluation, so a workspace
    * that commits the truth source should not commit those.
@@ -596,6 +669,8 @@ export class ChainStore {
    */
   writeChain(record) {
     const paths = this.paths(record.chainId)
+    // GitHub #63: never create anew the removed directory of a finished chain.
+    if (this.guard?.removedWhenDone(record.chainId, this, 'relay.json') === true) return
     this.assertWritable(record.chainId)
     try {
       mkdirSync(paths.dir, { recursive: true })
@@ -604,7 +679,7 @@ export class ChainStore {
     }
     writeSealed(paths.chain, `${JSON.stringify(record, null, 2)}\n`, () => {
       this.guard?.sealChain(record.chainId, record, this)
-    })
+    }, () => this.guard?.pend?.(record.chainId, 'relay', record))
     const known = this.listChainIds()
     if (!known.includes(record.chainId)) {
       const index = { version: 1, chains: [...known, record.chainId] }
@@ -699,7 +774,7 @@ export class ChainStore {
     this.assertWritable(chainId)
     writeSealed(this.paths(chainId).features, `${JSON.stringify(normalized, null, 2)}\n`, () => {
       this.guard?.sealFeatures(chainId, normalized)
-    })
+    }, () => this.guard?.pend?.(chainId, 'features', normalized))
     return normalized
   }
 
@@ -710,9 +785,10 @@ export class ChainStore {
    * `appendFeatures`, which records why the initializer missed it.
    * @param {string} chainId - chain identity.
    * @param {Array<{ id: string, passes?: boolean, evidence?: string|null, notes?: string, coverage?: string, acceptedBy?: string|null }>} updates - field patches.
+   * @param {{ humanVerify?: boolean }} [options] - humanVerify: a human approved a new verify command (K33), so an existing one may change.
    * @returns {{ total: number, done: number, pending: Array<object> }} progress after the change.
    */
-  patchFeatures(chainId, updates) {
+  patchFeatures(chainId, updates, { humanVerify = false } = {}) {
     const document = this.readFeatures(chainId)
     if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chainId} has no features.json`)
     const byId = new Map(document.features.map(feature => [feature.id, feature]))
@@ -721,7 +797,15 @@ export class ChainStore {
       if (feature === undefined) {
         throw new RelayError(RELAY_CODES.invalid, `feature ${update.id} does not exist; use addFeatures to append new work`)
       }
-      if (update.passes !== undefined) feature.passes = update.passes === true
+      if (update.passes !== undefined) {
+        // A reopened feature is built again: a human's acceptance of its earlier partial coverage does not carry over
+        // (checkpoint, feature review, final review and the final run all reopen through here).
+        if (feature.passes === true && update.passes !== true && update.acceptedBy === undefined) {
+          feature.acceptedBy = null
+          feature.acceptedAt = null
+        }
+        feature.passes = update.passes === true
+      }
       if (update.evidence !== undefined) feature.evidence = update.evidence === null ? null : String(update.evidence)
       if (update.notes !== undefined) feature.notes = String(update.notes)
       if (update.coverage !== undefined) {
@@ -740,13 +824,23 @@ export class ChainStore {
         feature.assignedSessionId = update.assignedSessionId === null ? null : String(update.assignedSessionId)
       }
       if (update.verification !== undefined) feature.verification = normalizeVerification(update.verification)
+      if (update.sources !== undefined) {
+        // SB2: the mapping is sealed with the list; the ids given are added to the ones the feature has, never replace them.
+        const next = [...new Set([...(feature.sources ?? []), ...(optionalStringList(update.sources, 'sources').sources ?? [])])]
+        if (next.length > 0) feature.sources = next
+      }
       if (update.verify !== undefined) {
         // A verify command may be filled in once; changing an existing one is a human decision.
-        if (feature.verify.trim().length > 0 && feature.verify !== update.verify) {
+        if (!humanVerify && feature.verify.trim().length > 0 && feature.verify !== update.verify) {
           throw new RelayError(RELAY_CODES.invalid, `feature ${update.id} already has a verify command; a human changes it in the panel`)
         }
         feature.verify = String(update.verify)
       }
+    }
+    // SB2: an item a feature now delivers is no longer excluded.
+    if (Array.isArray(document.excludedSources)) {
+      const covered = new Set(document.features.flatMap(feature => feature.sources ?? []))
+      document.excludedSources = document.excludedSources.filter(entry => !covered.has(entry.id))
     }
     return featureProgress(this.writeFeatures(chainId, document))
   }
@@ -772,6 +866,11 @@ export class ChainStore {
     for (const entry of entries) {
       const id = requireString(entry?.id, 'addFeatures[].id')
       if (known.has(id)) throw new RelayError(RELAY_CODES.invalid, `feature ${id} already exists`)
+      // K51: the feature this one is a part of, when a returned feature is split.
+      const splitFrom = entry?.splitFrom
+      if (splitFrom !== undefined && (typeof splitFrom !== 'string' || !known.has(splitFrom))) {
+        throw new RelayError(RELAY_CODES.invalid, `addFeatures[${id}].splitFrom must name an existing feature`)
+      }
       known.add(id)
       appended.push(id)
       document.features.push({
@@ -786,13 +885,51 @@ export class ChainStore {
         assignedSessionId: null,
         notes: typeof entry?.notes === 'string' ? entry.notes : '',
         ...optionalStringList(entry?.files, 'files'),
+        ...(entry?.noCode === true ? { noCode: true } : {}),
         ...optionalStringList(entry?.dependsOn, 'dependsOn'),
+        ...optionalStringList(entry?.acceptance, 'acceptance'),
+        ...(typeof splitFrom === 'string' ? { splitFrom } : {}),
+        ...optionalStringList(entry?.sources, 'sources'),
       })
+    }
+    // SB2: an item a new feature now delivers is no longer excluded.
+    if (Array.isArray(document.excludedSources)) {
+      const covered = new Set(document.features.flatMap(feature => feature.sources ?? []))
+      document.excludedSources = document.excludedSources.filter(entry => !covered.has(entry.id))
     }
     const progress = featureProgress(this.writeFeatures(chainId, document))
     const stamp = new Date().toISOString()
-    this.writeProgress(chainId, `${this.readProgress(chainId).replace(/\s*$/, '\n')}- [${stamp}] added ${appended.join(', ')} — ${reason.trim()}\n`)
+    this.appendProgress(chainId, `- [${stamp}] added ${appended.join(', ')} — ${reason.trim()}\n`)
     return { appended, ...progress }
+  }
+
+  /**
+   * SB2: add baseline items this chain does not deliver (or replace the reason of one already excluded).
+   * @param {string} chainId - chain identity.
+   * @param {Array<{ id: string, reason: string, kind?: string, ref?: string }>} entries - exclusions.
+   * @returns {Array<{ id: string, reason: string }>} the list after the change.
+   */
+  excludeSources(chainId, entries) {
+    const document = this.readFeatures(chainId)
+    if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chainId} has no features.json`)
+    const list = [...(document.excludedSources ?? [])]
+    for (const entry of entries) {
+      const at = list.findIndex(item => item.id === entry.id)
+      const next = { id: entry.id, reason: entry.reason, ...exclusionExtras(entry) }
+      if (at >= 0) list[at] = next
+      else list.push(next)
+    }
+    return this.writeFeatures(chainId, { ...document, excludedSources: list }).excludedSources ?? []
+  }
+
+  /**
+   * SB7: replace the chain's source ledger (`ledger.json`), the per-item state the plugin computed.
+   * @param {string} chainId - chain identity.
+   * @param {object} document - ledger document.
+   */
+  writeLedger(chainId, document) {
+    this.assertWritable(chainId)
+    writeAtomic(join(this.paths(chainId).dir, 'ledger.json'), `${JSON.stringify(document, null, 2)}\n`)
   }
 
   /**
@@ -815,6 +952,20 @@ export class ChainStore {
   }
 
   /**
+   * K16: add lines to the progress note without rewriting it, so a line a session appended itself (with the shell)
+   * at the same moment is not lost to a whole-file replace.
+   * @param {string} chainId - chain identity.
+   * @param {string} lines - text to add; a missing final newline before it is supplied.
+   */
+  appendProgress(chainId, lines) {
+    this.assertWritable(chainId)
+    const path = this.paths(chainId).progress
+    const current = readText(path)
+    const text = String(lines ?? '').replace(/\n*$/, '\n')
+    appendFileSync(path, current.length > 0 && !current.endsWith('\n') ? `\n${text}` : text)
+  }
+
+  /**
    * Read the handoff brief.
    * @param {string} chainId - chain identity.
    * @returns {string} current text, possibly empty.
@@ -834,12 +985,36 @@ export class ChainStore {
   }
 
   /**
+   * K15: replace the plugin's block in the handoff brief (appended when there is none), leaving the session's text.
+   * @param {string} chainId - chain identity.
+   * @param {string} block - the block, markers included.
+   */
+  writeHandoffAuto(chainId, block) {
+    this.assertWritable(chainId)
+    const path = this.paths(chainId).handoff
+    const current = readText(path)
+    const next = HANDOFF_AUTO_RE.test(current)
+      ? current.replace(HANDOFF_AUTO_RE, () => `${block}\n`)
+      : `${current.replace(/\s*$/, '')}${current.trim().length > 0 ? '\n\n' : ''}${block}\n`
+    if (next !== current) writeAtomic(path, next)
+  }
+
+  /**
    * Read the handoff history this plugin appends on every handoff.
    * @param {string} chainId - chain identity.
    * @returns {string} current text, possibly empty.
    */
   readHistory(chainId) {
     return readText(this.paths(chainId).history)
+  }
+
+  /**
+   * Read the traps ledger the sessions append to.
+   * @param {string} chainId - chain identity.
+   * @returns {string} current text, possibly empty.
+   */
+  readTraps(chainId) {
+    return readText(this.paths(chainId).traps)
   }
 
   /**
@@ -920,10 +1095,14 @@ export class ChainStore {
         hostError = error
       }
     }
-    try {
-      appendFileSync(this.paths(chainId).audit, `${JSON.stringify(record)}\n`)
-    } catch (error) {
-      throw new RelayError(RELAY_CODES.io, `cannot append audit for ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    // GitHub #63: the host copy is kept; the removed directory of a finished chain gets nothing.
+    if (this.guard?.removedWhenDone(chainId, this, 'audit.jsonl') !== true) {
+      try {
+        assertWritable(this.paths(chainId).audit)
+        appendFileSync(this.paths(chainId).audit, `${JSON.stringify(record)}\n`)
+      } catch (error) {
+        throw new RelayError(RELAY_CODES.io, `cannot append audit for ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
     if (hostError !== undefined) {
       throw new RelayError(RELAY_CODES.io, `cannot append the host audit copy for ${chainId}: ${hostError instanceof Error ? hostError.message : String(hostError)}`)
@@ -953,7 +1132,9 @@ export class ChainStore {
       // A chain from before the host copy existed keeps its older workspace history in front.
       if (hosted !== undefined) {
         const first = hosted[0]?.at
-        if (hosted.length >= take || typeof first !== 'string' || !existsSync(path)) return hosted
+        // GitHub #82 V3: a host copy that starts at the chain's start holds all of it: nothing older is taken from the
+        // workspace log (a session could write a record dated earlier).
+        if (hosted.length >= take || typeof first !== 'string' || hosted[0]?.kind === 'chain.started' || !existsSync(path)) return hosted
         const older = this.readWorkspaceAudit(path, take).filter(record => typeof record.at === 'string' && record.at < first)
         return [...older, ...hosted].slice(-take)
       }
@@ -1030,12 +1211,12 @@ export class ChainIndex {
    * @param {string} homeDir - the DSH home directory.
    */
   constructor(homeDir) {
-    this.file = join(homeDir, 'longtask-relay', 'index.json')
+    this.file = join(homeDir, 'index.json')
   }
 
   /** Default index under the running installation's home. */
   static default() {
-    return new ChainIndex(dshHome())
+    return new ChainIndex(relayHome())
   }
 
   /** Read the stored entries. */
@@ -1107,12 +1288,12 @@ export class ChainTrashIndex {
    * @param {string} homeDir - the DSH home directory.
    */
   constructor(homeDir) {
-    this.file = join(homeDir, 'longtask-relay', 'trash.json')
+    this.file = join(homeDir, 'trash.json')
   }
 
   /** Default index under the running installation's home. */
   static default() {
-    return new ChainTrashIndex(dshHome())
+    return new ChainTrashIndex(relayHome())
   }
 
   /** Read the stored entries, tolerating fields this version does not know. */

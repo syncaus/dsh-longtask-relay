@@ -33,13 +33,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   /** Minutes a wrapped-up session may sit idle before the handoff happens anyway. */
   wrapupTimeoutMinutes: 10,
   /**
-   * Minutes a running chain head may go without any progress before the panel
-   * reports it as stalled. A truth-source write is progress, and so is a session
-   * event (a message, a tool call, a job event): the truth source records
-   * finished features, not the work in flight, so one feature can take longer
-   * than this while the head is not stuck at all. A head blocked in one long
-   * command keeps its `running` status and produces no event, which is what this
-   * catches.
+   * Minutes a running chain head may go without writing to its truth source
+   * before the panel reports it as stalled. A session blocked in one long
+   * command or background job keeps its `running` status and writes nothing,
+   * so without this a chain looks alive while it stands still.
    */
   stallMinutes: 15,
   /**
@@ -47,12 +44,14 @@ export const DEFAULT_CONFIG = Object.freeze({
    * accepted anyway (the handoff brief then carries a warning).
    */
   staleHandoffMinutes: 5,
-  /** Whether the supervisor nudges an idle chain head to keep going. */
+  /** Whether the supervisor nudges an idle chain head to keep going. relayd runs with true (server.js CLAUDE_DEFAULTS). */
   autoContinue: false,
   /** Automatic continuations allowed per session before a blocker is recorded. */
   maxAutoContinues: 20,
   /** Whether wrap-up and initialization prompts tell the session to commit. */
   commitTruth: true,
+  /** UI8: whether the mod installs a newer plugin version on its own when it finds one (off: it only offers it). */
+  autoUpdatePlugin: false,
   /** Agent preset for the next session; empty inherits the creator's preset. */
   agentPreset: '',
   /**
@@ -126,17 +125,66 @@ export const DEFAULT_CONFIG = Object.freeze({
   pluginVerify: true,
   /**
    * Whether every verify command needs a human's approval in the panel before the plugin runs it.
-   * The plugin runs commands in the Host process, outside the session's sandbox.
+   * The plugin runs commands in the Host process, outside the session's sandbox. relayd runs with false (server.js
+   * CLAUDE_DEFAULTS, K52); a config.json can turn it on.
    */
   requireCommandApproval: true,
   /** Seconds one verify command may run before it is killed and counted as failed. */
   verifyTimeoutSeconds: 900,
   /** Whether a finished chain is reviewed against its SPEC and PLAN by a fresh read-only session. */
   independentReview: true,
+  /**
+   * OPT11: whether each feature, once it passes, is reviewed on its own by a fresh read-only session against its
+   * acceptance items and the design; a mismatch reopens it while its builder still knows the code. Needs independentReview.
+   */
+  featureReview: true,
+  /** Whether a finish merges the worktree groups whose features all pass when they are all that holds it back; off, they are merged from the panel. */
+  autoMergeOnFinish: true,
+  /** OPT21: whether the feature list is frozen, and appended to, only with an acceptance item on every feature. */
+  requireAcceptance: true,
   /** Review rounds a chain may fail before a human has to decide. */
   maxReviewRounds: 3,
   /** Whether a reviewed chain waits for a human to confirm it done in the panel. */
   requireHumanFinish: true,
+  /**
+   * claude-relay: which credential background sessions (workers, reviews) must run on.
+   * 'inherit' takes whatever this machine's claude would use and shows it before a launch;
+   * 'subscription' refuses to start when an API key, auth token or cloud switch would be used
+   * instead (so a launch never moves to API billing without a word); 'apiKey' the reverse.
+   */
+  auth: 'inherit',
+  /** claude-relay: most background sessions running at once, across every chain (the interactive head not counted). */
+  maxConcurrentSessions: 4,
+  /**
+   * claude-relay: who carries the chain after a handoff. 'interactive' keeps the head in the user's
+   * Claude Code session (the next leg takes over the same terminal, or waits for /clear on desktop and
+   * VS Code); 'hosted' hands the chain to a background session relayd runs, so no /clear is ever needed.
+   */
+  headMode: 'interactive',
+  /**
+   * P16: the MCP servers a worker session loads. 'all': the user's, as in their own sessions; 'relay': only the
+   * plugins' (the relay tools), which keeps the tool list of every worker out of its context and starts it faster.
+   */
+  workerMcp: 'all',
+  /** P9: a chain whose background sessions together cost this many US dollars gets an external blocker (0: no cap). */
+  maxChainCostUsd: 0,
+  /** P9: a subscription quota used to this share (0.9 = 90%) blocks the chain of the session that reported it (0: off). */
+  pauseAtUtilization: 0,
+  /** The switch of the webhook and command notices: off keeps their settings and sends nothing. */
+  notifyEnabled: true,
+  /** P5: a URL relayd POSTs a JSON notice to when a chain waits for a human ('' : off). */
+  notifyWebhook: '',
+  /** P5: a command relayd runs with the notice in RELAY_NOTICE_* variables when a chain waits for a human ('' : off). */
+  notifyCommand: '',
+  /** The switch of the Feishu cards: off keeps the app's settings, closes its connection and sends nothing. */
+  feishuEnabled: true,
+  /** GitHub #41: a self-built Feishu app that sends every waiting item as a card with buttons ('' : off). */
+  feishuAppId: '',
+  feishuAppSecret: '',
+  /** GitHub #41: where the cards go: a group (oc_…) or a person (ou_…); '' : the bot's only group. */
+  feishuChatId: '',
+  /** GitHub #41: open_ids (ou_…, comma-separated) whose button presses count; '' : nobody's. */
+  feishuApprovers: '',
 })
 
 /**
@@ -197,17 +245,61 @@ function issueFor(name, value) {
     if (typeof value !== 'string') return 'agentPreset must be a string'
     return undefined
   }
+  if (name === 'auth') {
+    if (!['inherit', 'subscription', 'apiKey'].includes(value)) return 'auth must be inherit, subscription, or apiKey'
+    return undefined
+  }
+  if (name === 'headMode') {
+    if (!['interactive', 'hosted'].includes(value)) return 'headMode must be interactive or hosted'
+    return undefined
+  }
+  if (name === 'workerMcp') {
+    if (!['all', 'relay'].includes(value)) return 'workerMcp must be all or relay'
+    return undefined
+  }
+  if (name === 'maxChainCostUsd') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 'maxChainCostUsd must be a number of dollars, 0 for no cap'
+    return undefined
+  }
+  if (name === 'pauseAtUtilization') {
+    if (typeof value !== 'number' || !(value >= 0 && value <= 1)) return 'pauseAtUtilization must be a number from 0 to 1, 0 for off'
+    return undefined
+  }
+  if (name === 'notifyWebhook') {
+    if (typeof value !== 'string' || (value !== '' && !/^https?:\/\/\S+$/.test(value))) return 'notifyWebhook must be an http(s) URL, or empty for off'
+    return undefined
+  }
+  if (name === 'notifyCommand') {
+    if (typeof value !== 'string') return 'notifyCommand must be a command line, or empty for off'
+    return undefined
+  }
+  if (name === 'feishuAppId' || name === 'feishuAppSecret') {
+    if (typeof value !== 'string' || /\s/.test(value.trim())) return `${name} must be the app's ${name === 'feishuAppId' ? 'App ID (cli_…)' : 'App Secret'}, or empty for off`
+    return undefined
+  }
+  if (name === 'feishuChatId') {
+    if (typeof value !== 'string' || (value.trim() !== '' && !/^o[cu]_\S+$/.test(value.trim()))) return 'feishuChatId must be a group id (oc_…) or a person\'s open_id (ou_…), or empty'
+    return undefined
+  }
+  if (name === 'feishuApprovers') {
+    if (typeof value !== 'string' || !value.split(/[\s,，]+/).filter(Boolean).every(id => /^ou_\S+$/.test(id))) return 'feishuApprovers must be open_ids (ou_…) separated by commas, or empty'
+    return undefined
+  }
+  if (name === 'maxConcurrentSessions') {
+    if (!Number.isInteger(value) || value < 1 || value > 16) return `${name} must be an integer from 1 to 16`
+    return undefined
+  }
   if (name === 'workerApproval') {
     if (!['inherit', 'ask', 'never'].includes(value)) return 'workerApproval must be inherit, ask, or never'
     return undefined
   }
   if (name === 'autoHandoff' || name === 'pauseGoalOnRetire' || name === 'pauseOnExternalBlocker'
     || name === 'notifyOldSession' || name === 'requireStrongEvidence' || name === 'requireHumanAcceptedCoverage'
-    || name === 'seedGoalOnHandoff' || name === 'autoContinue' || name === 'commitTruth'
+    || name === 'seedGoalOnHandoff' || name === 'autoContinue' || name === 'commitTruth' || name === 'autoUpdatePlugin'
     || name === 'inheritPermission' || name === 'inheritGoal' || name === 'inheritPlanMode'
     || name === 'rearmGoalOnReload' || name === 'clusterGoals'
-    || name === 'pluginVerify' || name === 'requireCommandApproval' || name === 'independentReview'
-    || name === 'requireHumanFinish') {
+    || name === 'pluginVerify' || name === 'requireCommandApproval' || name === 'independentReview' || name === 'featureReview' || name === 'requireAcceptance' || name === 'autoMergeOnFinish'
+    || name === 'requireHumanFinish' || name === 'notifyEnabled' || name === 'feishuEnabled') {
     if (typeof value !== 'boolean') return `${name} must be a boolean`
     return undefined
   }

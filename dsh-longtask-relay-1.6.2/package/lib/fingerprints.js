@@ -8,7 +8,8 @@
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { dshHome } from './home.js'
+import { relayHome } from './home.js'
+import { assertWritable } from './fence.js'
 
 /** Feature fingerprints keyed by chain id. */
 export class ChainFingerprints {
@@ -16,12 +17,12 @@ export class ChainFingerprints {
    * @param {string} homeDir - the DSH home directory.
    */
   constructor(homeDir) {
-    this.file = join(homeDir, 'longtask-relay', 'fingerprints.json')
+    this.file = join(homeDir, 'fingerprints.json')
   }
 
   /** Default store under the running installation's home. */
   static default() {
-    return new ChainFingerprints(dshHome())
+    return new ChainFingerprints(relayHome())
   }
 
   /** Read the whole document, tolerating a missing or malformed file. */
@@ -86,6 +87,7 @@ export class ChainFingerprints {
 
   /** Persist the document atomically. */
   write(document) {
+    assertWritable(this.file)
     mkdirSync(dirname(this.file), { recursive: true })
     const temporary = `${this.file}.${process.pid}.${Date.now()}.tmp`
     writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`)

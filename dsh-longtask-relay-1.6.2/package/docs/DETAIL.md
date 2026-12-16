@@ -111,3 +111,15 @@
 - 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。
+
+## 1.7.0 补记（对齐上游 0.2.116）
+
+- 每条功能可写 `acceptance`（可观察的验收条目）；`requireAcceptance` 默认开时冻结和追加功能都要求有它。
+- `featureReview` 默认开：功能通过后插件另开只读会话单独审；整体评审沿用同一代码上的相符结论，待判功能超过 15 个时分段并行。
+- 开链可带来源基线 `sources`：开链确认、冻结门槛、编码前映射评审、`ledger.json` 与跨链总账、终审逐条判排除项。
+- 工作区 `.relay/defaults.json` 的 `standingRulings` / `verifyTimeoutSeconds` / `planChecks` 要人批准才生效。
+- 验证命令：只读免批、脚本指纹、命令提议、批准后试跑、`verifyFull` 超时豁免、分段不重跑、暂存通过（共享工作区文件变化后自动重跑）。
+- 阻塞可带选项、推荐和用户原话；选项可带动作用；worker 阻塞独立记录；裁定可确认/驳回；面板可设常设裁定。
+- worktree 组真的开独立会话并行并在结束链时自动合并（`autoMergeOnFinish`）；合并冲突转阻塞，合并后重验。
+- 新工具 `relay_diff`（看链开始以来的改动）和 `relay_lock`（重活前互斥锁）。
+- Claude Code 专有的 relayd、飞书/离线通知、后台链头、凭据探测、并发会话上限未移植，相关配置字段在 DSH 下不生效。
