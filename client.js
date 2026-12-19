@@ -26,6 +26,13 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useRef, useState } = React
 
     const POLL_MS = 5000
+    /**
+     * Version shown when the Host's update check has no answer yet or cannot
+     * read the manifest (for example a long-running Host whose linked package
+     * directory was renamed by a release). Must match package.json; the boot
+     * test checks that.
+     */
+    const PLUGIN_VERSION = '1.8.2'
     /** CNY per USD used for display: same convention as the context insights panel (1 CNY = 0.15 USD). */
     const USD_CNY_RATE = 0.15
     /** Render an estimated USD amount in RMB. */
@@ -285,6 +292,7 @@ window.__ModuleLoader__.load({
       proposalsTitle: '会话提议',
       verifyProposalNote: '会话提议把 {label} 的验证命令换成下面这条（旧命令保留作对照）；批准后原来的通过会重开。',
       verifyProposalApprove: '批准新命令',
+      verifyProposalApproveAll: '批准全部 {count} 条提议',
       verifyProposalDeny: '拒绝',
       sourceReleaseNote: '会话提议把来源 {id} 从功能 {feature} 移出并列入「本链不做」：{reason}',
       sourceReleaseApprove: '批准移出',
@@ -779,6 +787,7 @@ window.__ModuleLoader__.load({
       proposalsTitle: 'Proposals from sessions',
       verifyProposalNote: 'A session proposes changing the verify command of {label} to the one below (the old command stays for comparison); approving reopens a pass decided under the old command.',
       verifyProposalApprove: 'Approve new command',
+      verifyProposalApproveAll: 'Approve all {count} proposals',
       verifyProposalDeny: 'Reject',
       sourceReleaseNote: 'A session proposes moving source {id} off feature {feature} into "not in this chain": {reason}',
       sourceReleaseApprove: 'Approve release',
@@ -1995,7 +2004,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
               if ((chain[field] ?? 0) > 0) count += 1
             }
-            if (Array.isArray(chain.sessionsDetail) && chain.sessionsDetail.some(session => session.blocker !== null && session.blocker !== undefined)) count += 1
+            if (Array.isArray(chain.sessionsDetail) && chain.sessionsDetail.some(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)) count += 1
             if (errorOf(chain) !== null) count += 1
           }
           return count
@@ -3465,6 +3474,21 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           if (verifyProposals.length === 0 && sourceReleases.length === 0 && disputes.length === 0) return null
           return h('section', { className: 'relay-card relay-gate is-warn' },
             h(CardTitle, {}, t('proposalsTitle')),
+            verifyProposals.length > 1
+              ? h('div', { className: 'relay-actions', style: { marginBottom: '8px' } },
+                h('button', {
+                  type: 'button',
+                  className: 'relay-btn is-small is-primary',
+                  disabled: busy,
+                  onClick: () => {
+                    void onAct('relay/decideVerifyProposals', {
+                      chainId: chain.chainId,
+                      items: verifyProposals.map(entry => ({ featureId: entry.id, command: entry.command })),
+                      approve: true,
+                    })
+                  },
+                }, t('verifyProposalApproveAll').replace('{count}', String(verifyProposals.length))))
+              : null,
             verifyProposals.map(entry => h('div', { key: `verify:${entry.id}`, className: 'relay-launch-group' },
               h('div', { className: 'relay-text' }, t('verifyProposalNote').replace('{label}', entry.label ?? entry.id)),
               h('code', { className: 'relay-gate-command' }, entry.command),
@@ -3529,7 +3553,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
         }
 
         function WorkerBlockersCard({ chain, detail, onAct, busy }) {
-          const sessions = (Array.isArray(detail.sessions) ? detail.sessions : []).filter(session => session.blocker !== null && session.blocker !== undefined)
+          const sessions = (Array.isArray(detail.sessions) ? detail.sessions : []).filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)
           if (sessions.length === 0) return null
           return h('section', { className: 'relay-card relay-gate is-warn' },
             h(CardTitle, { sub: String(sessions.length) }, t('workerBlockersTitle')),
@@ -4693,7 +4717,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                     onClick: () => { void runUpdate() },
                   }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
                 )
-                : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? '?'}`),
+                : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`),
             body,
           )
         }
@@ -5171,7 +5195,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 })
               }
             }
-            const blockedWorkers = sessionsOf(chain).filter(session => session.blocker !== null && session.blocker !== undefined)
+            const blockedWorkers = sessionsOf(chain).filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)
             if (blockedWorkers.length > 0) {
               attention.push({
                 key: `worker-blockers:${chain.chainId}`,
@@ -5258,7 +5282,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                       ? h('span', { className: 'relay-version', title: updateNote }, updateNote)
                       : update === null
                         ? h('span', { className: 'relay-version' }, t('checkingUpdate'))
-                        : h('span', { className: 'relay-version' }, `v${update.currentVersion ?? '?'}`),
+                        : h('span', { className: 'relay-version' }, `v${update.currentVersion ?? PLUGIN_VERSION}`),
                     h(IconButton, { label: t('refresh'), busy: refreshing, onClick: () => { void refreshNow() } }, h(RefreshIcon)),
                     h(IconButton, { label: t('openPluginPage'), onClick: openPluginPage }, h(SlidersIcon)),
                   ),

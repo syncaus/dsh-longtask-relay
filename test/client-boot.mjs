@@ -22,6 +22,8 @@ import vm from 'node:vm'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', 'client.js'), 'utf8')
+const manifest = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
+assert.ok(source.includes(`const PLUGIN_VERSION = '${manifest.version}'`), 'the client fallback version must match package.json')
 
 /**
  * Run the bundle once against a stub context.

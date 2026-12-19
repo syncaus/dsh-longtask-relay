@@ -31,6 +31,7 @@ import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
+import { createFeishu, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
 import { apply as applyFeishuSidecar, inject as feishuSidecarInject, name as feishuSidecarName } from '../feishu/index.js'
@@ -8115,6 +8116,72 @@ await checkAsync('K33: a new command for a feature that has one waits as a propo
   }
 })
 
+await checkAsync('batch verify proposal decision approves every shown proposal in one click and refuses a stale list as a whole', async () => {
+  const world = gateWorld()
+  const first = 'node -e "process.exit(3)"'
+  const second = 'node -e "process.exit(4)"'
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: first }, { id: 'F002', verify: second }] }, world.head)
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 2)
+  const items = [{ featureId: 'F001', command: first }, { featureId: 'F002', command: second }]
+  assert.throws(() => world.remote.decideVerifyProposals(world.chain.chainId, [{ featureId: 'F001', command: first }, { featureId: 'F002', command: 'something else' }], true), /changed since it was shown/)
+  assert.equal(world.feature('F001').verify, FLAG_CMD, 'a stale second item leaves the first one undecided too')
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 2)
+  const decided = world.remote.decideVerifyProposals(world.chain.chainId, items, true)
+  assert.equal(decided.approved, true)
+  assert.deepEqual(decided.items.map(item => item.featureId), ['F001', 'F002'])
+  assert.equal(world.feature('F001').verify, first)
+  assert.equal(world.feature('F002').verify, second)
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 0)
+  const commands = world.engine.commandsOf(world.chain.chainId, world.local.readFeatures(world.chain.chainId)).commands
+  assert.equal(commands.find(entry => entry.command === first)?.approved, true)
+  assert.equal(commands.find(entry => entry.command === second)?.approved, true)
+  assert.throws(() => world.remote.decideVerifyProposals(world.chain.chainId, items, true), /no verify proposal/)
+})
+
+await checkAsync('a worker blocker that only asks to approve its pending verify proposal is not a second inbox item or attention item', async () => {
+  const world = gateWorld()
+  const better = 'node -e "process.exit(3)"'
+  world.local.update(world.chain.chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-child', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
+    record.verifyProposals = { F001: { command: better, by: 'session-child', at: new Date().toISOString() } }
+    const child = record.sessions.find(session => session.sessionId === 'session-child')
+    child.blocker = { kind: 'external', who: 'human', action: '在面板批准 F001 的 verify 命令变更提案（其余命令不变）；批准后本 worker 会 relay_checkpoint(passes=true) 让插件复跑验证。', since: new Date().toISOString() }
+  })
+  const status = world.engine.status().find(chain => chain.chainId === world.chain.chainId)
+  assert.equal(status.verifyProposalsPending, 1)
+  assert.equal(status.sessionsDetail.find(session => session.sessionId === 'session-child').blockerGuidance, true)
+  const detail = world.engine.detail(world.chain.chainId)
+  assert.equal(detail.sessions.find(session => session.sessionId === 'session-child').blockerGuidance, true)
+  const items = waitingItems([status], {
+    detail: chainId => world.engine.detail(chainId),
+    headGone: () => false,
+    resumeOf: () => undefined,
+    canSay: () => false,
+  })
+  const blockerItems = items.filter(item => item.action?.type === 'clear-blocker' || item.action?.type === 'answer-blocker' || item.action?.type === 'user-words')
+  assert.equal(blockerItems.length, 0, 'the guidance blocker is not listed as a second to-do')
+  const proposalItems = items.filter(item => item.kind === 'verify-proposals')
+  assert.equal(proposalItems.length, 1, 'the pending proposals are one grouped item')
+  assert.equal(proposalItems[0].action.type, 'verify-proposals')
+  assert.deepEqual(proposalItems[0].action.items, [{ featureId: 'F001', command: better }])
+  const calls = []
+  const outcome = await actOnCard({ decideVerifyProposals: async (...args) => { calls.push(args); return { approved: true, items: [] } } }, proposalItems[0], 'approve', { by: 'ou_tester' })
+  assert.match(outcome, /已批准 1 条提案/)
+  assert.deepEqual(calls, [[world.chain.chainId, [{ featureId: 'F001', command: better }], true]])
+  // A real blocker from the same worker is still listed.
+  world.local.update(world.chain.chainId, (record) => {
+    const child = record.sessions.find(session => session.sessionId === 'session-child')
+    child.blocker = { kind: 'external', who: 'human', action: 'log in to the staging site', since: new Date().toISOString() }
+  })
+  const stillWaiting = waitingItems([world.engine.status().find(chain => chain.chainId === world.chain.chainId)], {
+    detail: chainId => world.engine.detail(chainId),
+    headGone: () => false,
+    resumeOf: () => undefined,
+    canSay: () => false,
+  })
+  assert.ok(stillWaiting.some(item => item.kind === 'blocker' && /log in to the staging site/.test(item.text)), 'an unrelated worker blocker stays visible')
+})
+
 check('the status projection lists the commands waiting for approval', () => {
   const world = gateWorld()
   const registered = new Map()
@@ -8994,6 +9061,60 @@ await checkAsync('DSH port: Feishu sidecar plugin waits for relay, installs a pr
     assert.equal(stranger, 'native-answer')
   } finally {
     for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
+  }
+})
+
+await checkAsync('a stale Feishu card is refreshed to the single replacement item instead of claiming it was handled elsewhere', async () => {
+  const sdk = {
+    Client: class { constructor() { this.im = { message: {}, chat: {} } } },
+    EventDispatcher: class { register() { return this } },
+    WSClient: class { start() { return Promise.resolve() } close() {} getConnectionStatus() { return { state: 'connected' } } },
+  }
+  const fresh = {
+    key: 'commands:chain-1:newhash',
+    kind: 'commands',
+    chainId: 'chain-1',
+    title: 'demo',
+    text: '1 条验证命令等你批准：\nnpm test',
+    action: { type: 'approve-commands', commands: ['npm test'] },
+  }
+  let current
+  const acted = []
+  const bridge = createFeishu({
+    config: () => ({ feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' }),
+    host: 'host-test',
+    current: () => current,
+    latest: key => (key === 'commands:chain-1:oldhash' ? [fresh] : []),
+    scanned: () => true,
+    act: async (item, act) => { acted.push([item.key, act]); return '已批准 1 条命令' },
+    audit: () => {},
+    warn: () => {},
+    loadSdk: async () => sdk,
+    answerMs: 100,
+  })
+  try {
+    await bridge.sync()
+    const stale = await bridge.onCardAction({
+      operator: { open_id: 'ou_owner' },
+      context: { open_message_id: 'om_old' },
+      action: { value: { v: 1, host: 'host-test', key: 'commands:chain-1:oldhash', act: 'approve-commands', snap: 'oldsnap' }, form_value: {} },
+    })
+    assert.match(stale.toast.content, /已刷新这张卡片/)
+    assert.equal(stale.card.type, 'raw')
+    const button = stale.card.data.body.elements.find(element => element.tag === 'button')
+    assert.equal(button.behaviors[0].value.key, fresh.key, 'the refreshed card points at the current item')
+    assert.equal(button.behaviors[0].value.snap, snapshotOf(fresh))
+    assert.equal(acted.length, 0, 'the stale press does not approve an unseen updated list')
+    current = fresh
+    const pressed = await bridge.onCardAction({
+      operator: { open_id: 'ou_owner' },
+      context: { open_message_id: 'om_new' },
+      action: { value: button.behaviors[0].value, form_value: {} },
+    })
+    assert.equal(pressed.toast.type, 'success')
+    assert.deepEqual(acted, [[fresh.key, 'approve-commands']], 'the refreshed card acts on the current item')
+  } finally {
+    bridge.close()
   }
 })
 
