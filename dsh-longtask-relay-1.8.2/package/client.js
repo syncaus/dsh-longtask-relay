@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.8.1'
+    const PLUGIN_VERSION = '1.8.2'
     /** CNY per USD used for display: same convention as the context insights panel (1 CNY = 0.15 USD). */
     const USD_CNY_RATE = 0.15
     /** Render an estimated USD amount in RMB. */
