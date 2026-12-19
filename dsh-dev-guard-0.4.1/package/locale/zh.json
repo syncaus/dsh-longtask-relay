@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "开发操作守卫",
+    "description": "在 bash / pwsh 命令执行前按规则表检查命令文本，命中踩过坑的写法（git push 接管道、git add -A、--no-verify、整目录 checkout、CI 整轮重跑等）就拒绝，并告诉模型规则 id 和改法。每次拒绝追加到 ~/.dev-guard/denials.log。另注册 harvest-rules 技能，把本机规则整理成新守卫。"
+  }
+}

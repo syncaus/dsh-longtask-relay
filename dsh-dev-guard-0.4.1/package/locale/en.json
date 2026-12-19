@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Dev guard",
+    "description": "Checks every bash and pwsh command against a table of real-world pitfalls before it runs and denies dangerous forms (git push into a pipe, git add -A, --no-verify, directory checkout, full CI rerun, and more), returning the rule name and the fix. Denials are appended to ~/.dev-guard/denials.log. Also registers the harvest-rules skill for turning local rules into new guards."
+  }
+}

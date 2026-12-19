@@ -1,0 +1,44 @@
+{
+  "name": "dsh-dev-guard",
+  "version": "0.4.1",
+  "type": "module",
+  "description": "跨项目的操作纪律：在 bash / pwsh 命令执行前按规则表拦下踩过坑的写法（推送接管道、git add -A、跳过钩子、整目录 checkout、CI 整轮重跑、Windows 裸 python 等），并用 harvest-rules 技能把本机规则整理成新守卫。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/syncaus/dsh-dev-guard.git"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "dev-guard",
+    "guard",
+    "rules"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib/*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "skills",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
