@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.8.2'
+    const PLUGIN_VERSION = '1.8.3'
     /** CNY per USD used for display: same convention as the context insights panel (1 CNY = 0.15 USD). */
     const USD_CNY_RATE = 0.15
     /** Render an estimated USD amount in RMB. */
@@ -2432,10 +2432,14 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
          * the child sessions it delegated to hanging below it.
          */
         function RelayTrack({ sessions, features, currentSessionId, waiting, onReclaim, busy }) {
-          const known = new Set(sessions.map(session => session.sessionId))
+          // Reviewer sessions belong to a feature/final review, not to the handoff line:
+          // their parentSessionId is null, so leaving them in would number every review as
+          // another mainline leg and inflate the handoff line shown on the track.
+          const tracked = sessions.filter(session => session.role !== 'reviewer')
+          const known = new Set(tracked.map(session => session.sessionId))
           const isChild = session => typeof session.parentSessionId === 'string' && known.has(session.parentSessionId)
-          const mainline = sessions.filter(session => !isChild(session))
-          const kidsOf = parentId => sessions.filter(session => session.parentSessionId === parentId && isChild(session))
+          const mainline = tracked.filter(session => !isChild(session))
+          const kidsOf = parentId => tracked.filter(session => session.parentSessionId === parentId && isChild(session))
           const owned = sessionId => features.filter(feature => feature.assignedSessionId === sessionId)
           return h('div', {},
             h('ol', { className: 'relay-track' }, mainline.map((session, position) => {

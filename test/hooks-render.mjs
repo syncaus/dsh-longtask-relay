@@ -133,7 +133,7 @@ function createFakeReact() {
  * components plus the RPC stub.
  * @returns {{ registrations: object[], calls: object[] }}
  */
-function boot({ failSessionViewOnce = false, failList = false, initializing = false, headPlanMode = true, chains = null, onOpenSession = null, planning = false, preview = null, launchResults = [], clusterChildren = false, mainline = false, deleted = null, deletedSessionView = null, runningSession = false, pausedChain = false, gates = null, account = null } = {}) {
+function boot({ failSessionViewOnce = false, failList = false, initializing = false, headPlanMode = true, chains = null, onOpenSession = null, planning = false, preview = null, launchResults = [], clusterChildren = false, mainline = false, deleted = null, deletedSessionView = null, runningSession = false, pausedChain = false, gates = null, account = null, reviewers = false } = {}) {
   const react = createFakeReact()
   const registrations = []
   const calls = []
@@ -216,6 +216,17 @@ function boot({ failSessionViewOnce = false, failList = false, initializing = fa
     Object.assign(panelDetail, gates.detail)
     panelChains.chains[0] = { ...panelChains.chains[0], blocker: null, lastError: null, ...gates.chain, ...(gates.list ?? {}) }
     Object.assign(chainView.chain, gates.chain)
+  }
+  if (reviewers) {
+    // A handoff leg plus two reviewer sessions (parent-less by construction) and one worker child.
+    panelDetail.sessions = [
+      { sessionId: 'session-old', role: 'initializer', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.4, parentSessionId: null, retiredAt: '2026-12-19T01:00:00.000Z', retireReason: 'checkpoint', index: 0 },
+      { sessionId: 'session-new', role: 'worker', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.5, parentSessionId: null, index: 1 },
+      { sessionId: 'session-rev-1', role: 'reviewer', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.2, parentSessionId: null, index: 2 },
+      { sessionId: 'session-rev-2', role: 'reviewer', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.2, parentSessionId: null, index: 3 },
+      { sessionId: 'session-kid', role: 'worker', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.2, parentSessionId: 'session-old', index: 4 },
+    ]
+    panelDetail.chain = { ...panelDetail.chain, currentSessionId: 'session-new', handoffCount: 1, maxHandoffs: 32, sessions: 5 }
   }
   const planningDetail = {
     chain: planningChain,
@@ -539,6 +550,18 @@ const raiseCapButton = nodesOf(panelTree).find(node => node.type === 'button'
   && collectText(node).some(text => text.includes('raiseHandoffLimit')))
 assert.ok(raiseCapButton, 'the detail must offer raising the handoff cap before the limit is reached')
 assert.equal(raiseCapButton.props.disabled, false, 'a chain below the cap ceiling can be raised')
+
+// Reviewer sessions have no parentSessionId, so they used to land in the track's mainline:
+// every feature/final review became another numbered leg even though the chain handed off once.
+const reviewBoot = boot({ reviewers: true })
+const reviewPanel = reviewBoot.registrations.find(entry => entry.options.name === 'main')
+const reviewTree = await reviewBoot.react.settle(reviewPanel.component, {})
+const reviewTrack = nodesOf(reviewTree).find(node => node.props?.className === 'relay-track')
+assert.ok(reviewTrack, 'the chain detail must render the relay track')
+const reviewLegs = nodesOf(reviewTrack).filter(node => node.type === 'li' && String(node.props?.className ?? '').split(' ').includes('relay-leg'))
+assert.equal(reviewLegs.length, 2, 'only the initializer and the handed-off head are mainline legs; reviewers are not')
+assert.ok(reviewLegs.every(node => !collectText(node).includes('role_reviewer')), 'reviewer sessions must not be rendered as mainline legs')
+assert.equal(nodesOf(reviewTrack).filter(node => String(node.props?.className ?? '') === 'relay-kid-row').length, 1, 'the worker child stays under its parent leg')
 
 // The chain / trash switch belongs to the title row. As a block of its own it
 // cost a full row above the first card on every visit, which is why it moved.

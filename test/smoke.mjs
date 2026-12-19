@@ -200,11 +200,13 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
   }
   let ratio = 0.2
   let goal
+  const projectedUsage = new Map()
   const services = {
     tokenMeter: {
       contextPressure: () => ({ pressureTokens: Math.round(ratio * 1000), contextWindow: 1000 }),
       measure: () => ({ totalTokens: Math.round(ratio * 1000) }),
     },
+    sessionProjections: { getProjections: (session, keys) => ({ values: keys.includes('tokenUsage') ? { tokenUsage: projectedUsage.get(session.id) } : {} }) },
     agents: { get: id => (id === newSessionId ? newAgent : id === 'session-old' ? oldAgent : undefined) },
     sessions: { flush: async () => true },
     sessionController: {
@@ -272,7 +274,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
     next.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
     return next
   }
-  return { engine, calls, oldAgent, newAgent, local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value } }
+  return { engine, calls, oldAgent, newAgent, local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage) }
 }
 
 await checkAsync('crossing the wrapup ratio starts the wrap-up without handing off', async () => {
@@ -6793,6 +6795,7 @@ await checkAsync('GitHub #55: a group feature passed from outside its unmerged w
 
 await checkAsync('OPT11: the final review lets a feature review still open go: retired in the chain and in the host', async () => {
   const world = gateWorld({ featureReview: true })
+  world.engine.featureReviewConcurrency = 1
   const controller = world.engine.ctx.get('sessionController')
   const ids = ['session-feature', 'session-final']
   const retired = []
@@ -6814,6 +6817,7 @@ await checkAsync('OPT11: the final review lets a feature review still open go: r
 
 await checkAsync('GitHub #30: the final review lets an open feature review go before it asks for a place, and waits when every place is still taken', async () => {
   const world = gateWorld({ featureReview: true })
+  world.engine.featureReviewConcurrency = 1
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
   const ids = ['session-feature', 'session-final']
@@ -9116,6 +9120,185 @@ await checkAsync('a stale Feishu card is refreshed to the single replacement ite
   } finally {
     bridge.close()
   }
+})
+
+await checkAsync('feature review: a read-only caveat does not turn a match into missing; a reviewer that read nothing still reopens', async () => {
+  const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
+  const world = gateWorld({ featureReview: true })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text
+  assert.match(prompt, /never the fact that you[\s\S]*did not rerun tests/)
+  assert.match(prompt, /Do not call cua_run_code/)
+  const result = await world.tool('relay_review').execute({
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', reran: false, unchecked: ['未亲自复跑 vitest（只读评审无 shell）'] }],
+    summary: 'code matches the design; read only',
+    requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+  }, { agent: world.newAgent })
+  assert.equal(result.outcome, 'match', JSON.stringify(result))
+  assert.equal(world.feature('F001').passes, true)
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.passed'))
+  assert.deepEqual(world.local.readChain(world.chain.chainId).reviewEvidence.F001.unchecked, ['未亲自复跑 vitest（只读评审无 shell）'])
+
+  const blind = gateWorld({ featureReview: true })
+  blind.remote.approveCommands(blind.chain.chainId, [FLAG_CMD])
+  await blind.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, blind.head)
+  await until(() => blind.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  const rejected = await blind.tool('relay_review').execute({
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'none', reran: false }],
+    summary: 'could not read the workspace',
+    requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+  }, { agent: blind.newAgent })
+  assert.equal(rejected.outcome, 'missing', JSON.stringify(rejected))
+  assert.equal(blind.feature('F001').passes, false)
+  const failed = blind.engine.audit(blind.chain.chainId).find(record => record.kind === 'feature-review.failed')
+  assert.match(failed?.detail.findings ?? '', /^待补证 · /)
+})
+
+await checkAsync('OPT11: different feature reviews run in parallel (bounded by 3); the same feature stays serial', async () => {
+  const world = gateWorld({ featureReview: true, maxConcurrentSessions: 4 })
+  const chainId = world.chain.chainId
+  const started = []
+  const releases = new Map()
+  world.engine.runFeatureReview = (id, featureId) => new Promise(resolve => {
+    started.push(featureId)
+    const list = releases.get(featureId) ?? []
+    list.push(resolve)
+    releases.set(featureId, list)
+  })
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+  const release = featureId => { const list = releases.get(featureId); assert.ok(list?.length, `nothing running for ${featureId}`); list.shift()() }
+  const jobs = ['F001', 'F002', 'F003', 'F004', 'F001'].map(id => world.engine.queueFeatureReview(chainId, id))
+  await tick()
+  assert.deepEqual(started, ['F001', 'F002', 'F003'], 'three different features start together')
+  release('F001'); await tick()
+  assert.deepEqual(started, ['F001', 'F002', 'F003', 'F004'], 'the fourth feature takes the free place')
+  release('F002'); await tick()
+  assert.deepEqual(started, ['F001', 'F002', 'F003', 'F004', 'F001'], 'a second review of F001 waited for the first to finish')
+  release('F003'); release('F004'); release('F001'); await tick()
+  await Promise.all(jobs)
+  assert.equal(world.engine.featureReviewQueues.has(chainId), false)
+  assert.equal(world.engine.featureReviewLanes.has(chainId), false)
+  assert.equal(world.engine.featureReviewPending.size, 0)
+})
+
+await checkAsync('step supervision: a running head is steered the wrap-up mid-turn; hosts without steer fall back to follow-up', async () => {
+  const world = fakeWorld({ wrapupRatio: 0.5, handoffRatio: 0.7, cooldownMs: 0 })
+  world.setRatio(0.55)
+  const steered = []
+  const followed = []
+  world.oldAgent.status = 'running'
+  world.oldAgent.steer = message => steered.push(message.content[0].text)
+  world.oldAgent.followup = message => followed.push(message.content[0].text)
+  await world.engine.evaluate(world.oldAgent)
+  assert.equal(steered.length, 0, 'the idle path does not judge a running head')
+  assert.equal(followed.length, 0)
+  await world.engine.evaluate(world.oldAgent, { step: true })
+  assert.equal(steered.length, 1)
+  assert.match(steered[0], /<relay_wrapup>/)
+  assert.equal(followed.length, 0, 'a running session is steered at its next step, not queued a new turn')
+  assert.ok(world.local.readChain(world.chain.chainId).wrapupAt)
+
+  const plain = fakeWorld({ wrapupRatio: 0.5, handoffRatio: 0.7, cooldownMs: 0 })
+  plain.setRatio(0.55)
+  plain.oldAgent.status = 'running'
+  const fallback = []
+  plain.oldAgent.followup = message => fallback.push(message.content[0].text)
+  await plain.engine.evaluate(plain.oldAgent, { step: true })
+  assert.equal(fallback.length, 1)
+  assert.match(fallback[0], /<relay_wrapup>/)
+})
+
+await checkAsync('notifications: notices to a busy head are held and delivered as one follow-up at idle', async () => {
+  const world = fakeWorld({ wrapupRatio: 0.5, handoffRatio: 0.7, cooldownMs: 0 })
+  const delivered = []
+  world.oldAgent.status = 'running'
+  world.oldAgent.followup = message => delivered.push(message.content[0].text)
+  assert.equal(world.engine.notifyAgent(world.oldAgent, '<relay_a>one</relay_a>'), true)
+  assert.equal(world.engine.notifyAgent(world.oldAgent, '<relay_b>two</relay_b>'), true)
+  assert.equal(delivered.length, 0, 'a running session gets no extra turn per notice')
+  assert.equal(world.engine.pendingNotices.get('session-old').length, 2)
+  world.oldAgent.status = 'idle'
+  assert.equal(world.engine.flushNotices('session-old'), true)
+  assert.equal(delivered.length, 1)
+  assert.match(delivered[0], /^<relay_a>one<\/relay_a>\n<relay_b>two<\/relay_b>$/)
+  assert.equal(world.engine.flushNotices('session-old'), false, 'nothing is delivered twice')
+  assert.equal(world.engine.notifyAgent(world.oldAgent, '<relay_c>three</relay_c>'), true)
+  assert.equal(delivered.at(-1), '<relay_c>three</relay_c>', 'an idle session is told at once')
+})
+
+await checkAsync('DSH port: session events judge a running relay head at step boundaries, and idle flushes held notices first', async () => {
+  const { world } = await launchedWithGoals()
+  const handlers = new Map()
+  const cleanups = []
+  const ctx = {
+    logger: { warn: () => {} },
+    get: name => world.engine.ctx.get(name),
+    provide: () => {},
+    effect: (fn) => { cleanups.push(fn()) },
+    on: (event, handler) => { handlers.set(event, handler); return () => {} },
+    inject: () => {},
+    tools: { register: () => () => {} },
+  }
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
+  const evaluated = []
+  const flushed = []
+  const originalEvaluate = RelayEngine.prototype.evaluate
+  const originalFlush = RelayEngine.prototype.flushNotices
+  RelayEngine.prototype.evaluate = function record(agent, options) { evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
+  RelayEngine.prototype.flushNotices = function record(sessionId) { flushed.push(sessionId); return false }
+  try {
+    applyPlugin(ctx, {})
+    handlers.get('agent/created')({ agent: world.head })
+    world.head.status = 'running'
+    const onEvent = handlers.get('session/event')
+    onEvent(world.head.session, { type: 'assistant/message', data: { turn: 1, step: 1 } })
+    assert.deepEqual(evaluated.at(-1), ['session-head', true], 'an assistant message of a running relay head is judged as a step')
+    const before = evaluated.length
+    onEvent(world.head.session, { type: 'tool/call', data: { name: 'pwsh' } })
+    assert.equal(evaluated.length, before, 'the step judgment runs once at its boundary, not on every event')
+    world.head.status = 'idle'
+    handlers.get('agent/status')({ agent: world.head, status: 'idle' })
+    assert.deepEqual(flushed, ['session-head'], 'held notices are delivered when the session turns idle')
+    assert.deepEqual(evaluated.at(-1), ['session-head', false], 'the idle evaluation runs normally after the flush')
+  } finally {
+    RelayEngine.prototype.evaluate = originalEvaluate
+    RelayEngine.prototype.flushNotices = originalFlush
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
+  }
+})
+
+check('token accounting: usage an initializer already had before the chain is kept as offset; only growth is charged', () => {
+  const world = fakeWorld({ maxChainTokens: 1000, inputUsdPerMillion: 1, cachedUsdPerMillion: 0.5, outputUsdPerMillion: 2, maxChainCostUsd: 0, cooldownMs: 0 })
+  const makeAgent = (id) => ({ id, session: { id, header: { cwd: world.chain.cwd } }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup() {}, inject() {} })
+  const first = makeAgent('session-baseline')
+  world.setProjectedUsage('session-baseline', { uncachedInputTokens: 400, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 0 })
+  const started = world.engine.start({ agent: first, objective: 'baseline chain', cwd: world.chain.cwd })
+  let chain = world.local.readChain(started.chainId)
+  assert.equal(chain.tokens ?? 0, 0, 'pre-chain usage is not charged')
+  assert.equal(chain.estimates, undefined, 'pre-chain usage has no estimate')
+  assert.deepEqual(chain.tokenMarks['session-baseline'].offset, { uncached: 400, cached: 200, cacheWrite: 0, output: 100 })
+  // Cumulative usage grows: uncached +100, cached +300, output +50 = 450 tokens.
+  world.engine.noteUsage('session-baseline', { breakdown: { uncachedInputTokens: 500, outputTokens: 150, cacheReadTokens: 500, cacheWriteTokens: 0 } })
+  chain = world.local.readChain(started.chainId)
+  assert.equal(chain.tokens, 450)
+  const usd = Object.values(chain.estimates ?? {}).reduce((sum, value) => sum + value, 0)
+  const expected = (100 * 1 + 300 * 0.5 + 50 * 2) / 1e6
+  assert.ok(Math.abs(usd - expected) < 1e-9, `${usd} vs ${expected}`)
+  world.engine.noteUsage('session-baseline', { breakdown: { uncachedInputTokens: 500, outputTokens: 150, cacheReadTokens: 500, cacheWriteTokens: 0 } })
+  assert.equal(world.local.readChain(started.chainId).tokens, 450, 'the same cumulative usage is not charged twice')
+
+  // A later chain from another session that already carries usage baselines at its own start.
+  const second = makeAgent('session-baseline-2')
+  world.setProjectedUsage('session-baseline-2', { uncachedInputTokens: 900, outputTokens: 300, cacheReadTokens: 700, cacheWriteTokens: 0 })
+  const later = world.engine.start({ agent: second, objective: 'second baseline chain', cwd: world.chain.cwd })
+  assert.equal(world.local.readChain(later.chainId).tokens ?? 0, 0)
+  world.engine.noteUsage('session-baseline-2', { breakdown: { uncachedInputTokens: 1000, outputTokens: 300, cacheReadTokens: 700, cacheWriteTokens: 0 } })
+  assert.equal(world.local.readChain(later.chainId).tokens, 100, 'only growth after this chain started is charged')
 })
 
 rmSync(workspace, { recursive: true, force: true })
