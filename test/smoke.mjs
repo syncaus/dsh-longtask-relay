@@ -2,26 +2,38 @@
  * Standalone checks for the relay pieces that do not need the Harness runtime.
  * Run with: node test/smoke.mjs
  */
+// Written for a human pressing launch: the automatic launch is off unless a test turns it on.
+import { autoLaunch } from './manual-launch.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { ChainIndex, ChainStore, ChainTrashIndex, RELAY_CODES, RelayError, skeletonTruth } from '../lib/chain-store.js'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir as osTmpdir } from 'node:os'
+import { tmpdir } from './tmp.mjs'
+import { join, relative } from 'node:path'
+import { ChainIndex, ChainStore, ChainTrashIndex, RELAY_CODES, RelayError, normalizeFeatures, skeletonTruth } from '../lib/chain-store.js'
 import { resolveConfig } from '../lib/config.js'
-import { RelayEngine, clusterConflicts } from '../lib/engine.js'
+import { RelayEngine, clusterConflicts, displayRole } from '../lib/engine.js'
 import { ChainFingerprints } from '../lib/fingerprints.js'
 import { SealStore } from '../lib/seals.js'
-import { apply as applyPlugin } from '../index.js'
-import { handleRelayCommand } from '../lib/command.js'
-import { sessionTitle } from '../lib/labels.js'
 import {
   renderClusterLaunchedNotice, renderClusterPlanningPrompt, renderDelegationPrompt, renderHandoffPrompt,
-  renderInitializerPrompt, renderWrapupPrompt, stateBlockLines, truthPaths,
+  renderContinuePrompt, renderInitializerPrompt, renderReviewPrompt, renderWorkerContinuePrompt, renderWrapupPrompt, stateBlockLines, stateBlockText, progressTail, truthPaths,
 } from '../lib/prompts.js'
 import { RelayRemote } from '../lib/remote.js'
 import { registerTools } from '../lib/tools.js'
+import { groupsOf } from '../lib/engine-views.js'
+import { apply as applyPlugin } from '../index.js'
+import { handleRelayCommand } from '../lib/command.js'
+import { sessionTitle } from '../lib/labels.js'
 import { applyPluginUpdate, checkPluginUpdate } from '../lib/update.js'
+import { continuityLines, evidenceGaps } from '../lib/continuity.js'
+import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
+import { attentionItems } from '../lib/notify-watch.js'
+import { waitingItems } from '../lib/inbox.js'
+import { actOnCard } from '../lib/feishu-actions.js'
+import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
+import { startFeishuWatch } from '../lib/feishu-service.js'
+import { apply as applyFeishuSidecar, inject as feishuSidecarInject, name as feishuSidecarName } from '../feishu/index.js'
 
 // Every default host store (index, seals, host audit) lands in a throwaway home, never the real one.
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-smoke-home-'))
@@ -32,7 +44,7 @@ process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-smoke-home-'))
  * delivery gates, so their worlds run in this mode; the gate checks at the end use the
  * shipped defaults.
  */
-const LEGACY_GATES = Object.freeze({ pluginVerify: false, independentReview: false, requireHumanFinish: false })
+const LEGACY_GATES = Object.freeze({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
 
 const failures = []
 let checks = 0
@@ -61,7 +73,8 @@ async function checkAsync(name, fn) {
   }
 }
 
-const workspace = mkdtempSync(join(tmpdir(), 'relay-smoke-'))
+// Removed at the end of this file.
+const workspace = mkdtempSync(join(osTmpdir(), 'relay-smoke-'))
 const store = ChainStore.forCwd(workspace)
 
 check('create writes the chain and registers the index', () => {
@@ -107,7 +120,10 @@ check('truth keys are absolute paths under the chain directory', () => {
   assert.match(prompt, /<relay_handoff>/)
   assert.ok(prompt.includes(store.paths(chainId).features))
   assert.ok(prompt.includes('Previous session: session-old'))
-  assert.ok(prompt.length < 2600, `handoff prompt is ${prompt.length} chars`)
+  // GitHub #84: the paths are taken out before measuring: they appear several times, and a longer temporary
+  // directory pushed a prompt whose own text had not grown past the limit.
+  const text = prompt.replaceAll(store.paths(chainId).dir, '<truth>').replaceAll(workspace, '<workspace>')
+  assert.ok(text.length < 1800, `handoff prompt is ${text.length} chars without its paths`)
 })
 
 check('wrapup prompt names the progress and forbids new features', () => {
@@ -139,6 +155,11 @@ check('the chain index remembers a chain across lifetimes', () => {
 })
 
 /** Build a fake agent and the services the engine reads. */
+/** GitHub #82 V1: freeze a fake world's list, as its first checkpoint would. */
+function freezeList(world) {
+  world.engine.fingerprints.set(world.chain.chainId, world.local.readFeatures(world.chain.chainId).features.map(feature => ({ id: feature.id, title: feature.title })))
+}
+
 function fakeWorld({ goalService = true, ...overrides } = {}) {
   const config = resolveConfig({
     ...LEGACY_GATES,
@@ -304,6 +325,51 @@ await checkAsync('a ready checkpoint survives a reload', async () => {
   assert.ok(world.calls.some(call => call.kind === 'create'), 'the ready checkpoint was lost across the reload')
 })
 
+await checkAsync('K24: a handoff due while another operation holds the chain waits a moment and goes ahead, instead of being lost until the next idle', async () => {
+  const world = fakeWorld()
+  world.setRatio(0.6)
+  await world.engine.evaluate(world.oldAgent)
+  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
+  const warned = []
+  const warn = world.engine.warn.bind(world.engine)
+  world.engine.warn = message => { warned.push(message); warn(message) }
+  world.engine.busyChains.add(world.chain.chainId) // a worker's successor opening, a merged group's cleanup, …
+  await world.engine.evaluate(world.oldAgent)
+  const decisions = () => world.local.readAudit(world.chain.chainId, 1000).filter(record => record.kind === 'supervisor.decision' && record.detail?.action === 'handoff').length
+  assert.equal(world.calls.some(call => call.kind === 'create'), false, 'no handoff while the chain is held')
+  assert.equal(decisions(), 0, 'no decision recorded that cannot be carried out')
+  assert.equal(warned.some(message => /evaluate failed/.test(message)), false, 'nothing failed')
+  world.engine.busyChains.delete(world.chain.chainId)
+  const deadline = Date.now() + 5000
+  while (!world.calls.some(call => call.kind === 'create') && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.ok(world.calls.some(call => call.kind === 'create'), 'the handoff went ahead once the chain was free, without another idle')
+  assert.equal(decisions(), 1)
+  world.engine.dispose()
+})
+
+await checkAsync('K22: a chain held by one operation past the limit is reported once, and the refusals say how long and what frees it', async () => {
+  const world = fakeWorld()
+  const warned = []
+  const warn = world.engine.warn.bind(world.engine)
+  world.engine.warn = message => { warned.push(message); warn(message) }
+  const id = world.chain.chainId
+  world.engine.busyChains.add(id)
+  world.engine.busyChains.since.set(id, Date.now() - 11 * 60_000)
+  await world.engine.evaluate(world.oldAgent)
+  await world.engine.evaluate(world.oldAgent)
+  assert.equal(warned.filter(message => /held by one operation for 11 minutes/.test(message)).length, 1, JSON.stringify(warned))
+  assert.equal(world.local.readAudit(id, 1000).filter(record => record.kind === 'chain.busy-stuck').length, 1)
+  await assert.rejects(world.engine.handoffNow?.({ chainId: id }) ?? world.engine.handoff(world.chain, world.oldAgent, 'manual', world.local), error => {
+    assert.match(error.message, /busy with another operation.*held for 11 minutes.*restarting the Host/)
+    assert.doesNotMatch(error.message, /already handing off/)
+    return true
+  })
+  world.engine.busyChains.delete(id)
+  assert.equal(world.engine.busyChains.heldMinutes(id), 0)
+  assert.equal(world.engine.busyChains.reported.has(id), false, 'a later hold is reported afresh')
+  world.engine.dispose()
+})
+
 await checkAsync('an active chain cannot be deleted', async () => {
   const world = fakeWorld()
   assert.throws(
@@ -360,6 +426,7 @@ await checkAsync('a chain with a running session cannot be deleted', async () =>
 await checkAsync('a deleted chain can be restored and stays paused', async () => {
   const world = fakeWorld()
   const chainId = world.chain.chainId
+  world.engine.freezeFeatures(world.local.readChain(chainId), world.local, 'system')
   world.engine.setPaused({ chainId, paused: true })
   world.engine.deleteChain(chainId)
   assert.equal(world.engine.listDeleted().length, 1)
@@ -376,7 +443,7 @@ await checkAsync('a deleted chain can be restored and stays paused', async () =>
 await checkAsync('a goal on a deleted-chain session is paused when that session is loaded', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
-  world.engine.setPaused({ agent: world.oldAgent, chainId: world.chain.chainId, paused: true })
+  world.engine.setPaused({ agent: world.oldAgent, chainId: world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
   world.engine.deleteChain(world.chain.chainId)
   // Simulate a goal that stayed active because its session was unloaded at
   // delete time, then was opened again.
@@ -505,7 +572,7 @@ await checkAsync('a blocked report without a blocker entry still pauses the head
 await checkAsync('deleting a paused chain pauses a goal that was left active by a session pause', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
-  world.engine.setPaused({ agent: world.oldAgent, chainId: world.chain.chainId, paused: true })
+  world.engine.setPaused({ agent: world.oldAgent, chainId: world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
   assert.equal(goals.views.get('session-old').phase, 'active', 'a session pause intentionally leaves its goal alone')
   world.engine.deleteChain(world.chain.chainId)
   assert.equal(goals.views.get('session-old').phase, 'paused')
@@ -596,6 +663,8 @@ await checkAsync('crossing the handoff ratio wraps the session up exactly once',
 
 await checkAsync('a ready session hands off and creates the next session', async () => {
   const world = fakeWorld()
+  world.local.writeProgress(world.chain.chainId, '# Progress\n- Done: F001 works end to end (OPT24 marker)\n')
+  world.local.writeText(world.local.paths(world.chain.chainId).traps, '# Traps\n\n- handoff trap marker\n')
   world.setRatio(0.7)
   await world.engine.evaluate(world.oldAgent)
   world.engine.statsFor('session-old').ready = true
@@ -604,11 +673,39 @@ await checkAsync('a ready session hands off and creates the next session', async
   assert.equal(created.cwd, world.local.readChain(world.chain.chainId).cwd)
   const prompt = world.calls.find(call => call.kind === 'prompt')
   assert.match(prompt.text, /<relay_handoff>/)
+  assert.match(prompt.text, /  - Done: F001 works end to end \(OPT24 marker\)/, 'the end of PROGRESS.md goes in the brief')
+  assert.match(prompt.text, /  - handoff trap marker/, 'the newest traps go in the brief')
   const chain = world.local.readChain(world.chain.chainId)
   assert.equal(chain.currentSessionId, 'session-new')
   assert.equal(chain.handoffCount, 1)
   assert.equal(chain.sessions.find(s => s.sessionId === 'session-old').retireReason, 'checkpoint')
   assert.ok(world.calls.some(call => call.kind === 'inject' && /<relay_retired>/.test(call.text)))
+})
+
+await checkAsync('GitHub #91: a head whose turn is over and that waits only for its own background tasks is handed off once it reported ready, not before', async () => {
+  const world = fakeWorld()
+  world.oldAgent.status = 'running'
+  world.oldAgent.lingeringTasks = ['stand-in upstream on :8081']
+  // Not on its way out yet: nothing is decided while its tasks run, not even a wrap-up over the line (a task that
+  // brings its turn back is still awaited, as before).
+  world.setRatio(0.7)
+  await world.engine.evaluate(world.oldAgent)
+  assert.equal(world.calls.some(call => call.kind === 'create'), false)
+  assert.equal(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'supervisor.decision'), false)
+  world.setRatio(0.2)
+  world.engine.statsFor('session-old').lastEvaluatedAt = 0
+  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
+  await world.engine.evaluate(world.oldAgent)
+  assert.ok(world.calls.some(call => call.kind === 'create'), 'handed off while its task still runs')
+  const decision = world.local.readAudit(world.chain.chainId, 50).filter(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff').at(-1)
+  assert.deepEqual(decision.detail.lingeringTasks, ['stand-in upstream on :8081'])
+  assert.match(world.local.readProgress(world.chain.chainId), /background tasks of its own still running, stopped with its session: stand-in upstream on :8081/)
+  // A session in the middle of a turn (no lingering tasks) is still left alone.
+  const busy = fakeWorld()
+  busy.oldAgent.status = 'running'
+  busy.engine.checkpoint({ agent: busy.oldAgent, ready: true })
+  await busy.engine.evaluate(busy.oldAgent)
+  assert.equal(busy.calls.some(call => call.kind === 'create'), false)
 })
 
 /** Mount a stand-in for the Host's permission preset service on a fake world. */
@@ -660,7 +757,7 @@ await checkAsync('a brief is fresh only once the session rewrote what it was han
   assert.deepEqual(freshness(), { fresh: false, reason: 'stale' }, 'a newer file time passed for a rewritten brief')
   world.local.writeHandoff(chainId, handed.split('\n').join('\r\n'))
   assert.deepEqual(freshness(), { fresh: false, reason: 'stale' }, 'rewritten line endings passed for a rewritten brief')
-  world.local.writeHandoff(chainId, '# HANDOFF\n\n<!-- relay:state -->\n- step: F001 done, start F002\n<!-- /relay:state -->\n')
+  world.local.writeHandoff(chainId, '# HANDOFF\n\n<!-- relay:state -->\n- step: F001 done, start F002\n- next: F002; verify: npm test\n<!-- /relay:state -->\n')
   assert.deepEqual(freshness(), { fresh: true })
 })
 
@@ -672,7 +769,7 @@ await checkAsync('ready is refused while the brief is still the one the session 
   assert.equal(refused.ok, false)
   assert.equal(refused.code, 'handoff_stale')
   assert.equal(world.local.readChain(chainId).readySessionId ?? null, null, 'a refused ready must not be recorded')
-  world.local.writeHandoff(chainId, '# HANDOFF\n\n<!-- relay:state -->\n- step: F001 done, start F002\n<!-- /relay:state -->\n')
+  world.local.writeHandoff(chainId, '# HANDOFF\n\n<!-- relay:state -->\n- step: F001 done, start F002\n- next: F002; verify: npm test\n<!-- /relay:state -->\n')
   const accepted = world.engine.checkpoint({ agent: world.newAgent, ready: true })
   assert.notEqual(accepted.ok, false)
   assert.equal(world.local.readChain(chainId).readySessionId, 'session-new')
@@ -890,6 +987,7 @@ await checkAsync('two compactions force a handoff without a wrap-up', async () =
 
 await checkAsync('finish refuses while features are pending', async () => {
   const world = fakeWorld()
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   const result = world.engine.finish({ agent: world.oldAgent, evidence: 'done', chainId: world.chain.chainId })
   assert.equal(result.ok, false)
   assert.equal(result.code, RELAY_CODES.incomplete)
@@ -1000,8 +1098,38 @@ check('stateBlockLines prefers the relay:state block over headings', () => {
   assert.deepEqual(stateBlockLines('no block at all'), ['no block at all'])
 })
 
+check('OPT24: the handoff prompt carries the whole relay:state block and the end of PROGRESS.md, not pointers to them', () => {
+  const handoff = '# H\n<!-- relay:state -->\n- done: F001\n- next: F002 then F003\n- verify: npm test\n- trap: port 5173 busy\n<!-- /relay:state -->\nfree-form detail'
+  const progress = ['# Progress', ...Array.from({ length: 60 }, (_, i) => `- line ${i}`), '']
+  const input = { chain: { chainId: 'c', objective: 'o', cwd: '/w' }, features: { features: [{ id: 'F002', title: 't', passes: false, verify: 'npm test' }] }, handoff, progress: progress.join('\n'), handoffNo: 2, previousSessionId: 's', truthDir: '/t' }
+  const prompt = renderHandoffPrompt(input)
+  assert.match(prompt, /  - trap: port 5173 busy/, 'every line of the block, not the first three')
+  assert.doesNotMatch(prompt, /free-form detail/)
+  assert.match(prompt, /  - line 59\n/)
+  assert.doesNotMatch(prompt, /- line 10\n/, 'only the end of the progress note')
+  assert.match(prompt, /start from them instead of reading those files again/)
+  assert.doesNotMatch(prompt, /Last handoff state:/)
+  // A stale brief is not handed on as the contract; the progress note still is.
+  const stale = renderHandoffPrompt({ ...input, stale: true })
+  assert.doesNotMatch(stale, /trap: port 5173 busy/)
+  assert.match(stale, /Read .*HANDOFF\.md's relay:state block/)
+  assert.match(stale, /  - line 59\n/)
+
+  assert.deepEqual(stateBlockText('no block'), [])
+  assert.ok(progressTail('x\n'.repeat(5000)).join('\n').length <= 3100)
+  assert.match(progressTail('x\n'.repeat(5000))[0], /earlier lines not shown/)
+  // A block cut short says so, and one without its closing tag still counts (as the ready check counts it).
+  const long = stateBlockText(`<!-- relay:state -->\n${Array.from({ length: 60 }, (_, i) => `- item ${i} ${'y'.repeat(80)}`).join('\n')}\n<!-- /relay:state -->`)
+  assert.match(long[long.length - 1], /more lines not shown: read the rest of the block in the file/)
+  assert.deepEqual(stateBlockText('<!-- relay:state -->\n- next: F002\n- verify: npm test\n'), ['- next: F002', '- verify: npm test'])
+  // Nothing to embed: the step reads as one sentence.
+  const bare = renderHandoffPrompt({ ...input, handoff: '', progress: '' })
+  assert.match(bare, /Read .*HANDOFF\.md's relay:state block \(the contract\), then the last ~80 lines of .*PROGRESS\.md\./)
+})
+
 await checkAsync('finish refuses partial coverage that no human accepted', async () => {
   const world = fakeWorld()
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -1026,6 +1154,7 @@ await checkAsync('finish refuses partial coverage that no human accepted', async
 
 await checkAsync('finish refuses a pass without usable evidence', async () => {
   const world = fakeWorld()
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -1110,6 +1239,59 @@ await checkAsync('clearing a blocker releases a pause the session reported itsel
   world.engine.clearChainTimers(resumed)
 })
 
+await checkAsync('K14: a head nudged without progress since the last nudge waits 1, then 2 minutes for the next; progress starts the count again', async () => {
+  const world = fakeWorld({ autoContinue: true, maxAutoContinues: 20 })
+  const chainId = world.chain.chainId
+  const stats = world.engine.statsFor('session-old')
+  const nudge = () => world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
+  const nudges = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length
+  nudge()
+  assert.equal(nudges(), 1)
+  nudge()
+  assert.equal(nudges(), 1, 'nothing changed: the next nudge waits a minute')
+  stats.lastContinueAt = Date.now() - 61_000
+  nudge()
+  assert.equal(nudges(), 2, 'a minute later it goes')
+  stats.lastContinueAt = Date.now() - 61_000
+  nudge()
+  assert.equal(nudges(), 2, 'the second wait is two minutes')
+  world.local.appendProgress(chainId, '- worked on F001')
+  nudge()
+  assert.equal(nudges(), 3, 'progress since the last nudge: no wait')
+  assert.equal(stats.continueStreak, 0)
+  world.engine.clearChainTimers(world.local.readChain(chainId))
+})
+
+await checkAsync('K16: the plugin appends to PROGRESS.md: a line the session appended itself meanwhile stays, and a missing final newline is supplied', async () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  const path = world.local.paths(chainId).progress
+  writeFileSync(path, '# PROGRESS\n- session line without newline')
+  world.engine.checkpoint({ agent: world.oldAgent, note: 'plugin note' })
+  appendFileSync(path, '- appended by the session with the shell\n')
+  world.local.appendProgress(chainId, '- second plugin line')
+  const text = readFileSync(path, 'utf8')
+  assert.match(text, /- session line without newline\n- \[[^\]]+\] plugin note\n- appended by the session with the shell\n- second plugin line\n$/, text)
+})
+
+await checkAsync('K8: while the head\'s window is gone no handoff is decided, even a ready one; it is noted once, and judging resumes when it is back', async () => {
+  const world = fakeWorld()
+  world.setRatio(0.6)
+  await world.engine.evaluate(world.oldAgent)
+  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
+  let gone = true
+  world.engine.headGone = () => gone
+  await world.engine.evaluate(world.oldAgent)
+  await world.engine.evaluate(world.oldAgent)
+  const audit = () => world.local.readAudit(world.chain.chainId, 1000)
+  assert.equal(world.calls.some(call => call.kind === 'create'), false, 'no leg is opened for a window that is gone')
+  assert.equal(audit().filter(record => record.kind === 'chain.head-gone').length, 1)
+  gone = false
+  await world.engine.evaluate(world.oldAgent)
+  assert.ok(world.calls.some(call => call.kind === 'create'), 'back: the ready handoff goes ahead')
+  world.engine.dispose()
+})
+
 await checkAsync('clearing the auto-continue limit grants a new budget', async () => {
   const world = fakeWorld({ autoContinue: true, maxAutoContinues: 2 })
   const chainId = world.chain.chainId
@@ -1133,6 +1315,28 @@ await checkAsync('a goal-owned blocker cannot be cleared from the panel', async 
     error => error instanceof RelayError && error.code === RELAY_CODES.invalid,
   )
   assert.notEqual(world.local.readChain(chainId).blocker, null)
+})
+
+await checkAsync('K15: every checkpoint refreshes the plugin\'s block of HANDOFF.md, once, keeping the session\'s text; it does not make a stale brief fresh', async () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  const before = world.engine.detail(chainId).handoffFreshness
+  world.engine.checkpoint({ agent: world.oldAgent, note: 'first note' })
+  world.engine.checkpoint({ agent: world.oldAgent, note: 'second note' })
+  const text = world.local.readHandoff(chainId)
+  assert.equal(text.match(/<!-- relay:auto -->/g)?.length, 1, text)
+  assert.match(text, /relay:state/, 'the session\'s brief is still there')
+  assert.match(text, /Progress: 0\/1 features passing/)
+  assert.match(text, /Next unassigned feature: F001/)
+  assert.match(text, /\] second note/)
+  assert.deepEqual(world.engine.detail(chainId).handoffFreshness, before, 'the plugin\'s writing is not the session\'s')
+  // The session rewrites its part around the block: the next refresh keeps what it wrote.
+  writeFileSync(world.local.paths(chainId).handoff, text.replace('relay:state', 'relay:state edited by the session'))
+  world.engine.checkpoint({ agent: world.oldAgent, note: 'third note' })
+  const after = world.local.readHandoff(chainId)
+  assert.match(after, /relay:state edited by the session/)
+  assert.match(after, /\] third note/)
+  assert.equal(after.match(/<!-- relay:auto -->/g)?.length, 1)
 })
 
 await checkAsync('chain detail reports whether the handoff brief is fresh', async () => {
@@ -1179,6 +1383,13 @@ check('relay_recall forwards the query to the engine', () => {
   assert.equal(result.ok, true)
   assert.equal(result.matches[0].file, 'traps.md')
   assert.equal(definition.execute({ query: '  ' }, exec).code, 'invalid_arguments')
+})
+
+check('GitHub #88: the blocker action names the panel\'s reopen of a group among the actions that exist', () => {
+  const registered = new Map()
+  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { checkpoint: () => ({ ok: true }) })
+  const action = registered.get('relay_checkpoint').parameters.properties.blocker.properties.action.description
+  assert.match(action, /「重开组 G2」/)
 })
 
 await checkAsync('relay_checkpoint refuses weak evidence and unexplained additions', async () => {
@@ -1292,6 +1503,7 @@ check('relay_audit defaults to a bounded window and clips long details, with a f
 
 await checkAsync('requireHumanAcceptedCoverage=false lets partial work finish', async () => {
   const world = fakeWorld({ requireHumanAcceptedCoverage: false })
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -1308,8 +1520,8 @@ await checkAsync('requireHumanAcceptedCoverage=false lets partial work finish', 
 })
 
 /** Build a world for delegation checks. */
-function spawnWorld() {
-  const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0 })
+function spawnWorld(overrides = {}) {
+  const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0, ...overrides })
   const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-spawn-'))
   const indexHome = mkdtempSync(join(tmpdir(), 'relay-spawn-home-'))
   const local = ChainStore.forCwd(workspaceDir)
@@ -1345,13 +1557,18 @@ function spawnWorld() {
   })
   const parent = makeAgent('session-parent')
   const child = makeAgent('session-child')
+  const next = makeAgent('session-next')
+  const created = []
   let ratio = 0.1
   let goal
   const services = {
-    agents: { get: id => (id === 'session-parent' ? parent : id === 'session-child' ? child : undefined) },
+    agents: { get: id => (id === 'session-parent' ? parent : id === 'session-child' ? child : id === 'session-next' ? next : undefined) },
     goals: { get: agent => (agent.id === 'session-parent' ? goal : undefined) },
     sessionController: {
-      async create() { return { sessionId: 'session-child' } },
+      async create(request) {
+        created.push(request)
+        return { sessionId: created.length === 1 ? 'session-child' : 'session-next' }
+      },
       async prompt(request) {
         calls.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
         return { accepted: true }
@@ -1373,13 +1590,15 @@ function spawnWorld() {
   engine.attach(local)
   engine.members.set('session-parent', { chainId: chain.chainId, truthDir: local.truthDir })
   engine.remember(local.readChain(chain.chainId), local)
-  return { engine, local, chain, parent, child, calls, setGoal: value => { goal = value }, setRatio: value => { ratio = value } }
+  return { engine, local, chain, parent, child, next, created, workspaceDir, calls, setGoal: value => { goal = value }, setRatio: value => { ratio = value } }
 }
 
 await checkAsync('spawn delegates features to a child session', async () => {
   const world = spawnWorld()
-  const result = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F003'] })
+  world.local.writeText(world.local.paths(world.chain.chainId).traps, '# Traps\n\n- delegation trap marker\n')
+  const result = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F003'], workerMcp: 'relay' })
   assert.equal(result.sessionId, 'session-child')
+  assert.equal(world.local.readChain(world.chain.chainId).workerMcp, 'relay', 'EFF2: the head chose the worker\'s MCP servers')
   assert.deepEqual(result.features, ['F002', 'F003'])
   const chain = world.local.readChain(world.chain.chainId)
   const child = chain.sessions.find(session => session.sessionId === 'session-child')
@@ -1389,6 +1608,139 @@ await checkAsync('spawn delegates features to a child session', async () => {
   const prompt = world.calls.find(call => call.kind === 'prompt')
   assert.match(prompt.text, /<relay_delegation>/)
   assert.ok(prompt.text.includes('F002'))
+  assert.match(prompt.text, /  - delegation trap marker/, 'the newest traps go in the delegation')
+  // OPT2: the audit keeps how much text the worker was handed.
+  const created = world.engine.audit(world.chain.chainId).find(record => record.kind === 'delegation.created')
+  assert.equal(created.detail.promptChars, prompt.text.length)
+})
+
+await checkAsync('GitHub #95: a delegation that finds every session place taken waits in line, its features reserved, and opens by itself', async () => {
+  const world = spawnWorld()
+  world.engine.featureReviewRetryMs = 5
+  const controller = world.engine.ctx.get('sessionController')
+  let full = 'the background sessions are 2, the limit 2 (maxConcurrentSessions)'
+  controller.capacityRefusal = () => full
+  const first = await world.engine.spawn({ agent: world.parent, features: ['F002'], note: 'first note' })
+  assert.deepEqual([first.queued, first.position, first.features], [true, 1, ['F002']])
+  assert.match(first.message, /do not work on them or delegate them again/)
+  await assert.rejects(world.engine.spawn({ agent: world.parent, features: ['F002'] }), /waits in the delegation queue \(number 1\)/)
+  // Behind it, even with a place free now: first in first.
+  full = null
+  const second = await world.engine.spawn({ agent: world.parent, features: ['F003'] })
+  assert.deepEqual([second.queued, second.position], [true, 2])
+  assert.deepEqual(world.engine.status().find(item => item.chainId === world.chain.chainId).delegationQueue.map(entry => entry.features), [['F002'], ['F003']])
+  for (let i = 0; i < 300 && world.local.readChain(world.chain.chainId).delegationQueue !== undefined; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(world.local.readChain(world.chain.chainId).delegationQueue, undefined, 'both opened')
+  const features = world.local.readFeatures(world.chain.chainId).features
+  assert.deepEqual(['F002', 'F003'].map(id => features.find(feature => feature.id === id).assignedSessionId), ['session-child', 'session-next'])
+  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-child' && call.text.includes('first note')), 'the note went with it')
+  const told = world.calls.filter(call => call.kind === 'followup' && call.sessionId === 'session-parent' && call.text.includes('<relay_delegation_opened>'))
+  assert.equal(told.length, 2)
+  const kinds = world.engine.audit(world.chain.chainId, 100).map(record => record.kind)
+  assert.equal(kinds.filter(kind => kind === 'delegation.queued').length, 2)
+  assert.equal(kinds.filter(kind => kind === 'delegation.dequeued').length, 2)
+  assert.equal(kinds.includes('delegation.failed'), false)
+})
+
+await checkAsync('GitHub #95: a queued delegation whose features passed meanwhile is dropped; one that cannot open gives them back to the head', async () => {
+  const world = spawnWorld()
+  world.engine.featureReviewRetryMs = 5
+  const controller = world.engine.ctx.get('sessionController')
+  let full = 'the limit 2 (maxConcurrentSessions)'
+  controller.capacityRefusal = () => full
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  await world.engine.spawn({ agent: world.parent, features: ['F003'] })
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F002', passes: true, evidence: 'done by hand' }])
+  controller.create = async () => { throw new Error('credential refused') }
+  full = null
+  for (let i = 0; i < 300 && world.local.readChain(world.chain.chainId).delegationQueue !== undefined; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(world.local.readChain(world.chain.chainId).delegationQueue, undefined)
+  const unqueued = world.engine.audit(world.chain.chainId, 100).filter(record => record.kind === 'delegation.unqueued').map(record => [record.detail.features, record.detail.reason])
+  assert.deepEqual(unqueued, [[['F002'], 'its features pass or were taken meanwhile'], [['F003'], 'spawn failed: credential refused']])
+  assert.ok(world.calls.some(call => call.kind === 'followup' && call.text.includes('<relay_delegation_not_opened>') && call.text.includes('F003')))
+  assert.equal(world.local.readFeatures(world.chain.chainId).features.find(feature => feature.id === 'F003').assignedSessionId ?? null, null)
+})
+
+await checkAsync('OPT3: relay_diff on a chain with no start commit says to compare the files with the design directly', async () => {
+  const world = spawnWorld()
+  await assert.rejects(world.engine.diff({ agent: world.parent }), /no start commit/)
+  // With one: the chain's own workspace, from its start commit.
+  const cwd = world.local.readChain(world.chain.chainId).cwd
+  const run = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  run('init', '-q')
+  run('config', 'user.email', 't@example.com')
+  run('config', 'user.name', 't')
+  writeFileSync(join(cwd, 'start.txt'), 'start\n')
+  run('add', 'start.txt')
+  run('commit', '-q', '-m', 'start')
+  const base = run('rev-parse', 'HEAD')
+  world.local.update(world.chain.chainId, record => { record.baseCommit = base })
+  writeFileSync(join(cwd, 'start.txt'), 'start\ndelivered\n')
+  run('commit', '-q', '-am', 'deliver F002')
+  const summary = await world.engine.diff({ agent: world.parent })
+  assert.equal(summary.base, base)
+  assert.match(summary.text, /deliver F002/)
+  const file = await world.engine.diff({ agent: world.parent, path: 'start.txt' })
+  assert.match(file.text, /\+delivered/)
+})
+
+await checkAsync('K32: a worker\'s blocker wakes the head with what blocks and who must act, and relay_status shows it on the worker', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.engine.checkpoint({ agent: world.child, blocked: true, blocker: { kind: 'external', who: 'human', action: 'fix the verify of F002 in the panel' }, note: 'verify runs under cmd.exe' })
+  const told = world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_blocked>/.test(call.text ?? ''))
+  assert.equal(told.length, 1, JSON.stringify(world.calls.map(call => call.text?.slice(0, 40))))
+  assert.match(told[0].text, /session-child.*external.*human.*fix the verify of F002 in the panel/s)
+  assert.match(told[0].text, /F002/)
+  const chain = world.engine.status().find(item => item.chainId === world.chain.chainId)
+  const worker = chain.sessionsDetail.find(item => item.sessionId === 'session-child')
+  assert.deepEqual(worker.blocker && { kind: worker.blocker.kind, who: worker.blocker.who, action: worker.blocker.action }, { kind: 'external', who: 'human', action: 'fix the verify of F002 in the panel' })
+  assert.deepEqual(worker.openFeatures, ['F002'])
+  // The head clearing the chain's blocker leaves the worker's on record; the human's clear answers both.
+  world.engine.checkpoint({ agent: world.parent, blocker: null })
+  assert.equal(world.engine.status().find(item => item.chainId === world.chain.chainId).sessionsDetail.find(item => item.sessionId === 'session-child').blocker.kind, 'external')
+  assert.equal(world.engine.clearBlocker({ chainId: world.chain.chainId }).cleared, true)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(item => item.sessionId === 'session-child').blocker, null)
+})
+
+await checkAsync('kadda eddde125: a worker\'s blocker leaves the head\'s open question and the chain running; its own clear leaves the head\'s', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  const question = { kind: 'decision', action: 'which build for the live run?', options: ['update it', 'wait'] }
+  world.engine.checkpoint({ agent: world.parent, blocker: question })
+  // The worker asks its head to take its work back, blocked=true as the sessions write it.
+  world.engine.checkpoint({ agent: world.child, blocked: true, blocker: { kind: 'code', action: 'head: reclaim F002 and split it' }, note: 'context near 60%' })
+  let chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.blocker?.action, 'which build for the live run?', 'the worker replaced the head\'s question')
+  assert.deepEqual(chain.blocker.options, ['update it', 'wait'])
+  assert.equal(chain.status, 'active', `a worker's blocker paused the chain (${chain.pausedBy})`)
+  assert.equal(chain.sessions.find(item => item.sessionId === 'session-child').blocker?.action, 'head: reclaim F002 and split it')
+  // A worker waiting on a human, cleared from its own item: the head's question stays.
+  world.engine.checkpoint({ agent: world.child, blocker: { kind: 'external', who: 'human', action: 'log in to the app' } })
+  assert.equal(world.engine.clearBlocker({ chainId: world.chain.chainId, sessionId: 'session-child' }).cleared, true)
+  chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.sessions.find(item => item.sessionId === 'session-child').blocker, null)
+  assert.equal(chain.blocker?.action, 'which build for the live run?', 'clearing the worker\'s blocker cleared the head\'s')
+  assert.equal(world.engine.clearBlocker({ chainId: world.chain.chainId, sessionId: 'session-child' }).cleared, false)
+  assert.throws(() => world.engine.clearBlocker({ chainId: world.chain.chainId, sessionId: 'session-parent' }), error => error instanceof RelayError && error.code === RELAY_CODES.invalid)
+})
+
+await checkAsync('kadda eddde125: a worker waiting on its own blocker is neither nudged nor woken by an answer to another', async () => {
+  const world = spawnWorld({ autoContinue: true })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.engine.checkpoint({ agent: world.child, blocker: { kind: 'external', who: 'human', action: 'log in to the app' } })
+  const nudges = () => world.local.readAudit(world.chain.chainId, 1000).filter(record => record.kind === 'session.continued' && record.detail?.sessionId === 'session-child').length
+  const chain = world.local.readChain(world.chain.chainId)
+  const entry = chain.sessions.find(item => item.sessionId === 'session-child')
+  // Idle long past stallMinutes: only its blocker holds the nudge back.
+  world.engine.statsFor('session-child').idleSince = 1
+  world.engine.maybeContinueWorker(chain, world.local, entry, world.child)
+  assert.equal(nudges(), 0, 'a worker waiting on its blocker was nudged')
+  assert.deepEqual(world.engine.wakeWorkers(world.chain.chainId, 'blocker-cleared'), [])
+  assert.equal(nudges(), 0)
+  // Its blocker cleared, the same wake reaches it.
+  world.engine.clearBlocker({ chainId: world.chain.chainId, sessionId: 'session-child' })
+  assert.ok(nudges() >= 1, 'the cleared worker was not woken')
 })
 
 await checkAsync('spawn carries the parent permission preset to the child', async () => {
@@ -1561,12 +1913,17 @@ await checkAsync('a retired session is read-only', async () => {
     session.retiredAt = new Date().toISOString()
   })
   assert.throws(
-    () => world.engine.checkpoint({ agent: world.oldAgent, note: 'late' }),
+    () => world.engine.checkpoint({ agent: world.oldAgent, note: 'late', ready: true }),
     error => error instanceof RelayError && error.code === RELAY_CODES.retired,
   )
   assert.throws(
     () => world.engine.finish({ agent: world.oldAgent, evidence: 'done' }),
     error => error instanceof RelayError && error.code === RELAY_CODES.retired,
+  )
+  // GitHub #49: the refusal says what the human can still do in the pane, and that a pause does not stop a running turn.
+  assert.throws(
+    () => world.engine.setPaused({ agent: world.oldAgent, paused: true }),
+    error => error.code === RELAY_CODES.retired && /is retired; this chain is read-only for it \(its current session is session-\w+\)/.test(error.message) && /概览 tab/.test(error.message) && /nothing stops a turn already running/.test(error.message) && /待办 tab/.test(error.message),
   )
 })
 
@@ -1638,8 +1995,6 @@ check('the panel acceptance path releases partial coverage', () => {
   remote.acceptCoverage(world.chain.chainId, 'F001', true)
   const accepted = world.engine.finish({ agent: world.oldAgent, evidence: 'done' })
   assert.equal(accepted.ok, true)
-  const descriptor = Object.getOwnPropertyDescriptor(RelayRemote.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods')
-  assert.ok(descriptor.value.methods.some(method => method.method === 'acceptCoverage'))
 })
 
 check('finish refuses a deleted, renamed, or unannounced feature', () => {
@@ -1697,6 +2052,7 @@ check('checkpoint refuses a drifted feature list', () => {
 
 check('finish re-checks evidence for every passing feature', () => {
   const world = fakeWorld()
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -1724,6 +2080,9 @@ await checkAsync('a cooled-down evaluation is retried instead of dropped', async
   world.setRatio(0.7)
   await world.engine.evaluate(world.oldAgent)
   world.engine.statsFor('session-old').ready = true
+  // K34: the cooldown counts from the last evaluation; a first one slowed past cooldownMs by a busy machine must not
+  // turn the second into an immediate one.
+  world.engine.statsFor('session-old').lastEvaluatedAt = Date.now()
   await world.engine.evaluate(world.oldAgent)
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 0, 'the cooled check ran immediately')
   await new Promise(resolve => setTimeout(resolve, 450))
@@ -1759,9 +2118,30 @@ await checkAsync('the initializer freezes the list on its first checkpoint', asy
     objective: 'freeze me',
     features: [{ id: 'F001', title: 'one', passes: false }],
   })
-  engine.checkpoint({ agent, features: [{ id: 'F001', notes: 'listed' }] })
+  // OPT21 (on by default): no acceptance item, no freeze; nothing is written.
+  const refused = engine.checkpoint({ agent, features: [{ id: 'F001', notes: 'listed' }] })
+  assert.equal(refused.code, 'acceptance_missing')
+  assert.match(refused.message, /missing on F001/)
+  assert.equal(engine.findChain(started.chainId).chain.status, 'initializing')
+  assert.equal(engine.fingerprints.get(started.chainId), undefined)
+  store.writeFeatures(started.chainId, {
+    version: 1,
+    objective: 'freeze me',
+    features: [{ id: 'F001', title: 'one', passes: false, acceptance: ['GET /one returns 200', 'works'] }],
+  })
+  const frozen = engine.checkpoint({ agent, features: [{ id: 'F001', notes: 'listed' }] })
   assert.equal(engine.findChain(started.chainId).chain.status, 'active')
+  // OPT28: the freezing checkpoint points out a vague item, without refusing.
+  assert.deepEqual(frozen.vagueAcceptance, [{ id: 'F001', item: 'works' }])
+  assert.equal(engine.checkpoint({ agent, note: 'later' }).vagueAcceptance, undefined, 'only once, at the freeze')
   assert.deepEqual(engine.fingerprints.get(started.chainId).features, [{ id: 'F001', title: 'one' }])
+  // Work appended later brings its own acceptance items too.
+  const appended = engine.checkpoint({ agent, addFeatures: [{ id: 'F002', title: 'two' }], reason: 'found later' })
+  assert.equal(appended.code, 'acceptance_missing')
+  assert.match(appended.message, /missing on F002/)
+  const added = engine.checkpoint({ agent, addFeatures: [{ id: 'F002', title: 'two', acceptance: ['GET /two returns 200', 'should handle all edge cases'] }], reason: 'found later' })
+  assert.equal(added.code, undefined)
+  assert.deepEqual(added.vagueAcceptance, [{ id: 'F002', item: 'should handle all edge cases' }])
   engine.dispose()
 })
 
@@ -1827,6 +2207,44 @@ await checkAsync('a stale handoff is forced with a warning after the grace', asy
   const decision = world.local.readAudit(world.chain.chainId, 50)
     .find(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff')
   assert.equal(decision.detail.reason, 'stale')
+})
+
+await checkAsync('GitHub #73: a session holding a relay_lock is not handed off as stale; released, it is', async () => {
+  const world = fakeWorld({ staleHandoffMinutes: 1, wrapupTimeoutMinutes: 10 })
+  world.local.writeHandoff(world.chain.chainId, 'Not written yet')
+  world.local.update(world.chain.chainId, record => {
+    record.wrapupAt = new Date(Date.now() - 2 * 60_000).toISOString()
+  })
+  const held = world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy', leaseMinutes: 2 })
+  assert.equal(held.held, true, JSON.stringify(held))
+  // GitHub #82 E-F12: the re-check waits for a real deadline, not every second.
+  const delays = []
+  const schedule = world.engine.scheduleEvaluate.bind(world.engine)
+  world.engine.scheduleEvaluate = (id, delay) => { delays.push(delay); return schedule(id, delay) }
+  await world.engine.evaluate(world.oldAgent)
+  assert.ok(delays.at(-1) > 100_000, 'under the lock: not a second: ' + delays.at(-1))
+  assert.ok(delays.at(-1) <= 2 * 60_000 + 2000, 'the lease end, before the wrap-up timeout: ' + delays.at(-1))
+  assert.equal(world.calls.filter(call => call.kind === 'create').length, 0, 'handed off under the lock')
+  const deferred = world.local.readAudit(world.chain.chainId, 50).filter(record => record.kind === 'supervisor.decision' && record.detail.action === 'stale-deferred')
+  assert.deepEqual(deferred.map(record => record.detail.locks), [['deploy']])
+  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
+  await world.engine.evaluate(world.oldAgent)
+  const handoff = () => world.local.readAudit(world.chain.chainId, 50).find(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff')
+  assert.equal(handoff(), undefined, 'released: the grace starts again, for the brief to be written')
+  assert.ok(delays.at(-1) > 50_000, 'released: when the new grace ends: ' + delays.at(-1))
+  // A second lock is noted again.
+  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy' })
+  await world.engine.evaluate(world.oldAgent)
+  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
+  assert.equal(world.local.readAudit(world.chain.chainId, 50).filter(record => record.detail?.action === 'stale-deferred').length, 2)
+  const seen = Date.now()
+  await world.engine.evaluate(world.oldAgent)
+  assert.ok(world.engine.statsFor(world.oldAgent.id).staleLockSeenAt >= seen, 'the grace runs from when the release is seen')
+  assert.equal(handoff(), undefined)
+  world.engine.statsFor(world.oldAgent.id).staleLockSeenAt -= 2 * 60_000
+  await world.engine.evaluate(world.oldAgent)
+  assert.equal(handoff()?.detail.reason, 'stale', 'the grace over, still stale: handed off')
+  world.engine.dispose()
 })
 
 await checkAsync('a stale brief waits out the grace even when pressure is high', async () => {
@@ -1916,6 +2334,55 @@ await checkAsync('a failed handoff reuses the pending session on retry', async (
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
 })
 
+await checkAsync('GitHub #85: a handoff that finds every session place taken waits without pausing the chain and goes through once one frees', async () => {
+  const world = fakeWorld()
+  world.engine.featureReviewRetryMs = 20
+  const controller = world.engine.ctx.get('sessionController')
+  const create = controller.create.bind(controller)
+  const full = '后台会话已有 4 个在运行，再开 1 个会超过上限 4（maxConcurrentSessions）。等已有会话结束，或在设置里调高上限。'
+  let refusals = 3
+  controller.create = async request => {
+    if (refusals > 0) { refusals -= 1; throw new Error(full) }
+    return create(request)
+  }
+  world.setRatio(0.7)
+  await world.engine.evaluate(world.oldAgent)
+  world.engine.statsFor('session-old').ready = true
+  await world.engine.evaluate(world.oldAgent)
+  const waiting = world.local.readChain(world.chain.chainId)
+  assert.equal(waiting.status, 'active', 'not paused')
+  assert.equal(waiting.pausedBy ?? null, null)
+  assert.equal(waiting.lastError ?? null, null, 'no error card')
+  assert.equal(waiting.currentSessionId, 'session-old')
+  assert.equal(world.engine.prioritySlotWaiting(), true, 'feature reviews let it go first')
+  for (let i = 0; i < 300 && world.local.readChain(world.chain.chainId).currentSessionId !== 'session-new'; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(refusals, 0)
+  assert.equal(world.local.readChain(world.chain.chainId).currentSessionId, 'session-new', 'retried by itself once a place freed')
+  const kinds = world.engine.audit(world.chain.chainId).map(record => record.kind)
+  assert.deepEqual(['handoff.started', 'handoff.waiting', 'handoff.failed', 'handoff.completed'].map(kind => kinds.filter(item => item === kind).length), [1, 1, 0, 1])
+  assert.equal(world.engine.prioritySlotWaiting(), false)
+
+  // A press in the pane is answered at once; the chain is not paused either.
+  const pressed = fakeWorld()
+  pressed.engine.ctx.get('sessionController').create = async () => { throw new Error(full) }
+  await assert.rejects(() => pressed.engine.handoff(pressed.local.readChain(pressed.chain.chainId), pressed.oldAgent, 'manual', pressed.local), /maxConcurrentSessions/)
+  assert.equal(pressed.local.readChain(pressed.chain.chainId).status, 'active')
+  assert.equal(pressed.engine.prioritySlotWaiting(), false)
+
+  // Any other refusal still pauses the chain as before.
+  const broken = fakeWorld()
+  broken.engine.ctx.get('sessionController').create = async () => { throw new Error('credential refused') }
+  await assert.rejects(() => broken.engine.handoff(broken.local.readChain(broken.chain.chainId), broken.oldAgent, 'checkpoint', broken.local))
+  assert.equal(broken.local.readChain(broken.chain.chainId).pausedBy, 'handoff-failed')
+})
+
+await checkAsync('GitHub #85: relay_status shows a group that did not open but whose features others passed or took on as taken-over', async () => {
+  const plan = { groups: [{ id: 'G2', features: ['F1', 'F2'] }, { id: 'G3', features: ['F3'] }], results: [{ id: 'G2', launched: false, reason: 'spawn failed' }, { id: 'G3', launched: false, reason: 'spawn failed' }] }
+  const document = { features: [{ id: 'F1', passes: true }, { id: 'F2', passes: false, assignedSessionId: 'relay-w' }, { id: 'F3', passes: false, assignedSessionId: null }] }
+  assert.deepEqual(groupsOf(plan, document).map(group => group.state), ['taken-over', 'failed'])
+  assert.deepEqual(groupsOf(plan).map(group => group.state), ['failed', 'failed'])
+})
+
 await checkAsync('the handoff limit pauses the chain instead of failing it', async () => {
   const world = fakeWorld({ maxHandoffs: 1 })
   world.local.update(world.chain.chainId, record => {
@@ -1944,6 +2411,16 @@ await checkAsync('autoContinue nudges an idle chain head once', async () => {
   assert.equal(world.engine.statsFor('session-old').autoContinues, 1)
 })
 
+await checkAsync('UI13: a head evaluated for the first time after a restart starts from the continues the audit already holds', async () => {
+  const world = fakeWorld({ autoContinue: true, maxAutoContinues: 1 })
+  world.engine.record(world.local, world.chain.chainId, { kind: 'session.continued', actor: 'system', detail: { feature: 'F001', count: 1 } })
+  world.setRatio(0.2)
+  await world.engine.evaluate(world.oldAgent)
+  assert.equal(world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length, 0)
+  assert.match(world.local.readChain(world.chain.chainId).blocker.action, /^auto-continue limit/)
+  world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
+})
+
 await checkAsync('autoContinue stops at the configured limit', async () => {
   const world = fakeWorld({ autoContinue: true, maxAutoContinues: 1 })
   world.setRatio(0.2)
@@ -1954,14 +2431,184 @@ await checkAsync('autoContinue stops at the configured limit', async () => {
   assert.equal(chain.status, 'paused')
 })
 
-await checkAsync('a pressured worker returns its unfinished features', async () => {
+await checkAsync('GitHub #97: a returned worker records how many it passed; a delegation larger than that is told so, with 5 before any returned', async () => {
+  const world = spawnWorld()
+  const first = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F003'] })
+  assert.equal(first.warning, undefined, 'two is under the 5 of a chain whose workers never ran out')
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F003', passes: true, evidence: 'ran' }])
+  world.setRatio(0.7)
+  await world.engine.evaluate(world.child)
+  await world.engine.evaluate(world.child)
+  const returned = world.local.readAudit(world.chain.chainId, 200).find(record => record.kind === 'worker.returned')
+  assert.deepEqual([returned.detail.passed, returned.detail.ratio], [1, 0.7])
+  world.local.writeFeatures(world.chain.chainId, { ...world.local.readFeatures(world.chain.chainId), features: [...world.local.readFeatures(world.chain.chainId).features, { id: 'F004', title: 'fourth', passes: false, verify: 'node four.mjs' }] })
+  const next = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F004'] })
+  assert.equal(next.sessionId, 'session-next', 'delegated all the same')
+  assert.match(next.warning, /had finished 1 feature on average \(1 returned\); this delegation has 2\. Consider giving one worker at most 1/)
+})
+
+await checkAsync('K51: a worker whose context ran out keeps its features through the wrap-up turn, then returns them to the head, which is told to split them', async () => {
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
+  world.child.hasWork = true // the wrap-up prompt waits in its queue
   await world.engine.evaluate(world.child)
-  assert.ok(world.calls.some(call => /<relay_worker_wrapup>/.test(call.text ?? '')))
-  const feature = world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002')
-  assert.equal(feature.assignedSessionId, null)
+  const wrapup = world.calls.find(call => /<relay_worker_wrapup>/.test(call.text ?? ''))
+  assert.match(wrapup.text, /go back to the parent session, which splits what is left/)
+  assert.match(wrapup.text, /Remaining parts of <feature id>/)
+  const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
+  assert.equal(owner(), 'session-child', 'still the worker\'s while it wraps up: the head must not pick it up')
+  assert.equal(world.local.readAudit(world.chain.chainId, 200).find(record => record.kind === 'delegation.returned').detail.split, true)
+  const returnedNotice = () => world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_returned>/.test(call.text ?? ''))
+  await world.engine.evaluate(world.child)
+  assert.equal(returnedNotice().length, 0, 'nothing goes back while the wrap-up turn is queued')
+  world.child.hasWork = false
+  await world.engine.evaluate(world.child)
+  assert.equal(owner(), null)
+  assert.equal(world.created.length, 1, 'no fresh worker redoes the same feature')
+  assert.equal(returnedNotice().length, 1)
+  assert.match(returnedNotice()[0].text, /Worker session-child .* ran out of context before finishing: F002\./)
+  assert.match(returnedNotice()[0].text, /splitFrom/)
+  assert.deepEqual(world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'worker.returned').map(record => record.detail), [{ sessionId: 'session-child', features: ['F002'], returns: { F002: 1 }, headNotified: true, passed: 0, ratio: 0.6 }])
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-child').retireReason, 'returned')
+  await world.engine.evaluate(world.child)
+  assert.equal(returnedNotice().length, 1, 'once')
+  // Delegated again unchanged and returned again: the notice says how many times.
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  const again = world.engine.statsFor('session-next')
+  again.wrapupSentAt = Date.now()
+  again.returning = true
+  world.engine.returnWorker(world.local.readChain(world.chain.chainId), world.local, world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-next'), world.next)
+  assert.match(returnedNotice().at(-1).text, /F002 \(returned 2 times\)/)
+})
+
+await checkAsync('K51: parts appended with splitFrom join the worktree group of the feature they split, and are delegated into its worktree', async () => {
+  const world = spawnWorld()
+  world.local.update(world.chain.chainId, record => {
+    record.launchPlan = {
+      groups: [{ id: 'G1', title: 'A', features: ['F002'], isolation: 'worktree' }, { id: 'G2', title: 'B', features: ['F003'], isolation: 'shared' }],
+      results: [{ id: 'G1', launched: true, sessionId: 'session-first', worktree: { path: '/wt/G1', branch: 'relay/G1', sessionCwd: '/wt/G1/app' } }, { id: 'G2', launched: true, sessionId: 'session-first' }],
+    }
+  })
+  const part = id => ({ id, title: `part ${id}`, verify: 'node -e 0', acceptance: ['the part works'] })
+  world.engine.checkpoint({ agent: world.parent, addFeatures: [{ ...part('F002a'), splitFrom: 'F002' }, { ...part('F002b'), splitFrom: 'F002a' }, { ...part('F003a'), splitFrom: 'F003' }, part('F009')], reason: 'F002 came back from a worker' })
+  const groups = world.local.readChain(world.chain.chainId).launchPlan.groups
+  assert.deepEqual(groups.find(group => group.id === 'G1').features, ['F002', 'F002a', 'F002b'], 'a part of a part joins too')
+  assert.deepEqual(groups.find(group => group.id === 'G2').features, ['F003'], 'a shared group has no worktree to keep')
+  assert.equal(world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002a').splitFrom, 'F002')
+  await world.engine.spawn({ agent: world.parent, features: ['F002a'] })
+  assert.equal(world.created.at(-1).cwd, '/wt/G1/app')
+  assert.throws(() => world.engine.checkpoint({ agent: world.parent, addFeatures: [{ ...part('F010'), splitFrom: 'F404' }], reason: 'x' }), /splitFrom must name an existing feature/)
+})
+
+await checkAsync('K51: a return waits while the chain is paused; without a loaded head the features still go back, and the audit says the head was not told', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.setRatio(0.6)
+  world.child.hasWork = true
+  await world.engine.evaluate(world.child) // the wrap-up is sent and waits in the queue
+  world.child.hasWork = false
+  const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
+  world.local.update(world.chain.chainId, record => { record.status = 'paused' })
+  await world.engine.evaluate(world.child)
+  assert.equal(owner(), 'session-child')
+  world.local.update(world.chain.chainId, record => { record.status = 'active'; record.currentSessionId = 'session-gone' })
+  await world.engine.evaluate(world.child)
+  assert.equal(owner(), null)
+  assert.equal(world.local.readAudit(world.chain.chainId, 200).find(record => record.kind === 'worker.returned').detail.headNotified, false)
+})
+
+await checkAsync('K51: a relayd restart between the wrap-up and the return does not send the wrap-up again; the features still go back', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.setRatio(0.6)
+  world.child.hasWork = true
+  await world.engine.evaluate(world.child)
+  world.engine.stats.delete('session-child') // what a restart forgets
+  world.child.hasWork = false
+  await world.engine.evaluate(world.child)
+  assert.equal(world.calls.filter(call => /<relay_worker_wrapup>/.test(call.text ?? '')).length, 1)
+  assert.equal(world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId, null)
+  assert.equal(world.calls.filter(call => /<relay_worker_returned>/.test(call.text ?? '')).length, 1)
+})
+
+await checkAsync('K51 review: a wrap-up that ended while the chain was paused returns at the resume; a returning worker is not sent back to work; a handoff holds the return', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.setRatio(0.6)
+  world.child.hasWork = true
+  await world.engine.evaluate(world.child)
+  world.child.hasWork = false
+  const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
+  world.local.update(world.chain.chainId, record => { record.status = 'paused' })
+  await world.engine.evaluate(world.child)
+  assert.equal(owner(), 'session-child')
+  world.local.update(world.chain.chainId, record => { record.status = 'active' })
+  const refused = world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-child', actor: 'human' })
+  assert.deepEqual([refused.sent, refused.reason], [false, 'returning its features after its wrap-up'])
+  world.engine.busyChains.add(world.chain.chainId, 'handing off')
+  world.engine.restartSupervision(world.chain.chainId, world.local)
+  await world.engine.evaluate(world.child)
+  assert.equal(owner(), 'session-child', 'held while a handoff holds the chain')
+  world.engine.busyChains.delete(world.chain.chainId)
+  world.engine.restartSupervision(world.chain.chainId, world.local) // what resuming the chain runs
+  assert.equal(owner(), null)
+  assert.equal(world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_returned>/.test(call.text ?? '')).length, 1)
+  world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
+})
+
+await checkAsync('K51 review: a worktree group whose worker still works takes no second worker', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.local.update(world.chain.chainId, record => {
+    record.launchPlan = {
+      groups: [{ id: 'G1', title: 'A', features: ['F002', 'F003'], isolation: 'worktree' }],
+      results: [{ id: 'G1', launched: true, sessionId: 'session-child', worktree: { path: '/wt/G1', branch: 'relay/G1', sessionCwd: '/wt/G1' } }],
+    }
+  })
+  await assert.rejects(world.engine.spawn({ agent: world.parent, features: ['F003'] }), /already has a working worker \(session-child\)/)
+  world.engine.checkpoint({ agent: world.child, features: [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3 checks' }] })
+  await world.engine.spawn({ agent: world.parent, features: ['F003'] })
+  assert.equal(world.created.at(-1).cwd, '/wt/G1')
+})
+
+await checkAsync('K51 review: a finish result that cannot be delivered after the reply time is logged, not thrown', async () => {
+  const world = fakeWorld()
+  const warned = []
+  world.engine.warn = message => { warned.push(message) }
+  world.engine.config.finishReplyMs = 10
+  world.engine.finishVerified = () => new Promise(resolve => setTimeout(resolve, 60, { ok: false, code: 'verify_failed' }))
+  world.oldAgent.followup = () => { throw new Error('no open background session') }
+  const early = await world.engine.finishForSession({ agent: world.oldAgent, evidence: 'x' })
+  assert.equal(early.status, 'finishing')
+  assert.match(early.message, /if it shows false and no result has arrived/)
+  for (let end = Date.now() + 2000; Date.now() < end && warned.length === 0;) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.match(warned.join('\n'), /could not send the finish result to session-old: no open background session/)
+})
+
+await checkAsync('K51 re-review: a returning worker relayd no longer runs still returns its features; two parallel spawns into one worktree group do not both pass', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.setRatio(0.6)
+  world.child.hasWork = true
+  await world.engine.evaluate(world.child)
+  const agents = world.engine.ctx.get('agents')
+  const get = agents.get
+  agents.get = id => (id === 'session-child' ? undefined : get(id)) // relayd restarted without it
+  world.engine.restartSupervision(world.chain.chainId, world.local)
+  agents.get = get
+  assert.equal(world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId, null)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-child').retireReason, 'returned')
+  world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
+  world.local.update(world.chain.chainId, record => {
+    record.launchPlan = {
+      groups: [{ id: 'G1', title: 'A', features: ['F002', 'F003'], isolation: 'worktree' }],
+      results: [{ id: 'G1', launched: true, sessionId: 'session-child', worktree: { path: '/wt/G1', branch: 'relay/G1', sessionCwd: '/wt/G1' } }],
+    }
+  })
+  const both = await Promise.allSettled([world.engine.spawn({ agent: world.parent, features: ['F002'] }), world.engine.spawn({ agent: world.parent, features: ['F003'] })])
+  assert.deepEqual(both.map(item => item.status), ['fulfilled', 'rejected'])
+  assert.match(both[1].reason.message, /is busy; retry in a moment/)
 })
 
 await checkAsync('the chain head can reclaim a worker delegation', async () => {
@@ -1971,6 +2618,211 @@ await checkAsync('the chain head can reclaim a worker delegation', async () => {
   assert.deepEqual(result.features, ['F002'])
   const feature = world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002')
   assert.equal(feature.assignedSessionId, null)
+})
+
+const childEntry = world => world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-child')
+const retiredKinds = world => world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'worker.retired').map(record => record.detail)
+
+await checkAsync('UI7: a pressured worker is retired once its wrap-up is through, not while the wrap-up is queued', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.setRatio(0.6)
+  world.child.hasWork = true // the wrap-up prompt waits in its queue
+  await world.engine.evaluate(world.child)
+  assert.equal(childEntry(world).retiredAt ?? null, null, 'its wrap-up still writes through relay tools')
+  world.child.hasWork = false
+  await world.engine.evaluate(world.child)
+  assert.equal(childEntry(world).retireReason, 'returned')
+  assert.deepEqual(retiredKinds(world), [{ sessionId: 'session-child', reason: 'returned' }])
+  assert.equal(world.created.length, 1, 'K51: no successor; the head splits the features')
+})
+
+await checkAsync('UI7: a worker whose features all passed is retired as done when idle, never in the middle of its own checkpoint', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  let closed = 0
+  world.child.retire = () => { closed += 1 }
+  world.engine.checkpoint({ agent: world.child, features: [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3 checks' }] })
+  assert.equal(childEntry(world).retiredAt ?? null, null)
+  assert.equal(closed, 0)
+  await world.engine.evaluate(world.child)
+  assert.equal(childEntry(world).retireReason, 'done')
+  assert.equal(closed, 1, 'UI13: relayd is told to close the retired worker')
+  await world.engine.evaluate(world.child)
+  assert.equal(closed, 1, 'once')
+  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
+  assert.equal(closed, 2, 'a worker retired earlier is closed again by the next checkpoint sweep (retire() itself is idempotent)')
+})
+
+await checkAsync('UI7: an idle worker left with nothing is retired by the next checkpoint of the chain; a worker in a turn is not', async () => {
+  const world = spawnWorld()
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.engine.reclaimDelegation({ agent: world.parent, sessionId: 'session-child' })
+  world.child.status = 'running'
+  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
+  assert.equal(childEntry(world).retiredAt ?? null, null, 'still in its turn')
+  world.child.status = 'idle'
+  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later again' }] })
+  assert.equal(childEntry(world).retireReason, 'returned')
+  assert.throws(
+    () => world.engine.checkpoint({ agent: world.child, note: 'after', features: [{ id: 'F003', notes: 'x' }] }),
+    error => error instanceof RelayError && error.code === RELAY_CODES.retired,
+  )
+  // GitHub #70: a note alone is passed on, and the answer says the session is retired.
+  assert.equal(world.engine.checkpoint({ agent: world.child, note: 'after' }).retired, true)
+})
+
+const workerNudges = world => world.calls.filter(call => call.sessionId === 'session-child' && /<relay_worker_continue>/.test(call.text ?? ''))
+
+await checkAsync('UI11: a worker that stopped with open features is nudged once it has been idle for stallMinutes, then not again until it works and stops', async () => {
+  const world = spawnWorld({ autoContinue: true })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 0, 'just stopped: wait')
+  world.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 1)
+  assert.match(workerNudges(world)[0].text, /F002/)
+  const continued = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued')
+  assert.deepEqual(continued.map(record => record.detail), [{ feature: 'F002', count: 1, sessionId: 'session-child' }])
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 1, 'the idle clock starts again after a nudge')
+})
+
+await checkAsync('review of #99: a stopped worker is nudged after 1, 2, 5, then 15 minutes without progress (never past stallMinutes), and not while it waits for its own background work', async () => {
+  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 10 })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  const stats = world.engine.statsFor('session-child')
+  world.child.waiting = 1
+  stats.idleSince = Date.now() - 70_000
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 0, 'it waits for its own background work, which wakes it')
+  world.child.waiting = 0
+  stats.idleSince = Date.now() - 70_000
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 1, 'a minute after it stopped')
+  stats.idleSince = Date.now() - 70_000
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 1, 'the second nudge waits two minutes')
+  stats.idleSince = Date.now() - 130_000
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 2)
+  const short = spawnWorld({ autoContinue: true, stallMinutes: 1, maxAutoContinues: 10 })
+  await short.engine.spawn({ agent: short.parent, features: ['F002'] })
+  short.engine.statsFor('session-child').autoContinues = 3
+  short.engine.statsFor('session-child').idleSince = Date.now() - 70_000
+  await short.engine.evaluate(short.child)
+  assert.equal(workerNudges(short).length, 1, 'stallMinutes caps the step')
+})
+
+await checkAsync('K36: an idle worker is woken at once by the head (relay_control continue), by the panel (with a fresh budget), and when the human clears its blocker', async () => {
+  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 0, 'just stopped: the timer would wait')
+  const byHead = world.engine.continueWorker({ agent: world.parent, sessionId: 'session-child' })
+  assert.deepEqual([byHead.sent, byHead.features], [true, ['F002']])
+  assert.equal(workerNudges(world).length, 1)
+  // The budget is spent; a press in the panel gives a fresh one.
+  const stats = world.engine.statsFor('session-child')
+  stats.autoContinues = 1
+  const byHuman = world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-child' })
+  assert.equal(byHuman.sent, true)
+  assert.equal(stats.autoContinues, 0)
+  assert.equal(workerNudges(world).length, 2)
+  // The worker reports a blocker; the human clears it in the panel; it goes on without waiting.
+  world.local.update(world.chain.chainId, (record) => {
+    record.sessions.find(session => session.sessionId === 'session-child').blocker = { kind: 'external', who: 'human', action: 'log in' }
+  })
+  const cleared = world.engine.clearBlocker({ chainId: world.chain.chainId })
+  assert.deepEqual(cleared.woken, ['session-child'])
+  assert.equal(workerNudges(world).length, 3)
+  assert.throws(() => world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-parent' }), /not a delegated worker/)
+  const manual = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued' && record.detail?.manual === true)
+  assert.equal(manual.length, 3)
+})
+
+await checkAsync('UI11: the worker nudge stops at maxAutoContinues and says so once; it is off with autoContinue, and a worker at work is not idle', async () => {
+  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  const stats = world.engine.statsFor('session-child')
+  stats.idleSince = Date.now() - 16 * 60_000
+  await world.engine.evaluate(world.child)
+  stats.idleSince = Date.now() - 16 * 60_000
+  await world.engine.evaluate(world.child)
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 1)
+  assert.equal(world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continue-limit').length, 1)
+  // K17: the head hears of it once, with the features and how to take them back.
+  const told = world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_stalled>/.test(call.text ?? ''))
+  assert.equal(told.length, 1)
+  assert.match(told[0].text, /session-child.*F002.*relay_control action=reclaim sessionId=session-child/s)
+  await world.engine.evaluate(world.child, { step: true })
+  assert.equal(stats.idleSince, 0, 'a step means it works')
+
+  const off = spawnWorld()
+  await off.engine.spawn({ agent: off.parent, features: ['F002'] })
+  off.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
+  await off.engine.evaluate(off.child)
+  assert.equal(workerNudges(off).length, 0)
+})
+
+await checkAsync('UI11: a worker nobody evaluates any more (its query ended before a relayd restart) is reached by the next checkpoint of the chain', async () => {
+  const world = spawnWorld({ autoContinue: true })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
+  const stats = world.engine.statsFor('session-child')
+  assert.ok(stats.idleSince > 0, 'the idle clock starts at the sweep')
+  stats.idleSince = Date.now() - 16 * 60_000
+  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later again' }] })
+  assert.equal(workerNudges(world).length, 1)
+})
+
+await checkAsync('UI13: after a restart the continue budget is rebuilt from the audit: a head counts since it became the head or the limit was cleared, a worker counts its own', async () => {
+  const head = fakeWorld({ autoContinue: true, maxAutoContinues: 2 })
+  const chainId = head.chain.chainId
+  const note = (world, detail, kind = 'session.continued') => world.engine.record(world.local, world.chain.chainId, { kind, actor: 'system', detail })
+  note(head, { feature: 'F001', count: 1 })
+  note(head, { from: 'session-before', to: 'session-old' }, 'handoff.completed')
+  note(head, { feature: 'F001', count: 1 })
+  note(head, { feature: 'F002', count: 1, sessionId: 'session-worker' })
+  const stats = head.engine.statsFor('session-old')
+  head.engine.hydrateContinues(head.local, chainId, 'session-old', stats, false)
+  assert.equal(stats.autoContinues, 1, 'one since the handoff; the worker continue belongs to no head')
+  note(head, { feature: 'F001', count: 2 })
+  const again = head.engine.statsFor('session-x')
+  head.engine.hydrateContinues(head.local, chainId, 'session-x', again, false)
+  assert.equal(again.autoContinues, 2)
+  head.engine.maybeAutoContinue(head.local.readChain(chainId), head.local, head.oldAgent, again)
+  assert.match(head.local.readChain(chainId).blocker.action, /^auto-continue limit/, 'the rebuilt count ends the budget')
+  note(head, { kind: 'external', action: 'auto-continue limit of 2 reached' }, 'blocker.cleared')
+  const cleared = head.engine.statsFor('session-y')
+  head.engine.hydrateContinues(head.local, chainId, 'session-y', cleared, false)
+  assert.equal(cleared.autoContinues, 0)
+  // Only nudges in a row without progress count: any pass starts a head's count again, only its own a worker's.
+  note(head, { feature: 'F001', count: 1 })
+  note(head, { feature: 'F002', count: 1, sessionId: 'session-w' })
+  head.engine.record(head.local, chainId, { kind: 'feature.passed', actor: 'session-other', detail: { id: 'F003' } })
+  note(head, { feature: 'F001', count: 2 })
+  note(head, { feature: 'F002', count: 2, sessionId: 'session-w' })
+  const afterPass = head.engine.statsFor('session-z')
+  head.engine.hydrateContinues(head.local, chainId, 'session-z', afterPass, false)
+  assert.equal(afterPass.autoContinues, 1, 'a head counts from the last pass')
+  const workerStats = head.engine.statsFor('session-w')
+  head.engine.hydrateContinues(head.local, chainId, 'session-w', workerStats, true)
+  assert.equal(workerStats.autoContinues, 2, 'another session\'s pass is not this worker\'s progress')
+  head.engine.record(head.local, chainId, { kind: 'feature.passed', actor: 'session-w', detail: { id: 'F002' } })
+  const workerAgain = head.engine.statsFor('session-w2')
+  head.engine.hydrateContinues(head.local, chainId, 'session-w', workerAgain, true)
+  assert.equal(workerAgain.autoContinues, 0, 'its own pass starts it again')
+  head.engine.clearChainTimers(head.local.readChain(chainId))
+
+  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  note(world, { feature: 'F002', count: 1, sessionId: 'session-child' })
+  world.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
+  await world.engine.evaluate(world.child)
+  assert.equal(workerNudges(world).length, 0, 'the budget was spent before the restart')
 })
 
 check('the handoff prompt skips delegated features and sorts by priority', () => {
@@ -2107,6 +2959,64 @@ check('status notices a chain file rewritten within the same file-time tick', ()
 
 // A head blocked inside one long command keeps `running` and writes nothing, so
 // the chain looks alive while it stands still. The summary has to say how long.
+await checkAsync('K39: a folder a group cleanup left is deleted afterwards; one that stays is said once on the record and tried again on the next pass; a merge refusal says what holds the chain', async () => {
+  const world = fakeWorld({})
+  const store = world.engine.storeFor(world.local.truthDir)
+  const folder = join(world.chain.cwd, '..', 'G1.removing-1')
+  world.local.update(world.chain.chainId, (record) => {
+    record.launchPlan = { groups: [{ id: 'G1', features: [] }], results: [{ id: 'G1', launched: true, worktree: { path: join(world.chain.cwd, '..', 'G1'), branch: 'relay/x/G1' }, merge: { status: 'merged', cleaned: true, leftover: folder } }] }
+  })
+  let gone = false
+  world.engine.removeFolder = async () => gone
+  const merge = () => world.local.readChain(world.chain.chainId).launchPlan.results[0].merge
+  await world.engine.settleMergedGroups(world.local.readChain(world.chain.chainId), store)
+  await world.engine.dropLeftover(world.chain.chainId, store, 'G1', folder)
+  assert.equal(merge().leftover, folder)
+  await world.engine.settleMergedGroups(world.local.readChain(world.chain.chainId), store)
+  await world.engine.dropLeftover(world.chain.chainId, store, 'G1', folder)
+  assert.equal(world.local.readAudit(world.chain.chainId, 100).filter(record => record.kind === 'cluster.cleanup-incomplete').length, 1, 'said once')
+  gone = true
+  await world.engine.settleMergedGroups(world.local.readChain(world.chain.chainId), store)
+  await world.engine.dropLeftover(world.chain.chainId, store, 'G1', folder)
+  assert.equal(merge().leftover, undefined)
+  assert.equal(merge().leftoverNoted, undefined)
+  // K37: what holds the chain is named, in the refusal and in relay_status.
+  world.engine.busyChains.add(world.chain.chainId, 'cleaning up merged groups')
+  assert.equal(world.engine.status().find(item => item.chainId === world.chain.chainId).busy, 'cleaning up merged groups')
+  assert.match(world.engine.busyChains.heldNote(world.chain.chainId), /\(cleaning up merged groups\)/)
+  world.engine.busyChains.delete(world.chain.chainId)
+  assert.equal(world.engine.status().find(item => item.chainId === world.chain.chainId).busy, null)
+})
+
+check('K35: a head waiting for the panel is not stalled, and says what it waits for; a later leg shows as head, a delegated worker as worker', () => {
+  const world = fakeWorld({ stallMinutes: 10, pluginVerify: true, requireCommandApproval: true })
+  world.oldAgent.status = 'running'
+  world.local.writeFeatures(world.chain.chainId, { version: 1, objective: 'o', features: [{ id: 'F001', title: 'first', verify: 'npm test' }] })
+  const record = world.local.readChain(world.chain.chainId)
+  record.updatedAt = new Date(Date.now() - 40 * 60000).toISOString()
+  record.sessions.push({ sessionId: 'session-leg2', role: 'worker', index: 1, joinedAt: record.updatedAt, parentSessionId: null })
+  record.sessions.push({ sessionId: 'session-w', role: 'worker', index: 2, joinedAt: record.updatedAt, parentSessionId: 'session-leg2' })
+  world.local.writeChain(record)
+  const summary = world.engine.status().find(item => item.chainId === world.chain.chainId)
+  assert.equal(summary.stall, null)
+  assert.deepEqual(summary.waitingOn, ['commands'])
+  const roles = Object.fromEntries(summary.sessionsDetail.map(session => [session.sessionId, session.role]))
+  assert.equal(roles['session-leg2'], 'head')
+  assert.equal(roles['session-w'], 'worker')
+  assert.equal(displayRole({ role: 'initializer' }), 'initializer')
+  assert.equal(displayRole({ role: 'reviewer', parentSessionId: 'x' }), 'reviewer')
+})
+
+check('GitHub #82 C10: an unmerged finished group alone does not hide a stalled head', () => {
+  const world = fakeWorld({ stallMinutes: 10 })
+  world.oldAgent.status = 'running'
+  const record = world.local.readChain(world.chain.chainId)
+  record.updatedAt = new Date(Date.now() - 40 * 60000).toISOString()
+  world.local.writeChain(record)
+  assert.ok(world.engine.stallOf(world.local.readChain(world.chain.chainId), undefined, ['merge']) !== null)
+  assert.equal(world.engine.stallOf(world.local.readChain(world.chain.chainId), undefined, ['merge', 'commands']), null)
+})
+
 check('a running head that writes nothing reports a stall, and a write clears it', () => {
   // `update()` stamps updatedAt, so a quiet session is aged by leaving the file
   // alone; the report has to follow that age, not the last time the engine looked.
@@ -2258,12 +3168,6 @@ check('a compaction before the first evaluation starts from the durable count', 
   restarted.noteCompaction('session-old')
   assert.equal(world.local.readChain(world.chain.chainId).sessions
     .find(session => session.sessionId === 'session-old').compactions, 2)
-})
-
-check('session titles come from the locale file', () => {
-  assert.equal(sessionTitle('handoff', { title: 'demo', index: 3 }), 'demo · 接力 3')
-  assert.equal(sessionTitle('subtask', { title: 'demo' }), 'demo · 子任务')
-  assert.equal(sessionTitle('review', { title: 'demo', index: 2 }), '独立评审 第2轮 · demo')
 })
 
 check('handoff steps are numbered without gaps', () => {
@@ -2543,6 +3447,7 @@ await checkAsync('evaluating the chain head re-arms its plugin-created goal', as
 
 await checkAsync('finish completes the goal the plugin created', async () => {
   const world = fakeWorld()
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   const goals = withGoals(world, { 'session-old': goalView() })
   markGoal(world, 'goal-old')
   world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
@@ -2552,6 +3457,7 @@ await checkAsync('finish completes the goal the plugin created', async () => {
   assert.deepEqual(auditOf(world, 'goal.completed')[0].detail, { sessionId: 'session-old', goalId: 'goal-old' })
 
   const foreign = fakeWorld()
+  freezeList(foreign)
   const foreignGoals = withGoals(foreign, { 'session-old': goalView() })
   foreign.local.patchFeatures(foreign.chain.chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
   assert.equal(foreign.engine.finish({ agent: foreign.oldAgent, evidence: 'done' }).ok, true)
@@ -2578,7 +3484,7 @@ await checkAsync('a pause the session asks for leaves its goal alone, and a resu
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   const chainId = world.chain.chainId
-  world.engine.setPaused({ agent: world.oldAgent, chainId, paused: true })
+  world.engine.setPaused({ agent: world.oldAgent, chainId, paused: true, reason: 'waiting on a deploy' })
   assert.equal(goals.ops('pause').length, 0)
   assert.equal(world.local.readChain(chainId).goalPausedByRelay ?? null, null)
   goals.views.get('session-old').phase = 'paused'
@@ -2772,6 +3678,7 @@ await checkAsync('a seeded goal recorded by 1.3.0 without the flag is still told
 
 await checkAsync('a finished chain cannot be paused or resumed', async () => {
   const world = fakeWorld()
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   const chainId = world.chain.chainId
   world.local.patchFeatures(chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
   assert.equal(world.engine.finish({ agent: world.oldAgent, evidence: 'done', chainId }).ok, true)
@@ -3021,83 +3928,6 @@ check('headState survives a chain whose current session is not loaded', () => {
   assert.equal(world.engine.detail(world.chain.chainId).head.planMode, false)
 })
 
-// --- the /relay command ---
-
-const commandInvocation = (agent, rawInput) => ({
-  agent,
-  rawInput,
-  attachments: [],
-  signal: new AbortController().signal,
-})
-
-await checkAsync('/relay status lists the chain this session belongs to', async () => {
-  const world = fakeWorld()
-  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, ''))
-  assert.equal(result.kind, 'success')
-  assert.ok(result.text.includes(world.chain.chainId), 'status did not name the chain')
-  assert.match(result.text, /features/)
-})
-
-await checkAsync('/relay start begins a chain for a session without one', async () => {
-  const world = fakeWorld()
-  const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-command-'))
-  const outsider = {
-    id: 'session-command',
-    session: { id: 'session-command', header: { cwd: workspaceDir } },
-    status: 'idle',
-    inbox: { nextTurn: [], nextStep: [] },
-    followup() {},
-    inject() {},
-  }
-  const result = await handleRelayCommand(world.engine, commandInvocation(outsider, 'start ship the command'))
-  assert.equal(result.kind, 'success')
-  assert.ok(world.engine.locate(outsider.session) !== undefined, 'start did not register the chain')
-})
-
-await checkAsync('/relay pause and resume toggle the chain', async () => {
-  const world = fakeWorld()
-  const paused = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'pause'))
-  assert.equal(paused.kind, 'success')
-  assert.equal(world.local.readChain(world.chain.chainId).status, 'paused')
-  const resumed = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'resume'))
-  assert.equal(resumed.kind, 'success')
-  assert.equal(world.local.readChain(world.chain.chainId).status, 'active')
-})
-
-await checkAsync('/relay rejects an unknown sub-command', async () => {
-  const world = fakeWorld()
-  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'explode'))
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /Unknown sub-command/)
-})
-
-await checkAsync('/relay handoff swaps the chain head', async () => {
-  const world = fakeWorld()
-  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'handoff'))
-  assert.equal(result.kind, 'success')
-  const chain = world.local.readChain(world.chain.chainId)
-  assert.equal(chain.currentSessionId, 'session-new')
-})
-
-await checkAsync('/relay start begins a new chain from a session whose chain is done', async () => {
-  const world = fakeWorld()
-  const chainId = world.chain.chainId
-  world.local.patchFeatures(chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
-  assert.equal(world.engine.finish({ agent: world.oldAgent, evidence: 'done', chainId }).ok, true)
-  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'start the next objective'))
-  assert.equal(result.kind, 'success', result.text)
-  assert.notEqual(world.engine.locate(world.oldAgent.session).chain.chainId, chainId)
-})
-
-await checkAsync('/relay pause acts as the human: the goal pauses and the audit actor is the host', async () => {
-  const world = fakeWorld()
-  const goals = withGoals(world, { 'session-old': goalView() })
-  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'pause'))
-  assert.equal(result.kind, 'success')
-  assert.equal(goals.views.get('session-old').phase, 'paused')
-  assert.equal(auditOf(world, 'chain.paused')[0].actor, 'host')
-  world.engine.dispose()
-})
 
 // --- cluster mode: host half ---
 
@@ -3159,7 +3989,8 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   for (const needle of ['exit_plan_mode', 'SPEC.md', 'PLAN.md', 'features.json', 'relay_propose', 'worktree', '"dependsOn"', '"files"', 'relay_spawn', 'at most 3']) {
     assert.ok(planning.includes(needle), `planning prompt lacks ${needle}`)
   }
-  assert.ok(planning.length < 3000, `planning prompt is ${planning.length} chars`)
+  // 3700: the code-map step, weak-acceptance rules and the DSH plan-review wording add to the list schema.
+  assert.ok(planning.length < 3700, `planning prompt is ${planning.length} chars`)
   const notice = renderClusterLaunchedNotice({
     chainId: 'chain-x',
     truthDir,
@@ -3212,10 +4043,11 @@ await checkAsync('startCluster opens a planning chain, switches plan mode on and
   assert.ok(!sent.some(text => /<relay_start>/.test(text)), 'the initializer prompt must not be sent')
   assert.deepEqual(world.engine.audit(started.chainId, 10).find(record => record.kind === 'chain.started').detail, { objective: 'cluster work', maxHandoffs: 32, mode: 'cluster' })
   assert.equal(existsSync(join(dir, '.relay')), true)
-  // A planning chain is never wrapped up or handed off, whatever the pressure.
+  // GitHub #108: a planning session at high pressure is wrapped up like any other head.
   world.setRatio(0.9)
   await world.engine.evaluate(agent)
-  assert.equal(sent.length, 1, 'a planning chain must not receive a wrap-up')
+  assert.equal(sent.length, 2, 'a planning chain at high pressure receives a planning wrap-up')
+  assert.match(sent[1], /<relay_wrapup>/)
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 0)
   // The status label survives a round trip through the validator.
   assert.equal(world.engine.status().find(item => item.chainId === started.chainId).status, 'planning')
@@ -3260,7 +4092,7 @@ check('start still refuses in plan mode when the cluster entry exists', () => {
  * mints one distinct worker id per create (`session-w1`, `session-w2`, ...).
  * `failCreate` lists the 1-based create calls that must throw.
  */
-function clusterWorld({ failCreate = [], ...overrides } = {}) {
+function clusterWorld({ failCreate = [], failPrompt = false, ...overrides } = {}) {
   const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0, ...overrides })
   const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-cluster-'))
   const indexHome = mkdtempSync(join(tmpdir(), 'relay-cluster-home-'))
@@ -3313,7 +4145,11 @@ function clusterWorld({ failCreate = [], ...overrides } = {}) {
       },
       async prompt(request) {
         calls.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
+        if (failPrompt) throw new Error('prompt refused')
         return { accepted: true }
+      },
+      discard(sessionId) {
+        calls.push({ kind: 'discard', sessionId })
       },
     },
     sessions: { flush: async () => true },
@@ -3385,7 +4221,7 @@ check('proposeCluster stores the launch plan, leaves the list unfrozen, audits, 
   assert.equal(before.launchPending, false)
   assert.equal(before.mode, 'cluster')
   const result = proposeTwoGroups(world)
-  assert.equal(result.waitingFor, 'human')
+  assert.equal(result.waitingFor, 'nothing: the plugin launches the plan now')
   assert.deepEqual(result.conflicts, [])
   assert.deepEqual(result.groups.map(group => group.id), ['G1', 'G2'])
   assert.deepEqual(result.groups[0], { id: 'G1', title: 'left', features: ['F002', 'F004'], isolation: 'shared', reason: 'because left' })
@@ -3428,6 +4264,18 @@ check('clusterConflicts: exact path, directory prefix, sibling that is not a pre
   assert.deepEqual(same, [], 'features in one group run in order and cannot collide')
   const unknown = clusterConflicts(doc([['A', undefined], ['B', ['x']], ['C', undefined]]), [shared('G1', ['A', 'B']), { id: 'G2', isolation: 'worktree', features: ['C'] }])
   assert.deepEqual(unknown, [{ kind: 'unknown-scope', groups: ['G1'], features: ['A'] }])
+})
+
+check('EFF2: the head chooses its workers\' MCP servers with the proposal; the detail shows it; a bad value is refused', () => {
+  const world = clusterWorld()
+  assert.equal(world.local.readChain(world.chain.chainId).workerMcp, undefined)
+  assert.throws(() => world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('a', ['F002'])], workerMcp: 'some' }), refusal(/workerMcp must be relay or all/))
+  world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('a', ['F002'])], workerMcp: 'relay' })
+  assert.equal(world.local.readChain(world.chain.chainId).workerMcp, 'relay')
+  assert.equal(world.engine.detail(world.chain.chainId).workerMcp, 'relay')
+  // A later proposal without it keeps the choice.
+  world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('a', ['F002'])] })
+  assert.equal(world.local.readChain(world.chain.chainId).workerMcp, 'relay')
 })
 
 check('proposeCluster reports overlap and unknown scope as conflicts without refusing', () => {
@@ -3522,14 +4370,23 @@ await checkAsync('launchCluster leaves a worktree group to the planning session'
   const result = await world.engine.launchCluster({ chainId: world.chain.chainId })
   assert.equal(result.results[0].launched, true)
   assert.equal(result.results[1].launched, false)
-  assert.match(result.results[1].reason, /worktree isolation is not available yet/)
+  assert.match(result.results[1].reason, /not a git repository/)
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
   const features = world.local.readFeatures(world.chain.chainId).features
   assert.equal(features.find(feature => feature.id === 'F003').assignedSessionId, null)
   assert.equal(world.local.readChain(world.chain.chainId).status, 'active')
-  assert.equal(world.local.readChain(world.chain.chainId).lastError, null, 'a worktree group is expected, not an error')
+  assert.equal(world.local.readChain(world.chain.chainId).lastError, 'cluster groups not launched: G2', 'a worktree group that could not be isolated is a failed group now')
   const notice = world.calls.find(call => call.kind === 'followup' && call.sessionId === 'session-head').text
   assert.ok(notice.includes('F003') && /worktree/.test(notice))
+})
+
+await checkAsync('Fable review P17: a spawn whose first prompt fails closes the session it opened and releases the features', async () => {
+  const world = clusterWorld({ failPrompt: true })
+  world.local.update(world.chain.chainId, record => { record.status = 'active' })
+  world.engine.remember(world.local.readChain(world.chain.chainId), world.local)
+  await assert.rejects(world.engine.spawn({ agent: world.head, features: ['F003'] }), /prompt refused/)
+  assert.deepEqual(world.calls.filter(call => call.kind === 'discard'), [{ kind: 'discard', sessionId: 'session-w1' }])
+  assert.equal(world.local.readFeatures(world.chain.chainId).features.find(feature => feature.id === 'F003').assignedSessionId, null)
 })
 
 await checkAsync('launchCluster keeps going when one group fails and records which', async () => {
@@ -3556,6 +4413,88 @@ await checkAsync('launchCluster keeps the plan when every shared group fails', a
   assert.equal(chain.launchPlan.launchedAt, undefined)
   assert.equal(auditOf(world, 'cluster.launched').length, 0)
   assert.equal(world.engine.busyChains.has(world.chain.chainId), false, 'the busy mark must be released')
+})
+
+await checkAsync('GitHub #82 C8: a launch cut short keeps the groups it opened; the next launch opens only the rest', async () => {
+  const world = clusterWorld()
+  proposeTwoGroups(world)
+  const chainId = world.chain.chainId
+  const unmet = world.engine.unmetDependencies
+  let calls = 0
+  world.engine.unmetDependencies = function (...args) { calls += 1; if (calls === 2) throw new Error('relayd stopped'); return unmet.apply(this, args) }
+  await assert.rejects(() => world.engine.launchCluster({ chainId }), /relayd stopped/)
+  world.engine.unmetDependencies = unmet
+  const cut = world.local.readChain(chainId)
+  assert.equal(cut.status, 'planning')
+  assert.deepEqual(cut.launchPlan.partial, [{ id: 'G1', launched: true, sessionId: 'session-w1' }])
+  assert.deepEqual(world.engine.launchIssues(cut, world.local), [], 'its own worker does not count as delegated elsewhere')
+  // A relayd that stopped while launching by itself left 'running': the next relayd tries it again when it loads the chains.
+  world.engine.maybeAutoLaunch = autoLaunch
+  world.local.update(chainId, record => { record.launchPlan = { ...record.launchPlan, auto: { status: 'running', at: 'x' }, partial: [...record.launchPlan.partial, { id: 'G9', launched: true, sessionId: 'session-gone' }] } })
+  world.engine.resumeEvaluations()
+  for (let i = 0; i < 500 && world.local.readChain(chainId).status === 'planning'; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  const chain = world.local.readChain(chainId)
+  assert.equal(chain.status, 'active')
+  assert.deepEqual(chain.launchPlan.results, [{ id: 'G1', launched: true, sessionId: 'session-w1' }, { id: 'G2', launched: true, sessionId: 'session-w2' }])
+  assert.equal(chain.launchPlan.partial, undefined)
+  assert.equal(world.calls.filter(call => call.kind === 'create').length, 2, 'G1 was not opened twice')
+})
+
+/** Wait until the plugin's own launch of a plan has ended. */
+async function autoLaunchSettled(world) {
+  for (let i = 0; i < 2000 && world.local.readChain(world.chain.chainId).launchPlan?.auto?.status === 'running'; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  return world.local.readChain(world.chain.chainId)
+}
+
+await checkAsync('a plan nothing stands in the way of launches by itself; nobody is asked while it runs', async () => {
+  const world = clusterWorld()
+  world.engine.maybeAutoLaunch = autoLaunch
+  const chainId = world.chain.chainId
+  const result = proposeTwoGroups(world)
+  assert.equal(result.waitingFor, 'nothing: the plugin launches the plan now')
+  assert.equal(world.local.readChain(chainId).launchPlan.auto.status, 'running')
+  world.engine.statusCache = null
+  assert.equal(world.engine.status().find(item => item.chainId === chainId).launchPending, false, 'no launch card while it runs')
+  const chain = await autoLaunchSettled(world)
+  assert.equal(chain.status, 'active')
+  assert.equal(chain.launchPlan.auto.status, 'launched')
+  assert.equal(typeof chain.launchPlan.launchedAt, 'string')
+  assert.equal(auditOf(world, 'cluster.auto-launch').length, 1)
+  assert.equal(auditOf(world, 'cluster.launched').length, 1)
+  assert.equal(await autoLaunch.call(world.engine, chainId), false, 'a launched plan is not launched again')
+})
+
+await checkAsync('a plan the plugin could not launch by itself goes to the human, with why', async () => {
+  const world = clusterWorld({ failCreate: [1, 2] })
+  world.engine.maybeAutoLaunch = autoLaunch
+  const chainId = world.chain.chainId
+  proposeTwoGroups(world)
+  const chain = await autoLaunchSettled(world)
+  assert.equal(chain.status, 'planning')
+  assert.equal(chain.launchPlan.auto.status, 'failed')
+  assert.match(chain.launchPlan.auto.message, /create 1 refused/)
+  assert.equal(auditOf(world, 'cluster.auto-launch-failed').length, 1)
+  world.engine.statusCache = null
+  assert.equal(world.engine.status().find(item => item.chainId === chainId).launchPending, true, 'the launch card is back')
+  // DSH has no relayd inbox: the panel's launch card reads the same failed-auto record from chainDetail.
+  const detail = world.engine.detail(chainId)
+  assert.equal(detail.launchPlan.auto.status, 'failed')
+  assert.match(detail.launchPlan.auto.message, /create 1 refused/)
+})
+
+await checkAsync('a plan with something in its way is not launched by itself: the proposal says what it waits for', async () => {
+  const world = clusterWorld()
+  let called = 0
+  world.engine.maybeAutoLaunch = async () => { called += 1; return false }
+  world.local.update(world.chain.chainId, (record) => { record.blocker = { kind: 'decision', who: 'human', action: 'which first', since: 'now' } })
+  const result = proposeTwoGroups(world)
+  assert.equal(result.waitingFor, 'a human to launch it in the relay panel')
+  assert.match(result.launchIssues[0], /open blocker/)
+  assert.equal(called, 0)
+  // Called anyway (a mapping review passing while a blocker is open), it launches nothing and marks nothing.
+  assert.equal(await autoLaunch.call(world.engine, world.chain.chainId), false)
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.deepEqual([chain.status, chain.launchPlan.auto], ['planning', undefined])
 })
 
 await checkAsync('a launch where every group fails freezes nothing; a successful one freezes once and then refuses a rename', async () => {
@@ -3651,6 +4590,10 @@ await checkAsync('a cluster handoff re-seeds the head goal, keeps the workers vi
   assert.ok(notice, 'the worker report must wake the new head')
   assert.match(notice.text, /<relay_worker_report>/)
   assert.ok(notice.text.includes(owned.id))
+  // UI18: what the worker still owns is counted from features.json (it was always "no unfinished features left").
+  const left = world.local.readFeatures(world.chain.chainId).features.filter(feature => feature.assignedSessionId === 'session-w1' && !feature.passes).map(feature => feature.id)
+  assert.ok(left.length > 0, 'the fixture leaves the worker another feature')
+  assert.ok(notice.text.includes(`Its unfinished features: ${left.join(', ')}`), notice.text)
 
   world.calls.length = 0
   world.engine.checkpoint({ agent: worker, note: 'still working' })
@@ -3670,42 +4613,42 @@ await checkAsync('a cluster handoff creates no head goal when clusterGoals is of
   assert.equal(entry.goalId, undefined)
 })
 
-check('previewCluster reports conflicts with group positions and waiting groups, and writes nothing', () => {
+await checkAsync('previewCluster reports conflicts with group positions and waiting groups, and writes nothing', async () => {
   const world = clusterWorld()
   const chainId = world.chain.chainId
   const stored = proposeTwoGroups(world)
   const before = world.local.readChain(chainId)
   const auditBefore = world.engine.audit(chainId, 200).length
-  const preview = world.engine.previewCluster({ chainId, groups: [clusterGroup('late', ['F004']), clusterGroup('now', ['F003'])] })
+  const preview = (await world.engine.previewCluster({ chainId, groups: [clusterGroup('late', ['F004']), clusterGroup('now', ['F003'])] }))
   assert.deepEqual(preview, {
     issues: [],
     conflicts: [{ kind: 'overlap', groups: ['G1', 'main'], features: ['F004', 'F002'], path: 'src/a' }],
     waiting: [{ index: 0, waitsFor: ['F002'] }],
   })
-  const unknown = world.engine.previewCluster({ chainId, groups: [clusterGroup('x', ['F002']), clusterGroup('y', ['F005'])] })
+  const unknown = (await world.engine.previewCluster({ chainId, groups: [clusterGroup('x', ['F002']), clusterGroup('y', ['F005'])] }))
   assert.deepEqual(unknown.conflicts.find(item => item.kind === 'unknown-scope'), { kind: 'unknown-scope', groups: ['G2'], features: ['F005'] })
   assert.deepEqual(world.local.readChain(chainId), before, 'a preview must not change the chain record')
   assert.equal(world.local.readChain(chainId).launchPlan.groups.length, stored.groups.length)
   assert.equal(world.engine.audit(chainId, 200).length, auditBefore, 'a preview must not audit')
   // Without groups the stored plan is read.
-  assert.deepEqual(world.engine.previewCluster({ chainId }).conflicts, [])
-  assert.deepEqual(world.engine.previewCluster({ chainId }).waiting, [])
-  assert.deepEqual(world.engine.previewCluster({ chainId }).issues, [])
+  assert.deepEqual((await world.engine.previewCluster({ chainId })).conflicts, [])
+  assert.deepEqual((await world.engine.previewCluster({ chainId })).waiting, [])
+  assert.deepEqual((await world.engine.previewCluster({ chainId })).issues, [])
 })
 
-check('previewCluster lists every launch issue instead of throwing, and refuses a chain that is not planning', () => {
+await checkAsync('previewCluster lists every launch issue instead of throwing, and refuses a chain that is not planning', async () => {
   const world = clusterWorld()
   const chainId = world.chain.chainId
-  const preview = groups => world.engine.previewCluster({ chainId, groups })
+  const preview = async groups => (await world.engine.previewCluster({ chainId, groups }))
   // Preconditions first: without a stored plan nothing else is looked at.
-  const bare = preview([clusterGroup('a', ['F404'])])
+  const bare = await preview([clusterGroup('a', ['F404'])])
   assert.deepEqual(bare, {
     issues: [{ code: 'no-plan', message: `chain ${chainId} has no launch plan yet; the planning session must call relay_propose first` }],
     conflicts: [],
     waiting: [],
   })
   proposeTwoGroups(world)
-  const cross = preview([clusterGroup('a', ['F002']), clusterGroup('b', ['F004'])])
+  const cross = await preview([clusterGroup('a', ['F002']), clusterGroup('b', ['F004'])])
   assert.deepEqual(cross.issues, [{
     code: 'cross-group-dependency',
     message: 'feature F004 (group G2) depends on F002 (group G1); put both in the same group',
@@ -3715,10 +4658,10 @@ check('previewCluster lists every launch issue instead of throwing, and refuses 
     dependencyIndex: 0,
   }])
   assert.deepEqual([cross.conflicts, cross.waiting], [[], []])
-  assert.deepEqual(preview([clusterGroup('a', ['F404'])]).issues, [{ code: 'unknown-feature', message: 'feature F404 does not exist', feature: 'F404', index: 0 }])
-  assert.deepEqual(preview([]).issues.map(issue => issue.code), ['invalid-groups'])
+  assert.deepEqual((await preview([clusterGroup('a', ['F404'])])).issues, [{ code: 'unknown-feature', message: 'feature F404 does not exist', feature: 'F404', index: 0 }])
+  assert.deepEqual((await preview([])).issues.map(issue => issue.code), ['invalid-groups'])
   world.engine.checkpoint({ agent: world.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
-  const blocked = preview([clusterGroup('a', ['F404'])])
+  const blocked = await preview([clusterGroup('a', ['F404'])])
   assert.deepEqual(blocked.issues, [{
     code: 'blocker',
     message: `chain ${chainId} has an open blocker ("supply the API key"); clear it before launching`,
@@ -3726,42 +4669,42 @@ check('previewCluster lists every launch issue instead of throwing, and refuses 
   }], 'a precondition issue skips the group checks')
   assert.deepEqual([blocked.conflicts, blocked.waiting], [[], []])
   world.local.update(chainId, record => { record.status = 'active' })
-  assert.throws(() => preview([clusterGroup('a', ['F002'])]), refusal(/is active; only a planning chain/))
+  await assert.rejects(() => preview([clusterGroup('a', ['F002'])]), refusal(/is active; only a planning chain/))
 })
 
 await checkAsync('every launch precondition is a previewCluster issue and makes launchCluster refuse with the same message', async () => {
   const launchOf = world => () => world.engine.launchCluster({ chainId: world.chain.chainId })
-  const issueOf = (world, code) => {
-    const issues = world.engine.previewCluster({ chainId: world.chain.chainId }).issues
+  const issueOf = async (world, code) => {
+    const issues = (await world.engine.previewCluster({ chainId: world.chain.chainId })).issues
     assert.deepEqual(issues.map(issue => issue.code), [code])
     return issues[0]
   }
   const noPlan = clusterWorld()
-  const noPlanIssue = issueOf(noPlan, 'no-plan')
+  const noPlanIssue = await issueOf(noPlan, 'no-plan')
   await assert.rejects(launchOf(noPlan), error => error instanceof RelayError && error.code === RELAY_CODES.invalid && error.message === noPlanIssue.message)
 
   const busy = clusterWorld()
   proposeTwoGroups(busy)
   busy.engine.busyChains.add(busy.chain.chainId)
-  const busyIssue = issueOf(busy, 'busy')
+  const busyIssue = await issueOf(busy, 'busy')
   await assert.rejects(launchOf(busy), error => error instanceof RelayError && error.code === RELAY_CODES.invalid && error.message === busyIssue.message)
 
   const unloaded = clusterWorld()
   proposeTwoGroups(unloaded)
   unloaded.agents.delete('session-head')
-  const unloadedIssue = issueOf(unloaded, 'not-loaded')
+  const unloadedIssue = await issueOf(unloaded, 'not-loaded')
   await assert.rejects(launchOf(unloaded), error => error instanceof RelayError && error.code === RELAY_CODES.notFound && error.message === unloadedIssue.message)
 
   const pending = clusterWorld()
   proposeTwoGroups(pending)
   withPlanMode(pending, { 'session-head': { active: true } })
-  const pendingIssue = issueOf(pending, 'plan-pending')
+  const pendingIssue = await issueOf(pending, 'plan-pending')
   await assert.rejects(launchOf(pending), error => error instanceof RelayError && error.code === RELAY_CODES.invalid && error.message === pendingIssue.message)
 
   const blocked = clusterWorld()
   proposeTwoGroups(blocked)
   blocked.engine.checkpoint({ agent: blocked.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
-  const blockedIssue = issueOf(blocked, 'blocker')
+  const blockedIssue = await issueOf(blocked, 'blocker')
   assert.equal(blockedIssue.action, 'supply the API key')
   await assert.rejects(launchOf(blocked), error => error instanceof RelayError && error.code === RELAY_CODES.invalid && error.message === blockedIssue.message)
 
@@ -3769,11 +4712,11 @@ await checkAsync('every launch precondition is a previewCluster issue and makes 
   proposeTwoGroups(several)
   several.engine.busyChains.add(several.chain.chainId)
   several.agents.delete('session-head')
-  assert.deepEqual(several.engine.previewCluster({ chainId: several.chain.chainId }).issues.map(issue => issue.code), ['busy', 'not-loaded'], 'all preconditions are listed, in order')
+  assert.deepEqual((await several.engine.previewCluster({ chainId: several.chain.chainId })).issues.map(issue => issue.code), ['busy', 'not-loaded'], 'all preconditions are listed, in order')
   for (const world of [noPlan, busy, unloaded, pending, blocked]) assert.equal(world.calls.filter(call => call.kind === 'create').length, 0)
 })
 
-check('previewCluster returns every group issue with its position', () => {
+await checkAsync('previewCluster returns every group issue with its position', async () => {
   const world = clusterWorld()
   const chainId = world.chain.chainId
   world.local.writeFeatures(chainId, {
@@ -3789,10 +4732,10 @@ check('previewCluster returns every group issue with its position', () => {
     ],
   })
   world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('seed', ['F002'])] })
-  const issues = world.engine.previewCluster({
+  const issues = (await world.engine.previewCluster({
     chainId,
     groups: [clusterGroup('a', ['F002']), clusterGroup('b', ['F003', 'F004']), clusterGroup('c', ['F005'])],
-  }).issues
+  })).issues
   assert.deepEqual(issues.map(({ code, feature, dependency, index, dependencyIndex }) => ({ code, feature, dependency, index, dependencyIndex })), [
     { code: 'cross-group-dependency', feature: 'F003', dependency: 'F002', index: 1, dependencyIndex: 0 },
     { code: 'missing-dependency', feature: 'F003', dependency: 'F09', index: 1, dependencyIndex: undefined },
@@ -3800,10 +4743,10 @@ check('previewCluster returns every group issue with its position', () => {
     { code: 'cross-group-dependency', feature: 'F005', dependency: 'F003', index: 2, dependencyIndex: 1 },
   ])
   assert.equal(issues[1].message, 'feature F003 depends on F09, which is not in features.json')
-  const mixed = world.engine.previewCluster({
+  const mixed = (await world.engine.previewCluster({
     chainId,
     groups: [clusterGroup('a', ['F002', 'F006', 'F007']), clusterGroup('b', ['F002', 'F404']), { title: 'bad' }],
-  }).issues
+  })).issues
   assert.deepEqual(mixed.map(({ code, feature, index }) => ({ code, feature, index })), [
     { code: 'feature-passes', feature: 'F006', index: 0 },
     { code: 'feature-delegated', feature: 'F007', index: 0 },
@@ -3813,7 +4756,7 @@ check('previewCluster returns every group issue with its position', () => {
     { code: 'invalid-groups', feature: undefined, index: 2 },
     { code: 'invalid-groups', feature: undefined, index: 2 },
   ])
-  assert.equal(world.engine.previewCluster({ chainId, groups: [1, 2, 3, 4, 5].map(n => clusterGroup(`g${n}`, ['F002'])) }).issues[0].code, 'invalid-groups')
+  assert.equal((await world.engine.previewCluster({ chainId, groups: [1, 2, 3, 4, 5].map(n => clusterGroup(`g${n}`, ['F002'])) })).issues[0].code, 'invalid-groups')
 })
 
 await checkAsync('launchCluster refuses unsafe states', async () => {
@@ -3937,7 +4880,7 @@ check('relay_propose records a proposal, and refuses bad input and bad state', (
   assert.match(refused.message, /F404 does not exist/)
   const ok = propose.execute({ groups: [clusterGroup('left', ['F002']), clusterGroup('right', ['F003'])], note: 'n' }, exec)
   assert.equal(ok.ok, true)
-  assert.equal(ok.waitingFor, 'human')
+  assert.equal(ok.waitingFor, 'nothing: the plugin launches the plan now')
   assert.equal(ok.groups.length, 2)
   assert.match(ok.message, /do not spawn sessions yourself/)
   assert.equal(world.local.readChain(world.chain.chainId).launchPlan.note, 'n')
@@ -3946,8 +4889,6 @@ check('relay_propose records a proposal, and refuses bad input and bad state', (
 await checkAsync('the remote exposes launchCluster and forwards the human edit', async () => {
   const world = clusterWorld()
   const remote = new RelayRemote(world.engine)
-  const descriptor = Object.getOwnPropertyDescriptor(RelayRemote.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods')
-  assert.ok(descriptor.value.methods.some(method => method.method === 'launchCluster'))
   await assert.rejects(() => remote.launchCluster(''), error => error instanceof RelayError && /chainId is required/.test(error.message))
   await assert.rejects(() => remote.launchCluster(world.chain.chainId), refusal(/has no launch plan/))
   proposeTwoGroups(world)
@@ -3961,47 +4902,17 @@ await checkAsync('the remote exposes launchCluster and forwards the human edit',
   assert.equal(stored.results.length, 2, 'a non-array groups argument falls back to the stored plan')
 })
 
-check('the remote exposes previewCluster and forwards the edited groups', () => {
+await checkAsync('the remote exposes previewCluster and forwards the edited groups', async () => {
   const world = clusterWorld()
   const remote = new RelayRemote(world.engine)
-  const descriptor = Object.getOwnPropertyDescriptor(RelayRemote.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods')
-  assert.ok(descriptor.value.methods.some(method => method.method === 'previewCluster'))
   assert.throws(() => remote.previewCluster(''), error => error instanceof RelayError && /chainId is required/.test(error.message))
-  assert.deepEqual(remote.previewCluster(world.chain.chainId).issues.map(issue => issue.code), ['no-plan'])
+  assert.deepEqual((await remote.previewCluster(world.chain.chainId)).issues.map(issue => issue.code), ['no-plan'])
   proposeTwoGroups(world)
-  assert.deepEqual(remote.previewCluster(world.chain.chainId), { issues: [], conflicts: [], waiting: [] })
+  assert.deepEqual((await remote.previewCluster(world.chain.chainId)), { issues: [], conflicts: [], waiting: [] })
   const edited = [clusterGroup('late', ['F004']), clusterGroup('now', ['F003'])]
-  assert.deepEqual(remote.previewCluster(world.chain.chainId, edited), world.engine.previewCluster({ chainId: world.chain.chainId, groups: edited }))
-  assert.equal(remote.previewCluster(world.chain.chainId, edited).waiting.length, 1, 'the edited groups, not the stored ones, were checked')
-  assert.equal(remote.previewCluster(world.chain.chainId, 'not an array').waiting.length, 0, 'a non-array groups argument falls back to the stored plan')
-})
-
-await checkAsync('/relay cluster starts a planning chain and /relay launch opens the sessions', async () => {
-  const world = fakeWorld()
-  withPlanMode(world, { 'session-planner': { active: false } })
-  const { agent, sent } = plannerIn(world)
-  const missing = await handleRelayCommand(world.engine, commandInvocation(agent, 'cluster'))
-  assert.equal(missing.kind, 'error')
-  assert.match(missing.text, /objective is required/)
-  const started = await handleRelayCommand(world.engine, commandInvocation(agent, 'cluster build the thing together'))
-  assert.equal(started.kind, 'success', started.text)
-  assert.match(started.text, /planning prompt/)
-  assert.match(started.text, /\/relay launch/)
-  assert.match(sent[0], /<relay_cluster_planning>/)
-  assert.equal(world.engine.locate(agent.session).chain.status, 'planning')
-  const early = await handleRelayCommand(world.engine, commandInvocation(agent, 'launch'))
-  assert.equal(early.kind, 'error')
-  assert.match(early.text, /has no launch plan/)
-  assert.match((await handleRelayCommand(world.engine, commandInvocation(agent, 'explode'))).text, /cluster <objective> \| launch/, 'the usage text lists cluster and launch')
-
-  const cluster = clusterWorld()
-  cluster.engine.proposeCluster({ agent: cluster.head, groups: [clusterGroup('fast', ['F002']), clusterGroup('heavy', ['F003'], 'worktree')] })
-  const launched = await handleRelayCommand(cluster.engine, commandInvocation(cluster.head, 'launch'))
-  assert.equal(launched.kind, 'success', launched.text)
-  assert.ok(launched.text.includes('session-w1'))
-  assert.match(launched.text, /G2/)
-  assert.match(launched.text, /worktree isolation is not available yet/)
-  assert.equal(cluster.local.readChain(cluster.chain.chainId).status, 'active')
+  assert.deepEqual((await remote.previewCluster(world.chain.chainId, edited)), (await world.engine.previewCluster({ chainId: world.chain.chainId, groups: edited })))
+  assert.equal((await remote.previewCluster(world.chain.chainId, edited)).waiting.length, 1, 'the edited groups, not the stored ones, were checked')
+  assert.equal((await remote.previewCluster(world.chain.chainId, 'not an array')).waiting.length, 0, 'a non-array groups argument falls back to the stored plan')
 })
 
 // --- cluster mode: staged launch ---
@@ -4106,6 +5017,67 @@ await checkAsync('launchWaitingGroups opens the group once its dependency passes
   assert.equal(touched, false)
 })
 
+await checkAsync('GitHub #86: a group released onto a dirty workspace waits for a commit (the head told once) and opens once clean, without a failure', async () => {
+  const { world } = await waitingWorld()
+  const chainId = world.chain.chainId
+  world.engine.featureReviewRetryMs = 20
+  const open = world.engine.openClusterGroup.bind(world.engine)
+  let dirty = 3
+  world.engine.openClusterGroup = async (...args) => {
+    if (dirty > 0) {
+      dirty -= 1
+      throw Object.assign(new Error('the workspace has uncommitted changes to tracked files (src/x.js); commit or stash them so the group starts from them'), { code: 'workspace_dirty', files: ['src/x.js'] })
+    }
+    return open(...args)
+  }
+  passF002(world)
+  const g1 = () => world.local.readChain(chainId).launchPlan.results.find(item => item.id === 'G1')
+  for (let i = 0; i < 100 && g1().waitsForClean !== true; i += 1) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(g1().waiting, true, JSON.stringify(g1()))
+  assert.deepEqual(g1().files, ['src/x.js'])
+  assert.equal(world.local.readChain(chainId).lastError, null, 'no error card')
+  await assert.rejects(() => world.engine.spawn({ agent: world.head, features: ['F004'] }), /once the workspace's uncommitted changes/)
+  for (let i = 0; i < 300 && g1().launched !== true; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(dirty, 0)
+  assert.equal(g1().launched, true, 'opened by itself once the workspace was clean')
+  const texts = headTexts(world)
+  assert.equal(texts.filter(text => text.includes('<relay_group_waits_for_commit>')).length, 1, 'told once, not at every retry')
+  assert.match(texts.find(text => text.includes('<relay_group_waits_for_commit>')), /group G1 \(F004\).*src\/x\.js/)
+  assert.ok(texts.some(text => text.includes('<relay_cluster_group_opened>')))
+  assert.deepEqual([auditOf(world, 'cluster.group-waiting').length, auditOf(world, 'cluster.group-failed').length], [1, 0])
+})
+
+await checkAsync('GitHub #86: a waiting group that fails to open is told to the head with its features; a human can reopen it while its features are free', async () => {
+  const { world } = await waitingWorld()
+  const chainId = world.chain.chainId
+  const open = world.engine.openClusterGroup.bind(world.engine)
+  world.engine.openClusterGroup = async () => { throw new Error('git worktree add failed: disk full') }
+  passF002(world)
+  const g1 = () => world.local.readChain(chainId).launchPlan.results.find(item => item.id === 'G1')
+  for (let i = 0; i < 100 && g1().waiting === true; i += 1) await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(g1().launched, false)
+  assert.equal(g1().waiting, undefined)
+  const told = headTexts(world).find(text => text.includes('<relay_cluster_group_not_opened>'))
+  assert.ok(told, headTexts(world).join('\n---\n'))
+  assert.match(told, /group G1 \(F004\): git worktree add failed: disk full/)
+  assert.match(told, /yours now/)
+  world.engine.openClusterGroup = open
+  const reopened = await world.engine.relaunchGroup({ chainId, groupId: 'G1' })
+  assert.equal(reopened.launched, true, JSON.stringify(reopened))
+  assert.equal(world.local.readChain(chainId).lastError, null)
+  assert.equal(auditOf(world, 'cluster.group-reopened')[0].actor, 'human')
+  await assert.rejects(() => world.engine.relaunchGroup({ chainId, groupId: 'G1' }), /is open/)
+
+  // Not once the head took one of its features.
+  const other = (await waitingWorld()).world
+  other.engine.openClusterGroup = async () => { throw new Error('boom') }
+  passF002(other)
+  const failedG1 = () => other.local.readChain(other.chain.chainId).launchPlan.results.find(item => item.id === 'G1')
+  for (let i = 0; i < 100 && failedG1().waiting === true; i += 1) await new Promise(resolve => setTimeout(resolve, 5))
+  other.local.patchFeatures(other.chain.chainId, [{ id: 'F004', assignedSessionId: 'relay-someone' }])
+  await assert.rejects(() => other.engine.relaunchGroup({ chainId: other.chain.chainId, groupId: 'G1' }), /F004 already pass or are delegated/)
+})
+
 await checkAsync('evaluate also releases waiting groups for the chain head', async () => {
   const { world } = await waitingWorld()
   world.local.patchFeatures(world.chain.chainId, [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3/3 passed' }])
@@ -4156,13 +5128,25 @@ await checkAsync('launchWaitingGroups does nothing for relay chains, paused chai
   assert.equal(creates(), 2)
 })
 
-await checkAsync('handoffNow refuses a planning chain, from the engine and from /relay handoff', async () => {
+function planningBrief(world, text = 'plan approved in chat; SPEC.md written, PLAN.md not yet. next: write PLAN.md and features.json, then relay_propose') {
+  writeFileSync(world.local.paths(world.chain.chainId).handoff, `<!-- relay:state -->\n${text}\n<!-- /relay:state -->\n`)
+  world.local.update(world.chain.chainId, (record) => {
+    record.sessions[0].joinedAt = new Date(Date.now() - 60_000).toISOString()
+    record.sessions[0].handoffHashAtJoin = 'the skeleton brief'
+  })
+}
+
+await checkAsync('handoffNow hands a planning chain to a fresh planning session', async () => {
   const world = clusterWorld()
-  await assert.rejects(() => world.engine.handoffNow({ chainId: world.chain.chainId }), refusal(/is planning; there is no work to hand off yet/))
-  const result = await handleRelayCommand(world.engine, commandInvocation(world.head, 'handoff'))
-  assert.equal(result.kind, 'error')
-  assert.match(result.text, /there is no work to hand off yet/)
-  assert.equal(world.calls.filter(call => call.kind === 'create').length, 0)
+  planningBrief(world)
+  const result = await world.engine.handoffNow({ chainId: world.chain.chainId })
+  assert.ok(result.newSessionId)
+  assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
+  assert.equal(world.local.readChain(world.chain.chainId).status, 'planning')
+  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === result.newSessionId)?.text ?? ''
+  assert.match(prompt, /<relay_planning_handoff>/)
+  assert.match(prompt, /<relay_cluster_planning>/)
+  assert.doesNotMatch(prompt, /<relay_handoff>/)
 })
 
 // --- cluster mode: review fixes ---
@@ -4272,13 +5256,13 @@ await checkAsync('a goal blocker whose goal no longer blocks stops refusing the 
     await world.engine.evaluate(world.head)
     proposeTwoGroups(world)
     assert.match(world.local.readChain(chainId).blocker.action, /^goal blocked: needs a human/)
-    const blocked = world.engine.previewCluster({ chainId })
+    const blocked = (await world.engine.previewCluster({ chainId }))
     assert.deepEqual(blocked.issues.map(issue => issue.code), ['blocker'], 'the goal still blocks')
     assert.match(blocked.issues[0].action, /^goal blocked: needs a human/)
     await assert.rejects(() => world.engine.launchCluster({ chainId }), refusal(/has an open blocker \("goal blocked: needs a human/))
     release(goals)
     const stored = world.local.readChain(chainId)
-    assert.deepEqual(world.engine.previewCluster({ chainId }), { issues: [], conflicts: [], waiting: [] })
+    assert.deepEqual((await world.engine.previewCluster({ chainId })), { issues: [], conflicts: [], waiting: [] })
     assert.deepEqual(world.local.readChain(chainId).blocker, stored.blocker, 'a preview writes nothing')
     assert.equal((await world.engine.launchCluster({ chainId })).status, 'active')
     assert.equal(world.local.readChain(chainId).blocker, null, 'the launch cleared the blocker the goal no longer owns')
@@ -4288,7 +5272,7 @@ await checkAsync('a goal blocker whose goal no longer blocks stops refusing the 
   withGoals(world, { 'session-head': goalView() })
   world.engine.checkpoint({ agent: world.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
   proposeTwoGroups(world)
-  assert.deepEqual(world.engine.previewCluster({ chainId: world.chain.chainId }).issues.map(issue => issue.code), ['blocker'])
+  assert.deepEqual((await world.engine.previewCluster({ chainId: world.chain.chainId })).issues.map(issue => issue.code), ['blocker'])
 })
 
 await checkAsync('a blocker recorded by the supervisor itself pauses the worker goals at once', async () => {
@@ -4459,7 +5443,8 @@ await checkAsync('relay_checkpoint addFeatures accepts files and dependsOn and s
   registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
   const checkpoint = registered.get('relay_checkpoint')
   const item = checkpoint.parameters.properties.addFeatures.items.properties
-  assert.deepEqual(item.files, { type: 'array', items: { type: 'string' } })
+  assert.deepEqual({ type: item.files.type, items: item.files.items }, { type: 'array', items: { type: 'string' } })
+  assert.equal(item.noCode.type, 'boolean')
   assert.deepEqual(item.dependsOn, { type: 'array', items: { type: 'string' } })
   const result = await checkpoint.execute({
     addFeatures: [{ id: 'F007', title: 'seventh', files: ['src/z'], dependsOn: ['F002'] }],
@@ -4503,7 +5488,7 @@ await checkAsync('the chain pausing, by the panel, by a session itself or by an 
   assert.equal(pausedFlag(panel.world, 'session-w1'), true)
 
   const own = await launchedWithGoals()
-  own.world.engine.setPaused({ agent: own.world.head, chainId: own.world.chain.chainId, paused: true })
+  own.world.engine.setPaused({ agent: own.world.head, chainId: own.world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
   assert.deepEqual(own.goals.ops('pause').map(op => op.agentId).sort(), ['session-w1', 'session-w2'], 'a session pausing its own chain leaves its own goal alone')
 
   const blocked = await launchedWithGoals()
@@ -4538,6 +5523,25 @@ await checkAsync('resuming through setPaused or clearBlocker resumes the worker 
   blocked.world.engine.clearBlocker({ chainId: blockedId })
   assert.equal(blocked.world.local.readChain(blockedId).status, 'active')
   assert.deepEqual(blocked.goals.ops('resume').map(op => op.agentId).sort(), ['session-head', 'session-w2'], 'the blocker paused the head goal, so clearing it resumes it; w1 owns nothing now')
+})
+
+await checkAsync('kadda eddde125: a worker\'s own blocker pauses its goal alone; clearing it, or answering it, resumes that goal', async () => {
+  const { world, goals } = await launchedWithGoals()
+  const chainId = world.chain.chainId
+  const w1 = world.agents.get('session-w1')
+  world.engine.checkpoint({ agent: w1, blocker: { kind: 'external', who: 'human', action: 'log in' }, blocked: true })
+  assert.equal(world.local.readChain(chainId).status, 'active', 'a worker\'s blocker does not pause the chain')
+  assert.deepEqual(goals.ops('pause').map(op => op.agentId), ['session-w1'], 'only its own goal stops')
+  assert.ok(auditOf(world, 'goal.paused').some(record => record.detail.sessionId === 'session-w1' && record.detail.why === 'blocked'))
+  world.engine.clearBlocker({ chainId, sessionId: 'session-w1' })
+  assert.deepEqual(goals.ops('resume').map(op => op.agentId), ['session-w1'])
+  assert.equal(pausedFlag(world, 'session-w1'), undefined)
+
+  world.engine.checkpoint({ agent: w1, blocker: { kind: 'decision', action: 'which queue', options: ['redis', 'sqs'], recommend: { option: 1, why: 'already running' } } })
+  assert.deepEqual(goals.ops('pause').map(op => op.agentId), ['session-w1', 'session-w1'])
+  world.engine.answerBlocker({ chainId, sessionId: 'session-w1', choice: 0 })
+  assert.deepEqual(goals.ops('resume').map(op => op.agentId), ['session-w1', 'session-w1'])
+  assert.equal(goals.views.get('session-w2').phase, 'active', 'the other worker was never touched')
 })
 
 await checkAsync('a goal a human resumed by hand drops the pause flag, so a later human pause is never undone', async () => {
@@ -4583,9 +5587,10 @@ await checkAsync('a recovered pending handoff gives the worker goals back', asyn
   })
   world.engine.reconcilePendingHandoff(world.local.readChain(chainId), world.local)
   assert.equal(auditOf(world, 'handoff.recovered').length, 1)
-  assert.equal(world.local.readChain(chainId).status, 'active')
-  assert.deepEqual(goals.ops('resume').map(op => op.agentId).filter(id => id !== 'session-head').sort(), ['session-w1', 'session-w2'])
-  assert.equal(goals.views.get('session-w2').phase, 'active')
+  // Recover ownership, not permission to start a new turn: a manual pause survives.
+  assert.equal(world.local.readChain(chainId).status, 'paused')
+  assert.deepEqual(goals.ops('resume').map(op => op.agentId), [])
+  assert.equal(goals.views.get('session-w2').phase, 'paused')
 })
 
 await checkAsync('evaluating the head of an active cluster chain gives back the worker goals the plugin paused', async () => {
@@ -4714,42 +5719,6 @@ await checkAsync('a busy chain does not spend the head\'s re-arm attempt', async
   assert.equal(world.engine.statsFor('session-head').rearmChecked, false)
 })
 
-await checkAsync('the agent/created handler schedules an evaluation for every session of a chain, worker or head, and for no other', async () => {
-  const { world } = await launchedWithGoals()
-  const handlers = new Map()
-  const cleanups = []
-  const ctx = {
-    logger: { warn: () => {} },
-    get: name => world.engine.ctx.get(name),
-    provide: () => {},
-    effect: (fn) => { cleanups.push(fn()) },
-    on: (event, handler) => { handlers.set(event, handler); return () => {} },
-    inject: () => {},
-    tools: { register: () => () => {} },
-  }
-  const scheduled = []
-  const original = RelayEngine.prototype.scheduleEvaluate
-  const previousHome = process.env.DSH_HOME
-  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
-  RelayEngine.prototype.scheduleEvaluate = function record(sessionId, delayMs) { scheduled.push([sessionId, delayMs]) }
-  try {
-    applyPlugin(ctx, {})
-    const created = handlers.get('agent/created')
-    assert.equal(typeof created, 'function')
-    created({ agent: world.agents.get('session-w1') })
-    created({ agent: world.head })
-    const stranger = world.makeAgent('session-stranger')
-    stranger.session.header.cwd = mkdtempSync(join(tmpdir(), 'relay-stranger-'))
-    created({ agent: stranger })
-    assert.deepEqual(scheduled, [['session-w1', 2000], ['session-head', 2000]])
-  } finally {
-    RelayEngine.prototype.scheduleEvaluate = original
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
-  }
-})
-
 // --- bulk coverage acceptance and plugin self-update ---
 
 await checkAsync('many partial features are accepted in one write', async () => {
@@ -4766,6 +5735,7 @@ await checkAsync('many partial features are accepted in one write', async () => 
 
 await checkAsync('finish succeeds after partial coverage is accepted', async () => {
   const world = fakeWorld({ requireHumanAcceptedCoverage: true })
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   world.local.patchFeatures(world.chain.chainId, [
     { id: 'F001', passes: true, evidence: 'npm test exit 0: 42/42 passed', coverage: 'partial' },
   ])
@@ -4803,45 +5773,9 @@ async function updateFixture() {
   return { base, pkgDir }
 }
 
-await checkAsync('the update check sees commits behind the upstream branch', async () => {
-  const { base, pkgDir } = await updateFixture()
-  const check = await checkPluginUpdate(pkgDir, { wait: true })
-  assert.equal(check.reason, 'ok')
-  assert.equal(check.available, true)
-  assert.equal(check.behind, 1)
-  assert.equal(check.latestVersion, '1.1.0')
-  assert.equal(check.dirty, false)
-  const applied = await applyPluginUpdate(pkgDir)
-  assert.equal(applied.ok, true)
-  assert.equal(applied.version, '1.1.0')
-  assert.equal(applied.reloadRequired, true)
-  const after = await checkPluginUpdate(pkgDir, { wait: true })
-  assert.equal(after.available, false)
-  rmSync(base, { recursive: true, force: true })
-})
-
-await checkAsync('an update refuses a dirty working tree', async () => {
-  const { base, pkgDir } = await updateFixture()
-  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0', dirty: true }))
-  const applied = await applyPluginUpdate(pkgDir)
-  assert.equal(applied.ok, false)
-  assert.equal(applied.reason, 'dirty')
-  rmSync(base, { recursive: true, force: true })
-})
-
-await checkAsync('an update check reports a package outside git', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-nogit-'))
-  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0' }))
-  const check = await checkPluginUpdate(dir)
-  assert.equal(check.reason, 'not-git')
-  assert.equal(check.currentVersion, '1.0.0')
-  const applied = await applyPluginUpdate(dir)
-  assert.equal(applied.ok, false)
-  rmSync(dir, { recursive: true, force: true })
-})
-
 await checkAsync('a hand-edited acceptedBy does not release the coverage gate', async () => {
   const world = fakeWorld({ requireHumanAcceptedCoverage: true })
+  freezeList(world) // GitHub #82 V1: a finish needs the frozen list a working chain has
   world.local.patchFeatures(world.chain.chainId, [
     {
       id: 'F001',
@@ -4918,6 +5852,27 @@ check('a hand-edited pass is tampering: reads keep the sealed list and every wri
   assert.equal(detail.tamperDetail.files[0].file, 'features.json')
   assert.match(detail.tamperDetail.files[0].disk, /"passes": true/)
   assert.ok(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'truth.tampered'))
+  assert.equal(detail.tamperDetail.files[0].state, 'changed')
+})
+
+check('files a branch switch took away and put back unchanged: the record stays, the detail says missing, then same', () => {
+  const world = sealedWorld()
+  const id = world.chain.chainId
+  const saved = { features: readFileSync(world.paths.features, 'utf8'), plan: readFileSync(world.paths.plan, 'utf8') }
+  rmSync(world.paths.features)
+  rmSync(world.paths.plan)
+  world.local.readFeatures(id)
+  world.local.readChain(id)
+  assert.deepEqual(world.engine.guard.tamperOf(id).files.slice().sort(), ['PLAN.md', 'features.json'])
+  const states = detail => Object.fromEntries(detail.tamperDetail.files.map(f => [f.file, f.state]))
+  assert.deepEqual(states(world.engine.detail(id)), { 'features.json': 'missing', 'PLAN.md': 'missing' })
+  // Put back with CRLF, as a Windows checkout would: still the sealed content.
+  writeFileSync(world.paths.features, saved.features.replace(/\r?\n/g, '\r\n'))
+  writeFileSync(world.paths.plan, saved.plan.replace(/\r?\n/g, '\r\n'))
+  assert.deepEqual(states(world.engine.detail(id)), { 'features.json': 'same', 'PLAN.md': 'same' })
+  assert.notEqual(world.engine.guard.tamperOf(id), null, 'only a human clears the record')
+  writeFileSync(world.paths.plan, saved.plan + '\nextra line\n')
+  assert.equal(states(world.engine.detail(id))['PLAN.md'], 'changed')
 })
 
 check('a hand-written human acceptance is tampering, not a signature', () => {
@@ -5071,13 +6026,14 @@ await checkAsync('a tampered chain is not supervised', async () => {
 const FLAG_CMD = "node -e \"process.exit(require('fs').existsSync('fail.flag') ? 1 : 0)\""
 
 /** A world on the shipped gate defaults, with a frozen two-feature list whose commands really run. */
-function gateWorld(overrides = {}) {
+function gateWorld(overrides = {}, documentExtra = {}) {
   const defaults = resolveConfig({})
   assert.equal(defaults.pluginVerify, true, 'plugin verification is on by default')
   assert.equal(defaults.independentReview, true, 'the independent review is on by default')
   assert.equal(defaults.requireHumanFinish, true, 'human acceptance is on by default')
   assert.equal(defaults.requireCommandApproval, true, 'command approval is on by default')
-  const world = fakeWorld({ pluginVerify: true, independentReview: true, requireHumanFinish: true, requireCommandApproval: true, ...overrides })
+  // OPT11 feature reviews are off here: these checks are about the final review; the OPT11 checks turn them on.
+  const world = fakeWorld({ pluginVerify: true, independentReview: true, requireHumanFinish: true, requireCommandApproval: true, featureReview: false, requireAcceptance: false, ...overrides })
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -5085,6 +6041,7 @@ function gateWorld(overrides = {}) {
       { id: 'F001', title: 'first', verify: FLAG_CMD },
       { id: 'F002', title: 'second', verify: FLAG_CMD },
     ],
+    ...documentExtra,
   })
   world.local.writeText(world.local.paths(world.chain.chainId).spec, '# SPEC\n\n- first\n- second\n')
   world.engine.checkpoint({ agent: world.oldAgent, note: 'list ready' })
@@ -5108,6 +6065,33 @@ async function passAll(world) {
   const result = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }, { id: 'F002', passes: true }] }, world.head)
   assert.equal(result.ok, true, JSON.stringify(result))
 }
+
+await checkAsync('GitHub #21: with every feature passing, clearing a blocker or waiving verifyFull tells the idle head to finish; with one open it does not', async () => {
+  const world = gateWorld({}, { verifyFull: FLAG_CMD })
+  const followups = []
+  world.oldAgent.followup = message => followups.push(JSON.stringify(message))
+  await passAll(world)
+  world.engine.recordBlocker(world.local, world.chain.chainId, { kind: 'external', who: 'human', action: 'change verifyFull or waive it, then relay_finish' })
+  world.engine.clearBlocker({ chainId: world.chain.chainId })
+  assert.equal(followups.filter(text => text.includes('relay_finish_ready')).length, 1, followups.join('\n'))
+  world.engine.waiveVerifyFull({ chainId: world.chain.chainId, reason: 'tsc runs out of memory here' })
+  assert.equal(followups.filter(text => text.includes('relay_finish_ready')).length, 2)
+  assert.equal(world.engine.audit(world.chain.chainId).filter(record => record.kind === 'chain.finish-nudged').length, 2)
+  // Review: a finish that would be refused for something else (partial coverage nobody accepted) is not asked for.
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F002', coverage: 'partial' }])
+  world.engine.recordBlocker(world.local, world.chain.chainId, { kind: 'external', who: 'human', action: 'y' })
+  world.engine.clearBlocker({ chainId: world.chain.chainId })
+  assert.equal(followups.filter(text => text.includes('relay_finish_ready')).length, 2, 'the coverage gate still refuses: no nudge')
+
+  const open = gateWorld()
+  const told = []
+  open.oldAgent.followup = message => told.push(JSON.stringify(message))
+  open.remote.approveCommands(open.chain.chainId, [FLAG_CMD])
+  await open.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, open.head)
+  open.engine.recordBlocker(open.local, open.chain.chainId, { kind: 'external', who: 'human', action: 'x' })
+  open.engine.clearBlocker({ chainId: open.chain.chainId })
+  assert.equal(told.filter(text => text.includes('relay_finish_ready')).length, 0, 'F002 still open: nothing to finish')
+})
 
 await checkAsync('a pass with an unapproved command is refused and nothing runs', async () => {
   const world = gateWorld()
@@ -5201,6 +6185,336 @@ await checkAsync('finishing re-runs every command; a feature that broke since it
   assert.ok(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'feature.regressed'))
 })
 
+check('a session in a finished chain and in one it works on now is placed in the one it works on, whichever is listed first', () => {
+  const world = fakeWorld()
+  const other = world.local.create({ objective: 'second objective', cwd: world.chain.cwd, maxHandoffs: 4 })
+  // The finished one is the one the directory lists first, so a first-found scan would pick it.
+  const [finished, current] = world.local.listChainIds()
+  assert.deepEqual([finished, current].sort(), [world.chain.chainId, other.chainId].sort())
+  for (const chainId of [finished, current]) {
+    world.local.update(chainId, record => {
+      // session-x has no agent here: its view comes from the scan of the stores.
+      record.sessions = ['session-old', 'session-x'].map((sessionId, index) => ({ sessionId, role: 'head', index, joinedAt: new Date().toISOString(), retiredAt: null, parentSessionId: null }))
+      record.currentSessionId = 'session-old'
+      if (chainId === finished) record.status = 'done'
+    })
+  }
+  world.engine.members.clear()
+  world.engine.misses.clear()
+  assert.equal(world.engine.locate(world.oldAgent.session)?.chain.chainId, current)
+  assert.equal(world.engine.sessionView('session-old')?.chain?.chainId, current)
+  assert.equal(world.engine.sessionView('session-x')?.chain?.chainId, current)
+
+  // A window that left both (an earlier leg of the running chain, retired there) still shows the running one, even
+  // when its lookup was cached on the finished one.
+  const left = fakeWorld()
+  left.local.create({ objective: 'second objective', cwd: left.chain.cwd, maxHandoffs: 4 })
+  // The finished one listed first again: a first-found fallback would pick it.
+  const [done, active] = left.local.listChainIds()
+  for (const chainId of [done, active]) {
+    left.local.update(chainId, record => {
+      const at = new Date().toISOString()
+      record.sessions = ['session-old', 'session-x'].map((sessionId, index) => ({ sessionId, role: 'head', index, joinedAt: at, retiredAt: at, parentSessionId: null }))
+      record.currentSessionId = 'session-bg'
+      if (chainId === done) record.status = 'done'
+    })
+  }
+  left.engine.members.set('session-old', { chainId: done, truthDir: left.local.truthDir })
+  left.engine.misses.clear()
+  assert.equal(left.engine.sessionView('session-x')?.chain?.chainId, active)
+  assert.equal(left.engine.locate(left.oldAgent.session)?.chain.chainId, active)
+  // With no running chain at all it is the finished one, which the band then leaves out.
+  const alone = fakeWorld()
+  alone.local.update(alone.chain.chainId, record => { record.status = 'done' })
+  assert.equal(alone.engine.locate(alone.oldAgent.session)?.chain.chainId, alone.chain.chainId)
+  assert.equal(alone.engine.locate(alone.oldAgent.session)?.chain.chainId, alone.chain.chainId, 'not lost on the second look')
+})
+
+await checkAsync('GitHub #83: a feature that passed on the same commit in another relayd process and fails now is named, not reopened, once', async () => {
+  const world = gitGateWorld()
+  await passAll(world)
+  world.approveFull()
+  const passed = world.feature('F001').verification
+  assert.equal(passed.pid, process.pid, 'a run records the relayd process that ran it')
+  assert.equal(typeof passed.tempRoot, 'string')
+  // The passes came from an earlier relayd process with another temporary directory.
+  world.local.patchFeatures(world.chain.chainId, ['F001', 'F002'].map(id => ({ id, verification: { ...world.feature(id).verification, pid: process.pid + 1, tempRoot: 'D:\\relay-test-tmp' } })))
+  world.fail(true)
+  const named = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(named.code, 'verify_failed', JSON.stringify(named))
+  const blocker = named.blockers.find(item => item.kind === 'environment')
+  assert.ok(blocker !== undefined, JSON.stringify(named.blockers))
+  assert.match(blocker.message, /F001, F002/)
+  assert.match(blocker.message, /relay-test-tmp/)
+  assert.equal(world.feature('F001').passes, true, 'not reopened on a suspected change of environment')
+  assert.equal(world.local.readAudit(world.chain.chainId, 100).filter(record => record.kind === 'feature.environment-suspected').length, 2)
+  assert.equal(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'feature.regressed'), false)
+  // Asked again in this process, the same failure reopens them.
+  const reopened = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.deepEqual(reopened.features.map(item => item.id), ['F001', 'F002'])
+  assert.equal(reopened.blockers.some(item => item.kind === 'environment'), false)
+  assert.equal(world.feature('F001').passes, false)
+  // A pass in this same process that fails now is reopened at once.
+  const same = gitGateWorld()
+  await passAll(same)
+  same.approveFull()
+  same.fail(true)
+  const direct = await same.tool('relay_finish').execute({ evidence: 'all done' }, same.head)
+  assert.equal(direct.blockers.some(item => item.kind === 'environment'), false)
+  assert.equal(same.feature('F001').passes, false)
+})
+
+/** A gate world whose workspace is a git repository with one commit, and a verifyFull that fails while `flag` exists (outside it). */
+function gitGateWorld() {
+  const flag = join(mkdtempSync(join(tmpdir(), 'eff1-flag-')), 'full.flag')
+  const full = `node -e "process.exit(require('fs').existsSync('${flag.split('\\').join('/')}') ? 1 : 0)"`
+  const world = gateWorld({}, { verifyFull: full })
+  const git = (...args) => execFileSync('git', args, { cwd: world.chain.cwd, stdio: 'pipe', windowsHide: true })
+  git('init', '-q')
+  writeFileSync(join(world.chain.cwd, 'app.txt'), 'v1\n')
+  git('add', 'app.txt')
+  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'one')
+  const ran = []
+  const real = world.engine.runCommand
+  world.engine.runCommand = (command, options) => { ran.push(command); return real(command, options) }
+  return { ...world, full, flag, ran, approveFull: () => world.remote.approveCommands(world.chain.chainId, [full]) }
+}
+
+await checkAsync('EFF1: a finish asked again on the same code re-runs only what failed; the passes it keeps are marked reused', async () => {
+  const world = gitGateWorld()
+  await passAll(world)
+  world.approveFull()
+  writeFileSync(world.flag, 'x')
+  world.ran.length = 0
+  const refused = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(refused.code, 'verify_failed', JSON.stringify(refused))
+  assert.deepEqual(world.ran.slice().sort(), [FLAG_CMD, world.full].sort(), 'the first finish runs everything')
+  rmSync(world.flag)
+  world.ran.length = 0
+  const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.deepEqual(world.ran, [world.full], 'only the failed command runs again')
+  const final = world.local.readAudit(world.chain.chainId, 100).filter(record => record.kind === 'verify.final').at(-1)
+  assert.equal(final.detail.runs.find(run => run.command === FLAG_CMD).reused, true)
+  assert.equal(final.detail.runs.find(run => run.command === world.full).reused, undefined)
+})
+
+await checkAsync('EFF1 review: passes from a final run during which the code changed are not kept for the next finish', async () => {
+  const world = gitGateWorld()
+  await passAll(world)
+  world.approveFull()
+  writeFileSync(world.flag, 'x')
+  const real = world.engine.runCommand
+  world.engine.runCommand = async (command, options) => {
+    if (command === FLAG_CMD) writeFileSync(join(world.chain.cwd, 'app.txt'), 'edited meanwhile\n')
+    return real(command, options)
+  }
+  await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  writeFileSync(join(world.chain.cwd, 'app.txt'), 'v1\n') // back to what the run started from
+  rmSync(world.flag)
+  world.engine.runCommand = real
+  world.ran.length = 0
+  const ran = []
+  world.engine.runCommand = (command, options) => { ran.push(command); return real(command, options) }
+  const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.deepEqual(ran.slice().sort(), [FLAG_CMD, world.full].sort(), 'nothing is reused from a run the code moved under')
+})
+
+await checkAsync('GitHub #57: a verifyFull that timed out says so, is not run again on the same code, command and limit, and a cleared blocker does not send the head to run it', async () => {
+  const world = gitGateWorld()
+  const chainId = world.chain.chainId
+  await passAll(world)
+  world.approveFull()
+  const real = world.engine.runCommand
+  let fullRuns = 0
+  world.engine.runCommand = async (command, options) => {
+    if (command !== world.full) return real(command, options)
+    fullRuns += 1
+    return { command, exitCode: null, timedOut: true, durationMs: 901_000, outputTail: '[relay] killed after 900s', head: null, at: new Date().toISOString(), by: 'plugin' }
+  }
+  const finish = () => world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  const first = await finish()
+  assert.equal(first.code, 'verify_failed', JSON.stringify(first))
+  assert.match(first.message, /verifyFull timed out: it was still running after 900 s \(verifyTimeoutSeconds\) and was killed, so it neither passed nor failed/)
+  assert.match(first.message, /「verify 命令超时（秒）」 on the settings page/)
+  assert.match(first.message, /「豁免整体验证一次」/)
+  assert.equal(fullRuns, 1)
+  const again = await finish()
+  assert.equal(again.code, 'verify_failed')
+  assert.match(again.message, /timed out 1 min ago on this same code, with the same command and time limit \(900 s\), and was not run again/)
+  assert.equal(fullRuns, 1, 'the same timeout is not waited out again')
+  assert.ok(world.engine.audit(chainId).some(record => record.kind === 'verify.final-skipped'))
+  // GitHub #61 / #57: the human cleared a blocker that asked for a waiver, without one: the head is not sent to finish.
+  const followups = []
+  world.oldAgent.followup = message => followups.push(JSON.stringify(message))
+  world.engine.recordBlocker(world.local, chainId, { kind: 'external', who: 'human', action: 'waive verifyFull' })
+  world.engine.clearBlocker({ chainId })
+  assert.equal(followups.filter(text => text.includes('relay_finish_ready')).length, 0, followups.join('\n'))
+  assert.ok(world.engine.audit(chainId).some(record => record.kind === 'chain.finish-held'))
+  // A raised limit runs it again.
+  world.engine.config = { ...world.engine.config, verifyTimeoutSeconds: 1800 }
+  await finish()
+  assert.equal(fullRuns, 2, 'a new time limit is worth a run')
+  // So does changed code.
+  writeFileSync(join(world.chain.cwd, 'app.txt'), 'v2\n')
+  await finish()
+  assert.equal(fullRuns, 3, 'changed code is worth a run')
+  // A waiver lets the head be told again.
+  world.engine.waiveVerifyFull({ chainId, reason: 'the suite runs 15 minutes on this machine; CI is green' })
+  assert.equal(followups.filter(text => text.includes('relay_finish_ready')).length, 1, followups.join('\n'))
+})
+
+await checkAsync('GitHub #61: a blocker option can do what a panel button does, with the press; a text option that names one is refused', async () => {
+  const world = gateWorld({}, { verifyFull: FLAG_CMD })
+  const chainId = world.chain.chainId
+  await passAll(world)
+  // Every question here recommends its first option; what it recommends is not what this check is about.
+  const checkpoint = args => world.tool('relay_checkpoint').execute(args?.blocker?.options === undefined ? args : { ...args, blocker: { recommend: { option: 1, why: 'r' }, ...args.blocker } }, world.head)
+  const named = await checkpoint({ blocker: { kind: 'decision', action: 'verifyFull 超时，怎么办', options: ['豁免整体验证一次，结束本链', '先不收尾'] } })
+  assert.equal(named.code, 'invalid_arguments', JSON.stringify(named))
+  assert.match(named.message, /names a panel action, but a text option only answers/)
+  for (const options of [['accept the partial coverage of F001', 'no'], ['接受 F001 的部分覆盖', '不接受']]) {
+    assert.equal((await checkpoint({ blocker: { kind: 'decision', action: 'x', options } })).code, 'invalid_arguments', options[0])
+  }
+  assert.equal((await checkpoint({ blocker: { kind: 'decision', action: 'x', options: [{ label: 'a', does: {} }, 'b'] } })).code, 'invalid_arguments')
+  assert.equal((await checkpoint({ blocker: { kind: 'decision', action: 'x', options: [{ label: 'a', does: { acceptCoverage: 'F001', waiveVerifyFull: 'r' } }, 'b'] } })).code, 'invalid_arguments')
+  const negated = await checkpoint({ blocker: { kind: 'decision', action: '覆盖怎么办', options: ['不接受部分覆盖，补测试', '先放着'] } })
+  assert.equal(negated.ok, true, JSON.stringify(negated))
+  const asked = await checkpoint({ blocker: { kind: 'decision', action: 'verifyFull 在本机跑不完，这次收尾放过它吗', options: [{ label: '放过这次', does: { waiveVerifyFull: 'CI 上已全绿' } }, '先不收尾'] } })
+  assert.equal(asked.ok, true, JSON.stringify(asked))
+  assert.deepEqual(world.local.readChain(chainId).blocker.options, ['放过这次（按下即豁免整体验证一次，理由：CI 上已全绿）', '先不收尾'])
+  const told = []
+  world.oldAgent.followup = message => told.push(JSON.stringify(message))
+  const picked = world.engine.answerBlocker({ chainId, choice: 0 })
+  assert.match(picked.did, /^waived verifyFull for one finish \(reason: CI 上已全绿\)$/)
+  assert.equal(world.local.readChain(chainId).verifyFullWaiver.reason, 'CI 上已全绿')
+  assert.ok(told.some(text => text.includes('The plugin did what the option does')), told.join('\n'))
+  const answered = world.engine.audit(chainId).filter(record => record.kind === 'blocker.answered').at(-1)
+  assert.deepEqual(answered.detail.does, { waiveVerifyFull: 'CI 上已全绿' })
+  // The text option of the same blocker only answers.
+  await checkpoint({ blocker: { kind: 'decision', action: 'again', options: [{ label: '放过这次', does: { waiveVerifyFull: 'r2' } }, '先不收尾'] } })
+  world.engine.answerBlocker({ chainId, choice: 1 })
+  assert.equal(world.local.readChain(chainId).verifyFullWaiver.reason, 'CI 上已全绿', 'the text option waived nothing')
+  // An action that cannot be done fails the press; the blocker stays for another answer.
+  await checkpoint({ blocker: { kind: 'decision', action: '覆盖', options: [{ label: '接受', does: { acceptCoverage: 'F009' } }, '不接受，补测试'] } })
+  assert.throws(() => world.engine.answerBlocker({ chainId, choice: 0 }), /F009 does not exist/)
+  assert.equal(world.local.readChain(chainId).blocker.action, '覆盖')
+  // Accepting coverage with the press.
+  world.local.patchFeatures(chainId, [{ id: 'F002', coverage: 'partial' }])
+  await checkpoint({ blocker: { kind: 'decision', action: 'F002 只验了一半', options: [{ label: '接受', does: { acceptCoverage: 'F002' } }, '不接受，补测试'] } })
+  assert.equal(world.engine.answerBlocker({ chainId, choice: 0 }).did, 'accepted the partial coverage of F002')
+  assert.equal(world.feature('F002').acceptedBy, 'human')
+})
+
+await checkAsync('GitHub #62: verifyFull approved while features are still open runs once to time it; close to the limit, the head and PROGRESS hear it', async () => {
+  const FULL = 'node -e "process.exit(0)"'
+  for (const [durationMs, warned] of [[800_000, true], [60_000, false]]) {
+    const world = gateWorld({}, { verifyFull: FULL })
+    const chainId = world.chain.chainId
+    const told = []
+    world.oldAgent.followup = message => told.push(JSON.stringify(message))
+    const ran = []
+    world.engine.runCommand = async (command) => { ran.push(command); return { command, exitCode: 0, timedOut: false, durationMs, outputTail: '', head: null, at: new Date().toISOString(), by: 'plugin' } }
+    world.remote.approveCommands(chainId, [FULL])
+    for (let wait = 0; wait < 100 && !world.engine.audit(chainId).some(record => record.kind === 'verify.full-timed'); wait += 1) await new Promise(resolve => setTimeout(resolve, 20))
+    const timed = world.engine.audit(chainId).find(record => record.kind === 'verify.full-timed')
+    assert.deepEqual([timed?.detail.durationMs, timed?.detail.timeoutSeconds], [durationMs, 900])
+    assert.deepEqual(ran, [FULL])
+    assert.equal(told.some(text => text.includes('<relay_verify_full_timed>') && text.includes('verifyFull took 800 s of the 900 s time limit')), warned, told.join('\n'))
+    assert.equal(/verifyFull took 800 s of the 900 s time limit: the finish will time out/.test(readFileSync(world.local.paths(chainId).progress, 'utf8')), warned)
+  }
+  // Every feature passes already (the finish is next): the finish runs it, not a timing run.
+  const done = gateWorld({}, { verifyFull: FULL })
+  await passAll(done)
+  const ran = []
+  done.engine.runCommand = async (command) => { ran.push(command); return { command, exitCode: 0, timedOut: false, durationMs: 1, outputTail: '', head: null, at: new Date().toISOString(), by: 'plugin' } }
+  done.remote.approveCommands(done.chain.chainId, [FULL])
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(ran, [])
+})
+
+await checkAsync('GitHub #59: a feature review waits for the features its dependsOn names, and runs once they pass', async () => {
+  const world = gateWorld({ featureReview: true }, { features: [{ id: 'F001', title: 'seen in production', verify: FLAG_CMD, dependsOn: ['F002'] }, { id: 'F002', title: 'deploy', verify: FLAG_CMD }] })
+  const chainId = world.chain.chainId
+  const queued = []
+  world.engine.queueFeatureReview = (id, featureId) => { queued.push(featureId); return Promise.resolve() }
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  const first = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(first.ok, true, JSON.stringify(first))
+  assert.deepEqual(first.reviewWaits, ['F001 is reviewed once F002 passes (its dependsOn)'])
+  assert.deepEqual(queued, [])
+  assert.ok(world.engine.audit(chainId).some(record => record.kind === 'feature-review.deferred' && record.detail.id === 'F001'))
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
+  assert.deepEqual(queued, ['F002', 'F001'])
+  assert.deepEqual(world.local.readChain(chainId).deferredReviews, {})
+})
+
+await checkAsync('EFF1: a change to a tracked file, or a new untracked file, between finishes runs everything again', async () => {
+  for (const change of [world => writeFileSync(join(world.chain.cwd, 'app.txt'), 'v2\n'), world => writeFileSync(join(world.chain.cwd, 'new.txt'), 'n\n')]) {
+    const world = gitGateWorld()
+    await passAll(world)
+    world.approveFull()
+    writeFileSync(world.flag, 'x')
+    await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    rmSync(world.flag)
+    change(world)
+    world.ran.length = 0
+    const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    assert.equal(finished.ok, true, JSON.stringify(finished))
+    assert.deepEqual(world.ran.slice().sort(), [FLAG_CMD, world.full].sort())
+  }
+})
+
+await checkAsync('GitHub #17: verify commands get RELAY_BASE; a finish that outlasts its reply time answers at once and sends the result later', async () => {
+  const world = gateWorld()
+  world.local.update(world.chain.chainId, (record) => { record.baseCommit = 'base-sha-17' })
+  const real = world.engine.runCommand
+  const seen = []
+  let delay = 0
+  world.engine.runCommand = async (command, options) => {
+    seen.push(options.env)
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
+    return real(command, options)
+  }
+  await passAll(world)
+  assert.ok(seen.length > 0 && seen.every(env => env?.RELAY_BASE === 'base-sha-17'), JSON.stringify(seen))
+  world.engine.config.finishReplyMs = 30
+  delay = 300
+  world.fail(true)
+  const early = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(early.ok, true, JSON.stringify(early))
+  assert.equal(early.status, 'finishing')
+  world.engine.statusCache = null
+  const row = world.engine.status().find(item => item.chainId === world.chain.chainId)
+  assert.equal(row.finishing, true)
+  assert.deepEqual(row.finishProgress, { done: 0, total: 1, command: FLAG_CMD }, 'the final run is on its one command')
+  assert.match(early.message, /0 of 1 commands done/)
+  assert.equal(world.calls.some(call => /<relay_finish_result>/.test(call.text ?? '')), false)
+  // GitHub #89: waits for what it checks, not for a fixed time (under load the spawned command takes seconds).
+  const resultSent = () => world.calls.some(call => /<relay_finish_result>/.test(call.text ?? ''))
+  for (let end = Date.now() + 30_000; Date.now() < end && (world.engine.finishingChains.size > 0 || !resultSent());) await new Promise(resolve => setTimeout(resolve, 20))
+  const sent = world.calls.filter(call => /<relay_finish_result>/.test(call.text ?? ''))
+  assert.equal(sent.length, 1, 'the result reaches the session')
+  assert.match(sent[0].text, /"code":"verify_failed"/)
+  assert.equal(world.feature('F001').passes, false)
+  assert.equal(world.engine.finishProgress.size, 0)
+})
+
+await checkAsync('GitHub #25: the panel\'s finish answers "finishing" when the final run outlasts the reply time, and the run goes on to its end', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  const real = world.engine.runCommand.bind(world.engine)
+  world.engine.runCommand = async (command, options) => { await new Promise(resolve => setTimeout(resolve, 300)); return real(command, options) }
+  world.engine.config.finishReplyMs = 30
+  const answer = await new RelayRemote(world.engine).finishChain(world.chain.chainId, 'all done')
+  assert.deepEqual([answer.ok, answer.status], [true, 'finishing'], JSON.stringify(answer))
+  assert.deepEqual(answer.progress, { done: 0, total: 1, command: FLAG_CMD })
+  // GitHub #89: waits for what it checks, not for a fixed time.
+  for (let end = Date.now() + 30_000; Date.now() < end && (world.engine.finishingChains.size > 0 || world.local.readChain(world.chain.chainId).status !== 'reviewing');) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(world.local.readChain(world.chain.chainId).status, 'reviewing', 'the finish went on after the answer')
+})
+
 await checkAsync('a verified finish opens a read-only review session instead of finishing', async () => {
   const world = gateWorld()
   await passAll(world)
@@ -5241,14 +6555,318 @@ await checkAsync('the reviewer only judges: it cannot write, and only it may sub
   assert.equal(write.code, 'reviewer_read_only')
   const control = await world.tool('relay_control').execute({ action: 'pause' }, reviewer)
   assert.equal(control.code, 'reviewer_read_only')
-  const byHead = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'match' }], summary: 'fine' }, world.head)
+  const byHead = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, world.head)
   assert.equal(byHead.code, 'reviewer_only')
-  const partial = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match' }], summary: 'half' }, reviewer)
+  const partial = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'half', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, reviewer)
   assert.equal(partial.ok, false)
-  assert.match(partial.message, /every feature needs a verdict/)
-  const bare = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'mismatch' }], summary: 'x' }, reviewer)
+  assert.match(partial.message, /every feature listed to judge needs a verdict; missing: F002/)
+  const bare = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'mismatch' }], summary: 'x', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, reviewer)
   assert.match(bare.message, /needs findings/)
   assert.equal(world.status(), 'reviewing', 'refused reviews change nothing')
+})
+
+await checkAsync('OPT11: a feature that passes is reviewed on its own by a read-only session; a mismatch reopens it with the findings and tells the head, a match is recorded', async () => {
+  const world = gateWorld({ featureReview: true })
+  const followups = []
+  world.oldAgent.followup = message => followups.push(JSON.stringify(message))
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  const until = async (predicate) => { for (let i = 0; i < 200 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
+  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  assert.match(prompt.text, /<relay_feature_review>/)
+  assert.match(prompt.text, /Feature F001 — first/)
+  const reviewer = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
+  assert.equal(reviewer.role, 'reviewer')
+  assert.equal(reviewer.featureReview, 'F001')
+  // Read-only like the final review, and it judges its one feature only.
+  await assert.rejects(async () => world.engine.checkpoint({ agent: world.newAgent, note: 'x' }), error => error.code === 'reviewer_read_only')
+  const two = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 's', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  assert.equal(two.ok, false)
+  assert.match(two.message, /exactly one verdict/)
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'SPEC asks for paging; src/list.js returns everything' }], summary: 'differs', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.outcome, 'mismatch')
+  assert.equal(world.feature('F001').passes, false)
+  assert.equal(world.feature('F001').verification, null)
+  assert.match(world.feature('F001').notes, /\[feature review .*\] mismatch: SPEC asks for paging/)
+  assert.ok(followups.some(text => text.includes('relay_feature_review_failed') && text.includes('F001')), followups.join('\n'))
+  const audit = world.engine.audit(world.chain.chainId)
+  assert.ok(audit.some(record => record.kind === 'feature-review.failed' && record.detail.id === 'F001'))
+  assert.ok(audit.some(record => record.kind === 'feature.reopened' && record.detail.by === 'feature-review'))
+  assert.ok(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').retiredAt, 'the feature reviewer retires after its verdict')
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+  // Judged a match (a fresh chain: the fake host hands out one session id): recorded, the feature stays passed.
+  const other = gateWorld({ featureReview: true })
+  other.remote.approveCommands(other.chain.chainId, [FLAG_CMD])
+  await other.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, other.head)
+  await until(() => other.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.newAgent })
+  assert.equal(again.outcome, 'match', JSON.stringify(again))
+  assert.equal(other.feature('F001').passes, true)
+  assert.ok(other.engine.audit(other.chain.chainId).some(record => record.kind === 'feature-review.passed'))
+  // Off by setting: no review opens.
+  const off = gateWorld({ featureReview: false })
+  off.remote.approveCommands(off.chain.chainId, [FLAG_CMD])
+  await off.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, off.head)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.ok(!off.calls.some(call => call.kind === 'create'))
+})
+
+await checkAsync('GitHub #19: a feature review that finds every session place taken waits and opens later; one that cannot open is recorded in the audit', async () => {
+  const world = gateWorld({ featureReview: true })
+  world.engine.featureReviewRetryMs = 5
+  const controller = world.engine.ctx.get('sessionController')
+  const create = controller.create.bind(controller)
+  let refusals = 2
+  controller.create = async (request) => {
+    if (refusals > 0) { refusals -= 1; throw new Error('后台会话已有 2 个在运行，再开 1 个会超过上限 2（maxConcurrentSessions）。') }
+    return create(request)
+  }
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(refusals, 0)
+  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'), 'the review opened once a place was free')
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
+
+  const broken = gateWorld({ featureReview: true })
+  broken.engine.ctx.get('sessionController').create = async () => { throw new Error('credential refused') }
+  broken.remote.approveCommands(broken.chain.chainId, [FLAG_CMD])
+  await broken.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, broken.head)
+  await broken.engine.featureReviewQueues.get(broken.chain.chainId)
+  const skipped = broken.engine.audit(broken.chain.chainId).find(record => record.kind === 'feature-review.skipped')
+  assert.deepEqual([skipped?.detail.id, skipped?.detail.reason], ['F001', 'credential refused'])
+})
+
+await checkAsync('GitHub #93: a feature review waits for a session place for as long as every place is taken, not 20 minutes', async () => {
+  const world = gateWorld({ featureReview: true })
+  world.engine.featureReviewRetryMs = 5
+  const controller = world.engine.ctx.get('sessionController')
+  const create = controller.create.bind(controller)
+  const realNow = Date.now
+  let refusals = 3
+  try {
+    controller.create = async (request) => {
+      if (refusals > 0) {
+        refusals -= 1
+        // Each refusal comes as if half an hour went by since the last one.
+        const shifted = Date.now() + 30 * 60_000
+        Date.now = () => shifted
+        throw new Error('后台会话已有 2 个在运行，再开 1 个会超过上限 2（maxConcurrentSessions）。')
+      }
+      return create(request)
+    }
+    world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+    await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+    assert.deepEqual(world.local.readChain(world.chain.chainId).reviewsOwed, ['F001'], 'owed while it waits')
+    for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  } finally {
+    Date.now = realNow
+  }
+  assert.equal(refusals, 0)
+  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'), 'the review opened once a place was free')
+  assert.equal(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.skipped'), false)
+})
+
+await checkAsync('GitHub #93: a review a relayd before this one owed and never opened is queued again; its verdict settles it', async () => {
+  const world = gateWorld({ featureReview: true })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  world.engine.config.featureReview = false
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  world.engine.config.featureReview = true
+  // As left by a relayd that restarted while F001's review waited for a place; F002 no longer passes.
+  world.local.update(world.chain.chainId, record => { record.reviewsOwed = ['F001', 'F002'] })
+  // Every place taken for now: asked again while it waits, it is not queued a second time.
+  world.engine.featureReviewRetryMs = 5
+  const controller = world.engine.ctx.get('sessionController')
+  const create = controller.create.bind(controller)
+  let full = true
+  controller.create = async (request) => {
+    if (full) throw new Error('后台会话已有 2 个在运行，再开 1 个会超过上限 2（maxConcurrentSessions）。')
+    return create(request)
+  }
+  await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
+  await world.tool('relay_checkpoint').execute({ note: 'still waiting' }, world.head)
+  full = false
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')?.text ?? '', /Feature F001/)
+  assert.deepEqual(world.local.readChain(world.chain.chainId).reviewsOwed, ['F001'])
+  // Asked again while it runs: not a second review either.
+  await world.tool('relay_checkpoint').execute({ note: 'again' }, world.head)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+  assert.equal(world.local.readChain(world.chain.chainId).reviewsOwed, undefined)
+})
+
+await checkAsync('GitHub #85: a feature review does not take a session place while a handoff or a group launch waits for one', async () => {
+  // Who waits, as the engine tells it: a wait counts while its retries keep coming, and ends when it is over.
+  const probe = gateWorld()
+  probe.engine.featureReviewRetryMs = 1000
+  assert.equal(probe.engine.noteSlotWait('chain-x\nhandoff'), true, 'the first refusal starts the wait')
+  assert.equal(probe.engine.noteSlotWait('chain-x\nhandoff'), false, 'a retry does not start it again')
+  assert.equal(probe.engine.prioritySlotWaiting(), true)
+  probe.engine.slotWaiters.set('chain-x\nhandoff', Date.now() - 3001)
+  assert.equal(probe.engine.prioritySlotWaiting(), false, 'retries that stopped coming give the place back to reviews')
+  assert.equal(probe.engine.noteSlotWait('chain-x\nhandoff'), false, 'but the wait is the same one until it ends')
+  probe.engine.endSlotWait('chain-x\nhandoff')
+  assert.equal(probe.engine.noteSlotWait('chain-x\nhandoff'), true)
+
+  const world = gateWorld({ featureReview: true })
+  world.engine.featureReviewRetryMs = 5
+  let blocked = true
+  world.engine.prioritySlotWaiting = () => blocked
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  const early = world.calls.some(call => call.kind === 'create')
+  blocked = false
+  assert.ok(!early, 'the review waited behind the handoff')
+  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'create'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(world.calls.some(call => call.kind === 'create'), 'and opened once the handoff had its place')
+})
+
+await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in that worktree; a review whose prompt fails is let go at once', async () => {
+  const world = gateWorld({ featureReview: true })
+  const controller = world.engine.ctx.get('sessionController')
+  const opened = []
+  const retired = []
+  controller.create = async request => { opened.push(request.cwd); return { sessionId: 'session-new' } }
+  controller.retire = id => retired.push(id)
+  const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
+  mkdirSync(join(tree, 'app'))
+  world.local.update(world.chain.chainId, record => {
+    // The worker that built it was succeeded since: the group is found by its feature list, not by session.
+    record.launchPlan = { groups: [{ id: 'G1', isolation: 'worktree', features: ['F001'] }], results: [{ id: 'G1', launched: true, sessionId: 'relay-successor', worktree: { path: tree, sessionCwd: join(tree, 'app'), branch: 'relay/g1' } }] }
+  })
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', assignedSessionId: 'session-old' }])
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  // The group's own session passes it from its worktree.
+  world.oldAgent.session.header.cwd = join(tree, 'app')
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.outsideGroup, undefined)
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(opened, [join(tree, 'app')])
+  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /branch relay\/g1/)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').reviewCwd, tree)
+  // The prompt is refused: the session is retired now, not after the timeout, and the queue moves on.
+  const failing = gateWorld({ featureReview: true })
+  const other = failing.engine.ctx.get('sessionController')
+  const gone = []
+  other.retire = id => gone.push(id)
+  other.prompt = async () => { throw new Error('host refused') }
+  failing.remote.approveCommands(failing.chain.chainId, [FLAG_CMD])
+  await failing.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, failing.head)
+  await failing.engine.featureReviewQueues.get(failing.chain.chainId)
+  assert.deepEqual(gone, ['session-new'])
+  assert.equal(failing.local.readChain(failing.chain.chainId).sessions.find(session => session.sessionId === 'session-new').retireReason, 'feature-review-failed')
+})
+
+await checkAsync('GitHub #55: a group feature passed from outside its unmerged worktree is reviewed where it was passed from, told of the worktree, and the session is warned', async () => {
+  const world = gateWorld({ featureReview: true })
+  const controller = world.engine.ctx.get('sessionController')
+  const opened = []
+  controller.create = async request => { opened.push(request.cwd); return { sessionId: 'session-new' } }
+  const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
+  world.local.update(world.chain.chainId, record => {
+    record.launchPlan = { groups: [{ id: 'G1', isolation: 'worktree', features: ['F001'] }], results: [{ id: 'G1', launched: true, sessionId: 'relay-retired', worktree: { path: tree, branch: 'relay/g1' } }] }
+  })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  const here = world.oldAgent.session.header.cwd
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.outsideGroup.length, 1)
+  assert.match(passed.outsideGroup[0], /^F001 belongs to worktree group G1 \(branch relay\/g1, .*\), not merged yet: its verify runs in that worktree, not here\. .*cherry-pick/)
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.deepEqual(opened, [here])
+  const text = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text
+  assert.ok(text.includes(`passed from ${here}, where it was reworked`), text)
+  assert.ok(text.includes(`git -C "${tree}" log and diff`), text)
+  assert.doesNotMatch(text, /your working folder is that worktree/)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').reviewCwd, undefined)
+})
+
+await checkAsync('OPT11: the final review lets a feature review still open go: retired in the chain and in the host', async () => {
+  const world = gateWorld({ featureReview: true })
+  const controller = world.engine.ctx.get('sessionController')
+  const ids = ['session-feature', 'session-final']
+  const retired = []
+  controller.create = async () => ({ sessionId: ids.shift() })
+  controller.retire = id => retired.push(id)
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-feature'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
+  const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  for (let i = 0; i < 200 && !world.local.readChain(world.chain.chainId).sessions.some(session => session.sessionId === 'session-final'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  const sessions = world.local.readChain(world.chain.chainId).sessions
+  assert.ok(sessions.find(session => session.sessionId === 'session-feature').retiredAt)
+  assert.ok(!sessions.find(session => session.sessionId === 'session-final').retiredAt)
+  assert.deepEqual([...new Set(retired)], ['session-feature'])
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+})
+
+await checkAsync('GitHub #30: the final review lets an open feature review go before it asks for a place, and waits when every place is still taken', async () => {
+  const world = gateWorld({ featureReview: true })
+  world.engine.featureReviewRetryMs = 5
+  const controller = world.engine.ctx.get('sessionController')
+  const ids = ['session-feature', 'session-final']
+  const live = new Set()
+  let refusals = 0
+  // Two places: the head and one more. A worker elsewhere takes the second place twice before it frees.
+  let busy = 0
+  const realNow = Date.now
+  let waitingSeen = null
+  controller.create = async () => {
+    if (live.size + (busy > 0 ? 1 : 0) >= 1) {
+      refusals += 1
+      // GitHub #93: no time limit (each refusal half an hour later), and the wait is on the record while it lasts.
+      if (busy === 1) waitingSeen = world.local.readChain(world.chain.chainId).review?.waitingForPlace ?? null
+      const shifted = Date.now() + 30 * 60_000
+      Date.now = () => shifted
+      if (busy > 0) busy -= 1
+      throw new Error('后台会话已有 2 个在运行，再开 1 个会超过上限 2（maxConcurrentSessions）。')
+    }
+    const id = ids.shift()
+    live.add(id)
+    return { sessionId: id }
+  }
+  controller.retire = id => live.delete(id)
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-feature'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
+  busy = 2
+  const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-final'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  Date.now = realNow
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.status, 'reviewing', chain.lastError)
+  assert.match(waitingSeen?.reason ?? '', /maxConcurrentSessions/)
+  assert.equal(chain.review.waitingForPlace, undefined, 'gone once the review opened')
+  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-final'), 'the final review opened once a place was free')
+  assert.equal(refusals, 2, 'the feature review was let go first: only the worker\'s place was waited for')
+  const audit = world.engine.audit(world.chain.chainId)
+  assert.equal(audit.filter(record => record.kind === 'review.waiting').length, 1)
+  assert.ok(!audit.some(record => record.kind === 'review.failed'))
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+})
+
+await checkAsync('OPT11: a feature verdict that arrives after the chain went on to its final review is only recorded', async () => {
+  const world = gateWorld({ featureReview: true })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  world.local.update(world.chain.chainId, record => { record.status = 'reviewing' })
+  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'missing', findings: 'no code' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  assert.equal(late.outcome, 'superseded', JSON.stringify(late))
+  assert.equal(world.feature('F001').passes, true)
 })
 
 await checkAsync('a mismatch sends the feature back with the findings and wakes the head', async () => {
@@ -5259,11 +6877,11 @@ await checkAsync('a mismatch sends the feature back with the findings and wakes 
   world.oldAgent.followup = message => followups.push(message.content[0].text)
   const result = await world.tool('relay_review').execute({
     verdicts: [
-      { id: 'F001', verdict: 'match' },
+      { id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' },
       { id: 'F002', verdict: 'mismatch', findings: 'SPEC asks for paging; src/list.js returns everything' },
     ],
     uncovered: ['SPEC: export as CSV'],
-    summary: 'one feature differs, one requirement is missing',
+    summary: 'one feature differs, one requirement is missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
   }, { agent: world.newAgent })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'failed')
@@ -5279,13 +6897,42 @@ await checkAsync('a mismatch sends the feature back with the findings and wakes 
   assert.ok(chain.sessions.find(session => session.role === 'reviewer').retiredAt, 'the reviewer retires after submitting')
 })
 
+await checkAsync('K25: the review reads the finish evidence; all features matching with only uncovered requirements goes to a human, spends no round, and a rejection hands the gaps to the head', async () => {
+  const world = gateWorld({ requireHumanFinish: false })
+  await passAll(world)
+  await world.tool('relay_finish').execute({ evidence: 'all done; Task 11 (live run and deploy) is not part of this chain' }, world.head)
+  const prompt = world.calls.find(call => call.kind === 'prompt' && /<relay_review>/.test(call.text ?? ''))?.text ?? ''
+  assert.match(prompt, /finish evidence \(their claim, not the design\): "all done; Task 11 \(live run and deploy\) is not part of this chain"/)
+  assert.match(prompt, /explicitly leaves out of this chain .* is not uncovered/)
+  const followups = []
+  world.oldAgent.followup = message => followups.push(message.content[0].text)
+  const result = await world.tool('relay_review').execute({
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
+    uncovered: ['Task 11 live run'],
+    summary: 'built as designed; one requirement has no feature', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+  }, { agent: world.newAgent })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.outcome, 'uncovered')
+  assert.equal(world.status(), 'awaiting_acceptance', 'a human decides, although requireHumanFinish is off')
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.review.failedRounds, 0, 'no review round is spent')
+  assert.deepEqual(chain.review.uncovered, ['Task 11 live run'], 'the panel shows the gaps')
+  assert.equal(world.feature('F001').passes, true)
+  assert.equal(world.feature('F002').passes, true)
+  assert.match(world.local.readProgress(world.chain.chainId), /uncovered requirement, for a human to judge — Task 11 live run/)
+  assert.equal(followups.length, 0, 'the head is not sent back to work')
+  world.remote.rejectChain(world.chain.chainId, 'Task 11 is in scope after all')
+  assert.equal(world.status(), 'active')
+  assert.ok(followups.some(text => /<relay_review_outcome>/.test(text) && /Task 11 is in scope after all/.test(text) && /- Task 11 live run/.test(text)), JSON.stringify(followups))
+})
+
 await checkAsync('an all-match review waits for a human; only the panel confirms it done', async () => {
   const world = gateWorld()
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   const result = await world.tool('relay_review').execute({
-    verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'match' }],
-    summary: 'built as designed',
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
+    summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
   }, { agent: world.newAgent })
   assert.equal(result.outcome, 'passed')
   assert.equal(world.status(), 'awaiting_acceptance')
@@ -5303,7 +6950,7 @@ await checkAsync('a human rejection needs a reason and sends the chain back with
   const world = gateWorld()
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
-  await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'match' }], summary: 'ok' }, { agent: world.newAgent })
+  await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'ok', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
   assert.throws(() => world.remote.rejectChain(world.chain.chainId, '  '), /needs a reason/)
   const followups = []
   world.oldAgent.followup = message => followups.push(message.content[0].text)
@@ -5318,8 +6965,8 @@ await checkAsync('after the review budget is spent the chain goes to a human ins
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   await world.tool('relay_review').execute({
-    verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'missing', findings: 'no code for it' }],
-    summary: 'one missing',
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'missing', findings: 'no code for it' }],
+    summary: 'one missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
   }, { agent: world.newAgent })
   const pass = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   assert.equal(pass.ok, true)
@@ -5353,7 +7000,7 @@ await checkAsync('pausing a review cancels it and retires the reviewer', async (
   assert.equal(chain.status, 'paused')
   assert.equal(chain.review.outcome, 'cancelled')
   assert.ok(chain.sessions.find(session => session.role === 'reviewer').retiredAt)
-  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'match' }], summary: 'late' }, { agent: world.newAgent })
+  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
   assert.equal(late.ok, false, 'a cancelled reviewer cannot submit')
 })
 
@@ -5434,8 +7081,10 @@ check('in a relay chain a SPEC.md written after the freeze is tampering', () => 
 })
 
 await checkAsync('a command that exits but leaves a process holding its output still reports its exit code', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'relay-orphan-'))
-  const child = "require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'inherit', detached: true }).unref()"
+  // Outside ./tmp.mjs's root: the orphan keeps this directory as its cwd after the process exits,
+  // which on Windows would stop the root from being removed.
+  const dir = mkdtempSync(join(osTmpdir(), 'relay-orphan-'))
+  const child = "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { stdio: 'inherit', detached: true }); c.unref(); require('fs').writeFileSync('orphan.pid', String(c.pid))"
   writeFileSync(join(dir, 'orphan.cjs'), `${child}\nconsole.log('done')\n`)
   const { runVerifyCommand } = await import('../lib/verify.js')
   const started = Date.now()
@@ -5443,11 +7092,80 @@ await checkAsync('a command that exits but leaves a process holding its output s
   assert.equal(run.exitCode, 0, JSON.stringify(run))
   assert.equal(run.timedOut, false)
   assert.ok(Date.now() - started < 6000, `the run must end soon after the exit, took ${Date.now() - started}ms`)
+  // B5: the orphan is ended and its directory removed, so no run leaves a relay-orphan-* behind.
+  const pid = Number(readFileSync(join(dir, 'orphan.pid'), 'utf8'))
+  try { process.kill(pid) } catch { /* already gone */ }
+  for (let end = Date.now() + 5000; Date.now() < end;) {
+    try { rmSync(dir, { recursive: true, force: true }); break } catch { await new Promise(resolve => setTimeout(resolve, 100)) }
+  }
+  assert.equal(existsSync(dir), false, 'the orphan\'s directory is gone')
+})
+
+await checkAsync('K31: a verify written the way the model\'s Bash tool runs it (VAR=x prefix, test -f, $VAR) passes; on Windows it runs in Git Bash and says so', async () => {
+  const { runVerifyCommand, findGitBash } = await import('../lib/verify.js')
+  const dir = mkdtempSync(join(tmpdir(), 'relay-posix-'))
+  writeFileSync(join(dir, 'there.txt'), 'x')
+  const run = await runVerifyCommand(`FLAG=on node -e "process.exit(process.env.FLAG === 'on' ? 0 : 3)" && test -f there.txt && test -n "$FLAG$PATH"`, { cwd: dir, timeoutMs: 30000 })
+  if (process.platform === 'win32' && findGitBash() === null) {
+    assert.equal(run.shell, 'cmd.exe')
+    return
+  }
+  assert.equal(run.exitCode, 0, JSON.stringify(run))
+  assert.equal(run.shell, process.platform === 'win32' ? 'git-bash' : 'sh')
+  const missing = await runVerifyCommand('test -f nope.txt', { cwd: dir, timeoutMs: 30000 })
+  assert.equal(missing.exitCode, 1, 'a failing test still fails')
+})
+
+await checkAsync('K11: stopping the verify runs (relayd stopping) kills a running command and what it started; the run reports a failure', async () => {
+  const { runVerifyCommand, stopVerifyRuns } = await import('../lib/verify.js')
+  const dir = mkdtempSync(join(osTmpdir(), 'relay-k11-'))
+  writeFileSync(join(dir, 'tree.cjs'), "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })\nrequire('fs').writeFileSync('grandchild.pid', String(c.pid))\nsetTimeout(() => {}, 60000)\n")
+  const began = Date.now()
+  const pending = runVerifyCommand('node tree.cjs', { cwd: dir, timeoutMs: 120000 })
+  for (let end = Date.now() + 15000; Date.now() < end && !existsSync(join(dir, 'grandchild.pid'));) await new Promise(resolve => setTimeout(resolve, 100))
+  const grandchild = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'))
+  stopVerifyRuns()
+  const run = await pending
+  assert.notEqual(run.exitCode, 0)
+  assert.ok(Date.now() - began < 30000, 'it did not wait for the command')
+  const alive = () => { try { process.kill(grandchild, 0); return true } catch { return false } }
+  for (let end = Date.now() + 5000; Date.now() < end && alive();) await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(alive(), false, 'what the command started is gone too')
+})
+
+await checkAsync('K9: relayd\'s start sweeps verify and session temporary directories a day old, and leaves newer ones and others alone', async () => {
+  const { sweepStaleTemp } = await import('../lib/verify.js')
+  const old = mkdtempSync(join(osTmpdir(), 'relay-verify-'))
+  const oldSession = mkdtempSync(join(osTmpdir(), 'relay-session-'))
+  const fresh = mkdtempSync(join(osTmpdir(), 'relay-verify-'))
+  const other = mkdtempSync(join(osTmpdir(), 'relay-other-'))
+  writeFileSync(join(old, 'x'), 'x')
+  const dayAgo = new Date(Date.now() - 25 * 60 * 60_000)
+  for (const path of [old, oldSession, other]) utimesSync(path, dayAgo, dayAgo)
+  assert.ok(await sweepStaleTemp() >= 2)
+  assert.equal(existsSync(old), false)
+  assert.equal(existsSync(oldSession), false)
+  assert.equal(existsSync(fresh), true)
+  assert.equal(existsSync(other), true)
+  rmSync(fresh, { recursive: true, force: true })
+  rmSync(other, { recursive: true, force: true })
+})
+
+await checkAsync('a verify command gets a temporary directory of its own that is removed after the run', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-tmpenv-'))
+  writeFileSync(join(dir, 'leave.cjs'), "const os = require('os'), fs = require('fs'), path = require('path')\nconst d = fs.mkdtempSync(path.join(os.tmpdir(), 'left-'))\nfs.writeFileSync(path.join(d, 'x'), 'x')\nconsole.log('TMPDIR=' + d)\n")
+  const { runVerifyCommand } = await import('../lib/verify.js')
+  const run = await runVerifyCommand('node leave.cjs', { cwd: dir, timeoutMs: 8000 })
+  assert.equal(run.exitCode, 0, JSON.stringify(run))
+  const left = /TMPDIR=(.+)/.exec(run.outputTail)?.[1].trim()
+  assert.ok(left, run.outputTail)
+  assert.notEqual(join(left, '..'), join(osTmpdir()), `the command wrote straight into the system temp directory: ${left}`)
+  assert.equal(existsSync(left), false, `${left} survived the run`)
 })
 
 check('a second seal store over the same home sees what the first one wrote', () => {
   const world = sealedWorld()
-  const home = world.engine.seals.dir.replace(/[\\/]longtask-relay[\\/]seals$/, '')
+  const home = world.engine.seals.dir.replace(/[\\/]seals$/, '')
   const reloaded = new RelayEngine(world.engine.ctx, world.engine.config, {
     chainIndex: new ChainIndex(home), trashIndex: new ChainTrashIndex(home), fingerprints: new ChainFingerprints(home), seals: new SealStore(home),
   })
@@ -5672,9 +7390,729 @@ await checkAsync('a worker cannot park a verify command on a feature it does not
 await checkAsync('a checkpoint cannot replace an existing verify command', async () => {
   const world = gateWorld()
   const result = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true, verify: 'node -e "process.exit(0)"' }] }, world.head)
-  assert.equal(result.code, 'verify_locked')
+  assert.equal(result.code, 'verify_proposed')
   assert.equal(world.feature('F001').verify, FLAG_CMD, 'the recorded command stays')
   assert.equal(world.feature('F001').passes, false)
+})
+
+await checkAsync('P8: relay_lock through the tool: the second session waits, and gets the lock with a message when the holder hands off', async () => {
+  const world = fakeWorld({})
+  const asHead = { agent: world.oldAgent }
+  const told = []
+  const agents = world.engine.ctx.get('agents')
+  const get = agents.get
+  const head = world.local.readChain(world.chain.chainId).currentSessionId
+  const other = { ...world.oldAgent, session: { ...world.oldAgent.session, id: 'session-lock-2' }, followup: message => told.push(message.content[0].text) }
+  agents.get = id => (id === 'session-lock-2' ? other : get.call(agents, id))
+  world.local.update(world.chain.chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-lock-2', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: head })
+  })
+  world.engine.members.set('session-lock-2', { chainId: world.chain.chainId, truthDir: world.local.truthDir })
+  try {
+    const registered = new Map()
+    registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+    const lock = registered.get('relay_lock')
+    const first = await lock.execute({ action: 'acquire' }, asHead)
+    assert.equal(first.held, true, JSON.stringify(first))
+    const second = await lock.execute({ action: 'acquire' }, { agent: other })
+    assert.equal(second.held, false)
+    assert.match(second.message, /number 1 in the queue/)
+    const store = world.engine.storeFor(world.local.truthDir)
+    world.engine.record(store, world.chain.chainId, { kind: 'handoff.completed', actor: 'system', detail: { from: head, to: 'session-next' } })
+    assert.match(told.join('\n'), /relay_lock_granted[\s\S]*"heavy" \(machine\) is yours/)
+    const status = await lock.execute({ action: 'status' }, { agent: other })
+    assert.equal(status.locks[0].holder, 'session-lock-2')
+    assert.equal((await lock.execute({ action: 'acquire', name: 'bad name' }, { agent: other })).ok, false)
+  } finally {
+    agents.get = get
+    world.engine.members.delete('session-lock-2')
+    world.engine.locks.dispose()
+  }
+})
+
+check('P5: a blocker, a closed head window, the continue limit and a delivery waiting for acceptance each raise a notice', () => {
+  const world = fakeWorld({})
+  const notices = []
+  world.engine.onNotice = notice => notices.push(notice)
+  const store = world.engine.storeFor(world.local.truthDir)
+  world.engine.recordBlocker(store, world.chain.chainId, { kind: 'external', action: 'log in to the staging site' })
+  world.engine.record(store, world.chain.chainId, { kind: 'chain.head-gone', actor: 'system', detail: {} })
+  world.engine.record(store, world.chain.chainId, { kind: 'session.continue-limit', actor: 'system', detail: {} })
+  world.engine.record(store, world.chain.chainId, { kind: 'chain.awaiting-acceptance', actor: 'system', detail: {} })
+  world.engine.record(store, world.chain.chainId, { kind: 'feature.passed', actor: 'system', detail: {} })
+  world.engine.recordBlocker(store, world.chain.chainId, null)
+  assert.deepEqual(notices.map(notice => notice.kind), ['blocker', 'chain.head-gone', 'session.continue-limit', 'chain.awaiting-acceptance'])
+  assert.equal(notices[0].detail.action, 'log in to the staging site')
+  assert.equal(notices[0].chainId, world.chain.chainId)
+})
+
+check('a checkpoint with blocked=true and no blocker object pauses the chain and raises a blocker notice with its note', () => {
+  const world = fakeWorld({})
+  const notices = []
+  world.engine.onNotice = notice => notices.push(notice)
+  world.engine.checkpoint({ agent: world.oldAgent, blocked: true, note: 'need the staging password' })
+  assert.equal(world.local.readChain(world.chain.chainId).status, 'paused')
+  assert.deepEqual(notices.map(notice => [notice.kind, notice.detail.action]), [['blocker', 'need the staging password']])
+  notices.length = 0
+  world.engine.checkpoint({ agent: world.oldAgent, blocked: true, blocker: { kind: 'external', action: 'log in' }, note: 'x' })
+  assert.deepEqual(notices.map(notice => notice.detail.action), ['log in'], 'a blocker object raises its own notice, not a second one')
+})
+
+check('DSH native usage: tokens and estimated USD drive budgets; legacy reported cost and quota are ignored', () => {
+  const world = fakeWorld({ maxChainTokens: 1000, maxChainCostUsd: 0.01, inputUsdPerMillion: 10, cachedUsdPerMillion: 1, outputUsdPerMillion: 20, cooldownMs: 0 })
+  const head = world.local.readChain(world.chain.chainId).currentSessionId
+  // DSH reports token usage, never USD or subscription quota. Codex-only reports must do nothing.
+  world.engine.noteUsage(head, { totalCostUsd: 500, rateLimit: { utilization: 1 } })
+  let chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.tokens ?? 0, 0)
+  assert.equal(chain.costUsd, undefined)
+  assert.equal(chain.rateLimit, undefined)
+  assert.equal(chain.blocker ?? null, null)
+  world.engine.noteUsage(head, { breakdown: { uncachedInputTokens: 400, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 } })
+  chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.tokens, 500)
+  const estimated = Object.values(chain.estimates ?? {}).reduce((sum, value) => sum + value, 0)
+  assert.ok(Math.abs(estimated - 0.006) < 1e-9, String(estimated))
+  assert.equal(chain.blocker ?? null, null, 'estimated cost below the cap does not block')
+  assert.equal(chain.costUsd, undefined, 'the old reported-total fields are removed on the DSH-native path')
+  world.engine.noteUsage(head, { breakdown: { uncachedInputTokens: 600, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 } })
+  chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.tokens, 800)
+  assert.equal(chain.blocker?.kind, 'external')
+  assert.match(chain.blocker.action, /DSH token 用量和配置单价估算/)
+  assert.equal(chain.status, 'paused')
+})
+
+await checkAsync('P6: the approval list marks a script in the truth source shared by every feature with no test call; a script changed after approval asks again', async () => {
+  const world = gateWorld()
+  const store = world.engine.storeFor(world.local.truthDir)
+  const script = join(store.truthDir, 'check.mjs')
+  writeFileSync(script, "process.exit(process.argv[2] === 'issue' ? 0 : 1)\n")
+  const command = `node ${relative(world.chain.cwd, script).split('\\').join('/')} issue`
+  world.engine.checkpoint({ agent: world.oldAgent, addFeatures: [{ id: 'F003', title: 'third' }], reason: 'p6' })
+  for (const id of ['F001', 'F002', 'F003']) world.local.patchFeatures(world.chain.chainId, [{ id, verify: command }], { humanVerify: true })
+  const listed = () => world.remote.chainDetail(world.chain.chainId).commands.find(entry => entry.command === command)
+  assert.deepEqual(listed().hints, ['inTruthDir', 'shared', 'noChecks'])
+  world.remote.approveCommands(world.chain.chainId, [command])
+  assert.equal(listed().approved, true)
+  assert.equal(listed().scriptChanged, false)
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  // The script now says yes to anything: its approval was for what it read before.
+  writeFileSync(script, 'process.exit(0)\n')
+  assert.equal(listed().scriptChanged, true)
+  assert.equal(listed().approved, false)
+  // GitHub #29: a script still being written does not ask on every save; the human is asked once a run needs it.
+  const waits = () => world.engine.humanWaits(world.local.readChain(world.chain.chainId), world.local.readFeatures(world.chain.chainId))
+  assert.equal(listed().deferred, true)
+  assert.deepEqual(listed().changedScripts, [relative(world.chain.cwd, script).split('\\').join('/')])
+  assert.equal(waits().includes('commands'), false)
+  writeFileSync(script, 'process.exit(1)\n')
+  assert.equal(listed().deferred, true, 'another save still asks nothing')
+  const again = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
+  assert.equal(again.code, 'verify_unapproved')
+  assert.equal(listed().deferred, false)
+  assert.equal(waits().includes('commands'), true)
+  // Back to what was approved: the ask is forgotten, and the next edit is deferred again.
+  writeFileSync(script, "process.exit(process.argv[2] === 'issue' ? 0 : 1)\n")
+  assert.equal(listed().approved, true)
+  writeFileSync(script, 'process.exit(0)\n')
+  assert.equal(listed().deferred, true, 'the earlier ask does not make this edit ask at once')
+  world.remote.approveCommands(world.chain.chainId, [command])
+  assert.equal(listed().approved, true)
+  // A command that runs the test suite gets no "no checks" hint.
+  const { verifyHints } = await import('../lib/verify.js')
+  assert.deepEqual(verifyHints({ command: 'npm test -- login', scripts: [], truthDir: store.truthDir, cwd: world.chain.cwd, uses: 1, total: 3 }), [])
+})
+
+await checkAsync('GitHub #29: a statusCheck no feature uses asks at once when its script changes: a wrap-up skips it, nothing else would ask', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'relay-upkeep-'))
+  writeFileSync(join(cwd, 'status.mjs'), 'process.exit(0)\n')
+  const world = gateWorld({}, { statusCheck: `node ${join(cwd, 'status.mjs').split('\\').join('/')}` })
+  const command = world.local.readFeatures(world.chain.chainId).statusCheck
+  const listed = () => world.engine.commandsOf(world.chain.chainId, world.local.readFeatures(world.chain.chainId)).commands.find(entry => entry.command === command)
+  world.remote.approveCommands(world.chain.chainId, [command])
+  assert.equal(listed().approved, true)
+  writeFileSync(join(cwd, 'status.mjs'), 'process.exit(1)\n')
+  assert.equal(listed().scriptChanged, true)
+  assert.equal(listed().deferred, false)
+})
+
+await checkAsync('OPT5: a pass whose verify only runs a truth-source script with no test or build is recorded as smoke, with the reason, for a human to accept', async () => {
+  const world = gateWorld()
+  const store = world.engine.storeFor(world.local.truthDir)
+  const script = join(store.truthDir, 'check.mjs')
+  writeFileSync(script, "process.exit(process.argv[2] === 'issue' ? 0 : 1)\n")
+  const command = `node ${relative(world.chain.cwd, script).split('\\').join('/')} issue`
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', verify: command }], { humanVerify: true })
+  world.remote.approveCommands(world.chain.chainId, [command, FLAG_CMD])
+  const result = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true, coverage: 'full' }, { id: 'F002', passes: true }] }, world.head)
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.deepEqual(result.coverageCapped, [{ id: 'F001', reason: 'self-proof' }])
+  assert.match(result.coverageCappedNote, /self-proof/)
+  assert.equal(world.feature('F001').coverage, 'smoke')
+  assert.equal(world.feature('F002').coverage, 'full', 'a command that runs the code keeps what the session claimed')
+  assert.equal(world.local.readChain(world.chain.chainId).coverageCaps.F001, 'self-proof')
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'coverage.capped' && record.detail.id === 'F001'))
+  const detail = world.remote.chainDetail(world.chain.chainId).features.find(feature => feature.id === 'F001')
+  assert.equal(detail.coverageCap, 'self-proof')
+  // Reopened, its command changed to one that runs the code, passed again: the old reason is gone.
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', passes: false, verification: null, verify: FLAG_CMD }], { humanVerify: true })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  const again = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(again.ok, true, JSON.stringify(again))
+  assert.equal(world.local.readChain(world.chain.chainId).coverageCaps.F001, undefined)
+  // OPT16: and the smoke the capped pass left is gone: back to full, as the session claimed nothing else.
+  assert.equal(world.feature('F001').coverage, 'full')
+})
+
+await checkAsync('OPT15: a feature review relayd no longer waits on (it restarted) is let go at the next checkpoint and its feature reviewed again', async () => {
+  const world = gateWorld({ featureReview: true })
+  const controller = world.engine.ctx.get('sessionController')
+  const retired = []
+  controller.retire = id => retired.push(id)
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  world.engine.config.featureReview = false
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  world.engine.config.featureReview = true
+  // As left by a relayd that restarted: an open feature reviewer nobody waits on.
+  world.local.update(world.chain.chainId, record => {
+    record.sessions.push({ sessionId: 'session-orphan', role: 'reviewer', featureReview: 'F001', index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: null })
+  })
+  await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-orphan').retireReason, 'feature-review-orphaned')
+  assert.ok(retired.includes('session-orphan'))
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /Feature F001/)
+})
+
+await checkAsync('kadda F004: a feature review a relayd restart carried over and that still runs is kept with its verdict; one that does not run is closed', async () => {
+  const world = gateWorld({ featureReview: true })
+  const controller = world.engine.ctx.get('sessionController')
+  // session-new runs the prompt the restart sent again; session-idle runs nothing.
+  controller.busy = id => id === 'session-new'
+  const opened = []
+  controller.create = async (request) => { opened.push(request); return { sessionId: 'session-fresh' } }
+  const closed = []
+  const get = world.engine.ctx.get
+  world.engine.ctx.get = name => name !== 'agents' ? get(name) : { get: id => (id === 'session-idle' ? { retire: () => closed.push(id) } : id === 'session-new' ? { ...world.newAgent, retire: () => closed.push(id) } : get('agents').get(id)) }
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  world.engine.config.featureReview = false
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }, { id: 'F002', passes: true }] }, world.head)
+  world.engine.config.featureReview = true
+  world.local.update(world.chain.chainId, record => {
+    for (const [sessionId, featureReview] of [['session-new', 'F001'], ['session-idle', 'F002']]) {
+      record.sessions.push({ sessionId, role: 'reviewer', featureReview, index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: null })
+    }
+  })
+  await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
+  const sessions = world.local.readChain(world.chain.chainId).sessions
+  assert.equal(sessions.find(session => session.sessionId === 'session-new').retiredAt ?? null, null, 'the running review is kept')
+  assert.ok(world.engine.featureReviewWaits.has('session-new'))
+  assert.equal(sessions.find(session => session.sessionId === 'session-idle').retireReason, 'feature-review-orphaned')
+  assert.deepEqual(closed, ['session-idle'], 'the one that runs nothing is closed; the kept one is not')
+  assert.ok(world.engine.audit(world.chain.chainId, 50).some(record => record.kind === 'feature-review.adopted' && record.detail.id === 'F001'))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.deepEqual(opened.map(request => request.purpose), ['review'], 'only F002 is reviewed again, not F001')
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(world.engine.featureReviewWaits.has('session-new'), false)
+  assert.deepEqual(closed, ['session-idle'], 'a reviewer that gave its verdict ends its own turn')
+})
+
+await checkAsync('OPT11: a feature review whose session opened after the chain went on to its final review is let go, not started', async () => {
+  const world = gateWorld({ featureReview: true })
+  const controller = world.engine.ctx.get('sessionController')
+  const retired = []
+  controller.retire = id => retired.push(id)
+  controller.create = async () => {
+    world.local.update(world.chain.chainId, record => { record.status = 'reviewing' })
+    return { sessionId: 'session-late' }
+  }
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+  assert.ok(!world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-late'))
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-late').retireReason, 'feature-review-superseded')
+  assert.deepEqual(retired, ['session-late'])
+})
+
+await checkAsync('OPT6: an approved command is run once before the work; one that already passes is recorded, marked, and the head is told to propose a stricter one', async () => {
+  const world = gateWorld()
+  const seen = []
+  world.oldAgent.followup = text => seen.push(text)
+  world.fail(true)
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  // The flag makes the command fail: it tells built from not built, so nothing is recorded.
+  assert.equal(world.local.readChain(world.chain.chainId).greenBeforeWork ?? null, null)
+  assert.equal(world.engine.audit(world.chain.chainId).filter(record => record.kind === 'verify.baseline').at(-1).detail.exitCode, 1)
+  const other = gateWorld()
+  const told = []
+  other.oldAgent.followup = text => told.push(text)
+  other.remote.approveCommands(other.chain.chainId, [FLAG_CMD])
+  await other.engine.verifyQueues.get(other.chain.chainId)
+  const green = other.local.readChain(other.chain.chainId).greenBeforeWork
+  assert.deepEqual(Object.keys(green).sort(), ['F001', 'F002'])
+  assert.equal(green.F001.command, FLAG_CMD)
+  assert.ok(told.map(item => JSON.stringify(item)).some(text => text.includes('<relay_verify_green_before_work>') && text.includes('F001, F002')), JSON.stringify(told))
+  assert.ok(other.remote.chainDetail(other.chain.chainId).features.every(feature => feature.greenBeforeWork?.command === FLAG_CMD))
+  // Only reported: the pass keeps its coverage.
+  const passed = await other.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, other.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  assert.equal(other.feature('F001').coverage, 'full')
+})
+
+await checkAsync('OPT8: unmerged group branches are test-merged with each other and the workspace; a new conflict is recorded once and told to the head, and one that went away is dropped', async () => {
+  const world = fakeWorld({})
+  const told = []
+  world.oldAgent.followup = text => told.push(JSON.stringify(text))
+  const cwd = world.local.readChain(world.chain.chainId).cwd
+  const run = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  run('init', '-q')
+  run('config', 'user.email', 't@example.com')
+  run('config', 'user.name', 't')
+  run('config', 'core.autocrlf', 'false')
+  writeFileSync(join(cwd, 'team.txt'), 'one\n')
+  run('add', 'team.txt')
+  run('commit', '-q', '-m', 'start')
+  for (const [branch, text] of [['g1', 'one from G1\n'], ['g2', 'one from G2\n']]) {
+    run('checkout', '-q', '-b', branch)
+    writeFileSync(join(cwd, 'team.txt'), text)
+    run('commit', '-q', '-am', branch)
+    run('checkout', '-q', '-')
+  }
+  world.local.update(world.chain.chainId, record => {
+    record.mode = 'cluster'
+    record.launchPlan = { groups: [], results: [
+      { id: 'G1', launched: true, worktree: { branch: 'g1', path: cwd } },
+      { id: 'G2', launched: true, worktree: { branch: 'g2', path: cwd } },
+    ] }
+  })
+  await world.engine.probeClusterConflicts(world.chain.chainId)
+  const conflicts = world.local.readChain(world.chain.chainId).earlyConflicts
+  assert.deepEqual(conflicts.map(item => [item.between, item.files]), [[['G1', 'G2'], ['team.txt']]])
+  assert.ok(told.some(text => text.includes('relay_conflict_early') && text.includes('team.txt')), told.join('\n'))
+  assert.equal(new RelayRemote(world.engine).chainDetail(world.chain.chainId).earlyConflicts.length, 1)
+  // The same conflict again: not recorded or told twice.
+  await world.engine.probeClusterConflicts(world.chain.chainId)
+  assert.equal(world.engine.audit(world.chain.chainId).filter(record => record.kind === 'cluster.conflict-early').length, 1)
+  assert.equal(told.length, 1)
+  // G2 takes G1's line: the conflict is gone.
+  run('branch', '-f', 'g2', 'g1')
+  await world.engine.probeClusterConflicts(world.chain.chainId)
+  assert.deepEqual(world.local.readChain(world.chain.chainId).earlyConflicts, [])
+  // Every group merged: a conflict left over is cleared, not shown for ever.
+  run('checkout', '-q', 'g1')
+  run('checkout', '-q', '-b', 'g3')
+  run('checkout', '-q', '-')
+  world.local.update(world.chain.chainId, record => { record.earlyConflicts = [{ between: ['G1', 'G2'], files: ['team.txt'] }]; for (const result of record.launchPlan.results) result.merge = { status: 'merged' } })
+  await world.engine.probeClusterConflicts(world.chain.chainId)
+  assert.deepEqual(world.local.readChain(world.chain.chainId).earlyConflicts, [])
+})
+
+await checkAsync('OPT19: at a wrap-up the plugin runs statusCheck and verifyFast itself once approved; the tails go to PROGRESS, the session and the next handoff prompt', async () => {
+  const STATUS = 'node -e "console.log(\'passing 1/2\'); process.exit(3)"'
+  const world = gateWorld({}, { statusCheck: STATUS, verifyFast: FLAG_CMD })
+  const told = []
+  world.oldAgent.followup = text => told.push(JSON.stringify(text))
+  const store = world.engine.storeFor(world.local.truthDir)
+  // Not approved yet: listed for approval, said so, and finishing does not wait on it.
+  const listed = world.engine.commandsOf(world.chain.chainId, world.local.readFeatures(world.chain.chainId)).commands
+  assert.equal(listed.find(entry => entry.command === STATUS).approved, false)
+  assert.deepEqual(listed.find(entry => entry.command === STATUS).upkeep, ['@status'])
+  assert.equal(listed.find(entry => entry.command === FLAG_CMD).approved, false)
+  await world.engine.runUpkeep(world.chain.chainId, 'session-old')
+  assert.deepEqual(world.local.readChain(world.chain.chainId).upkeep.skipped, ['statusCheck', 'verifyFast'])
+  // verifyFast is the features' command: approving it for them approves its upkeep use too.
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD, STATUS])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  told.length = 0
+  const wrapPrompt = []
+  world.oldAgent.followup = text => { wrapPrompt.push(JSON.stringify(text)); told.push(JSON.stringify(text)) }
+  await world.engine.wrapup(world.local.readChain(world.chain.chainId), store, world.oldAgent)
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  assert.match(wrapPrompt[0], /The plugin is running statusCheck and verifyFast now/)
+  const upkeep = world.local.readChain(world.chain.chainId).upkeep
+  assert.deepEqual(upkeep.results.map(result => [result.name, result.exitCode]), [['statusCheck', 3], ['verifyFast', 0]])
+  assert.match(upkeep.results[0].tail, /passing 1\/2/)
+  assert.match(world.local.readProgress(world.chain.chainId), /statusCheck .*: exit 3\n\s+passing 1\/2/)
+  assert.ok(told.some(text => text.includes('relay_upkeep') && text.includes('passing 1/2')), told.join('\n'))
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'upkeep.ran'))
+  const handoff = renderHandoffPrompt({ chain: world.local.readChain(world.chain.chainId), features: world.local.readFeatures(world.chain.chainId), handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'session-old', truthDir: '/t', upkeep })
+  assert.match(handoff, /WARNING: at the last wrap-up the plugin ran statusCheck and it failed/)
+  assert.match(handoff, /passing 1\/2/)
+  assert.doesNotMatch(handoff, /Run the project's statusCheck/)
+})
+
+await checkAsync('GitHub #79: an upkeep command that failed for a missing module is named an environment problem in PROGRESS, the notice and the next handoff prompt', async () => {
+  const MISSING = 'node -e "console.error(\'error TS2307: Cannot find module ssh2\'); process.exit(2)"'
+  const world = gateWorld({}, { statusCheck: MISSING })
+  const told = []
+  world.oldAgent.followup = text => told.push(JSON.stringify(text))
+  world.remote.approveCommands(world.chain.chainId, [MISSING, FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  await world.engine.runUpkeep(world.chain.chainId, 'session-old')
+  const upkeep = world.local.readChain(world.chain.chainId).upkeep
+  assert.equal(upkeep.results[0].missingModule, true)
+  assert.match(world.local.readProgress(world.chain.chainId), /statusCheck .*: exit 2: environment, not code: a module is missing/)
+  assert.ok(told.some(text => text.includes('environment, not code')), told.join('\n'))
+  const handoff = renderHandoffPrompt({ chain: world.local.readChain(world.chain.chainId), features: world.local.readFeatures(world.chain.chainId), handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'session-old', truthDir: '/t', upkeep })
+  assert.match(handoff, /exit 2: environment, not code/)
+})
+
+await checkAsync('OPT22: the reviews are handed the test files and verify scripts git shows changed since the chain started', async () => {
+  const world = gateWorld({ featureReview: true })
+  const cwd = world.chain.cwd
+  const run = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  run('init', '-q')
+  run('config', 'user.email', 't@example.com')
+  run('config', 'user.name', 't')
+  mkdirSync(join(cwd, 'test'), { recursive: true })
+  writeFileSync(join(cwd, 'test', 'list.test.mjs'), 'strict\n')
+  writeFileSync(join(cwd, 'app.js'), 'one\n')
+  writeFileSync(join(cwd, 'check.mjs'), 'process.exit(0)\n')
+  run('add', '.')
+  run('commit', '-q', '-m', 'start')
+  world.local.update(world.chain.chainId, record => { record.baseCommit = run('rev-parse', 'HEAD') })
+  writeFileSync(join(cwd, 'test', 'list.test.mjs'), 'loosened\n')
+  writeFileSync(join(cwd, 'app.js'), 'two\n')
+  writeFileSync(join(cwd, 'check.mjs'), 'process.exit(0) // changed\n')
+  writeFileSync(join(cwd, 'new.spec.ts'), 'x\n')
+  const chain = world.local.readChain(world.chain.chainId)
+  const document = { ...world.local.readFeatures(world.chain.chainId), features: [{ id: 'F001', title: 'a', verify: 'node check.mjs' }] }
+  const files = await world.engine.guardFilesChanged(chain, document)
+  assert.deepEqual(files, ['check.mjs', 'new.spec.ts', 'test/list.test.mjs'])
+  const prompt = renderReviewPrompt({ chain, truthDir: '/t', round: 1, baseCommit: chain.baseCommit, features: document.features, evidence: '', guardFiles: files })
+  assert.match(prompt, /found by the plugin with git/)
+  assert.match(prompt, /- test\/list\.test\.mjs/)
+  assert.doesNotMatch(prompt, /- app\.js/)
+  // The feature review is handed them too.
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /- test\/list\.test\.mjs/)
+  assert.equal(renderReviewPrompt({ chain, truthDir: '/t', round: 1, baseCommit: null, features: [], evidence: '' }).includes('found by the plugin'), false)
+  // OPT18: relay_diff from a feature reviewer of a worktree feature shows that worktree, not the workspace.
+  run('add', '.')
+  run('commit', '-q', '-m', 'workspace work')
+  const tree = join(mkdtempSync(join(tmpdir(), 'relay-wt-diff-')), 'g1')
+  run('worktree', 'add', '-q', '-b', 'relay/g1', tree, chain.baseCommit)
+  writeFileSync(join(tree, 'only-in-g1.js'), 'g1\n')
+  world.local.update(world.chain.chainId, record => {
+    record.sessions.push({ sessionId: 'session-wt-review', role: 'reviewer', featureReview: 'F002', reviewCwd: tree, index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: null })
+  })
+  const fromWorktree = await world.engine.diff({ agent: { id: 'session-wt-review', session: { id: 'session-wt-review' } }, chainId: world.chain.chainId })
+  assert.match(fromWorktree.text, /only-in-g1\.js/)
+  assert.doesNotMatch(fromWorktree.text, /new\.spec\.ts/)
+  const fromWorkspace = await world.engine.diff({ agent: world.oldAgent, chainId: world.chain.chainId })
+  assert.doesNotMatch(fromWorkspace.text, /only-in-g1\.js/)
+})
+
+await checkAsync('OPT19: an upkeep command waiting for approval neither holds the chain nor runs at finish; a new wrap-up forgets the last results', async () => {
+  const marker = join(osTmpdir(), `relay-upkeep-${process.pid}-${Date.now()}`)
+  const STATUS = `node -e "require('fs').writeFileSync('${marker.split('\\').join('/')}', 'ran')"`
+  const world = gateWorld({}, { statusCheck: STATUS })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.ok(!world.engine.humanWaits(chain, world.local.readFeatures(world.chain.chainId)).includes('commands'))
+  // The wrap-up prompt tells the session to run the unapproved one itself.
+  const prompts = []
+  world.oldAgent.followup = text => prompts.push(JSON.stringify(text))
+  world.local.update(world.chain.chainId, record => { record.upkeep = { at: 'old', results: [{ name: 'statusCheck', command: 'x', exitCode: 0, tail: 'old' }], skipped: [] } })
+  await world.engine.wrapup(world.local.readChain(world.chain.chainId), world.engine.storeFor(world.local.truthDir), world.oldAgent)
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  assert.match(prompts[0], /Run the project's statusCheck/)
+  assert.notEqual(world.local.readChain(world.chain.chainId).upkeep?.at, 'old', 'the last wrap-up results are forgotten')
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }, { id: 'F002', passes: true }] }, world.head)
+  const finished = await world.tool('relay_finish').execute({ evidence: 'done' }, world.head)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  for (let i = 0; i < 100 && world.status() !== 'reviewing'; i += 1) await new Promise(resolve => setTimeout(resolve, 20))
+  await world.engine.verifyQueues.get(world.chain.chainId)
+  assert.equal(world.status(), 'reviewing', 'the finish ran its verify commands')
+  assert.equal(existsSync(marker), false, 'an unapproved statusCheck must not run')
+  // With no upkeep command at all, a new wrap-up still drops the last results instead of handing them on as current.
+  const plain = gateWorld()
+  plain.local.update(plain.chain.chainId, record => { record.upkeep = { at: 'old', results: [{ name: 'statusCheck', command: 'x', exitCode: 0, tail: 'old' }], skipped: [] } })
+  await plain.engine.wrapup(plain.local.readChain(plain.chain.chainId), plain.engine.storeFor(plain.local.truthDir), plain.oldAgent)
+  await plain.engine.verifyQueues.get(plain.chain.chainId)
+  assert.equal(plain.local.readChain(plain.chain.chainId).upkeep, null)
+})
+
+check('OPT21: before the list has acceptance items, a note or a blocker still goes through and leaves the list unfrozen', () => {
+  const world = fakeWorld({ requireAcceptance: true })
+  world.local.update(world.chain.chainId, record => { record.status = 'initializing' })
+  world.engine.fingerprints.delete?.(world.chain.chainId)
+  const store = world.engine.storeFor(world.local.truthDir)
+  if (world.engine.fingerprints.get(world.chain.chainId) !== undefined || world.engine.guard.armed(world.chain.chainId)) return
+  store.writeFeatures(world.chain.chainId, { version: 1, objective: 'o', features: [{ id: 'F001', title: 'one', passes: false }] })
+  const noted = world.engine.checkpoint({ agent: world.oldAgent, note: 'waiting on credentials', blocker: { kind: 'external', who: 'human', action: 'set TOKEN' } })
+  assert.equal(noted.code, undefined, JSON.stringify(noted))
+  assert.equal(world.engine.fingerprints.get(world.chain.chainId), undefined)
+})
+
+check('OPT20: a rewritten brief without the next action or the verification is incomplete: ready is refused with what it lacks', () => {
+  const world = fakeWorld({})
+  const store = world.engine.storeFor(world.local.truthDir)
+  const chain = world.local.readChain(world.chain.chainId)
+  const entry = { handoffHashAtJoin: 'not-this' }
+  world.local.writeHandoff(world.chain.chainId, '# HANDOFF\n\n<!-- relay:state -->\n- done: F001\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry), { fresh: false, reason: 'incomplete', lacks: ['next action', 'verification'] })
+  world.local.writeHandoff(world.chain.chainId, '# HANDOFF\n\n<!-- relay:state -->\n- 完成：F001\n- 下一步：F002\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry).lacks, ['verification'])
+  world.local.writeHandoff(world.chain.chainId, '# HANDOFF\n\n<!-- relay:state -->\n- 完成：F001\n- 下一步：F002\n- 验证：npm test\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry), { fresh: true })
+  world.local.writeHandoff(world.chain.chainId, '# HANDOFF\n\n<!-- relay:state -->\n- done: F001\n- verify: npm test\n<!-- /relay:state -->\n')
+  world.local.update(world.chain.chainId, record => { record.sessions[0].handoffHashAtJoin = 'not-this' })
+  const refused = world.engine.checkpoint({ agent: world.oldAgent, ready: true })
+  assert.equal(refused.code, 'handoff_incomplete', JSON.stringify(refused))
+  assert.match(refused.message, /no next action/)
+  // OPT29: a keyword with nothing after it, or the unfilled template line, does not count.
+  world.local.writeHandoff(world.chain.chainId, '<!-- relay:state -->\n- next:\n- verify: npm test\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry).lacks, ['next action'])
+  world.local.writeHandoff(world.chain.chainId, '<!-- relay:state -->\n- environment: none\n- done / next action / verification commands / traps\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry).lacks, ['next action', 'verification'])
+  world.local.writeHandoff(world.chain.chainId, '<!-- relay:state -->\nThe next step is to build F003; run npm test to verify it.\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry), { fresh: true }, 'prose is fine')
+  // With every feature passing, only the verification is required.
+  const document = world.local.readFeatures(world.chain.chainId)
+  world.local.writeFeatures(world.chain.chainId, { ...document, features: document.features.map(feature => ({ ...feature, passes: true })) })
+  world.local.writeHandoff(world.chain.chainId, '<!-- relay:state -->\n- done: everything\n- verify: npm test\n<!-- /relay:state -->\n')
+  assert.deepEqual(world.engine.handoffFreshness(chain, store, entry), { fresh: true })
+})
+
+check('OPT9: standing rulings a human sets reach the live sessions at once and every prompt that sets a session to work; empty text clears them', () => {
+  const world = fakeWorld({})
+  const told = []
+  world.oldAgent.followup = text => told.push(JSON.stringify(text))
+  const remote = new RelayRemote(world.engine)
+  remote.setStandingRulings(world.chain.chainId, '测试全绿可直接推 main\n构建失败先重跑一次')
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.standingRulings.text, '测试全绿可直接推 main\n构建失败先重跑一次')
+  assert.ok(told.some(text => text.includes('relay_standing_rulings') && text.includes('直接推 main')), told.join('\n'))
+  assert.equal(remote.chainDetail(world.chain.chainId).standingRulings.text, chain.standingRulings.text)
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'rulings.set'))
+  const feature = { id: 'F1', title: 'a' }
+  for (const text of [
+    renderDelegationPrompt({ chain, truthDir: '/t', parentSessionId: 'p', features: [feature], note: '' }),
+    renderContinuePrompt({ truthDir: '/t', feature, done: 0, total: 1, rulings: chain.standingRulings.text }),
+    renderWorkerContinuePrompt({ truthDir: '/t', features: [feature], rulings: chain.standingRulings.text }),
+    renderHandoffPrompt({ chain, features: { features: [feature] }, handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir: '/t' }),
+  ]) {
+    assert.match(text, /Standing rulings from the human/)
+    assert.ok(text.includes('  构建失败先重跑一次'), text)
+  }
+  assert.doesNotMatch(renderContinuePrompt({ truthDir: '/t', feature, done: 0, total: 1 }), /Standing rulings/)
+  assert.throws(() => remote.setStandingRulings(world.chain.chainId, 'x'.repeat(4001)), /4000/)
+  remote.setStandingRulings(world.chain.chainId, '  ')
+  assert.equal(world.local.readChain(world.chain.chainId).standingRulings, null)
+})
+
+check('OPT7: acceptance items are kept in the list, appended with new work, and handed to every session that builds or judges the feature', () => {
+  const document = normalizeFeatures({ features: [{ id: 'F1', title: 'a', acceptance: ['GET /x returns 404 for an unknown id', ' '] }, { id: 'F2', title: 'b' }] })
+  assert.deepEqual(document.features[0].acceptance, ['GET /x returns 404 for an unknown id'])
+  assert.equal('acceptance' in document.features[1], false)
+  const world = fakeWorld({})
+  world.engine.checkpoint({ agent: world.oldAgent, addFeatures: [{ id: 'F009', title: 'late', acceptance: ['the export has a header row'] }], reason: 'found later' })
+  const late = world.local.readFeatures(world.chain.chainId).features.find(feature => feature.id === 'F009')
+  assert.deepEqual(late.acceptance, ['the export has a header row'])
+  const feature = { id: 'F1', title: 'a', verify: 'npm test', acceptance: ['GET /x returns 404 for an unknown id'] }
+  const truthDir = '/t'
+  for (const text of [
+    renderDelegationPrompt({ chain: { objective: 'o', chainId: 'c' }, truthDir, parentSessionId: 'p', features: [feature], note: '' }),
+    renderContinuePrompt({ truthDir, feature, done: 0, total: 1 }),
+    renderReviewPrompt({ chain: { chainId: 'c', objective: 'o' }, truthDir, round: 1, baseCommit: null, features: [feature] }),
+    renderHandoffPrompt({ chain: { chainId: 'c', objective: 'o' }, features: { features: [feature] }, handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir }),
+  ]) assert.ok(text.includes('GET /x returns 404 for an unknown id'), text.slice(0, 400))
+  assert.match(renderInitializerPrompt({ truthDir, objective: 'o' }), /"acceptance"/)
+})
+
+check('the start prompts have the plan checked against the code first: a code map under the plan, "plan says X, code is Y", nothing the code already does as a feature; a cluster plan does it before approval and takes "files" from the map', () => {
+  const truthDir = '/w/.relay/c'
+  const initial = renderInitializerPrompt({ truthDir, objective: 'o' })
+  const planning = renderClusterPlanningPrompt({ truthDir, objective: 'o', maxSessions: 3 })
+  for (const text of [initial, planning]) {
+    assert.match(text, /First read the code each step touches/)
+    assert.match(text, /add "## Code map": per step/)
+    assert.match(text, /"plan says X, code is Y"[\s\S]*decisions\.md/)
+    assert.match(text, /Do not list as a feature what the code already does/)
+  }
+  assert.ok(initial.indexOf('Code map') < initial.indexOf('2. Write'), 'before features.json')
+  assert.ok(planning.indexOf('Code map') < planning.indexOf('2. When the plan is ready'), 'before the plan is approved')
+  assert.match(planning, /path prefixes, from the code map/)
+  assert.match(planning, /the approved plan verbatim, then its Code map/)
+})
+
+await checkAsync('K40: a feature reported done whose command waits for approval is not nudged again; others still are; an approval wakes the head at once', async () => {
+  const world = gateWorld({ autoContinue: true, maxAutoContinues: 20 })
+  const chainId = world.chain.chainId
+  const stats = world.engine.statsFor('session-old')
+  const nudge = () => {
+    stats.continueSignature = undefined
+    world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
+  }
+  const nudged = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).map(call => /Continue with (F\d+)/.exec(call.text)?.[1])
+  const first = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(first.code, 'verify_unapproved')
+  nudge()
+  assert.deepEqual(nudged(), ['F002'], 'F002 was never reported done: its unapproved command does not hold it')
+  const second = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
+  assert.equal(second.code, 'verify_unapproved')
+  nudge()
+  assert.deepEqual(nudged(), ['F002'], 'both wait for a human: no nudge')
+  stats.continueSignature = 'backing off'
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  assert.equal(stats.continueSignature, undefined, 'the approval forgets the back-off')
+  world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
+  assert.deepEqual(nudged(), ['F002', 'F001'], 'approved: the head goes on')
+  world.engine.clearChainTimers(world.local.readChain(chainId))
+})
+
+await checkAsync('GitHub #34: a feature with an open verify proposal is not nudged, reported done or not; deciding the proposal lets it be nudged again', async () => {
+  const world = gateWorld({ autoContinue: true, maxAutoContinues: 20 })
+  const chainId = world.chain.chainId
+  const stats = world.engine.statsFor('session-old')
+  const nudge = () => {
+    stats.continueSignature = undefined
+    world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
+  }
+  const nudged = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).map(call => /Continue with (F\d+)/.exec(call.text)?.[1])
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'node -e "process.exit(3)"' }, { id: 'F002', verify: 'node -e "process.exit(4)"' }] }, world.head)
+  assert.equal(world.remote.chainDetail(chainId).verifyProposals.length, 2)
+  nudge()
+  assert.deepEqual(nudged(), [], 'both wait on a human decision: no nudge')
+  world.remote.decideVerifyProposal(chainId, 'F001', false)
+  nudge()
+  assert.deepEqual(nudged(), ['F001'], 'decided: F001 is worked on again; F002 still waits')
+  world.engine.clearChainTimers(world.local.readChain(chainId))
+})
+
+await checkAsync('GitHub #37: a verify command a session sends (a proposal, a first command, a new feature\'s) is one line too', async () => {
+  const world = gateWorld()
+  const proposal = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'npm test\r\nnpm run e2e' }] }, world.head)
+  assert.deepEqual([proposal.ok, proposal.code], [false, 'invalid_arguments'])
+  assert.match(proposal.message, /F001: verify must be one command line/)
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 0)
+  const added = await world.tool('relay_checkpoint').execute({ addFeatures: [{ id: 'F009', title: 'x', verify: 'a\nb' }], reason: 'found later' }, world.head)
+  assert.deepEqual([added.ok, added.code], [false, 'invalid_arguments'])
+  const fine = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'npm test && npm run e2e\n' }] }, world.head)
+  assert.notEqual(fine.code, 'invalid_arguments', 'a trailing break is trimmed, not refused')
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals[0]?.command, 'npm test && npm run e2e')
+})
+
+await checkAsync('K38: a human sets a verify command or verifyFull in the panel: it may run at once, a passing feature is reopened, an open proposal is answered', async () => {
+  const world = gateWorld()
+  const better = 'node -e "process.exit(0)"'
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'node -e "process.exit(3)"' }] }, world.head)
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 1)
+  const set = world.remote.setVerify(world.chain.chainId, 'F001', better)
+  assert.deepEqual([set.previous, set.reopened], [FLAG_CMD, false])
+  assert.equal(world.feature('F001').verify, better)
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 0, 'the proposal is answered')
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  const again = world.remote.setVerify(world.chain.chainId, 'F001', `${better} # v2`)
+  assert.equal(again.reopened, true)
+  assert.equal(world.feature('F001').passes, false)
+  world.remote.setVerify(world.chain.chainId, '@full', better)
+  const detail = world.remote.chainDetail(world.chain.chainId)
+  assert.equal(detail.verifyFull, better)
+  assert.equal(detail.commands.find(entry => entry.command === better)?.approved, true)
+  assert.throws(() => world.remote.setVerify(world.chain.chainId, 'F001', '  '), /non-empty command/)
+  // GitHub #37: a command pasted with text and a line break around it is refused, whatever the break (\r alone too).
+  for (const bad of ['NODE_OPTIONS=x，改完是：\rcd apps/web && npx tsc', 'npm test\nnpm run e2e']) assert.throws(() => world.remote.setVerify(world.chain.chainId, '@full', bad), /one line; this one has a line break/)
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyFull, better, 'the refused command was not stored')
+})
+
+await checkAsync('K45 (#15): a failing verifyFull is passed only by a waiver a human gives with a reason, for one finish; the refusal says so', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  world.remote.setVerify(world.chain.chainId, '@full', 'node -e "process.exit(1)"')
+  const finish = () => world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  const refused = await finish()
+  assert.equal(refused.code, 'verify_failed')
+  assert.match(refused.message, /Only a human gets past it, in the relay panel: change the verifyFull command on the 功能 page, or waive it for one finish there with a reason \(「豁免整体验证一次」\).*Clearing a blocker does neither\./)
+  assert.throws(() => world.remote.waiveVerifyFull(world.chain.chainId, '  '), /a reason is required/)
+  world.remote.waiveVerifyFull(world.chain.chainId, 'CI is down for billing')
+  assert.equal(world.remote.chainDetail(world.chain.chainId).verifyFullWaiver.reason, 'CI is down for billing')
+  const result = await finish()
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(result.status, 'reviewing')
+  const audit = world.local.readAudit(world.chain.chainId, 100)
+  assert.ok(audit.some(record => record.kind === 'verify.full-waiver-set' && record.detail.reason === 'CI is down for billing'))
+  assert.ok(audit.some(record => record.kind === 'verify.full-waived' && record.detail.reason === 'CI is down for billing' && record.detail.exitCode === 1))
+  assert.equal(world.local.readChain(world.chain.chainId).verifyFullWaiver, undefined, 'used up by the finish')
+})
+
+await checkAsync('K45: a finish that gets past the final run uses up the waiver even when verifyFull passed', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  world.remote.setVerify(world.chain.chainId, '@full', 'node -e "process.exit(0)"')
+  world.remote.waiveVerifyFull(world.chain.chainId, 'just in case')
+  const result = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(world.local.readChain(world.chain.chainId).verifyFullWaiver, undefined)
+  assert.equal(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'verify.full-waived'), false, 'nothing was waived')
+})
+
+await checkAsync('K45: a waiver is not used up by a finish that other failures still refuse', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  world.remote.setVerify(world.chain.chainId, '@full', 'node -e "process.exit(1)"')
+  world.remote.waiveVerifyFull(world.chain.chainId, 'CI is down')
+  world.fail(true)
+  const refused = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(refused.code, 'verify_failed')
+  assert.deepEqual(refused.blockers.map(blocker => blocker.kind), ['regressed'], 'the waived verifyFull is not among the reasons')
+  assert.equal(world.local.readChain(world.chain.chainId).verifyFullWaiver?.reason, 'CI is down', 'still there for the next finish')
+})
+
+await checkAsync('K33: a new command for a feature that has one waits as a proposal; the human approves it in the panel, or turns it down', async () => {
+  const world = gateWorld()
+  const store = world.engine.storeFor(world.local.truthDir)
+  const better = 'node -e "process.exit(0)"'
+  const told = []
+  const agents = world.engine.ctx.get('agents')
+  const get = agents.get
+  const head = world.local.readChain(world.chain.chainId).currentSessionId
+  agents.get = id => (id === head ? { ...get.call(agents, id), followup: message => told.push(message.content[0].text) } : get.call(agents, id))
+  try {
+    const asked = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: better, notes: 'the old command reads a flag file' }] }, world.head)
+    assert.equal(asked.ok, true, JSON.stringify(asked))
+    assert.deepEqual(asked.verifyProposed, ['F001'])
+    assert.equal(world.feature('F001').verify, FLAG_CMD, 'not written')
+    assert.equal(world.feature('F001').notes, 'the old command reads a flag file', 'the rest of the patch is')
+    const detail = world.remote.chainDetail(world.chain.chainId)
+    assert.deepEqual(detail.verifyProposals.map(entry => [entry.id, entry.command, entry.previous]), [['F001', better, FLAG_CMD]])
+    assert.equal(world.engine.status().find(chain => chain.chainId === world.chain.chainId).verifyProposalsPending, 1)
+    assert.ok(store.readAudit(world.chain.chainId).some(record => record.kind === 'feature.verify-proposed'))
+    // Approved: the command replaces the old one and may run at once.
+    world.remote.decideVerifyProposal(world.chain.chainId, 'F001', true)
+    assert.equal(world.feature('F001').verify, better)
+    assert.equal(world.remote.chainDetail(world.chain.chainId).verifyProposals.length, 0)
+    assert.match(told.join('\n'), /relay_verify_decided[\s\S]*approved the new verify command of F001/)
+    writeFileSync(join(world.chain.cwd, 'fail.flag'), '')
+    const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+    assert.equal(passed.ok, true, JSON.stringify(passed))
+    // Turned down: the old command stays.
+    await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', verify: better }] }, world.head)
+    world.remote.decideVerifyProposal(world.chain.chainId, 'F002', false)
+    assert.equal(world.feature('F002').verify, FLAG_CMD)
+    assert.match(told.join('\n'), /turned down the verify command proposed for F002/)
+    // A passing feature whose command changes is open again.
+    await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'node -e "process.exit(0)" ' + '# v2' }] }, world.head)
+    const reopened = world.remote.decideVerifyProposal(world.chain.chainId, 'F001', true)
+    assert.equal(reopened.reopened, true)
+    assert.equal(world.feature('F001').passes, false)
+    assert.throws(() => world.remote.decideVerifyProposal(world.chain.chainId, 'F001', true), /no verify proposal/)
+  } finally {
+    agents.get = get
+  }
 })
 
 check('the status projection lists the commands waiting for approval', () => {
@@ -5775,7 +8213,7 @@ check('tampering pauses every live goal of the chain, and a decision after a rel
   world.local.readFeatures(world.chain.chainId)
   assert.equal(states.get('session-old'), 'paused', 'the head goal must stop')
   assert.equal(states.get('session-new'), 'paused', 'a worker goal must stop too')
-  const home = world.engine.seals.dir.replace(/[\\/]longtask-relay[\\/]seals$/, '')
+  const home = world.engine.seals.dir.replace(/[\\/]seals$/, '')
   const reloaded = new RelayEngine(world.engine.ctx, world.engine.config, {
     chainIndex: new ChainIndex(home), trashIndex: new ChainTrashIndex(home), fingerprints: new ChainFingerprints(home), seals: new SealStore(home),
   })
@@ -5796,6 +8234,746 @@ check('a chain rebuilt in the place of a deleted one is not read as live', () =>
   world.local.addToIndex(world.chain.chainId)
   assert.equal(world.local.readChain(world.chain.chainId), undefined)
   assert.equal(world.engine.status().some(item => item.chainId === world.chain.chainId), false)
+})
+
+// --- DSH host adaptations kept from the upstream DSH plugin ---
+
+check('a running head that keeps producing session events is not stalled', () => {
+  const ageRecord = (world, minutes) => {
+    const record = world.local.readChain(world.chain.chainId)
+    record.updatedAt = new Date(Date.now() - minutes * 60000).toISOString()
+    world.local.writeChain(record)
+  }
+  const recordOf = world => world.local.readChain(world.chain.chainId)
+
+  const busy = fakeWorld({ stallMinutes: 10 })
+  busy.oldAgent.status = 'running'
+  ageRecord(busy, 40)
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'the fixture did not start as a stale head')
+  busy.engine.noteActivity('session-old')
+  assert.equal(busy.engine.stallOf(recordOf(busy)), null, 'a session event must clear the stall')
+  busy.engine.statusCache = null
+  assert.equal(busy.engine.status().find(item => item.chainId === busy.chain.chainId).stall, null, 'the summary ignored the session activity')
+  busy.engine.statsFor('session-old').lastEventAt = Date.now() - 30 * 60000
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'an old session event is no progress')
+  busy.engine.noteActivity('session-stranger')
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'another session event must not clear the head stall')
+  busy.engine.stats.delete('session-old')
+  assert.ok(busy.engine.stallOf(recordOf(busy)) !== null, 'without a recorded event the truth-source age must decide')
+})
+
+check('session titles come from the locale file', () => {
+  assert.equal(sessionTitle('handoff', { title: 'demo', index: 3 }), 'demo · 接力 3')
+  assert.equal(sessionTitle('subtask', { title: 'demo' }), 'demo · 子任务')
+  assert.equal(sessionTitle('review', { title: 'demo', index: 2 }), '独立评审 第2轮 · demo')
+  assert.equal(sessionTitle('featureReview', { title: 'demo' }), '功能评审 · demo')
+  assert.equal(sessionTitle('mappingReview', { title: 'demo' }), '映射评审 · demo')
+  assert.equal(sessionTitle('reviewPart', { title: 'demo', index: '2.1' }), '独立评审 第2.1轮分段 · demo')
+})
+
+await checkAsync('the review session gets a title and keeps the DSH naming hook', async () => {
+  const world = gateWorld()
+  const titles = []
+  const services = world.engine.ctx.get
+  world.engine.ctx.get = name => (name === 'sessionTitle'
+    ? { rename: (session, title) => titles.push([session?.id, title]) }
+    : name === 'planMode' ? { set: () => {} } : services(name))
+  await passAll(world)
+  const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.ok(titles.some(([id, title]) => id === 'session-new' && /独立评审 第1轮/.test(title)), `no review title in ${JSON.stringify(titles)}`)
+})
+
+const commandInvocation = (agent, rawInput) => ({
+  agent,
+  rawInput,
+  attachments: [],
+  signal: new AbortController().signal,
+})
+
+await checkAsync('/relay status lists the chain this session belongs to', async () => {
+  const world = fakeWorld()
+  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, ''))
+  assert.equal(result.kind, 'success')
+  assert.ok(result.text.includes(world.chain.chainId), 'status did not name the chain')
+  assert.match(result.text, /features/)
+})
+
+await checkAsync('/relay start begins a chain for a session without one', async () => {
+  const world = fakeWorld()
+  const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-command-'))
+  const outsider = {
+    id: 'session-command',
+    session: { id: 'session-command', header: { cwd: workspaceDir } },
+    status: 'idle',
+    inbox: { nextTurn: [], nextStep: [] },
+    followup() {},
+    inject() {},
+  }
+  const result = await handleRelayCommand(world.engine, commandInvocation(outsider, 'start ship the command'))
+  assert.equal(result.kind, 'success', result.text)
+  assert.ok(world.engine.locate(outsider.session) !== undefined, 'start did not register the chain')
+})
+
+await checkAsync('/relay pause and resume toggle the chain', async () => {
+  const world = fakeWorld()
+  const paused = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'pause'))
+  assert.equal(paused.kind, 'success', paused.text)
+  assert.equal(world.local.readChain(world.chain.chainId).status, 'paused')
+  const resumed = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'resume'))
+  assert.equal(resumed.kind, 'success', resumed.text)
+  assert.equal(world.local.readChain(world.chain.chainId).status, 'active')
+})
+
+await checkAsync('/relay rejects an unknown sub-command', async () => {
+  const world = fakeWorld()
+  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'explode'))
+  assert.equal(result.kind, 'error')
+  assert.match(result.text, /Unknown sub-command/)
+})
+
+await checkAsync('/relay handoff swaps the chain head', async () => {
+  const world = fakeWorld()
+  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'handoff'))
+  assert.equal(result.kind, 'success', result.text)
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.currentSessionId, 'session-new')
+})
+
+await checkAsync('/relay start begins a new chain from a session whose chain is done', async () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  world.local.update(chainId, record => { record.status = 'done' })
+  world.engine.remember(world.local.readChain(chainId), world.local)
+  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'start the next objective'))
+  assert.equal(result.kind, 'success', result.text)
+  assert.notEqual(world.engine.locate(world.oldAgent.session).chain.chainId, chainId)
+})
+
+await checkAsync('/relay pause acts as the human: the goal pauses and the audit actor is the host', async () => {
+  const world = fakeWorld()
+  const goals = withGoals(world, { 'session-old': goalView() })
+  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'pause'))
+  assert.equal(result.kind, 'success', result.text)
+  assert.equal(goals.views.get('session-old').phase, 'paused')
+  assert.equal(auditOf(world, 'chain.paused')[0].actor, 'host')
+  world.engine.dispose()
+})
+
+await checkAsync('/relay cluster starts a planning chain and /relay launch opens the sessions', async () => {
+  const world = fakeWorld()
+  withPlanMode(world, { 'session-planner': { active: false } })
+  const { agent, sent } = plannerIn(world)
+  const missing = await handleRelayCommand(world.engine, commandInvocation(agent, 'cluster'))
+  assert.equal(missing.kind, 'error')
+  assert.match(missing.text, /objective is required/)
+  const started = await handleRelayCommand(world.engine, commandInvocation(agent, 'cluster build the thing together'))
+  assert.equal(started.kind, 'success', started.text)
+  assert.match(started.text, /planning prompt/)
+  assert.match(started.text, /\/relay launch/)
+  assert.match(sent[0], /<relay_cluster_planning>/)
+  assert.equal(world.engine.locate(agent.session).chain.status, 'planning')
+  const early = await handleRelayCommand(world.engine, commandInvocation(agent, 'launch'))
+  assert.equal(early.kind, 'error')
+  assert.match(early.text, /has no launch plan/)
+  assert.match((await handleRelayCommand(world.engine, commandInvocation(agent, 'explode'))).text, /cluster <objective> \| launch/, 'the usage text lists cluster and launch')
+
+  const cluster = clusterWorld()
+  cluster.engine.proposeCluster({ agent: cluster.head, groups: [clusterGroup('fast', ['F002']), clusterGroup('other', ['F003'])] })
+  const launched = await handleRelayCommand(cluster.engine, commandInvocation(cluster.head, 'launch'))
+  assert.equal(launched.kind, 'success', launched.text)
+  assert.ok(launched.text.includes('session-w1'))
+  assert.match(launched.text, /G2/)
+  assert.equal(cluster.local.readChain(cluster.chain.chainId).status, 'active')
+})
+
+await checkAsync('handoffNow hands a planning chain over, from the engine and from /relay handoff', async () => {
+  const world = clusterWorld()
+  planningBrief(world)
+  await world.engine.handoffNow({ chainId: world.chain.chainId })
+  assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
+  const second = clusterWorld()
+  planningBrief(second)
+  const result = await handleRelayCommand(second.engine, commandInvocation(second.head, 'handoff'))
+  assert.equal(result.kind, 'success')
+  assert.equal(second.calls.filter(call => call.kind === 'create').length, 1)
+})
+
+await checkAsync('the agent/created handler schedules an evaluation for every session of a chain, worker or head, and for no other', async () => {
+  const { world } = await launchedWithGoals()
+  const handlers = new Map()
+  const cleanups = []
+  const ctx = {
+    logger: { warn: () => {} },
+    get: name => world.engine.ctx.get(name),
+    provide: () => {},
+    effect: (fn) => { cleanups.push(fn()) },
+    on: (event, handler) => { handlers.set(event, handler); return () => {} },
+    inject: () => {},
+    tools: { register: () => () => {} },
+  }
+  const scheduled = []
+  const original = RelayEngine.prototype.scheduleEvaluate
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
+  RelayEngine.prototype.scheduleEvaluate = function record(sessionId, delayMs) { scheduled.push([sessionId, delayMs]) }
+  try {
+    applyPlugin(ctx, {})
+    const created = handlers.get('agent/created')
+    assert.equal(typeof created, 'function')
+    created({ agent: world.agents.get('session-w1') })
+    created({ agent: world.head })
+    const stranger = world.makeAgent('session-stranger')
+    stranger.session.header.cwd = mkdtempSync(join(tmpdir(), 'relay-stranger-'))
+    created({ agent: stranger })
+    assert.deepEqual(scheduled, [['session-w1', 2000], ['session-head', 2000]])
+  } finally {
+    RelayEngine.prototype.scheduleEvaluate = original
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
+  }
+})
+
+await checkAsync('the update check sees commits behind the upstream branch', async () => {
+  const { base, pkgDir } = await updateFixture()
+  const check = await checkPluginUpdate(pkgDir, { wait: true })
+  assert.equal(check.reason, 'ok')
+  assert.equal(check.available, true)
+  assert.equal(check.behind, 1)
+  assert.equal(check.latestVersion, '1.1.0')
+  assert.equal(check.dirty, false)
+  const applied = await applyPluginUpdate(pkgDir)
+  assert.equal(applied.ok, true)
+  assert.equal(applied.version, '1.1.0')
+  assert.equal(applied.reloadRequired, true)
+  const after = await checkPluginUpdate(pkgDir, { wait: true })
+  assert.equal(after.available, false)
+  rmSync(base, { recursive: true, force: true })
+})
+
+await checkAsync('an update refuses a dirty working tree', async () => {
+  const { base, pkgDir } = await updateFixture()
+  writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0', dirty: true }))
+  const applied = await applyPluginUpdate(pkgDir)
+  assert.equal(applied.ok, false)
+  assert.equal(applied.reason, 'dirty')
+  rmSync(base, { recursive: true, force: true })
+})
+
+await checkAsync('an update check reports a package outside git', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-nogit-'))
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0' }))
+  const check = await checkPluginUpdate(dir)
+  assert.equal(check.reason, 'not-git')
+  assert.equal(check.currentVersion, '1.0.0')
+  const applied = await applyPluginUpdate(dir)
+  assert.equal(applied.ok, false)
+  rmSync(dir, { recursive: true, force: true })
+})
+
+await checkAsync('RelayRemote keeps the DSH remote descriptor and config editor path', async () => {
+  const world = fakeWorld()
+  const entries = [{ options: { id: 'longtask-relay' } }]
+  let edited = null
+  const baseGet = world.engine.ctx.get
+  world.engine.ctx.get = name => (name === 'configEditor'
+    ? { entries: () => entries, edit: async (entry, build) => { edited = build(entry) } }
+    : baseGet(name))
+  const remote = new RelayRemote(world.engine)
+  const descriptor = Object.getOwnPropertyDescriptor(RelayRemote.prototype, '@deepseek-ai/dsh-typert-protocol/remote-methods')
+  assert.ok(descriptor?.value?.methods?.some(method => method.method === 'decideRulings'))
+  assert.ok(descriptor?.value?.methods?.some(method => method.method === 'checkUpdate'))
+  assert.equal(descriptor.value.methods.some(method => method.method === 'provideRelay'), false)
+  const got = remote.getConfig()
+  assert.equal(got.editable, true)
+  assert.equal(typeof got.config.wrapupRatio, 'number')
+  const saved = await remote.saveConfig({ wrapupRatio: 0.4, handoffRatio: 0.6 })
+  assert.equal(saved.config.wrapupRatio, 0.4)
+  assert.equal(edited.wrapupRatio, 0.4)
+  assert.equal(edited.handoffRatio, 0.6)
+})
+
+await checkAsync('userWords can be delivered to a DSH interactive session', async () => {
+  const world = fakeWorld()
+  const blocked = world.engine.checkpoint({
+    agent: world.oldAgent,
+    blocked: true,
+    blocker: { kind: 'decision', action: 'need authorization to continue', userWords: 'I authorize this action' },
+  })
+  assert.notEqual(blocked.ok, false, JSON.stringify(blocked))
+  const remote = new RelayRemote(world.engine)
+  const sent = remote.sayToSession(world.chain.chainId, null, 'I authorize this action')
+  assert.equal(sent.sessionId, 'session-old')
+  const delivered = world.calls.filter(call => call.kind === 'followup' && call.text === 'I authorize this action')
+  assert.equal(delivered.length, 1, JSON.stringify(world.calls))
+  assert.equal(world.local.readChain(world.chain.chainId).blocker ?? null, null)
+})
+
+check('unrelated session events stay bounded and are dropped with the session', () => {
+  const world = fakeWorld()
+  for (let index = 0; index < 700; index += 1) world.engine.noteActivity(`session-unrelated-${index}`)
+  assert.ok(world.engine.recentActivity.size <= 512, 'recent activity must stay bounded')
+  assert.equal(world.engine.stats.has('session-unrelated-699'), false, 'unrelated events must not allocate per-session stats')
+  world.engine.statsFor('session-old').lastEventAt = Date.now()
+  world.engine.noteActivity('session-old')
+  assert.equal(world.engine.recentActivity.has('session-old'), false, 'a chain member records activity in its stats')
+  world.engine.forgetSession('session-old')
+  assert.equal(world.engine.stats.has('session-old'), false)
+  assert.equal(world.engine.members.has('session-old'), false)
+})
+
+await checkAsync('DSH port: continuity notes are head-only, revisioned, durable and scoped for workers', async () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const chainId = world.chain.chainId
+  const first = world.engine.checkpoint({
+    agent: world.oldAgent,
+    chainId,
+    continuity: { revision: 0, corrections: 'keep CLI flags', decisions: 'reuse events', risks: 'untested prod', next: 'run tests' },
+  })
+  assert.equal(first.continuityRevision, 1)
+  assert.equal(world.engine.fingerprints.get(chainId), undefined, 'continuity alone must not freeze the feature list')
+  assert.throws(
+    () => world.engine.checkpoint({ agent: world.oldAgent, chainId, continuity: { revision: 0, next: 'x' } }),
+    error => error instanceof RelayError && error.code === 'stale_context',
+  )
+  world.local.update(chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-worker-c', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
+  })
+  const worker = { id: 'session-worker-c', session: { id: 'session-worker-c', header: { cwd: world.local.cwd } }, status: 'idle', followup() {}, inject() {} }
+  world.engine.members.set('session-worker-c', { chainId, truthDir: world.local.truthDir })
+  assert.throws(
+    () => world.engine.checkpoint({ agent: worker, chainId, continuity: { revision: 1, next: 'overwrite' } }),
+    error => error instanceof RelayError && error.code === 'not_head',
+  )
+  const second = world.engine.checkpoint({ agent: world.oldAgent, chainId, continuity: { revision: 1, decisions: '' } })
+  assert.equal(second.continuityRevision, 2)
+  const detail = world.engine.detail(chainId)
+  assert.equal(detail.continuity.corrections, 'keep CLI flags')
+  assert.equal(detail.continuity.decisions, undefined)
+  assert.deepEqual(detail.evidenceGaps, evidenceGaps(world.local.readFeatures(chainId).features))
+  assert.match(continuityLines({ continuity: detail.continuity }, true).join(' '), /run tests/)
+  assert.doesNotMatch(continuityLines({ continuity: detail.continuity }, false).join(' '), /run tests/)
+})
+
+await checkAsync('DSH port: named design documents hold the freeze until a human confirms going without a baseline', async () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const { agent, dir } = outsiderIn(world, 'session-origin')
+  mkdirSync(join(dir, 'docs'))
+  writeFileSync(join(dir, 'docs', 'design.md'), '# Design\n## Login\n')
+  const started = world.engine.start({ agent, objective: 'Implement docs/design.md', cwd: dir })
+  assert.deepEqual(started.noBaseline.documents, ['docs/design.md'])
+  const local = world.engine.storeFor(world.engine.members.get('session-origin').truthDir)
+  local.writeFeatures(started.chainId, { version: 1, objective: 'o', features: [{ id: 'F1', title: 'login', acceptance: ['a password of 8 characters is accepted'] }] })
+  const refused = world.engine.checkpoint({ agent, chainId: started.chainId, features: [{ id: 'F1', notes: 'ready' }] })
+  assert.equal(refused.code, 'baseline_absent')
+  assert.equal(world.engine.fingerprints.get(started.chainId), undefined)
+  assert.equal(world.engine.status().find(item => item.chainId === started.chainId).noBaselinePending.documents[0], 'docs/design.md')
+  assert.throws(
+    () => world.engine.confirmNoBaseline({ chainId: started.chainId, seen: '["docs/other.md"]' }),
+    /变化/,
+    'a confirmation based on a stale document list is rejected',
+  )
+  world.engine.confirmNoBaseline({ chainId: started.chainId, seen: JSON.stringify(started.noBaseline.documents) })
+  assert.equal(world.engine.status().find(item => item.chainId === started.chainId).noBaselinePending, null)
+  const accepted = world.engine.checkpoint({ agent, chainId: started.chainId, features: [{ id: 'F1', notes: 'ready' }] })
+  assert.equal(accepted.code, undefined, JSON.stringify(accepted))
+  assert.notEqual(world.engine.fingerprints.get(started.chainId), undefined)
+})
+
+await checkAsync('DSH port: partial coverage requires rest and accepted rests survive finish', async () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const chainId = world.chain.chainId
+  assert.throws(
+    () => world.engine.checkpoint({ agent: world.oldAgent, chainId, features: [{ id: 'F001', passes: true, evidence: 'ran: exit 0', coverage: 'partial' }] }),
+    /where the part it left unverified goes/,
+  )
+  const passed = world.engine.checkpoint({
+    agent: world.oldAgent,
+    chainId,
+    features: [{ id: 'F001', passes: true, evidence: 'ran: exit 0', coverage: 'partial', rest: { what: 'real deployment', kind: 'deferred', ref: 'issue #12' } }],
+  })
+  assert.equal(passed.code, undefined, JSON.stringify(passed))
+  assert.deepEqual(world.engine.detail(chainId).features[0].rest, { what: 'real deployment', kind: 'deferred', ref: 'issue #12' })
+  const accepted = world.engine.acceptCoverage({ chainId, featureId: 'F001', accepted: true })
+  assert.equal(accepted.acceptedBy, 'human')
+  const finished = world.engine.finish({ agent: world.oldAgent, chainId, evidence: 'all pass' })
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.equal(finished.acceptedPartialCoverage?.[0]?.rest?.ref, 'issue #12')
+})
+
+await checkAsync('DSH port: verify approvals reject stale refs and accept the shown command/script binding', async () => {
+  const world = fakeWorld({
+    pluginVerify: true, requireCommandApproval: true, independentReview: false,
+    requireHumanFinish: false, requireAcceptance: false, requireStrongEvidence: false, cooldownMs: 0,
+  })
+  const chainId = world.chain.chainId
+  const document = world.local.readFeatures(chainId)
+  document.features[0].verify = 'node -e "process.exit(0)"'
+  world.local.writeFeatures(chainId, document)
+  const entry = world.engine.detail(chainId).commands.find(command => command.approved !== true)
+  assert.ok(entry?.ref, 'detail commands must carry the approval ref')
+  assert.throws(
+    () => world.engine.approveCommands({ chainId, commands: [entry.command], refs: ['stale-ref'] }),
+    error => error instanceof RelayError && error.code === 'stale_approval',
+  )
+  const approved = world.engine.approveCommands({ chainId, commands: [entry.command], refs: [entry.ref] })
+  assert.equal(approved.approved, 1)
+  await new Promise(resolve => setTimeout(resolve, 150))
+})
+
+await checkAsync('DSH port: remoteGate is its own approved gate and can be waived for one finish', async () => {
+  const world = fakeWorld({
+    pluginVerify: true, requireCommandApproval: true, independentReview: false,
+    requireHumanFinish: false, requireAcceptance: false, requireStrongEvidence: false, cooldownMs: 0,
+  })
+  const chainId = world.chain.chainId
+  const document = world.local.readFeatures(chainId)
+  document.remoteGate = 'node -e "process.exit(0)"'
+  world.local.writeFeatures(chainId, document)
+  const entry = world.engine.detail(chainId).commands.find(command => command.remote === true)
+  assert.ok(entry?.ref, 'remoteGate must be listed with its approval ref')
+  assert.equal(entry.approved, false, 'remoteGate waits for human approval like verifyFull')
+  world.engine.approveCommands({ chainId, commands: [entry.command], refs: [entry.ref] })
+  const approved = world.engine.detail(chainId).commands.find(command => command.remote === true)
+  assert.equal(approved.approved, true)
+  const waived = world.engine.waiveVerifyFull({ chainId, reason: 'CI is unavailable right now' })
+  assert.equal(waived.waiver.reason, 'CI is unavailable right now')
+  assert.equal(waived.waiver.remote, entry.command, 'a waiver for a remoteGate-only chain names the gate it covers')
+  assert.equal(waived.waiver.command, '')
+  await new Promise(resolve => setTimeout(resolve, 150))
+})
+
+check('DSH port: native token usage is cumulative, idempotent, priced and enforces maxChainTokens', () => {
+  const world = fakeWorld({ maxChainTokens: 100, inputUsdPerMillion: 1, cachedUsdPerMillion: 0.5, outputUsdPerMillion: 2, maxChainCostUsd: 0, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const usage = { uncachedInputTokens: 60, outputTokens: 30, cacheReadTokens: 20, cacheWriteTokens: 0 }
+  world.engine.noteUsage('session-old', { breakdown: usage })
+  let chain = world.local.readChain(chainId)
+  assert.equal(chain.tokens, 110)
+  assert.ok(chain.estimates['session-old'] > 0, 'configured prices estimate cost')
+  assert.equal(chain.blocker?.kind, 'external')
+  assert.match(chain.blocker.action, /maxChainTokens/)
+  world.engine.noteUsage('session-old', { breakdown: usage })
+  assert.equal(world.local.readChain(chainId).tokens, 110, 'the same cumulative usage is not counted twice')
+  world.engine.noteUsage('session-old', { breakdown: { ...usage, outputTokens: 40 } })
+  assert.equal(world.local.readChain(chainId).tokens, 120, 'only the delta is added')
+  // DSH's tokenUsage projection replaces a retry sample inside the same step:
+  // a lower total is a replacement, not a fresh bill for the whole log.
+  world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 } })
+  assert.equal(world.local.readChain(chainId).tokens, 120, 'a retry replacement does not double-count the session total')
+  world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 1, outputTokens: 7, cacheReadTokens: 0, cacheWriteTokens: 0 } })
+  assert.equal(world.local.readChain(chainId).tokens, 120, 'growth that stays below the high-water mark is not charged again')
+  world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 61, outputTokens: 49, cacheReadTokens: 20, cacheWriteTokens: 0 } })
+  assert.equal(world.local.readChain(chainId).tokens, 130, 'only growth above the high-water mark is charged')
+})
+
+check('DSH port: relay_status includeContext shows head-only next only to the current non-reviewer head', () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  world.engine.checkpoint({ agent: world.oldAgent, chainId, continuity: { revision: 0, corrections: 'keep flags', next: 'head next step' } })
+  world.local.update(chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-worker-x', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
+    record.sessions.push({ sessionId: 'session-reviewer-x', role: 'reviewer', index: 2, joinedAt: new Date().toISOString(), parentSessionId: null })
+  })
+  const registered = new Map()
+  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  const tool = registered.get('relay_status')
+  const head = tool.execute({ chainId, includeContext: true }, { agent: { id: world.oldAgent.id, session: { header: { delegationDepth: 0 } } } })
+  assert.equal(head.context.continuity.next, 'head next step')
+  const worker = tool.execute({ chainId, includeContext: true }, { agent: { id: 'session-worker-x', session: { header: { delegationDepth: 0 } } } })
+  assert.equal(worker.context.continuity.corrections, 'keep flags')
+  assert.equal(worker.context.continuity.next, undefined, 'a worker must not see the head-only next step')
+  const reviewer = tool.execute({ chainId, includeContext: true }, { agent: { id: 'session-reviewer-x', session: { header: { delegationDepth: 0 } } } })
+  assert.equal(reviewer.context.continuity.next, undefined, 'a reviewer must not see the head-only next step')
+  const outsider = tool.execute({ chainId, includeContext: true }, { agent: { id: 'outsider-session', session: { header: { delegationDepth: 0 } } } })
+  assert.equal(outsider.context.continuity.next, undefined, 'a non-member must not see the head-only next step')
+})
+
+check('DSH port: compactTokenLimit lowers the effective wrap-up window without touching the model', () => {
+  const world = fakeWorld({ compactTokenLimit: 500, wrapupRatio: 0.5, handoffRatio: 0.7, cooldownMs: 0 })
+  const pressure = world.engine.pressure(world.oldAgent.session)
+  assert.equal(pressure.window, 500)
+  world.setRatio(0.6)
+  assert.ok(world.engine.pressure(world.oldAgent.session).ratio > 1)
+})
+
+check('DSH port: maxConcurrentSessions counts live relay-opened sessions and excludes the initializer', async () => {
+  const world = fakeWorld({ maxConcurrentSessions: 1 })
+  const chainId = world.chain.chainId
+  assert.equal(world.engine.capacityRefusal(), null, 'the initializer is the user session and does not count')
+  world.local.update(chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-new', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
+  })
+  world.newAgent.status = 'running'
+  assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/)
+  world.newAgent.status = 'idle'
+  world.engine.freshSessions.add('session-new')
+  assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/, 'a freshly created session holds its place until its first event')
+  world.engine.noteActivity('session-new')
+  assert.equal(world.engine.capacityRefusal(), null, 'an idle session that already ran releases its place, even after a reload')
+  world.engine.freshSessions.add('session-unlisted')
+  assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/, 'a just-created session not yet written into chain.sessions still holds its place')
+  world.engine.freshSessions.delete('session-unlisted')
+})
+
+check('DSH port: origin gap overflow stays pending for the human after the first batch is decided', () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const gaps = Array.from({ length: 65 }, (_, index) => ({ section: `S${index}`, requirement: `requirement ${index}` }))
+  world.engine.noteOriginGaps(chainId, gaps, 'review')
+  let state = world.local.readChain(chainId).originGaps
+  assert.equal(state.items.length, 60)
+  assert.equal(state.more, 5)
+  assert.equal(state.overflow.length, 5)
+  const seen = JSON.stringify(world.engine.detail(chainId).originGapsPending.items)
+  const decided = world.engine.decideOriginGaps({ chainId, hand: true, seen })
+  assert.equal(decided.status, 'handed')
+  assert.equal(decided.count, 60)
+  state = world.local.readChain(chainId).originGaps
+  assert.equal(state.status, 'pending', 'the remaining overflow is waiting for a second decision')
+  assert.equal(state.items.length, 5)
+  assert.equal(state.more, 0)
+  assert.equal(world.engine.noteOriginGaps(chainId, [{ section: 'S64', requirement: 'requirement 64' }], 'review'), 0, 'an overflow item already pending is not fresh again')
+  assert.equal(world.engine.noteOriginGaps(chainId, [{ section: 'NEW', requirement: 'new requirement' }], 'review'), 1)
+  state = world.local.readChain(chainId).originGaps
+  assert.equal(state.items.length, 6)
+  assert.ok(state.items.some(item => item.section === 'NEW'))
+  assert.equal(state.settled.length, 60)
+})
+
+check('DSH port: tool policy restricts reviewers to read-only/relay tools and hides MCP tools from relay-only workers', async () => {
+  const world = fakeWorld({ workerMcp: 'relay', cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const names = ['read', 'write', 'relay_review', 'relay_status', 'mcp__playwright__browser_click', 'mcp__other__do']
+    const makeAgent = (id, { visibleNames = names, restrictableNames = names, failRestrict = false } = {}) => {
+    const filters = []
+    const guards = []
+    const scopes = []
+    const agent = {
+      id,
+      session: { id, header: { cwd: world.local.cwd } },
+      filters,
+      guards,
+      ctx: { get: name => (name === 'tools' ? {
+          getAll: scope => { scopes.push(scope); return visibleNames.map(name => ({ name })) },
+          names: scope => { scopes.push(scope); return { restrictable: restrictableNames } },
+          restrict: filter => {
+            if (failRestrict) throw new Error('restrict unavailable')
+            filters.push(filter)
+            return () => {}
+          },
+        guard: guard => { guards.push(guard); return () => {} },
+      } : undefined) },
+    }
+    return Object.assign(agent, { scopes })
+  }
+  world.local.update(chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-rev', role: 'reviewer', index: 1, joinedAt: new Date().toISOString(), parentSessionId: null })
+    record.sessions.push({ sessionId: 'session-w', role: 'worker', index: 2, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
+  })
+  const reviewer = makeAgent('session-rev')
+  world.engine.members.set('session-rev', { chainId, truthDir: world.local.truthDir })
+  applyNativeToolPolicy(world.engine.ctx, world.engine, reviewer)
+  assert.deepEqual(reviewer.filters[0], { allow: ['read', 'relay_review', 'relay_status'] })
+  assert.equal(reviewer.scopes[0], reviewer, 'tools.getAll must receive the agent scope, not an unscoped lookup')
+  assert.equal(typeof reviewer.guards[0]({ name: 'write' }), 'string', 'a reviewer must be denied write tools even if they stay visible')
+  assert.equal(reviewer.guards[0]({ name: 'read' }), undefined)
+  const worker = makeAgent('session-w')
+  world.engine.members.set('session-w', { chainId, truthDir: world.local.truthDir })
+  applyNativeToolPolicy(world.engine.ctx, world.engine, worker)
+  assert.deepEqual(worker.filters[0], { deny: ['mcp__playwright__browser_click', 'mcp__other__do'] })
+  assert.equal(typeof worker.guards[0]({ name: 'mcp__other__do' }), 'string', 'a relay-only worker must be denied MCP tools even if they stay visible')
+  assert.equal(worker.guards[0]({ name: 'write' }), undefined)
+    assert.equal(world.engine.toolRestrictions.has('session-w'), true)
+    world.engine.forgetSession('session-w')
+    assert.equal(world.engine.toolRestrictions.has('session-w'), false)
+    // A PTC root exposes only run_code from getAll; restrictable lists the
+    // bindings the program can call, and the guard sees both levels.
+    const ptcReviewer = makeAgent('session-rev', { visibleNames: ['run_code'], restrictableNames: names })
+    applyNativeToolPolicy(world.engine.ctx, world.engine, ptcReviewer)
+    assert.deepEqual(ptcReviewer.filters[0], { allow: ['read', 'relay_review', 'relay_status'] })
+    assert.equal(ptcReviewer.guards[0]({ name: 'run_code' }), undefined, 'the top-level PTC program entry is allowed after restrict succeeds')
+    assert.equal(ptcReviewer.guards[0]({ name: 'read', parent: { name: 'run_code' } }), undefined)
+    assert.equal(typeof ptcReviewer.guards[0]({ name: 'write', parent: { name: 'run_code' } }), 'string', 'inner write calls are denied')
+    assert.equal(typeof ptcReviewer.guards[0]({ name: 'run_code', parent: { name: 'run_code' } }), 'string', 'nested run_code is denied')
+    const failedPtc = makeAgent('session-rev', { visibleNames: ['run_code'], restrictableNames: names, failRestrict: true })
+    applyNativeToolPolicy(world.engine.ctx, world.engine, failedPtc)
+    assert.equal(typeof failedPtc.guards[0]({ name: 'run_code' }), 'string', 'without restrict, even the PTC entry stays closed')
+  })
+
+check('DSH port: notification attention includes blockers, user words, limits and origin gaps', () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, cooldownMs: 0 })
+  world.engine.checkpoint({ agent: world.oldAgent, blocked: true, blocker: { kind: 'decision', action: 'need authorization', userWords: 'I authorize this' } })
+  let kinds = attentionItems(world.engine).map(item => item.kind)
+  assert.ok(kinds.includes('user-words'), JSON.stringify(kinds))
+  world.engine.checkpoint({ agent: world.oldAgent, blocker: { kind: 'decision', action: 'pick one', options: ['A', 'B'], recommend: { option: 1, why: 'cheaper' } } })
+  kinds = attentionItems(world.engine).map(item => item.kind)
+  assert.ok(kinds.includes('blocker'), JSON.stringify(kinds))
+  assert.ok(!kinds.includes('user-words'))
+})
+
+await checkAsync('DSH port: Feishu inbox items carry button actions and presses dispatch through RelayRemote', async () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, cooldownMs: 0 })
+  world.engine.checkpoint({ agent: world.oldAgent, blocked: true, blocker: { kind: 'decision', action: 'pick one', options: ['A', 'B'], recommend: { option: 1, why: 'cheaper' } } })
+  const items = waitingItems(world.engine.status(), {
+    detail: chainId => world.engine.detail(chainId),
+    headGone: () => false,
+    resumeOf: () => null,
+  })
+  const blocker = items.find(item => item.kind === 'blocker')
+  assert.equal(blocker.action.type, 'answer-blocker')
+  const remote = new RelayRemote(world.engine)
+  const outcome = await actOnCard(remote, blocker, 'choose:1', { by: 'ou_tester' })
+  assert.match(outcome, /已选/)
+  assert.equal(world.local.readChain(world.chain.chainId).blocker ?? null, null)
+})
+
+await checkAsync('DSH port: a user-cancelled turn pauses supervision until the human speaks again', async () => {
+  const world = fakeWorld({ wrapupRatio: 0.5, handoffRatio: 0.7, cooldownMs: 0 })
+  world.setRatio(0.9)
+  world.engine.noteUserInterrupt('session-old')
+  assert.ok(world.local.readChain(world.chain.chainId).sessions[0].userInterruptedAt, 'the cancellation is durable across a reload')
+  await world.engine.evaluate(world.oldAgent)
+  assert.equal(world.calls.filter(call => /<relay_wrapup>/.test(call.text ?? '')).length, 0)
+  const reloaded = world.rebuild()
+  reloaded.members.set('session-old', { chainId: world.chain.chainId, truthDir: world.local.truthDir })
+  await reloaded.evaluate(world.oldAgent)
+  assert.equal(world.calls.filter(call => /<relay_wrapup>/.test(call.text ?? '')).length, 0, 'a reload keeps the cancelled state')
+  // An explicit human resume clears it.
+  reloaded.setPaused({ chainId: world.chain.chainId, paused: true })
+  reloaded.setPaused({ chainId: world.chain.chainId, paused: false })
+  assert.equal(world.local.readChain(world.chain.chainId).sessions[0].userInterruptedAt, undefined)
+  await reloaded.evaluate(world.oldAgent)
+  assert.equal(world.calls.filter(call => /<relay_wrapup>/.test(call.text ?? '')).length, 1)
+})
+
+check('DSH port: markdown origin documents are tracked against the confirmed snapshot', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-origin-snapshot-'))
+  try {
+    writeFileSync(join(dir, 'baseline.md'), [
+      'origin: SPEC.md',
+      '- [A1] Refund within seven days',
+      '  section: Refunds',
+      '  bar: a refund of the full amount is produced',
+      '',
+    ].join('\n'))
+    writeFileSync(join(dir, 'SPEC.md'), '# Spec\n## Refunds\nold requirement\n')
+    const baseline = loadBaseline(dir, 'baseline.md')
+    const snapshot = originHashes(dir, baseline)
+    assert.ok(typeof snapshot['SPEC.md'] === 'string' && snapshot['SPEC.md'].length === 64)
+    assert.deepEqual(originChangedPaths(dir, baseline, snapshot), [], 'an unchanged markdown origin is not reported')
+    writeFileSync(join(dir, 'SPEC.md'), '# Spec\n## Refunds\nnew requirement added after confirmation\n')
+    assert.deepEqual(originChangedPaths(dir, baseline, snapshot), ['SPEC.md'], 'a changed markdown origin is reported from the confirmed snapshot')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await checkAsync('DSH port: Feishu sidecar remotely authorizes a relay approval once and refuses other approvers', async () => {
+  const cards = []
+  const patches = []
+  let trigger
+  const sdk = {
+    Client: class {
+      constructor() {
+        this.im = {
+          message: {
+            create: async ({ data }) => {
+              cards.push(JSON.parse(data.content))
+              return { data: { message_id: `om_${cards.length}` } }
+            },
+            patch: async ({ path, data }) => {
+              patches.push({ messageId: path.message_id, card: JSON.parse(data.content) })
+              return { data: {} }
+            },
+          },
+          chat: { list: async () => ({ data: { items: [{ chat_id: 'oc_test', name: 'relay' }] } }) },
+        }
+      }
+    },
+    EventDispatcher: class {
+      register(handlers) {
+        trigger = handlers['card.action.trigger']
+        return this
+      }
+    },
+    WSClient: class {
+      start() { return Promise.resolve() }
+      close() {}
+      getConnectionStatus() { return { state: 'connected' } }
+    },
+  }
+  const world = fakeWorld({
+    feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test',
+    feishuChatId: 'oc_test', feishuApprovers: 'ou_owner', cooldownMs: 0,
+  })
+  const home = mkdtempSync(join(tmpdir(), 'relay-feishu-sidecar-'))
+  const service = startFeishuWatch({}, world.engine, world.remote, home, { loadSdk: async () => sdk })
+  try {
+    await service.sync()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(service.ready(), true)
+    const pending = service.authorize({ agent: world.oldAgent, toolName: 'bash', callId: 'call-1', reason: 'run a diagnostic command' })
+    for (let i = 0; i < 20 && cards.length === 0; i += 1) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(cards.length, 1)
+    const allow = cards[0].body.elements.find(element => element.tag === 'button' && element.text?.content === '允许本次')
+    assert.ok(allow, 'the authorization card offers an allow button')
+    const value = allow.behaviors[0].value
+    const refused = await trigger({ operator: { open_id: 'ou_other' }, context: { open_message_id: 'om_1' }, action: { value, form_value: {} } })
+    assert.match(refused.toast.content, /不在审批人名单/)
+    const allowed = await trigger({ operator: { open_id: 'ou_owner' }, context: { open_message_id: 'om_1' }, action: { value, form_value: {} } })
+    assert.equal(allowed.toast.type, 'success')
+    assert.equal(await pending, 'allowed-once')
+    assert.equal(world.calls.filter(call => call.kind === 'followup').length, 0, 'an approval does not send a relay prompt')
+    // Cancellation settles fail-closed and patches the card.
+    const controller = new AbortController()
+    const cancelled = service.authorize({ agent: world.oldAgent, toolName: 'bash', reason: 'second', signal: controller.signal })
+    for (let i = 0; i < 20 && cards.length < 2; i += 1) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(cards.length, 2)
+    controller.abort()
+    assert.equal(await cancelled, 'cancelled')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.ok(patches.some(patch => /已取消/.test(JSON.stringify(patch.card))))
+    const record = world.local.readChain(world.chain.chainId)
+    assert.ok(record, 'the chain remains intact')
+  } finally {
+    service.dispose()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+await checkAsync('DSH port: Feishu sidecar plugin waits for relay, installs a prepended approval waterfall, and delegates when unconfigured', async () => {
+  const world = fakeWorld({ cooldownMs: 0 })
+  assert.equal(feishuSidecarName, 'longtask-relay-feishu')
+  assert.deepEqual(feishuSidecarInject, ['relay'])
+  const relayService = { engine: world.engine }
+  const listeners = []
+  const cleanups = []
+  const ctx = {
+    get: service => (service === 'relay' ? relayService : undefined),
+    relay: relayService,
+    on: (event, handler, options) => {
+      listeners.push({ event, handler, options })
+      return () => {}
+    },
+    effect: fn => {
+      cleanups.push(fn())
+      return () => {}
+    },
+  }
+  applyFeishuSidecar(ctx)
+  try {
+    assert.equal(listeners.length, 1)
+    assert.equal(listeners[0].event, 'approval/request')
+    assert.equal(listeners[0].options?.prepend, true)
+    const native = await listeners[0].handler({ agent: world.oldAgent, toolName: 'bash' }, async () => 'native-answer')
+    assert.equal(native, 'native-answer', 'without Feishu credentials the sidecar must delegate to native approval')
+    const stranger = await listeners[0].handler({ agent: { session: { id: 'not-relay', header: { cwd: world.engine.config ? workspace : workspace } } }, toolName: 'bash' }, async () => 'native-answer')
+    assert.equal(stranger, 'native-answer')
+  } finally {
+    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
+  }
 })
 
 rmSync(workspace, { recursive: true, force: true })

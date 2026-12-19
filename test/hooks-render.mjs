@@ -137,6 +137,7 @@ function boot({ failSessionViewOnce = false, failList = false, initializing = fa
   const react = createFakeReact()
   const registrations = []
   const calls = []
+  const requests = []
   let failedOnce = false
 
   const activeChainView = {
@@ -214,6 +215,7 @@ function boot({ failSessionViewOnce = false, failList = false, initializing = fa
     panelDetail.chain = { ...chainSummary, ...gates.chain }
     Object.assign(panelDetail, gates.detail)
     panelChains.chains[0] = { ...panelChains.chains[0], blocker: null, lastError: null, ...gates.chain, ...(gates.list ?? {}) }
+    Object.assign(chainView.chain, gates.chain)
   }
   const planningDetail = {
     chain: planningChain,
@@ -241,8 +243,9 @@ function boot({ failSessionViewOnce = false, failList = false, initializing = fa
   const context = {
     connection: {
       rpc: {
-        call: (_route, endpoint) => {
+        call: (_route, endpoint, options) => {
           calls.push(endpoint)
+          requests.push({ endpoint, args: options?.args })
           if (endpoint === 'relay/sessionView') {
             if (failSessionViewOnce && !failedOnce) {
               failedOnce = true
@@ -310,7 +313,7 @@ function boot({ failSessionViewOnce = false, failList = false, initializing = fa
 
   vm.createContext(sandbox)
   vm.runInContext(source, sandbox, { filename: 'client.js' })
-  return { registrations, calls, react }
+  return { registrations, calls, requests, react }
 }
 
 const { registrations, calls, react } = boot()
@@ -795,10 +798,16 @@ const gateBoot = boot({
         { command: 'node e2e.mjs', features: ['F002'], full: true, approved: false },
       ],
       missingVerify: [],
+      projectDefaultsPending: { file: '.relay/defaults.json', defaults: { standingRulings: 'tests green -> push', planChecks: ['node check.mjs'] } },
+      sourcesView: { file: '.relay/sets/s.json', set: 's', total: 1, needsConfirm: 'start', seen: 'hash:hash', items: [{ id: 'A1', title: 'item', bar: 'bar' }], excluded: [] },
+      verifyFull: 'npm run full',
+      verifyProposals: [{ id: 'F001', label: 'F001', command: 'npm run check', previous: 'npm test', drops: [], by: 'session-1', at: '' }],
+      rulings: [{ id: 'R1', summary: 'use option A', status: 'pending', userVisible: true }],
       features: [{ id: 'F001', title: 'first', passes: true, evidence: null, verify: 'npm test', coverage: 'full', acceptedBy: null, verification: { command: 'npm test', exitCode: 0, at: '2026-11-24T00:00:00.000Z', head: 'abcdef1234' } }],
       sessions: [
         { sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 },
         { sessionId: 'session-review', role: 'reviewer', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.1, retiredAt: '2026-11-24T00:00:00.000Z' },
+        { sessionId: 'session-w1', role: 'worker', running: false, loaded: true, pressureRatio: 0.1, peakRatio: 0.1, blocker: { kind: 'decision', action: 'choose A or B', options: ['A', 'B'], recommend: { index: 0, why: 'faster' } } },
       ],
     },
   },
@@ -806,7 +815,7 @@ const gateBoot = boot({
 const gatePanel = gateBoot.registrations.find(entry => entry.options.name === 'main')
 let gateTree = await gateBoot.react.settle(gatePanel.component, {})
 const gateText = collectText(gateTree)
-for (const key of ['tamperTitle', 'tamperSealed', 'tamperDisk', 'tamperRestore', 'tamperAdopt', 'commandsTitle', 'commandPending', 'commandApproved', 'acceptTitle', 'reviewPassed', 'acceptChain', 'rejectChain', 'attnTamper', 'attnAccept', 'attnCommands', 'attnCommandsCount', 'status_awaiting_acceptance']) {
+for (const key of ['tamperTitle', 'tamperSealed', 'tamperDisk', 'tamperRestore', 'tamperAdopt', 'commandsTitle', 'commandPending', 'commandApproved', 'acceptTitle', 'reviewPassed', 'acceptChain', 'rejectChain', 'attnTamper', 'attnAccept', 'attnCommands', 'attnCommandsCount', 'status_awaiting_acceptance', 'sourcesTitle', 'sourcesConfirm', 'defaultsTitle', 'defaultsApprove', 'proposalsTitle', 'verifyProposalApprove', 'rulingsTitle', 'rulingsConfirmAll', 'workerBlockersTitle', 'answerOption', 'recommended', 'standingTitle', 'waiverButton']) {
   assert.ok(gateText.some(text => text.includes(key)), `the gate panel must show ${key}`)
 }
 assert.ok(gateText.some(text => text.includes('verifiedByPlugin')), 'a feature verified by the plugin must say so')
@@ -838,4 +847,102 @@ assert.equal(adoptButton.props.disabled, true, 'adopting needs a reason first')
 const rejectButton = nodesOf(gateTree).find(node => node.type === 'button' && collectText(node).includes('rejectChain'))
 assert.equal(rejectButton.props.disabled, true, 'rejecting needs a reason first')
 
-console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, and the gate cards render and act')
+// DSH port additions: continuity/evidence gaps, origin documents, rest and
+// review evidence, remote gate/CI gaps, and the composer status strip.
+const portBoot = boot({
+  gates: {
+    chain: { tokens: 12345, estimatedUsd: 0.42, costUsd: 0 },
+    detail: {
+      continuity: { revision: 2, corrections: 'keep the CLI flags', decisions: 'reuse events', risks: 'prod untested', next: 'run the tests' },
+      evidenceGaps: { passed: 1, total: 1, limited: { count: 1, ids: ['F001'] }, missingEvidence: { count: 0, ids: [] }, withoutSuccessfulRun: { count: 0, ids: [] } },
+      noBaselinePending: { documents: ['docs/design.md'] },
+      originGapsPending: { items: [{ section: 'Pay', requirement: 'refund within 7 days' }], more: 0 },
+      commands: [{ command: 'npm test', features: ['F001'], full: false, remote: true, approved: false, deferred: false, ref: 'ref-1' }],
+      remoteGate: 'gh run watch',
+      ciGaps: [{ workflow: 'ci.yml', job: 'test', step: 'e2e' }],
+      features: [
+        { id: 'F001', title: 'first', passes: true, evidence: 'ran it: exit 0', verify: 'npm test', coverage: 'partial', acceptedBy: null, rest: { what: 'real deployment', kind: 'deferred', ref: 'issue #12' }, reviewEvidence: { readScope: 'full', reran: true, unchecked: ['production deploy'] } },
+      ],
+    },
+  },
+})
+const portPanel = portBoot.registrations.find(entry => entry.options.name === 'main')
+const portTree = await portBoot.react.settle(portPanel.component, {})
+const portText = collectText(portTree)
+for (const key of ['continuityTitle', 'continuityCorrections', 'continuityNext', 'evidenceGapsTitle', 'originTitle', 'noBaselineConfirm', 'originGapsHand', 'originGapsDismiss', 'restLabel', 'reviewEvidenceLabel', 'remoteGateLabel', 'tokensLabel', 'estimatedCostLabel']) {
+  assert.ok(portText.some(text => text.includes(key)), `the ported panel must show ${key}`)
+}
+const noBaselineButton = nodesOf(portTree).find(node => typeof node.type === 'function' && node.type.name === 'ConfirmButton'
+  && collectText(node.props.children).some(text => text.includes('noBaselineConfirm')))
+assert.ok(noBaselineButton, 'confirming no baseline must be an explicit confirmation')
+noBaselineButton.props.onConfirm()
+await new Promise(resolve => setImmediate(resolve))
+assert.ok(portBoot.calls.includes('relay/confirmNoBaseline'), 'confirming no baseline must reach the Host')
+
+const statusDock = portBoot.registrations.find(entry => entry.options.id === 'relay-status')
+assert.ok(statusDock, 'the composer status strip must be registered')
+const statusTree = await portBoot.react.settle(statusDock.component, { sessionId: 'session-1' })
+const statusText = collectText(statusTree)
+assert.ok(statusText.some(text => text.includes('statusDockOpen')), 'the status strip must offer opening the panel')
+assert.ok(statusText.some(text => text.includes('tokensLabel')), 'the status strip must show token usage when present')
+
+// Chain-level blockers: owner is null (the chain), while the words go to the
+// current head session. Sending the head id as the owner breaks the engine.
+const actionBoot = boot({
+  gates: {
+    chain: { status: 'paused', pausedBy: 'blocker', currentSessionId: 'session-1', blocker: { kind: 'external', who: 'human', action: 'grant access' } },
+    detail: {},
+  },
+})
+const actionPanel = actionBoot.registrations.find(entry => entry.options.name === 'main')
+const actionTree = await actionBoot.react.settle(actionPanel.component, {})
+await new Promise(resolve => setTimeout(resolve, 30))
+const clearActions = nodesOf(actionTree).find(node => typeof node.type === 'function' && node.type.name === 'BlockerActions')
+assert.ok(clearActions, 'the chain-level blocker actions must render')
+const clearActCalls = []
+const clearActionsTree = await actionBoot.react.settle(clearActions.type, {
+  chainId: 'chain-1',
+  sessionId: null,
+  targetSessionId: 'session-1',
+  blocker: { kind: 'external', who: 'human', action: 'grant access' },
+  busy: false,
+  onAct: async (...args) => { clearActCalls.push(args) },
+})
+const clearForm = nodesOf(clearActionsTree).find(node => node.type === 'form')
+assert.ok(clearForm, 'a plain chain-level blocker renders the clear form')
+clearForm.props.onSubmit({ preventDefault() {} })
+await new Promise(resolve => setImmediate(resolve))
+const clearCall = clearActCalls.find(args => args[0] === 'relay/clearBlocker')
+assert.ok(clearCall, 'clearing a chain-level blocker must reach the Host')
+assert.equal(clearCall[1].sessionId, undefined, 'a chain-level blocker must not name the head session as its owner')
+assert.equal(clearCall[1].chainId, 'chain-1')
+
+let wordsTree = await actionBoot.react.settle(clearActions.type, {
+  chainId: 'chain-1',
+  sessionId: null,
+  targetSessionId: 'session-1',
+  blocker: { kind: 'decision', who: 'human', action: 'authorize', userWords: 'I authorize this' },
+  busy: false,
+  onAct: async (...args) => { clearActCalls.push(args) },
+})
+const wordsInput = nodesOf(wordsTree).find(node => node.type === 'input')
+assert.ok(wordsInput, 'the words form must have an input')
+wordsInput.props.onChange({ target: { value: 'I authorize this' } })
+wordsTree = await actionBoot.react.settle(clearActions.type, {
+  chainId: 'chain-1',
+  sessionId: null,
+  targetSessionId: 'session-1',
+  blocker: { kind: 'decision', who: 'human', action: 'authorize', userWords: 'I authorize this' },
+  busy: false,
+  onAct: async (...args) => { clearActCalls.push(args) },
+})
+const wordsForm = nodesOf(wordsTree).find(node => node.type === 'form')
+wordsForm.props.onSubmit({ preventDefault() {} })
+await new Promise(resolve => setImmediate(resolve))
+const wordsCall = clearActCalls.find(args => args[0] === 'relay/sayToSession')
+assert.ok(wordsCall, 'sending the user words must reach the Host')
+assert.equal(wordsCall[1].sessionId, null, 'a chain-level userWords blocker has no worker owner')
+assert.equal(wordsCall[1].target, 'session-1', 'the words go to the current head session')
+assert.match(wordsCall[1].seen, /I authorize this/)
+
+console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, the gate cards render and act, and the DSH port cards/status strip render')

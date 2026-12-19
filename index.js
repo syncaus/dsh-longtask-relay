@@ -8,9 +8,13 @@
 import { Config, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
+import { relayHome } from './lib/home.js'
 import { relaySessionProjection } from './lib/projection.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
+import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
+import { startNotificationWatch } from './lib/notify-watch.js'
+import { join } from 'node:path'
 
 /** Plugin name registered with the Loader. */
 export const name = 'longtask-relay'
@@ -27,9 +31,25 @@ export { Config }
  */
 export function apply(ctx, config) {
   const resolved = resolveConfig(config)
-  const engine = new RelayEngine(ctx, resolved)
+  const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json') })
+  engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
-  provideRelay(ctx, new RelayRemote(engine))
+  /** Read DSH's replay-aware cumulative token usage for one session, if available. */
+  const noteUsage = (session) => {
+    const projections = ctx.get('sessionProjections')
+    if (typeof projections?.getProjections !== 'function') return
+    try {
+      const snapshot = projections.getProjections(session, ['tokenUsage'])
+      const usage = snapshot?.values?.tokenUsage
+      if (usage !== undefined && usage !== null) engine.noteUsage(session.id, { breakdown: usage })
+    } catch (error) {
+      engine.warn(`could not read token usage for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  const remote = new RelayRemote(engine)
+  provideRelay(ctx, remote)
 
   ctx.effect(() => {
     registerTools(ctx, engine)
@@ -47,6 +67,10 @@ export function apply(ctx, config) {
         if (located !== undefined) engine.scheduleEvaluate(agent.id, 2000)
         // A reload in the middle of a wrap-up re-attaches its deadline here.
         engine.scheduleWrapupDeadline(agent)
+        if (located !== undefined) {
+          engine.applyToolPolicy?.(agent)
+          noteUsage(agent.session)
+        }
       } catch (error) {
         engine.warn(`could not locate ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -54,12 +78,25 @@ export function apply(ctx, config) {
 
     const offStatus = ctx.on('agent/status', ({ agent, status }) => {
       if (status !== 'idle') return
+      noteUsage(agent.session)
       void engine.evaluate(agent).catch((error) => {
         engine.warn(`supervisor failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       })
     })
 
     const offEvent = ctx.on('session/event', (session, event) => {
+      // A chain head at work is doing this: every message, tool call, and job
+      // event counts as progress even when no checkpoint has landed yet.
+      engine.noteActivity(session.id)
+      if (event.type === 'user/message' && event.data?.source?.kind === 'user') engine.clearUserInterrupt(session.id)
+      if (event.type === 'turn/end') {
+        const reason = event.data?.reason
+        if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
+        queueMicrotask(() => noteUsage(session))
+      }
+      if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'llm/retry-started') {
+        queueMicrotask(() => noteUsage(session))
+      }
       if (event.type === 'goal/change') {
         // Resuming or clearing a blocked goal must clear the chain's mirrored
         // blocker at once; no idle event follows a goal change.
@@ -75,10 +112,31 @@ export function apply(ctx, config) {
       engine.noteCompaction(session.id)
     })
 
+    // A disposed session leaves no chain behind: drop its per-session caches
+    // so a long-lived Host does not keep state for every session ever opened.
+    const offDisposed = ctx.on('session/disposed', (session) => {
+      try {
+        engine.forgetSession(session.id)
+      } catch (error) {
+        engine.warn(`could not forget disposed session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+
+    // DSH keeps agents alive across a plugin reload; re-install the native tool
+    // policy on live relay sessions instead of waiting for a new agent/created.
+    for (const agent of ctx.agents?.list?.() ?? []) {
+      try {
+        if (engine.locate(agent.session) !== undefined) engine.applyToolPolicy?.(agent)
+      } catch (error) {
+        engine.warn(`could not re-apply the tool policy for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
     return () => {
       offCreated()
       offStatus()
       offEvent()
+      offDisposed()
       engine.dispose()
     }
   }, 'longtask-relay lifecycle')

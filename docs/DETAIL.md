@@ -111,3 +111,24 @@
 - 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。
+
+## 1.7.0 补记（对齐上游 0.2.116）
+
+- 每条功能可写 `acceptance`（可观察的验收条目）；`requireAcceptance` 默认开时冻结和追加功能都要求有它。
+- `featureReview` 默认开：功能通过后插件另开只读会话单独审；整体评审沿用同一代码上的相符结论，待判功能超过 15 个时分段并行。
+- 开链可带来源基线 `sources`：开链确认、冻结门槛、编码前映射评审、`ledger.json` 与跨链总账、终审逐条判排除项。
+- 工作区 `.relay/defaults.json` 的 `standingRulings` / `verifyTimeoutSeconds` / `planChecks` 要人批准才生效。
+- 验证命令：只读免批、脚本指纹、命令提议、批准后试跑、`verifyFull` 超时豁免、分段不重跑、暂存通过（共享工作区文件变化后自动重跑）。
+- 阻塞可带选项、推荐和用户原话；选项可带动作用；worker 阻塞独立记录；裁定可确认/驳回；面板可设常设裁定。
+- worktree 组真的开独立会话并行并在结束链时自动合并（`autoMergeOnFinish`）；合并冲突转阻塞，合并后重验。
+- 新工具 `relay_diff`（看链开始以来的改动）和 `relay_lock`（重活前互斥锁）。
+
+## 1.8.0 补记（对齐 Codex Relay 0.3.7）
+
+- 链头连续性笔记与证据缺口（`relay_checkpoint.continuity` / `relay_status includeContext`）、来源文档点名的无基线门禁与 `originGaps`、部分覆盖的 `rest` 去向。
+- 远程门禁 `remoteGate`、只读命令/脚本审批按目录与用途绑定及 `ref` 防陈旧、CI 缺口提示、规划会话上下文耗尽自动交接。
+- 工作树存放目录与磁盘/并发预算、候选提交预览/提交/复验与幂等回执、面板暂停链时的候选提交入口。
+- 评审证据（readScope / reran / unchecked）与弱验收检查；DSH 原生 `tokenUsage` 投影驱动的 token / 费用预算与 `compactTokenLimit`；DSH 原生 `tools.restrict` 实现的评审只读和 `workerMcp: relay`。
+- 关注事项的 Webhook / 命令通知；自建飞书应用卡片移到独立侧挂插件 `dsh-longtask-relay/feishu`（bundle 中的 `longtask-relay-feishu` 行），主 relay 插件不导入飞书 SDK/代码；侧挂同时拦截接力链会话的 DSH `approval/request`，用 `feishuApprovers` 校验后返回一次性 `allowed-once`/`rejected`，取消/超时/断线 fail-closed，未配置或未连接时回退原生审批。
+- 说明：DSH 原生只提供 `tokenUsage`，不提供 USD 账单或订阅额度窗口；`maxChainCostUsd` 仅按 DSH token 用量与配置单价估算，`totalCostUsd` / `rateLimit` / `pauseAtUtilization` 旧 Codex 字段不再进入本插件。`auth`、`headMode` 是兼容字段，DSH 的登录、会话形态由宿主原生管理；独立 relayd、终端状态栏和 Codex hooks 信任诊断由 DSH 常驻 Host、Remote、面板与输入框上方状态条替代。
+- 确认来源基线时保存各来源文档的 hash 快照，Markdown `origin:` 文档的内容变化也能被发现；DSH 原生审批由侧挂远程授权或原生界面处理，飞书只承载接力待办卡片，不再保留未接线的 Codex 审批分支。
