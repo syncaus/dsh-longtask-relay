@@ -2,6 +2,8 @@
 
 把长任务变成一条**会话链**：真理源落在工作区文件里，每个会话只承担一个阶段；上下文逼近上限时自动收尾、开新会话、交接，旧会话退役。侧栏面板监控每条链和每个会话。
 
+它不止管交接：真理源在宿主侧封存，功能是否通过由插件亲自跑验证命令判定，结束前有独立评审对照设计核验，最后由人在面板确认。集群模式先规划、再由你确认分组，多个会话并行推进——需要隔离的组在独立 git worktree 里做，完成后可自动合并。链可设 token 用量与估算费用预算；待办和后台会话的远程授权可经飞书侧挂子插件推送。
+
 ## 安装
 
 同事按仓库的插件索引安装，索引里的每个版本钉在一个具体的提交上：
@@ -137,35 +139,6 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 4. **人工终验**。「待验收」的链只能由人在面板点「确认完成」变成已完成（这时才完成链头 goal），或「驳回」（必填理由，发给链头会话，评审轮数清零）回到进行中。
 
 这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`），改配置本身会写进宿主侧审计。
-
-### 1.7.0 对齐上游 0.2.116 的新能力
-
-- **功能级评审**（`featureReview`，默认开）：每个功能通过后，插件另开一个只读会话对照该功能的 `acceptance` 和设计单独审；不符就重开并把发现转告负责的会话。每条功能需要在 `features.json` 里写 `acceptance`（可观察的结果），`requireAcceptance` 默认开；功能评审判「符合」时部分覆盖（partial）自动接受，不再逐个等人。功能评审沿用同一份代码的结论，文件没变不重评。
-- **整体评审增强**：待判功能超过 15 个时分段并行判（最多 4 段），主评审管需求覆盖与跨功能；每个 match 要附读过的文件和位置；评审用 `relay_diff` 看交付，先看被改过的测试文件有没有被放松；`relay_finish` 重跑时只重跑失败的命令，`finishProgress` 显示重跑进度。
-- **来源基线**（`relay_start` 的 `sources`）：逐条列出原始需求、原文和通过线；开链时按导入模样自动确认，基线之后改过要人确认；冻结时每个编号须映射到功能（`sources`）或写进 `excludedSources`（附理由），漏一个拒绝冻结；编码前做一轮只读**映射评审**核对 `acceptance` 是否达到原文和通过线，第 3 轮仍不过放行并把未决意见交给终审。`ledger.json` 和跨链总账按功能状态计算。
-- **项目默认文件** `.relay/defaults.json`：`standingRulings`、`verifyTimeoutSeconds`、`planChecks`；会话也能改它，所以内容要人在面板或 `decideProjectDefaults` 批准才生效，批准前清单不冻结。
-- **验证命令增强**：只读命令免批；批准连同脚本指纹封存，脚本变了先回到待批，只在真要跑时问一次；会话可提议改命令（`decideVerifyProposal`）或改项目级命令（`commands`）；批准后先试跑一遍，未做就已通过的标「先绿」；`verifyFull` 超时单独报并给出台阶（调大超时、改命令、豁免一次 `waiveVerifyFull`）；`&&` 串联里同一代码上已通过的分段不重跑；共享工作区里只因别人未提交文件失败的验证记为暂存，那些文件变了自动重跑。
-- **阻塞与裁定**：阻塞可带 2–4 个选项、`recommend` 推荐理由或 `userWords` 要用户亲口说的话；面板和工具都标推荐；选项可带动作（接受部分覆盖 / 豁免 verifyFull）；worker 的阻塞只记在它自己的会话上，不顶掉链头的问题；`relay_checkpoint` 的 `rulings` 登记待确认裁定（`decideRulings` 确认或写明替代做法驳回）；面板可设整条链的常设裁定（`setStandingRulings`），保存即通知在跑的会话。
-- **工作会话与委派**：worker 上下文将满时把未完成的功能交回链头并通知拆分；委派超过本链 worker 平均能做完的数量会提醒；撞会话上限时委派排队等名额（宿主提供并发上限时）；退役会话可用 `relay_checkpoint` 只带 `note` 把资料转给当前链头。
-- **worktree 组**：真开独立 worktree 会话并行，功能全部通过后自动合并（`autoMergeOnFinish`）或面板逐组合并；合并冲突转阻塞；功能全部通过只差合并的组由 `relay_finish` 自动合并；合并后重验。
-- **面板新卡片**：来源基线确认、项目默认文件批准、会话提议（改验证命令 / 移出来源 / 评审与人已接受部分覆盖的分歧）、待确认裁定、工作会话阻塞（选项 / 推荐 / 原话 / 解除并转告）、常设裁定与 verifyFull 豁免、worktree 组合并 / 重开、finish 重跑进度展示。
-
-### 1.8.0 对齐 Codex Relay 0.3.7 的全部能力
-
-这一版把 `codex-relay` 0.3.7 的引擎与宿主能力按 DSH 原生机制补齐，不照搬 Codex 的线程/进程协议：
-
-- **连续性笔记**：`relay_checkpoint.continuity`（`corrections` / `decisions` / `risks` / `next`，每次 ≤600 字，带 revision 防覆盖）只允许当前链头写；交接、续跑、规划交接和评审提示按角色注入（worker 不拿主线的 `next`），并声明只是数据、不授予权限。`relay_status(includeContext)` 与面板「链头笔记与证据缺口」卡片读回原始目标、常设裁定、笔记和 `evidenceGaps`（partial/smoke、缺证据说明、无插件成功运行记录）。
-- **来源文档与无基线门禁**：目标或 `SPEC.md` 点名了设计文档（`.md/.txt/.rst/.adoc/.doc/.docx/.pdf` 或目录）而链没有来源基线时，第一次冻结/交接/集群启动会停在 `baseline_absent`，等人确认「不带基线」或先补基线；带基线时检查来源文档 1~3 级标题是否被基线条目的 `section` / `skip` 覆盖，映射评审与终审发现基线漏掉的需求会作为 `originGaps` 待办交给人决定纳入还是写明理由排除。确认基线时会记录每个来源文档的内容 hash（含 Markdown 的 `origin:` 文档），之后任一来源文档变化都会提示；核对清单时还会校验来源文档列表和缺口清单的快照，过期页面不能代替人做决定。
-- **部分覆盖的去向**：`coverage=partial|smoke` 的通过必须带 `rest`（`what` + `kind: feature|deferred` + `ref`）；接受后在结束结果里返回 `acceptedPartialCoverage`，面板功能行与待办卡展示去向；新链开始时会提示同工作区其他链已接受的 deferred 覆盖，避免重复遗漏。
-- **远程门禁与 CI 缺口**：`features.json` 根新增 `remoteGate`（在 `relay_finish` 本地命令全过后运行，失败或超时形成独立阻塞，可用同一份 `waiveVerifyFull` 豁免一次）；没有 `remoteGate` 时，结束结果列出只在 GitHub Actions 等 CI 里运行、没有本地 verify 的步骤 `ciGaps`；只做文本匹配的验证命令在 checkpoint 结果里标 `verifyTextOnly`。
-- **审批与脚本绑定加固**：验证命令审批按 feature 的 `verifyCwd` 分别绑定根目录和每个 worktree 的脚本哈希与用途，面板把服务端给出的 `ref` 摘要原样回传；过期/变更的审批返回 `stale_approval`；审批检查读不到状态时 fail-closed；脚本在同秒内被改写也会因 `settled` 重新读取而被发现；upkeep / verifyFull 计时 / 基线试跑执行前再次复核审批；`planChecks` 在循环中复核项目默认文件是否已变。
-- **规划会话交接**：规划会话上下文吃紧也会收尾并交接给新的规划会话（`<relay_planning_handoff>`），链保持 `planning`，交接失败不把规划链暂停；`handoffNow` 可用于规划链（仍要求新鲜的 `HANDOFF.md`）。
-- **工作树候选提交与存储预算**：`worktreeRoot` 可放在仓库外，按卷预留 `worktreeReserveGiB`、每组预算 `worktreeBudgetGiB`、每链并发 `worktreeConcurrency` 排队；磁盘或名额不足的组 `waitsForSpace` 自动重试；工作区 Git 元数据不可写时，暂停链头后可对干净、空闲的 worktree 组「预览候选提交 → 确认提交候选」，只提交该组声明的文件范围并复验已批准命令；相同 digest 重复提交只核对回执，不重复提交或复验（`relay/groupCandidate`）。
-- **评审证据与质量规则**：功能评审记录 `reviewEvidence`（`readScope` / `reran` / `unchecked`），有未核对项时 match 降为「待补证」；整体评审、分段评审与功能评审使用同一份封存 SPEC/PLAN 摘录；验收条目和交付审查加入弱验收检查（用户/管理员入口与可见结果、可配置项的地板键）；非 `userVisible` 裁定只记录不打扰人；`setStandingRulings`、`saveConfig`、`sayToSession`、`acceptChain` 等携带快照/修订号防旧页面覆盖；带 `userWords` 的阻塞只能由本人原话解除。
-- **DSH 原生预算**：从 DSH 原生 `sessionProjections` 的 `tokenUsage` 读取会话累计用量（uncached input / cache read / cache write / output），按会话高水位增量记账，重试/重载不重复累计；`maxChainTokens`、`maxChainCostUsd`（按 DSH token 用量和 `inputUsdPerMillion` / `cachedUsdPerMillion` / `outputUsdPerMillion` 估算，不是账单金额）达限给链记 external 阻塞；`compactTokenLimit` 可直接压低用于收尾的有效上下文窗口，不改模型适配器配置；预算状态出现在面板、会话状态条和 `relay_status`。DSH 原生只上报 token 用量，不上报 USD 费用或订阅额度窗口；旧 Codex 的 `totalCostUsd` / `rateLimit` / `pauseAtUtilization` 不再进入本插件。
-- **DSH 原生并发与工具限制**：`maxConcurrentSessions` 由插件统计自己开的后台/接力/评审会话（不含用户的初始会话）并在创建前预留名额，满了沿用 `delegationQueue` / 等待组自动重试；`workerMcp: "relay"` 通过 DSH 原生 `agent.ctx.tools.restrict` 隐藏 `mcp__` 工具；评审会话除计划模式外还用同一原生限制只保留只读工具与接力评审工具，不再只靠提示词。
-- **通知与飞书侧挂**：`notifyEnabled` + `notifyWebhook`（含飞书/Lark 自定义机器人文本格式）/ `notifyCommand` 发送关注事项，状态记在宿主侧 `notified.json` 且 15 分钟去重；自建飞书应用可选配置 `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers`，由独立侧挂插件 `dsh-longtask-relay/feishu` 承载（见 `cordis.patch.yml` 的 `longtask-relay-feishu` 行）。侧挂共享一条长连接：接力待办卡片按按钮走与面板相同的 RelayRemote 操作；DSH 原生 `approval/request` 中属于接力链会话的授权请求会发成飞书卡片，只有 `feishuApprovers` 里的 `open_id` 能按，允许只返回一次性的 `allowed-once`，拒绝返回 `rejected`；取消、15 分钟超时、断线/未配置/未连接时 fail-closed 或回退 DSH 原生审批界面。后台会话默认 `workerApproval: never` 不会发起审批；要让侧挂接手后台授权，需要把该值设为 `ask` 或 `inherit`。依赖 `@larksuiteoapi/node-sdk`，SDK 只在侧挂里动态加载。
-- **DSH 原生界面**：面板新增链头笔记、证据缺口、来源文档待办、远程门禁 / CI 缺口、部分覆盖去向、评审证据、候选提交、存储预算与共享组建议、预算与通知/飞书配置；输入框上方新增只读会话状态条（链状态、进度、交接数、上下文比例、tokens），相当于 DSH 界面里的状态栏。
 
 **保留的 DSH 边界**：独立的 Codex relayd / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下保留为兼容字段但不参与调度，因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。
 

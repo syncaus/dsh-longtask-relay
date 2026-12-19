@@ -133,7 +133,7 @@ function createFakeReact() {
  * components plus the RPC stub.
  * @returns {{ registrations: object[], calls: object[] }}
  */
-function boot({ failSessionViewOnce = false, failList = false, initializing = false, headPlanMode = true, chains = null, onOpenSession = null, planning = false, preview = null, launchResults = [], clusterChildren = false, mainline = false, deleted = null, deletedSessionView = null, runningSession = false, pausedChain = false, gates = null } = {}) {
+function boot({ failSessionViewOnce = false, failList = false, initializing = false, headPlanMode = true, chains = null, onOpenSession = null, planning = false, preview = null, launchResults = [], clusterChildren = false, mainline = false, deleted = null, deletedSessionView = null, runningSession = false, pausedChain = false, gates = null, account = null } = {}) {
   const react = createFakeReact()
   const registrations = []
   const calls = []
@@ -287,7 +287,13 @@ function boot({ failSessionViewOnce = false, failList = false, initializing = fa
     },
     layout: { selectPanel: () => undefined },
     uiWorkspace: { openSession: (sessionId) => { if (onOpenSession !== null) onOpenSession(sessionId) } },
-    get: () => undefined,
+    remote: account !== null ? { account } : undefined,
+    accountUi: {
+      clientMetadata: (locale) => ({ version: '0.3.0-rc.4', locale, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }),
+    },
+    inject: (_deps, callback) => { callback(context) },
+    effect: (fn) => { const cleanup = fn(); return typeof cleanup === 'function' ? cleanup : () => undefined },
+    get: (name) => (name === 'remote.account' && account !== null ? account : undefined),
   }
 
   const sandbox = {
@@ -945,4 +951,51 @@ assert.equal(wordsCall[1].sessionId, null, 'a chain-level userWords blocker has 
 assert.equal(wordsCall[1].target, 'session-1', 'the words go to the current head session')
 assert.match(wordsCall[1].seen, /I authorize this/)
 
-console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, the gate cards render and act, and the DSH port cards/status strip render')
+// The panel header shows the account balance (recharge + bonus wallets) and
+// the selected chain's estimated cost when the Host supplies them.
+let balanceRequest = null
+const balanceBoot = boot({
+  gates: { chain: { estimatedUsd: 0.42 } },
+  account: {
+    async getBalance(metadata) {
+      balanceRequest = metadata
+      return { ok: true, value: { status: 'ready', value: [{ currency: 'CNY', balance: '178.84' }], bonusWallets: [{ currency: 'CNY', balance: '0' }] } }
+    },
+  },
+})
+const balancePanel = balanceBoot.registrations.find(entry => entry.options.name === 'main')
+await balanceBoot.react.settle(balancePanel.component, {})
+await new Promise(resolve => setImmediate(resolve))
+const balanceTree = await balanceBoot.react.settle(balancePanel.component, {})
+const balanceText = collectText(balanceTree)
+assert.ok(balanceText.some(text => text.includes('balanceLabel')), 'the panel header must label the account balance')
+assert.ok(balanceText.some(text => text.includes('¥178.84')), 'the panel header must show the summed CNY balance')
+assert.ok(balanceText.some(text => text.includes('chainCostLabel')), 'the panel header must label the selected chain cost')
+assert.ok(balanceText.some(text => text.includes('¥2.80')), 'the panel header must show the selected chain estimated cost converted to RMB')
+assert.ok(balanceRequest !== null && typeof balanceRequest.timezoneOffsetSeconds === 'number', 'the balance call carries the client metadata')
+const nullBalanceBoot = boot({ account: { async getBalance() { return { ok: true, value: null } } } })
+const nullBalancePanel = nullBalanceBoot.registrations.find(entry => entry.options.name === 'main')
+let nullBalanceTree = await nullBalanceBoot.react.settle(nullBalancePanel.component, {})
+await new Promise(resolve => setImmediate(resolve))
+nullBalanceTree = await nullBalanceBoot.react.settle(nullBalancePanel.component, {})
+assert.ok(!collectText(nullBalanceTree).some(text => text.includes('balanceLabel')), 'a signed-out account shows no balance chip')
+
+// The sidebar relay row shows a count bubble whenever the panel has items
+// waiting for the human (here the chain's external blocker).
+const badgeBoot = boot()
+const badge = badgeBoot.registrations.find(entry => entry.options.name === 'sidebar.panellist.trailing')
+assert.ok(badge, 'the sidebar trailing count must be registered')
+await badgeBoot.react.settle(badge.component, { wide: true })
+await new Promise(resolve => setImmediate(resolve))
+const badgeTree = await badgeBoot.react.settle(badge.component, { wide: true })
+const badgeText = collectText(badgeTree)
+assert.ok(badgeText.includes('navAttentionAria'), 'the badge must describe the pending items for assistive technology')
+assert.ok(badgeText.includes('1'), 'the badge must show the number of pending items')
+const badgeQuietBoot = boot({ chains: { chains: [] } })
+const badgeQuiet = badgeQuietBoot.registrations.find(entry => entry.options.name === 'sidebar.panellist.trailing')
+await badgeQuietBoot.react.settle(badgeQuiet.component, { wide: false })
+await new Promise(resolve => setImmediate(resolve))
+const badgeQuietTree = await badgeQuietBoot.react.settle(badgeQuiet.component, { wide: false })
+assert.deepEqual(collectText(badgeQuietTree), [], 'nothing renders when no item waits for the human')
+
+console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, the account balance and chain cost, the sidebar attention bubble counts pending items, the gate cards render and act, and the DSH port cards/status strip render')

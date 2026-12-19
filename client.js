@@ -26,6 +26,10 @@ window.__ModuleLoader__.load({
     const { useCallback, useEffect, useRef, useState } = React
 
     const POLL_MS = 5000
+    /** CNY per USD used for display: same convention as the context insights panel (1 CNY = 0.15 USD). */
+    const USD_CNY_RATE = 0.15
+    /** Render an estimated USD amount in RMB. */
+    const formatCny = usd => `¥${(usd / USD_CNY_RATE).toFixed(2)}`
 
     const STRINGS = {
       panel: '长任务接力',
@@ -235,6 +239,7 @@ window.__ModuleLoader__.load({
       statusLabel: '状态',
       featuresLabel: '功能',
       attention: '需要你处理',
+      navAttentionAria: '{n} 项需要你处理',
       attnApproval: '等待审批',
       attnQuestion: '等待回答',
       attnError: '出错',
@@ -512,6 +517,10 @@ window.__ModuleLoader__.load({
       groupCandidateVerify: '提交后复验',
       tokensLabel: 'Tokens',
       estimatedCostLabel: '估算费用',
+      noUsageRecord: '无记录',
+      balanceLabel: 'DeepSeek账号余额',
+      chainCostLabel: '当前任务链消耗',
+      costHint: '按 DSH 上报的 token 用量和插件设置里的每百万 token 单价（USD）估算，再按 1 CNY = 0.15 USD 折算成人民币；不是账单金额，单价为 0 时费用不显示。',
       statusDockEmpty: '未被长任务接力管理',
       statusDockOpen: '打开接力面板',
     }
@@ -724,6 +733,7 @@ window.__ModuleLoader__.load({
       statusLabel: 'Status',
       featuresLabel: 'Features',
       attention: 'Needs your attention',
+      navAttentionAria: '{n} items need your attention',
       attnApproval: 'Approval',
       attnQuestion: 'Question',
       attnError: 'Error',
@@ -1001,6 +1011,10 @@ window.__ModuleLoader__.load({
       groupCandidateVerify: 'Verify after commit',
       tokensLabel: 'Tokens',
       estimatedCostLabel: 'Estimated cost',
+      noUsageRecord: 'No record',
+      balanceLabel: 'DeepSeek account balance',
+      chainCostLabel: 'Current chain cost',
+      costHint: 'Estimated from DSH token usage and the per-million prices in plugin settings (USD), then converted to CNY at 1 CNY = 0.15 USD; not a bill. Hidden while the prices are 0.',
       statusDockEmpty: 'Not managed by long-task relay',
       statusDockOpen: 'Open relay panel',
     }
@@ -1137,6 +1151,16 @@ window.__ModuleLoader__.load({
 .relay-head-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
 .relay-panel-tabs { display: flex; align-items: center; flex: none; }
 .relay-panel-tabs .relay-seg-btn { padding: 4px 12px; font-size: 12px; }
+/* Header readouts (account balance, selected chain's estimated cost): compact
+   pills that wrap with the title row like the rest of the header. */
+.relay-head-stat { box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; flex: none; height: 26px; max-width: 100%; padding: 0 10px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 24px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.relay-head-stat-label { color: var(--dsw-alias-label-secondary); font-weight: 400; }
+/* Pending-attention count on the sidebar's relay row: quiet inline number in
+   the expanded sidebar, filled count bubble over the icon when collapsed
+   (same pattern as the built-in review panel count). */
+.relay-nav-count { color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.relay-nav-count:not([data-wide]) { display: inline-block; box-sizing: border-box; min-width: 14px; padding: 0 3px; border-radius: 999px; background: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-label-primary-foreground); font-size: 10px; line-height: 14px; text-align: center; }
+.relay-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .relay-version { min-width: 0; max-width: 240px; margin-right: 4px; overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 /* Header actions are icon controls: a label would crowd the title row. */
 .relay-icon-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; cursor: pointer; transition: color var(--relay-ease), background-color var(--relay-ease); }
@@ -1216,7 +1240,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-gate-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 6px; }
 .relay-gate-label { font-size: 11px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
 .relay-gate-pre { margin: 0; max-height: 260px; overflow: auto; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); font-size: 11px; line-height: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.relay-gate-command { font-size: 11px; overflow-wrap: anywhere; }
+.relay-gate-command { display: block; box-sizing: border-box; min-width: 0; max-width: 100%; font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 11px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
+.relay-gate-command.is-previous { color: var(--dsw-alias-label-secondary); }
 .relay-chip.is-human { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 35%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-state-business-primary); }
 .relay-chip.is-mode { border-style: dashed; color: var(--dsw-alias-label-tertiary); font-weight: 500; }
 .relay-chip.is-cluster { border-style: solid; border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); color: var(--dsw-alias-state-business-primary); font-weight: 600; }
@@ -1376,9 +1401,16 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-hit-text { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .relay-finish { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 7%, var(--dsw-alias-bg-layer-1)); }
 .relay-finish-note { flex: none; color: var(--dsw-alias-state-success-primary); font-size: 12px; font-weight: 600; }
-.relay-finish .relay-input { flex: 1 1 220px; width: auto; }
+.relay-finish .relay-input { flex: 1 1 220px; width: auto; min-width: 0; max-width: 100%; }
 .relay-blocker-text { flex: 1 1 200px; min-width: 0; }
 .relay-blocker-hint { flex-basis: 100%; color: var(--dsw-alias-label-tertiary); }
+/* Blocker actions and forms stay inside the blocker/card border: long option
+   labels, notes and the recommended explanation wrap instead of overflowing. */
+.relay-blocker-actions { display: flex; flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; max-width: 100%; }
+.relay-blocker-actions > .relay-actions { flex: 1 1 auto; min-width: 0; max-width: 100%; }
+.relay-blocker .relay-finish, .relay-blocker-actions .relay-finish, .relay-launch-group > .relay-finish { flex: 1 1 100%; box-sizing: border-box; min-width: 0; max-width: 100%; }
+.relay-blocker .relay-input, .relay-blocker-actions .relay-input { min-width: 0; max-width: 100%; }
+.relay-blocker .relay-btn, .relay-blocker-actions .relay-btn { box-sizing: border-box; height: auto; min-height: 24px; max-width: 100%; padding-top: 2px; padding-bottom: 2px; white-space: normal; text-align: left; line-height: 18px; overflow-wrap: anywhere; }
 .relay-rail-tools { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
 .relay-rail-tools .relay-seg { align-self: flex-start; }
 .relay-section-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin: 0 2px 10px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
@@ -1493,6 +1525,12 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
    width, leaving the text on the far left and the launch button on the far
    right. It now keeps a reading width and centres itself in the composer. */
 .relay-launch-dock { box-sizing: border-box; width: 100%; max-width: 640px; margin: 0 auto; padding: var(--relay-pad); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-border-l2)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, var(--dsw-alias-bg-layer-1)); }
+/* The status strip shares the built-in goal bar's dock column: same side
+   clearance and dock insets, capped by the composer card's own max width, so
+   it lines up with the goal bar and shrinks with the conversation on narrow
+   windows (ui-goal GoalBar.module.css dock/bar rules, ui-conversation
+   ConversationRoot.module.css width axis). */
+.relay-status-dock { width: calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset)); max-width: calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset)); }
 .relay-launch-dock-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 12px; }
 .relay-launch-dock-main { flex: 1 1 240px; min-width: 0; }
 .relay-launch-dock-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: var(--relay-line); }
@@ -1540,7 +1578,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 `
 
     return {
-      inject: ['connection', 'slots', 'layout', 'uiWorkspace'],
+      inject: ['connection', 'slots', 'locale', 'layout', 'uiWorkspace', 'remote'],
       apply(ctx) {
         /** Locale lookup when the service accepted the namespace; null otherwise. */
         let lookup = null
@@ -1937,6 +1975,134 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           return list
         }
 
+        /**
+         * Count the same "needs your attention" items the panel lists: pending
+         * approvals/questions plus per-chain waits (blockers, command approvals,
+         * proposals, confirmations, worker blockers, errors). Kept in step with
+         * the attention list in RelayPage.
+         */
+        function attentionCountOf(chains, decisions) {
+          let count = decisions.length
+          for (const chain of chains) {
+            if (chain.launchPending === true) count += 1
+            if (chain.blocker !== null && chain.blocker !== undefined) count += 1
+            if (chain.tamper !== null && chain.tamper !== undefined) count += 1
+            if (chain.pausedBy === 'review-failed') count += 1
+            if (chain.status === 'awaiting_acceptance') count += 1
+            if ((chain.commandsPending ?? 0) > 0) count += 1
+            if (chain.sourcesView?.needsConfirm != null) count += 1
+            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) count += 1
+            for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
+              if ((chain[field] ?? 0) > 0) count += 1
+            }
+            if (Array.isArray(chain.sessionsDetail) && chain.sessionsDetail.some(session => session.blocker !== null && session.blocker !== undefined)) count += 1
+            if (errorOf(chain) !== null) count += 1
+          }
+          return count
+        }
+
+        /**
+         * Sidebar bubble: shows how many items on the relay panel are waiting
+         * for the human. Pending approvals/questions arrive through the live
+         * decision watcher; chain waits come from a light listChains poll.
+         */
+        function RelayNavCount({ wide }) {
+          const decisions = usePendingDecisions()
+          const [chains, setChains] = useState(() => panelCache.chains ?? [])
+          useEffect(() => {
+            let cancelled = false
+            const load = async () => {
+              try {
+                const listed = await call('relay/listChains')
+                if (!cancelled && Array.isArray(listed?.chains)) setChains(listed.chains)
+              } catch {
+                /* keep the last known count; the panel shows read errors itself */
+              }
+            }
+            void load()
+            const timer = setInterval(() => { void load() }, POLL_MS)
+            return () => { cancelled = true; clearInterval(timer) }
+          }, [])
+          const count = attentionCountOf(chains, decisions)
+          if (count <= 0) return null
+          const text = t('navAttentionAria').replace('{n}', String(count))
+          return h(React.Fragment, {},
+            h('style', { 'data-plugin': 'longtask-relay' }, CSS),
+            h('span', { className: 'relay-nav-count', 'data-wide': wide ? '' : undefined, title: text },
+              h('span', { 'aria-hidden': true }, count > 99 ? '99+' : String(count)),
+              h('span', { className: 'relay-visually-hidden' }, text)))
+        }
+
+        /**
+         * Reader for the account Remote namespace. `remote.account` is a
+         * separate Cordis service that a plugin without the dependency cannot
+         * reach through ctx.get; it is captured inside an injecting scope, as
+         * the built-in account consumers do. Null while unavailable.
+         */
+        let readAccountBalance = null
+        const accountBalanceWaiters = new Set()
+        if (typeof ctx.inject === 'function') {
+          try {
+            ctx.inject(['locale', 'accountUi', 'remote.account'], (scope) => {
+              scope.effect(() => {
+                readAccountBalance = async () => {
+                  const activeLocale = scope.locale?.getSnapshot?.()?.active
+                  const locale = typeof activeLocale === 'string' && activeLocale.length > 0 ? activeLocale : 'zh'
+                  // The account UI owns the client metadata (the real build
+                  // version, locale and UTC offset) that Platform accepts.
+                  const metadata = typeof scope.accountUi?.clientMetadata === 'function'
+                    ? scope.accountUi.clientMetadata(locale)
+                    : { version: '0.0.0', locale, timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60 }
+                  return scope.remote.account.getBalance(metadata)
+                }
+                for (const wake of accountBalanceWaiters) wake()
+                return () => { readAccountBalance = null }
+              }, 'relay: account balance reader')
+            })
+          } catch {
+            /* the balance stays hidden when the account namespace is unavailable */
+          }
+        }
+
+        /**
+         * DeepSeek account balance (recharge + bonus wallets), read through
+         * DSH's account Remote. Optional: a signed-out or older Host simply
+         * shows no balance chip; failures never disturb the relay data.
+         */
+        function useAccountBalance(active) {
+          const [balance, setBalance] = useState(null)
+          useEffect(() => {
+            if (!active) return undefined
+            let cancelled = false
+            const load = async () => {
+              try {
+                if (readAccountBalance === null) return
+                const result = await readAccountBalance()
+                if (cancelled || result?.ok !== true || result.value?.status !== 'ready') return
+                const totals = new Map()
+                for (const wallet of [...(result.value.value ?? []), ...(result.value.bonusWallets ?? [])]) {
+                  const amount = Number(wallet?.balance)
+                  if (typeof wallet?.currency !== 'string' || !Number.isFinite(amount)) continue
+                  totals.set(wallet.currency, (totals.get(wallet.currency) ?? 0) + amount)
+                }
+                if (totals.size === 0) return
+                setBalance([...totals.entries()].map(([currency, amount]) => ({
+                  currency,
+                  text: `${currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : `${currency} `}${amount.toFixed(2)}`,
+                })))
+              } catch {
+                /* the balance is optional decoration */
+              }
+            }
+            const wake = () => { void load() }
+            accountBalanceWaiters.add(wake)
+            void load()
+            const timer = setInterval(() => { void load() }, 60000)
+            return () => { cancelled = true; accountBalanceWaiters.delete(wake); clearInterval(timer) }
+          }, [active])
+          return balance
+        }
+
         /** Sidebar and card-title icon. */
         function RelayIcon({ size = 14 }) {
           return h('svg', {
@@ -2225,6 +2391,9 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 // Cluster chains run several sessions at once under one card.
                 live > 1 ? h('span', {}, t('rowParallel'), h('b', {}, String(live))) : null,
                 h('span', {}, t('peak'), h('b', {}, `${pct(peak)}%`)),
+                h('span', { title: t('costHint') }, t('estimatedCostLabel'), h('b', {}, (chain.estimatedUsd ?? 0) > 0
+                  ? formatCny(chain.estimatedUsd ?? 0)
+                  : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')))),
                 // The round cap is a budget for the whole chain, so the list shows it too.
                 chain.head?.goal
                   ? h('span', {}, t('goalRow'), h('b', {}, `${chain.head.goal.roundsStarted ?? 0}/${chain.head.goal.maxGoalRounds ?? 0}`))
@@ -3300,7 +3469,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               h('div', { className: 'relay-text' }, t('verifyProposalNote').replace('{label}', entry.label ?? entry.id)),
               h('code', { className: 'relay-gate-command' }, entry.command),
               typeof entry.previous === 'string' && entry.previous.length > 0
-                ? h('div', { className: 'relay-text' }, h('span', { className: 'relay-tag' }, entry.previous))
+                ? h('code', { className: 'relay-gate-command is-previous', title: entry.previous }, entry.previous)
                 : null,
               Array.isArray(entry.drops) && entry.drops.length > 0
                 ? h('div', { className: 'relay-text is-warn' }, entry.drops.join('; '))
@@ -3589,13 +3758,13 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           if ((chain.tokens ?? 0) > 0) {
             metas.push({ label: t('tokensLabel'), value: kilo(chain.tokens), tone: 'brand' })
           }
-          if ((chain.estimatedUsd ?? 0) > 0) {
-            metas.push({
-              label: t('estimatedCostLabel'),
-              value: `$${(chain.estimatedUsd ?? 0).toFixed(2)}`,
-              tone: 'brand',
-            })
-          }
+          metas.push({
+            label: t('estimatedCostLabel'),
+            value: (chain.estimatedUsd ?? 0) > 0
+              ? formatCny(chain.estimatedUsd ?? 0)
+              : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')),
+            tone: 'brand',
+          })
           const underReview = chain.status === 'reviewing' || chain.status === 'awaiting_acceptance'
           const handoffBlocked = isDone
             ? t('handoffDone')
@@ -4726,6 +4895,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           const selectedRef = useRef(focus.chainId ?? panelCache.selectedId)
           const splitRef = useRef(null)
           const decisions = usePendingDecisions()
+          const balance = useAccountBalance(true)
           const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
 
           const refresh = useCallback(async () => {
@@ -5047,6 +5217,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             return true
           })
           const chainWaits = chain => sessionsOf(chain).some(session => waiting.has(session.sessionId))
+          const selectedChain = chains.find(chain => chain.chainId === selectedId) ?? null
+          const selectedCost = selectedChain?.estimatedUsd ?? 0
 
           return h('div', { className: 'relay-page' },
             h('style', { 'data-plugin': 'longtask-relay' }, CSS),
@@ -5068,6 +5240,18 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                         onChange: setPanelView,
                       }),
                     ),
+                    balance === null || balance.length === 0
+                      ? null
+                      : h('span', { className: 'relay-head-stat', title: t('balanceLabel') },
+                        h('span', { className: 'relay-head-stat-label' }, t('balanceLabel')),
+                        balance.map(item => h('span', { key: item.currency }, item.text))),
+                    selectedChain !== null
+                      ? h('span', { className: 'relay-head-stat', title: t('costHint') },
+                        h('span', { className: 'relay-head-stat-label' }, t('chainCostLabel')),
+                        h('span', {}, selectedCost > 0
+                          ? formatCny(selectedCost)
+                          : ((selectedChain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord'))))
+                      : null,
                   ),
                   h('div', { className: 'relay-head-actions' },
                     updateNote !== null
@@ -5243,10 +5427,12 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           locale: 'relay',
         }, ClusterLaunchDock))
 
+        // Above the built-in goal bar (order 10) and queue dock (order 20): the
+        // strip tracks the chain, so it stays at the head of the context stack.
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: 'relay-status',
-          order: 20,
+          order: 8,
           locale: 'relay',
         }, RelayStatusDock))
 
@@ -5261,6 +5447,15 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           order: 10,
           label: () => t('panel'),
         }, RelayIcon))
+
+        // Trailing count for the relay row: the bubble counts everything on the
+        // panel that waits for the human, including live approval/question asks.
+        ctx.slots.inject('sidebar.panellist.trailing', () => ctx.slots.register({
+          name: 'sidebar.panellist.trailing',
+          id: 'relay',
+          order: 10,
+          locale: 'relay',
+        }, RelayNavCount))
 
         // Observe (never intercept) the approval and question streams so the
         // panel can list pending decisions for sessions nobody is looking at.
