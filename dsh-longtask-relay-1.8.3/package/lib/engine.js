@@ -146,10 +146,36 @@ export function relayMessage(text) {
 export function estimateSessionCost(mark, config) {
   if (mark === null || typeof mark !== 'object') return 0
   const input = config?.inputUsdPerMillion ?? 0
-  const cached = config?.cachedUsdPerMillion ?? 0
+  const cachedPrice = config?.cachedUsdPerMillion ?? 0
   const output = config?.outputUsdPerMillion ?? 0
-  const usd = (((mark.uncached ?? 0) + (mark.cacheWrite ?? 0)) * input + (mark.cached ?? 0) * cached + (mark.output ?? 0) * output) / 1e6
+  // A mark captured when an existing session joined the chain carries the usage it had before
+  // the chain (`offset`): only the growth since that baseline is charged to the chain.
+  const offset = mark.offset ?? {}
+  const uncached = Math.max(0, (mark.uncached ?? 0) - (offset.uncached ?? 0))
+  const cacheWrite = Math.max(0, (mark.cacheWrite ?? 0) - (offset.cacheWrite ?? 0))
+  const cachedTokens = Math.max(0, (mark.cached ?? 0) - (offset.cached ?? 0))
+  const outputTokens = Math.max(0, (mark.output ?? 0) - (offset.output ?? 0))
+  const usd = ((uncached + cacheWrite) * input + cachedTokens * cachedPrice + outputTokens * output) / 1e6
   return Number.isFinite(usd) && usd > 0 ? Math.round(usd * 1e9) / 1e9 : 0
+}
+
+/**
+ * Normalize DSH's native cumulative tokenUsage projection.
+ * @param {unknown} breakdown - tokenUsage value.
+ * @returns {{ uncached: number, cached: number, cacheWrite: number, output: number, total: number }|null}
+ */
+export function tokenUsageOf(breakdown) {
+  if (breakdown === null || typeof breakdown !== 'object') return null
+  const keys = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
+  if (!keys.every(key => Number.isSafeInteger(breakdown[key]) && breakdown[key] >= 0)) return null
+  const usage = {
+    uncached: breakdown.uncachedInputTokens,
+    cached: breakdown.cacheReadTokens,
+    cacheWrite: breakdown.cacheWriteTokens,
+    output: breakdown.outputTokens,
+  }
+  usage.total = usage.uncached + usage.cached + usage.cacheWrite + usage.output
+  return usage
 }
 
 /**
@@ -785,6 +811,8 @@ export class RelayEngine {
     this.verifyQueues = new Map()
     /** OPT11: per chain, the feature reviews in line; and per review session, what its verdict resolves. */
     this.featureReviewQueues = new Map()
+    /** Per chain, the feature review lane: running feature ids, queued jobs and its idle resolver. */
+    this.featureReviewLanes = new Map()
     this.featureReviewWaits = new Map()
     /** GitHub #85: per `chainId\nhandoff` or `chainId\ngroup\nG2`, when it last found every session place taken. */
     this.slotWaiters = new Map()
@@ -796,6 +824,8 @@ export class RelayEngine {
     this.heldPassTimers = new Map()
     /** Per `chainId\nfeatureId`, how many of its feature reviews are in line or running: its coverage card waits for them. */
     this.featureReviewPending = new Map()
+    /** Per session, relay notices held while it was busy; delivered together at the next idle. */
+    this.pendingNotices = new Map()
     /** OPT8: per chain, the merge probe in flight. */
     this.conflictProbes = new Map()
     this.unloaded = false
@@ -1229,6 +1259,7 @@ export class RelayEngine {
       }
       const normalized = this.normalizeLocation(chain, store)
       this.remember(normalized, store)
+      this.members.set(session.id, { chainId: normalized.chainId, truthDir: store.truthDir })
       this.misses.delete(session.id)
       return { chain: normalized, store }
     }
@@ -1476,25 +1507,32 @@ export class RelayEngine {
    * The timer is unref'd so a pending re-check never keeps the process alive.
    * @param {string} sessionId - session to re-check.
    * @param {number} delayMs - milliseconds until the check.
+   * @param {boolean} [step] - judge a running session at a step boundary instead of waiting for idle.
    * @returns {void}
    */
-  scheduleEvaluate(sessionId, delayMs) {
+  scheduleEvaluate(sessionId, delayMs, step = false) {
     const delay = Math.max(0, Number.isFinite(delayMs) ? delayMs : 0)
     const existing = this.timers.get(sessionId)
     if (existing !== undefined) {
-      if (existing.due <= Date.now() + delay) return
+      if (existing.due <= Date.now() + delay) {
+        if (step) existing.step = true
+        return
+      }
       clearTimeout(existing.handle)
       this.timers.delete(sessionId)
     }
+    const entry = { handle: null, due: Date.now() + delay, step }
     const handle = setTimeout(() => {
       this.timers.delete(sessionId)
       if (this.unloaded) return
       const agent = this.ctx.get('agents')?.get(sessionId)
       if (agent === undefined) return
-      void this.evaluate(agent).catch(error => this.warn(`scheduled evaluation failed for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`))
+      const midTurn = entry.step && agent.status !== 'idle'
+      void this.evaluate(agent, midTurn ? { step: true } : {}).catch(error => this.warn(`scheduled evaluation failed for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`))
     }, delay)
     handle.unref?.()
-    this.timers.set(sessionId, { handle, due: Date.now() + delay })
+    entry.handle = handle
+    this.timers.set(sessionId, entry)
   }
 
   /**
@@ -1742,6 +1780,66 @@ export class RelayEngine {
     }
   }
 
+  /**
+   * Queue a relay notice for one session. When the session is running (or already has a turn
+   * queued), notices are held and delivered together at its next idle so a burst of worker
+   * reports, verify notices or review outcomes does not wake one turn per notice.
+   * @param {string} sessionId - target session.
+   * @param {string} text - notice text.
+   * @returns {boolean} whether it was queued or buffered.
+   */
+  notifySession(sessionId, text) {
+    return this.notifyAgent(this.ctx.get('agents')?.get?.(sessionId), text)
+  }
+
+  /**
+   * Like {@link RelayEngine#notifySession} for an agent already looked up.
+   * @param {object|undefined} agent - target agent.
+   * @param {string} text - notice text.
+   * @returns {boolean} whether it was queued or buffered.
+   */
+  notifyAgent(agent, text) {
+    if (agent === undefined || agent === null || typeof text !== 'string' || text.length === 0) return false
+    const inbox = agent.inbox
+    const queued = (inbox?.nextTurn?.length ?? 0) > 0 || (inbox?.nextStep?.length ?? 0) > 0
+    if (agent.status === 'idle' && !queued) {
+      try {
+        if (typeof agent.followup !== 'function') return false
+        agent.followup(relayMessage(text))
+        return true
+      } catch (error) {
+        this.warn(`could not queue notice for ${agent.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+        return false
+      }
+    }
+    const key = typeof agent.id === 'string' ? agent.id : agent.session?.id
+    if (typeof key !== 'string') return false
+    const pending = this.pendingNotices.get(key) ?? []
+    pending.push(text)
+    this.pendingNotices.set(key, pending)
+    return true
+  }
+
+  /**
+   * Deliver the notices held while a session was busy as one follow-up turn.
+   * @param {string} sessionId - session that became idle.
+   * @returns {boolean} whether a follow-up was queued.
+   */
+  flushNotices(sessionId) {
+    const pending = this.pendingNotices.get(sessionId)
+    if (pending === undefined || pending.length === 0) return false
+    this.pendingNotices.delete(sessionId)
+    const agent = this.ctx.get('agents')?.get?.(sessionId)
+    if (agent === undefined || typeof agent.followup !== 'function') return false
+    try {
+      agent.followup(relayMessage(pending.join('\n')))
+      return true
+    } catch (error) {
+      this.warn(`could not queue ${pending.length} held notice(s) for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+  }
+
   /** Resolve a session's chain/store, using its live agent session after a reload. */
   membershipForSession(sessionId) {
     if (this.members.has(sessionId)) return this.locate({ id: sessionId })
@@ -1902,6 +2000,9 @@ export class RelayEngine {
     store.writeText(store.paths(chain.chainId).history, skeleton.history)
     store.ensureGitignore(chain.chainId)
     const joinedAt = new Date().toISOString()
+    // An existing session carries usage from before this chain (and maybe from earlier chains):
+    // keep it as the mark's offset so only growth from here is charged.
+    const usageBaseline = this.usageBaseline(agent.session)
     const updated = store.update(chain.chainId, record => {
       record.sessions.push({
         sessionId: agent.session.id,
@@ -1921,6 +2022,24 @@ export class RelayEngine {
       if (cluster) record.mode = 'cluster'
       // SB1/SB3: kept in relay.json, which the plugin seals from creation; `confirmed` is written by the plugin at the start, then only by the panel.
       if (baseline !== undefined) record.sources = { file: baseline.file, set: baseline.set, importHash: baseline.hash, importedAt: joinedAt, confirmed: null }
+      if (usageBaseline !== null) {
+        record.tokenMarks = {
+          ...(record.tokenMarks ?? {}),
+          [agent.session.id]: {
+            tokens: usageBaseline.total,
+            uncached: usageBaseline.uncached,
+            cached: usageBaseline.cached,
+            cacheWrite: usageBaseline.cacheWrite,
+            output: usageBaseline.output,
+            offset: {
+              uncached: usageBaseline.uncached,
+              cached: usageBaseline.cached,
+              cacheWrite: usageBaseline.cacheWrite,
+              output: usageBaseline.output,
+            },
+          },
+        }
+      }
     })
     if (baseline !== undefined) {
       store.appendProgress(chain.chainId, `- [${joinedAt}] source baseline ${baseline.file}: set ${baseline.set}, ${baseline.items.length} items (sha256 ${baseline.hash.slice(0, 12)})\n`)
@@ -2703,7 +2822,7 @@ export class RelayEngine {
       .filter(feature => feature.assignedSessionId === self.sessionId && !feature.passes).map(feature => feature.id)
     const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
     try {
-      head?.followup(relayMessage([
+      this.notifyAgent(head, [
         '<relay_worker_blocked>',
         `Worker ${self.sessionId} of chain ${chain.chainId} is blocked and stopped working${open.length > 0 ? ` on ${open.join(', ')}` : ''}.`,
         `Blocker: ${entry.kind ?? 'unspecified'}, waits on ${entry.who ?? 'unspecified'}: ${entry.action}`,
@@ -2712,7 +2831,7 @@ export class RelayEngine {
           ? 'Only a human can clear it: tell the human what is needed (the relay panel shows it), or settle it yourself if you can.'
           : 'Answer it with relay_control action=continue sessionId=' + self.sessionId + ' note=<what it needs> (that clears its blocker and sets it to work), or take its features back with relay_control action=reclaim sessionId=' + self.sessionId + '.',
         '</relay_worker_blocked>',
-      ].join('\n')))
+      ].join('\n'))
     } catch (error) {
       this.warn(`could not tell the head that worker ${self.sessionId} is blocked: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -3163,7 +3282,7 @@ export class RelayEngine {
     const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
     if (head === undefined) return false
     try {
-      head.followup(relayMessage(`<relay_finish_ready>\nChain ${chain.chainId}: every feature passes and ${who} ${why}. Call relay_finish now.\n</relay_finish_ready>`))
+      if (!this.notifyAgent(head, `<relay_finish_ready>\nChain ${chain.chainId}: every feature passes and ${who} ${why}. Call relay_finish now.\n</relay_finish_ready>`)) return false
     } catch (error) {
       this.warn(`could not tell the head of ${chain.chainId} to finish: ${error instanceof Error ? error.message : String(error)}`)
       return false
@@ -4176,20 +4295,8 @@ export class RelayEngine {
     const membership = this.membershipForSession(sessionId)
     if (membership === undefined) return
     const { chain, store } = membership
-    let usage = null
-    if (breakdown !== null && typeof breakdown === 'object') {
-      const keys = ['uncachedInputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens']
-      if (keys.every(key => Number.isSafeInteger(breakdown[key]) && breakdown[key] >= 0)) {
-        usage = {
-          uncached: breakdown.uncachedInputTokens,
-          cached: breakdown.cacheReadTokens,
-          cacheWrite: breakdown.cacheWriteTokens,
-          output: breakdown.outputTokens,
-        }
-      }
-    }
+    const usage = tokenUsageOf(breakdown)
     if (usage === null) return
-    usage.total = usage.uncached + usage.cached + usage.cacheWrite + usage.output
     let deltaTokens = 0
     const updated = store.update(chain.chainId, (record) => {
       const previous = record.tokenMarks?.[sessionId]
@@ -4207,6 +4314,7 @@ export class RelayEngine {
             cached: usage.cached,
             cacheWrite: usage.cacheWrite,
             output: usage.output,
+            ...(previous?.offset === undefined ? {} : { offset: previous.offset }),
           },
         }
       }
@@ -4242,6 +4350,24 @@ export class RelayEngine {
     if (updated.status !== 'active' && updated.status !== 'initializing') return
     this.recordBlocker(store, chain.chainId, { kind: 'external', who: 'human', action })
     this.record(store, chain.chainId, { kind: 'blocker.set', actor: 'system', detail: { kind: 'external', action, cap: cap > 0 ? cap : null, estimatedUsd: estimated, tokens: updated.tokens ?? 0 } })
+  }
+
+  /**
+   * Read DSH's native cumulative token usage for a session that is joining a chain. Null when
+   * the Host has no such projection (a fresh session's baseline is simply zero).
+   * @param {object} session - live DSH session.
+   * @returns {{ uncached: number, cached: number, cacheWrite: number, output: number, total: number }|null}
+   */
+  usageBaseline(session) {
+    const projections = this.ctx.get('sessionProjections')
+    if (typeof projections?.getProjections !== 'function') return null
+    try {
+      const snapshot = projections.getProjections(session, ['tokenUsage'])
+      return tokenUsageOf(snapshot?.values?.tokenUsage)
+    } catch (error) {
+      this.warn(`could not read the token usage baseline for ${session?.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
   }
 
   /**
@@ -4715,7 +4841,7 @@ export class RelayEngine {
       // a worker loaded after the change was made is only reached here. `chain` was read a moment ago.
       this.syncWorkerGoal(chain, store, entry)
       this.hydrateContinues(store, chain.chainId, entry.sessionId, this.statsFor(agent.id), true)
-      await this.evaluateWorker(chain, store, entry, agent)
+      await this.evaluateWorker(chain, store, entry, agent, { step })
       if (step) {
         this.statsFor(agent.id).idleSince = 0 // it is working
       } else if (this.statsFor(agent.id).returning === true) {
@@ -4858,7 +4984,7 @@ export class RelayEngine {
     const wait = this.config.cooldownMs - (now - stats.lastEvaluatedAt)
     if (wait > 0) {
       // Do not drop a cooled-down check: run it when the window opens instead.
-      this.scheduleEvaluate(agent.id, wait)
+      this.scheduleEvaluate(agent.id, wait, step)
       return
     }
     stats.lastEvaluatedAt = now
@@ -4893,7 +5019,7 @@ export class RelayEngine {
                 actor: 'system',
                 detail: { action: 'wrapup', by: 'stale-handoff', ratio: Number(pressure.ratio.toFixed(3)) },
               })
-              await this.wrapup(chain, store, agent)
+              await this.wrapup(chain, store, agent, { step })
               this.scheduleEvaluate(agent.id, this.config.staleHandoffMinutes * 60_000)
             } else {
               this.scheduleEvaluate(agent.id, this.config.staleHandoffMinutes * 60_000 - (now - stats.wrapupSentAt))
@@ -4933,7 +5059,7 @@ export class RelayEngine {
             actor: 'system',
             detail: { action: 'wrapup', by: byPressure ? 'pressure' : 'compaction', ratio: Number(pressure.ratio.toFixed(3)) },
           })
-          await this.wrapup(chain, store, agent)
+          await this.wrapup(chain, store, agent, { step })
           return
         }
         // codex-relay: only at the end of a turn; mid-turn the session is still working.
@@ -5116,7 +5242,7 @@ export class RelayEngine {
     if (chain.mappingReview?.status === 'running' && !this.mappingRuns.has(chain.chainId) && this.fingerprints.get(chain.chainId) === undefined && !stats.mappingNudged) {
       stats.mappingNudged = true
       try {
-        agent.followup(relayMessage(`<relay_mapping_review>\nChain ${chain.chainId}: the mapping review (round ${chain.mappingReview.round}) was interrupted by a restart. ${chain.status === 'planning' ? 'Call relay_propose again' : 'Call relay_checkpoint again'} to run it again; do not start building before the list is frozen.\n</relay_mapping_review>`))
+        this.notifyAgent(agent, `<relay_mapping_review>\nChain ${chain.chainId}: the mapping review (round ${chain.mappingReview.round}) was interrupted by a restart. ${chain.status === 'planning' ? 'Call relay_propose again' : 'Call relay_checkpoint again'} to run it again; do not start building before the list is frozen.\n</relay_mapping_review>`)
       } catch (error) {
         this.warn(`could not tell ${agent.session?.id} to reopen the mapping review: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -5225,7 +5351,7 @@ export class RelayEngine {
    * @param {object} agent - live worker.
    * @returns {Promise<void>} settles after any action.
    */
-  async evaluateWorker(chain, store, entry, agent) {
+  async evaluateWorker(chain, store, entry, agent, { step = false } = {}) {
     if (this.unloaded) return
     if (chain.status !== 'active' && chain.status !== 'initializing') return
     const stats = this.statsFor(agent.id)
@@ -5244,10 +5370,12 @@ export class RelayEngine {
     // K51: the features stay with the worker through its wrap-up turn, in which it writes how to split what is left;
     // then they go back to the chain's current session, which splits them (`returnWorker`).
     try {
-      agent.followup(relayMessage(renderWorkerWrapupPrompt({
+      const message = relayMessage(renderWorkerWrapupPrompt({
         truthDir: join(store.truthDir, chain.chainId),
         features: owned,
-      })))
+      }))
+      if (step && agent.status !== 'idle' && typeof agent.steer === 'function') agent.steer(message)
+      else agent.followup(message)
     } catch (error) {
       this.warn(`could not queue the worker wrap-up for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       return
@@ -5299,8 +5427,7 @@ export class RelayEngine {
         this.warn(`worker ${entry.sessionId} ran out of context and the head is not loaded: ${owned.map(feature => feature.id).join(', ')} wait for it`)
       } else {
         try {
-          head.followup(relayMessage(renderWorkerReturnedNotice({ chainId: chain.chainId, truthDir: join(store.truthDir, chain.chainId), sessionId: entry.sessionId, features })))
-          headNotified = true
+          headNotified = this.notifyAgent(head, renderWorkerReturnedNotice({ chainId: chain.chainId, truthDir: join(store.truthDir, chain.chainId), sessionId: entry.sessionId, features }))
         } catch (error) {
           this.warn(`could not tell the head about the features worker ${entry.sessionId} returned: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -5401,9 +5528,10 @@ export class RelayEngine {
    * @param {object} chain - chain record.
    * @param {ChainStore} store - its store.
    * @param {object} agent - live agent.
+   * @param {{ step?: boolean }} [options] - mid-turn step boundary: steer the running session so it sees the prompt next step.
    * @returns {Promise<void>} settles after the prompt is queued.
    */
-  async wrapup(chain, store, agent) {
+  async wrapup(chain, store, agent, { step = false } = {}) {
     const document = store.readFeatures(chain.chainId)
     const progress = document === undefined ? { total: 0, done: 0 } : featureProgress(document)
     // GitHub #108: a planning session has no features to finish nor project commands to run; it hands on the plan.
@@ -5418,7 +5546,12 @@ export class RelayEngine {
       push: pushLine(this.pushStates.of(chain.cwd)),
     })
     try {
-      agent.followup(relayMessage(prompt))
+      const message = relayMessage(prompt)
+      // `followup` is a new turn and waits for the current one to end; a head can stay in one turn
+      // for hundreds of steps. At a step boundary, steer so the running session sees the wrap-up
+      // at its next step. Hosts without steer keep the follow-up behaviour.
+      if (step && agent.status !== 'idle' && typeof agent.steer === 'function') agent.steer(message)
+      else agent.followup(message)
     } catch (error) {
       this.warn(`could not queue the wrap-up prompt for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       return

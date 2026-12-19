@@ -337,7 +337,7 @@ export const mappingMethods = {
     const { chain } = this.findChain(chainId)
     const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
     try {
-      head?.followup(relayMessage(renderMappingReviewNotice({ chainId: chain.chainId, state: chain.mappingReview, planning: chain.status === 'planning', frozen })))
+      this.notifyAgent(head, renderMappingReviewNotice({ chainId: chain.chainId, state: chain.mappingReview, planning: chain.status === 'planning', frozen }))
     } catch (error) {
       this.warn(`could not tell the head of ${chain.chainId} how the mapping review ended: ${error instanceof Error ? error.message : String(error)}`)
     }

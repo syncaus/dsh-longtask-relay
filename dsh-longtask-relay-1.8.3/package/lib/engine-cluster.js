@@ -71,7 +71,7 @@ export const clusterMethods = {
       for (const item of fresh) this.record(store, chain.chainId, { kind: 'cluster.conflict-early', actor: 'system', detail: item })
       if (fresh.length === 0) return
       const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
-      head?.followup(relayMessage(renderEarlyConflictNotice({ chainId: chain.chainId, conflicts: fresh })))
+      this.notifyAgent(head, renderEarlyConflictNotice({ chainId: chain.chainId, conflicts: fresh }))
     } catch (error) {
       this.warn(`could not try the merges of ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -100,7 +100,7 @@ export const clusterMethods = {
     const owned = features.filter(feature => feature.assignedSessionId === workerId)
     const remaining = owned.filter(feature => !feature.passes).map(feature => feature.id)
     try {
-      head.followup(relayMessage(renderWorkerReportNotice({
+      this.notifyAgent(head, renderWorkerReportNotice({
         chainId: chain.chainId,
         truthDir: join(store.truthDir, chain.chainId),
         workerSessionId: workerId,
@@ -111,7 +111,7 @@ export const clusterMethods = {
         })),
         remaining,
         total: owned.length,
-      })))
+      }))
     } catch (error) {
       this.warn(`could not queue the worker report to ${headId}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -330,7 +330,7 @@ export const clusterMethods = {
             remove(entry)
             this.record(store, chain.chainId, { kind: 'delegation.dequeued', actor: 'host', detail: { sessionId: created.sessionId, features: created.features } })
             try {
-              head.followup(relayMessage(renderQueuedDelegationNotice({ chainId: chain.chainId, sessionId: created.sessionId, features: created.features })))
+              this.notifyAgent(head, renderQueuedDelegationNotice({ chainId: chain.chainId, sessionId: created.sessionId, features: created.features }))
             } catch (error) {
               this.warn(`could not tell ${chain.currentSessionId} that a queued delegation opened: ${error instanceof Error ? error.message : String(error)}`)
             }
@@ -346,7 +346,7 @@ export const clusterMethods = {
         remove(entry)
         this.record(store, chain.chainId, { kind: 'delegation.unqueued', actor: 'host', detail: { features: entry.features, reason: failure.slice(0, 300) } })
         try {
-          head.followup(relayMessage(renderQueuedDelegationNotice({ chainId: chain.chainId, features: selected.map(feature => feature.id), reason: failure })))
+          this.notifyAgent(head, renderQueuedDelegationNotice({ chainId: chain.chainId, features: selected.map(feature => feature.id), reason: failure }))
         } catch (error) {
           this.warn(`could not tell ${chain.currentSessionId} that a queued delegation failed: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -1000,12 +1000,12 @@ export const clusterMethods = {
           return { id: feature.id, why: result === undefined ? 'it is in no group' : `group ${result.id} was not launched: ${result.reason}` }
         })
       try {
-        head.followup(relayMessage(renderClusterLaunchedNotice({
+        this.notifyAgent(head, renderClusterLaunchedNotice({
           chainId: chain.chainId,
           truthDir: join(store.truthDir, chain.chainId),
           groups: plan.map(group => ({ ...group, ...results.find(result => result.id === group.id) })),
           kept,
-        })))
+        }))
       } catch (error) {
         this.warn(`could not queue the cluster launch notice: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -1246,7 +1246,7 @@ export const clusterMethods = {
         this.record(store, chain.chainId, { kind: 'blocker.set', actor: 'host', detail: { kind: 'decision', action } })
         const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
         try {
-          head?.followup(relayMessage(action))
+          this.notifyAgent(head, action)
         } catch (error) {
           this.warn(`could not queue the merge conflict notice: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -1264,7 +1264,7 @@ export const clusterMethods = {
         store.appendProgress(chain.chainId, `- [${at}] ${note}\n`)
         const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
         try {
-          head?.followup(relayMessage(`<relay_dependencies_changed>\nChain ${chain.chainId}: ${note}.\n</relay_dependencies_changed>`))
+          this.notifyAgent(head, `<relay_dependencies_changed>\nChain ${chain.chainId}: ${note}.\n</relay_dependencies_changed>`)
         } catch (error) {
           this.warn(`could not tell ${chain.currentSessionId} the dependencies changed: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -1487,7 +1487,7 @@ export const clusterMethods = {
       const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
       if (head !== undefined) {
         try {
-          head.followup(relayMessage(`<relay_branch_ahead>\n${text}\n</relay_branch_ahead>`))
+          this.notifyAgent(head, `<relay_branch_ahead>\n${text}\n</relay_branch_ahead>`)
           return
         } catch (error) {
           this.warn(`could not tell the head of ${chain.chainId} about ${branch}: ${error instanceof Error ? error.message : String(error)}`)
@@ -1603,13 +1603,13 @@ export const clusterMethods = {
       // GitHub #82 C1: the head is told; the blocker stops it being prompted to go on.
       const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
       try {
-        head?.followup(relayMessage([
+        this.notifyAgent(head, [
           '<relay_merge_regressed>',
           `Chain ${chain.chainId}: ${action}`,
           ...failed.map(item => `- ${item.id}: ${item.command} ${item.timedOut ? 'timed out' : `exited ${item.exitCode ?? 'none'}`}${item.outputTail ? `\n${item.outputTail}` : ''}`),
           'They are yours now unless their worker is still at work. Fix them in the workspace, pass them with relay_checkpoint, then clear the blocker (blocker: null).',
           '</relay_merge_regressed>',
-        ].join('\n')))
+        ].join('\n'))
       } catch (error) {
         this.warn(`could not tell ${chain.currentSessionId} about the regression after merging ${group.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -1699,7 +1699,7 @@ export const clusterMethods = {
       if (settled !== undefined) this.remember(settled, store)
       if (opened.length > 0) {
         try {
-          head.followup(relayMessage(renderClusterGroupOpenedNotice({ chainId: chain.chainId, groups: opened })))
+          this.notifyAgent(head, renderClusterGroupOpenedNotice({ chainId: chain.chainId, groups: opened }))
         } catch (error) {
           this.warn(`could not queue the group-opened notice: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -1707,7 +1707,7 @@ export const clusterMethods = {
       // GitHub #86: a group that will not open leaves its features with nobody; the head is told they are its now.
       if (failed.length > 0) {
         try {
-          head.followup(relayMessage(renderClusterGroupFailedNotice({ chainId: chain.chainId, groups: failed })))
+          this.notifyAgent(head, renderClusterGroupFailedNotice({ chainId: chain.chainId, groups: failed }))
         } catch (error) {
           this.warn(`could not queue the group-failed notice: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -1820,7 +1820,7 @@ export const clusterMethods = {
       return { id: group.id, launched: false, waiting: true, waitsFor: [], waitsForClean: true, duringVerify: true, files: files.slice(0, 20), reason: `waits for a verify run of the plugin to finish, which changed ${files.slice(0, 5).join(', ')}` }
     }
     try {
-      head?.followup(relayMessage(renderGroupWaitsCleanNotice({ chainId: chain.chainId, group, files })))
+      this.notifyAgent(head, renderGroupWaitsCleanNotice({ chainId: chain.chainId, group, files }))
     } catch (noticeError) {
       this.warn(`could not tell the head that group ${group.id} waits for a commit: ${noticeError instanceof Error ? noticeError.message : String(noticeError)}`)
     }
@@ -2130,7 +2130,7 @@ export const clusterMethods = {
         // K17: the worker stops here; its features would wait unseen. The head is told, and decides.
         const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
         try {
-          head?.followup(relayMessage(`<relay_worker_stalled>\nWorker session ${entry.sessionId} of chain ${chain.chainId} was nudged ${stats.autoContinues} times (the limit) and still has ${owned.map(feature => feature.id).join(', ')} not passing; it is no longer nudged. Take them back with relay_control action=reclaim sessionId=${entry.sessionId} and work them (a worktree group's features in its worktree: relay_status groups) or delegate them again, or let a human decide.\n</relay_worker_stalled>`))
+          this.notifyAgent(head, `<relay_worker_stalled>\nWorker session ${entry.sessionId} of chain ${chain.chainId} was nudged ${stats.autoContinues} times (the limit) and still has ${owned.map(feature => feature.id).join(', ')} not passing; it is no longer nudged. Take them back with relay_control action=reclaim sessionId=${entry.sessionId} and work them (a worktree group's features in its worktree: relay_status groups) or delegate them again, or let a human decide.\n</relay_worker_stalled>`)
         } catch (error) {
           this.warn(`could not tell the head that worker ${entry.sessionId} stalled: ${error instanceof Error ? error.message : String(error)}`)
         }

@@ -265,10 +265,9 @@ export const sourcesMethods = {
     const text = approve
       ? `The human approved: ${entry.id} is no longer a source of ${entry.feature} and is excluded${where}. ${entry.feature} is judged without it now.`
       : `The human turned down taking ${entry.id} off ${entry.feature}${where}: ${entry.feature} still delivers it.`
-    const agents = this.ctx.get('agents')
     for (const sessionId of new Set([chain.currentSessionId, entry.by])) {
       try {
-        if (typeof sessionId === 'string') agents?.get(sessionId)?.followup(relayMessage(`<relay_sources_released>\n${text}\n</relay_sources_released>`))
+        if (typeof sessionId === 'string') this.notifySession(sessionId, `<relay_sources_released>\n${text}\n</relay_sources_released>`)
       } catch (error) {
         this.warn(`could not tell ${sessionId} about the source release: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -309,7 +308,7 @@ export const sourcesMethods = {
       const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
       try {
         const next = chain.status === 'planning' ? 'then call relay_propose when the plan is ready' : 'and checkpoint the list now'
-        head?.followup(relayMessage(`<relay_sources_confirmed>\nChain ${chain.chainId}: a human confirmed the source baseline ${chain.sources.file} (${baseline.items.length} items). Map every item in features.json ("sources" on the features, "excludedSources" with a reason for what this chain does not do), ${next}.\n</relay_sources_confirmed>`))
+        this.notifyAgent(head, `<relay_sources_confirmed>\nChain ${chain.chainId}: a human confirmed the source baseline ${chain.sources.file} (${baseline.items.length} items). Map every item in features.json ("sources" on the features, "excludedSources" with a reason for what this chain does not do), ${next}.\n</relay_sources_confirmed>`)
       } catch (error) {
         this.warn(`could not tell the head of ${chain.chainId} the baseline is confirmed: ${error instanceof Error ? error.message : String(error)}`)
       }

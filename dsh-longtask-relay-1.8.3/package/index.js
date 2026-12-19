@@ -79,6 +79,8 @@ export function apply(ctx, config) {
     const offStatus = ctx.on('agent/status', ({ agent, status }) => {
       if (status !== 'idle') return
       noteUsage(agent.session)
+      // Notices that arrived while the session was working are delivered together as one turn.
+      engine.flushNotices(agent.id)
       void engine.evaluate(agent).catch((error) => {
         engine.warn(`supervisor failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       })
@@ -88,6 +90,16 @@ export function apply(ctx, config) {
       // A chain head at work is doing this: every message, tool call, and job
       // event counts as progress even when no checkpoint has landed yet.
       engine.noteActivity(session.id)
+      // A head can stay in one turn for hundreds of tool steps; judge the context at step
+      // boundaries too, so the wrap-up line is reached mid-turn instead of after the turn ends.
+      if ((event.type === 'assistant/message' || event.type === 'tool/result') && engine.members.has(session.id)) {
+        const live = ctx.get('agents')?.get?.(session.id)
+        if (live !== undefined && live.status !== 'idle') {
+          void engine.evaluate(live, { step: true }).catch((error) => {
+            engine.warn(`step supervision failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+          })
+        }
+      }
       if (event.type === 'user/message' && event.data?.source?.kind === 'user') engine.clearUserInterrupt(session.id)
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
