@@ -807,7 +807,10 @@ const gateBoot = boot({
       projectDefaultsPending: { file: '.relay/defaults.json', defaults: { standingRulings: 'tests green -> push', planChecks: ['node check.mjs'] } },
       sourcesView: { file: '.relay/sets/s.json', set: 's', total: 1, needsConfirm: 'start', seen: 'hash:hash', items: [{ id: 'A1', title: 'item', bar: 'bar' }], excluded: [] },
       verifyFull: 'npm run full',
-      verifyProposals: [{ id: 'F001', label: 'F001', command: 'npm run check', previous: 'npm test', drops: [], by: 'session-1', at: '' }],
+      verifyProposals: [
+        { id: 'F001', label: 'F001', command: 'npm run check', previous: 'npm test', drops: [], by: 'session-1', at: '' },
+        { id: 'F002', label: 'F002', command: 'npm run check2', previous: 'npm test', drops: [], by: 'session-1', at: '' },
+      ],
       rulings: [{ id: 'R1', summary: 'use option A', status: 'pending', userVisible: true }],
       features: [{ id: 'F001', title: 'first', passes: true, evidence: null, verify: 'npm test', coverage: 'full', acceptedBy: null, verification: { command: 'npm test', exitCode: 0, at: '2026-11-24T00:00:00.000Z', head: 'abcdef1234' } }],
       sessions: [
@@ -821,9 +824,37 @@ const gateBoot = boot({
 const gatePanel = gateBoot.registrations.find(entry => entry.options.name === 'main')
 let gateTree = await gateBoot.react.settle(gatePanel.component, {})
 const gateText = collectText(gateTree)
-for (const key of ['tamperTitle', 'tamperSealed', 'tamperDisk', 'tamperRestore', 'tamperAdopt', 'commandsTitle', 'commandPending', 'commandApproved', 'acceptTitle', 'reviewPassed', 'acceptChain', 'rejectChain', 'attnTamper', 'attnAccept', 'attnCommands', 'attnCommandsCount', 'status_awaiting_acceptance', 'sourcesTitle', 'sourcesConfirm', 'defaultsTitle', 'defaultsApprove', 'proposalsTitle', 'verifyProposalApprove', 'rulingsTitle', 'rulingsConfirmAll', 'workerBlockersTitle', 'answerOption', 'recommended', 'standingTitle', 'waiverButton']) {
+for (const key of ['tamperTitle', 'tamperSealed', 'tamperDisk', 'tamperRestore', 'tamperAdopt', 'commandsTitle', 'commandPending', 'commandApproved', 'acceptTitle', 'reviewPassed', 'acceptChain', 'rejectChain', 'attnTamper', 'attnAccept', 'attnCommands', 'attnCommandsCount', 'status_awaiting_acceptance', 'sourcesTitle', 'sourcesConfirm', 'defaultsTitle', 'defaultsApprove', 'proposalsTitle', 'verifyProposalApprove', 'verifyProposalApproveAll', 'rulingsTitle', 'rulingsConfirmAll', 'workerBlockersTitle', 'answerOption', 'recommended', 'standingTitle', 'waiverButton']) {
   assert.ok(gateText.some(text => text.includes(key)), `the gate panel must show ${key}`)
 }
+// One click approves every pending verify proposal with the commands the panel showed.
+const approveAllProposals = nodesOf(gateTree).find(node => node.type === 'button' && collectText(node).includes('verifyProposalApproveAll'))
+assert.ok(approveAllProposals, 'several verify proposals must offer one batch approval button')
+approveAllProposals.props.onClick()
+await new Promise(resolve => setImmediate(resolve))
+const batchCall = gateBoot.requests.find(entry => entry.endpoint === 'relay/decideVerifyProposals')
+assert.ok(batchCall, 'batch approval must reach the Host')
+assert.equal(batchCall.args.approve, true)
+assert.equal(JSON.stringify(batchCall.args.items), JSON.stringify([
+  { featureId: 'F001', command: 'npm run check' },
+  { featureId: 'F002', command: 'npm run check2' },
+]))
+// A code blocker that merely points at a pending proposal is not counted twice.
+const guidanceCountBoot = boot({
+  gates: {
+    list: {
+      verifyProposalsPending: 1,
+      sessionsDetail: [
+        { sessionId: 'session-1', role: 'initializer', running: false, loaded: true, peakRatio: 0.4, pressureRatio: 0.2 },
+        { sessionId: 'session-w1', role: 'worker', running: false, loaded: true, peakRatio: 0.2, pressureRatio: 0.1, blocker: { kind: 'external', action: '请批准 F001 的提案' }, blockerGuidance: true },
+      ],
+    },
+  },
+})
+const guidancePanel = guidanceCountBoot.registrations.find(entry => entry.options.name === 'main')
+const guidanceText = collectText(await guidanceCountBoot.react.settle(guidancePanel.component, {}))
+assert.ok(guidanceText.some(text => text.includes('attnVerifyProposal')), 'the proposal itself stays in the attention list')
+assert.ok(!guidanceText.some(text => text.includes('attnWorkerBlocker')), 'a worker blocker that only points at the proposal is deduplicated')
 assert.ok(gateText.some(text => text.includes('verifiedByPlugin')), 'a feature verified by the plugin must say so')
 // The command row is a chip plus the command, not the three-column feature grid: borrowing that
 // grid squashed the chip into its 16px cell and wrapped the command one word per line.

@@ -6,6 +6,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { acceptedRests } from './chain-store.js'
+import { isProposalGuidanceBlocker } from './approval-guidance.js'
 
 // An external blocker waits on something only a person does in the world (a login, a key, a device): 「要你动手」.
 const BLOCKER = { external: '要你动手', code: '代码阻塞', decision: '待决策' }
@@ -16,7 +17,7 @@ const LAUNCH_HELD = new Set(['running', 'failed', 'unopened', 'interrupted'])
 /** How many new items one scan tells; the rest are told at the next scans (a first run after an upgrade does not flood). */
 export const NEW_PER_SCAN = 10
 /** GitHub #68: kinds whose item is one list a chain keeps (its key follows the list): a changed list rewrites its card. */
-const REWRITTEN = new Set(['commands', 'coverage', 'rulings'])
+const REWRITTEN = new Set(['commands', 'coverage', 'rulings', 'verify-proposals'])
 /** How many lines of a list (commands, features) a notice carries. */
 const LIST_MAX = 10
 /** GitHub #82 H8: what the pane says beside a command waiting for approval (hooks/logic.ts VERIFY_HINTS). */
@@ -186,10 +187,12 @@ export function waitingItems(chains, look) {
         })
       }
     }
-    if (COMMAND_STATUSES.has(chain.status) && Number(chain.verifyProposalsPending ?? 0) > 0) {
-      for (const proposal of detailOf()?.verifyProposals ?? []) {
-        add(id, 'verify-proposal', `${proposal.id}:${textKey(proposal.command)}`, `${proposal.label ?? proposal.id} 想把验证命令改成：\n${proposal.command}${proposal.previous ? `\n原来：${proposal.previous}` : ''}${(proposal.drops ?? []).length > 0 ? `\n注意：这是替换不是追加，新命令里没有原来的 ${proposal.drops.join('、')}` : ''}`, { type: 'verify-proposal', featureId: proposal.id, command: proposal.command, seen: proposal.command })
-      }
+    const pendingVerifyProposals = COMMAND_STATUSES.has(chain.status) && Number(chain.verifyProposalsPending ?? 0) > 0
+      ? (detailOf()?.verifyProposals ?? [])
+      : []
+    if (pendingVerifyProposals.length > 0) {
+      const lines = pendingVerifyProposals.map(proposal => `${proposal.label ?? proposal.id} 想把验证命令改成：\n${proposal.command}${proposal.previous ? `\n原来：${proposal.previous}` : ''}${(proposal.drops ?? []).length > 0 ? `\n注意：这是替换不是追加，新命令里没有原来的 ${proposal.drops.join('、')}` : ''}`)
+      add(id, 'verify-proposals', textKey(pendingVerifyProposals.map(proposal => `${proposal.id}:${proposal.command}`).join('\n')), `${pendingVerifyProposals.length} 条验证命令修改提案等你批准：\n${listed(lines)}`, { type: 'verify-proposals', items: pendingVerifyProposals.slice(0, LIST_MAX).map(proposal => ({ featureId: proposal.id, command: proposal.command })) })
     }
     // GitHub #51: a source a session proposes to take off a feature (same words as the pane's releaseText).
     if (COMMAND_STATUSES.has(chain.status) && Number(chain.sourceReleasesPending ?? 0) > 0) {
@@ -224,6 +227,8 @@ export function waitingItems(chains, look) {
       const ownOptions = optionsOf(own)
       if (own == null || session.retiredAt != null || (own.kind !== 'external' && own.who !== 'human' && ownOptions === null)) continue
       if (chain.blocker != null && chain.blocker.action === own.action) continue
+      // A worker's "approve my verify proposal" blocker duplicates the proposal itself; the proposal is the one to-do.
+      if (isProposalGuidanceBlocker(session, pendingVerifyProposals)) continue
       if (typeof own.userWords === 'string') {
         add(id, 'blocker', `${session.sessionId}:${textKey(`words:${own.action ?? ''}:${own.userWords}`)}`, userWordsLines(own, `工作会话 ${shortId(session.sessionId)}`, canSay(session.sessionId)), { type: 'user-words', say: canSay(session.sessionId), sessionId: session.sessionId, words: own.userWords, seen: JSON.stringify(own), target: session.sessionId })
         continue

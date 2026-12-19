@@ -36,6 +36,12 @@ export async function actOnCard(remote, item, act, { reason = '', by = '' } = {}
     case 'verify-proposal':
       await run(remote.decideVerifyProposal(chainId, action.featureId, act === 'approve', action.seen))
       return act === 'approve' ? '已批准' : '已拒绝'
+    case 'verify-proposals': {
+      const items = Array.isArray(action.items) ? action.items : []
+      if (items.length === 0) throw new Error('这张卡片没有列出可处理的验证命令提案')
+      await run(remote.decideVerifyProposals(chainId, items, act === 'approve'))
+      return act === 'approve' ? `已批准 ${items.length} 条提案` : `已拒绝 ${items.length} 条提案`
+    }
     case 'user-words': {
       const text = act === 'say-as-is' ? action.words : reason
       await run(remote.sayToSession(chainId, action.sessionId ?? null, text, `feishu:${by}`, action.seen, action.target))
