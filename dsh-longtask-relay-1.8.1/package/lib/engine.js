@@ -137,6 +137,22 @@ export function relayMessage(text) {
 }
 
 /**
+ * Estimate one session's USD cost from its cumulative token buckets and the
+ * configured per-million prices. DSH reports tokens, never money.
+ * @param {object|undefined} mark - one `tokenMarks` entry.
+ * @param {object} config - resolved plugin config with the three price fields.
+ * @returns {number} USD estimate (0 when unpriced or nothing was used).
+ */
+export function estimateSessionCost(mark, config) {
+  if (mark === null || typeof mark !== 'object') return 0
+  const input = config?.inputUsdPerMillion ?? 0
+  const cached = config?.cachedUsdPerMillion ?? 0
+  const output = config?.outputUsdPerMillion ?? 0
+  const usd = (((mark.uncached ?? 0) + (mark.cacheWrite ?? 0)) * input + (mark.cached ?? 0) * cached + (mark.output ?? 0) * output) / 1e6
+  return Number.isFinite(usd) && usd > 0 ? Math.round(usd * 1e9) / 1e9 : 0
+}
+
+/**
  * Render a chain summary for tools and the panel.
  * @param {object} chain - chain record.
  * @param {{ progress?: { total: number, done: number }, stall?: { minutes: number }|null, conflicts?: Array<object>, jobs?: { running: number, labels: Array<string> }|null }} [state] - readings the panel shows beside the record.
@@ -155,7 +171,7 @@ export function displayRole(session) {
   return session.parentSessionId !== null && session.parentSessionId !== undefined ? 'worker' : 'head'
 }
 
-export function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [] } = {}) {
+export function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], estimatedUsd } = {}) {
   const current = chain.sessions.find(session => session.sessionId === chain.currentSessionId)
   return {
     chainId: chain.chainId,
@@ -165,7 +181,7 @@ export function chainSummary(chain, { progress, stall = null, conflicts = [], jo
     status: chain.status,
     handoffCount: chain.handoffCount,
     tokens: chain.tokens ?? 0,
-    estimatedUsd: Object.values(chain.estimates ?? {}).reduce((a,b)=>a+b,0),
+    estimatedUsd: estimatedUsd ?? Object.values(chain.estimates ?? {}).reduce((a,b)=>a+b,0),
     maxHandoffs: chain.maxHandoffs,
     featuresTotal: progress?.total ?? 0,
     featuresDone: progress?.done ?? 0,
@@ -4182,20 +4198,6 @@ export class RelayEngine {
       const first = previous === undefined
       const previousTotal = previous?.tokens ?? 0
       deltaTokens = first ? usage.total : Math.max(0, usage.total - previousTotal)
-      let delta = { uncached: 0, cached: 0, cacheWrite: 0, output: 0 }
-      if (deltaTokens > 0) {
-        delta = first ? { uncached: usage.uncached, cached: usage.cached, cacheWrite: usage.cacheWrite, output: usage.output } : {
-          uncached: Math.max(0, usage.uncached - (previous.uncached ?? 0)),
-          cached: Math.max(0, usage.cached - (previous.cached ?? 0)),
-          cacheWrite: Math.max(0, usage.cacheWrite - (previous.cacheWrite ?? 0)),
-          output: Math.max(0, usage.output - (previous.output ?? 0)),
-        }
-        const summed = delta.uncached + delta.cached + delta.cacheWrite + delta.output
-        if (summed > deltaTokens && summed > 0) {
-          const scale = deltaTokens / summed
-          for (const key of Object.keys(delta)) delta[key] *= scale
-        }
-      }
       if (first || usage.total > previousTotal) {
         record.tokenMarks = {
           ...(record.tokenMarks ?? {}),
@@ -4214,16 +4216,17 @@ export class RelayEngine {
       delete record.sessionCosts
       delete record.costMarks
       delete record.rateLimit
-      if (deltaTokens) {
-        record.tokens = (record.tokens ?? 0) + deltaTokens
-        const inputRate = this.config.inputUsdPerMillion ?? 0
-        const cachedRate = this.config.cachedUsdPerMillion ?? 0
-        const outputRate = this.config.outputUsdPerMillion ?? 0
-        const usd = (delta.uncached * inputRate + delta.cacheWrite * inputRate + delta.cached * cachedRate + delta.output * outputRate) / 1e6
-        if (Number.isFinite(usd) && usd > 0) {
-          record.estimates = { ...(record.estimates ?? {}), [sessionId]: Math.round(((record.estimates?.[sessionId] ?? 0) + usd) * 1e9) / 1e9 }
-        }
+      if (deltaTokens) record.tokens = (record.tokens ?? 0) + deltaTokens
+      // Price every recorded bucket at the configured rates instead of only
+      // the growth since the last sample: setting prices (or changing them)
+      // reprices the usage already on record, including the active chain.
+      const estimates = {}
+      for (const [id, mark] of Object.entries(record.tokenMarks ?? {})) {
+        const usd = estimateSessionCost(mark, this.config)
+        if (usd > 0) estimates[id] = usd
       }
+      if (Object.keys(estimates).length > 0) record.estimates = estimates
+      else delete record.estimates
     })
     this.statusCache = null
     if (deltaTokens === 0) return

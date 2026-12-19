@@ -8668,6 +8668,27 @@ check('DSH port: native token usage is cumulative, idempotent, priced and enforc
   assert.equal(world.local.readChain(chainId).tokens, 130, 'only growth above the high-water mark is charged')
 })
 
+check('DSH port: configured prices price already-recorded token usage on read and on the next sample', () => {
+  const world = fakeWorld({ inputUsdPerMillion: 0, cachedUsdPerMillion: 0, outputUsdPerMillion: 0, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 } })
+  assert.equal(world.local.readChain(chainId).estimates, undefined, 'unpriced usage records no estimate')
+  assert.equal(world.engine.detail(chainId).chain.estimatedUsd, 0, 'no cost shows while prices are 0')
+  // Setting the prices later reprices the usage already on record.
+  world.engine.config.inputUsdPerMillion = 1
+  world.engine.config.cachedUsdPerMillion = 0.5
+  world.engine.config.outputUsdPerMillion = 2
+  const expected = (1000 * 1 + 2000 * 0.5 + 500 * 2) / 1e6
+  const listed = world.engine.status().find(chain => chain.chainId === chainId)
+  assert.ok(Math.abs(listed.estimatedUsd - expected) < 1e-9, `status reprices recorded usage: ${listed.estimatedUsd}`)
+  const detail = world.engine.detail(chainId)
+  assert.ok(Math.abs(detail.chain.estimatedUsd - expected) < 1e-9, `detail reprices recorded usage: ${detail.chain.estimatedUsd}`)
+  assert.ok(Math.abs(listed.sessionsDetail.find(session => session.sessionId === 'session-old').estimatedUsd - expected) < 1e-9, 'the session row reprices recorded usage')
+  // The persisted estimates follow the new prices on the next sample.
+  world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 } })
+  assert.ok(Math.abs(world.local.readChain(chainId).estimates['session-old'] - expected) < 1e-9, 'stored estimates use the current prices')
+})
+
 check('DSH port: relay_status includeContext shows head-only next only to the current non-reviewer head', () => {
   const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, cooldownMs: 0 })
   const chainId = world.chain.chainId

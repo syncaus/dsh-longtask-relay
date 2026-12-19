@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "Long-task relay",
+    "description": "Turn a long task into a session chain: the truth source lives in workspace files, and when context nears its limit the plugin wraps up, opens a fresh session, and hands the work over. The new session keeps the permission preset, goal, and plan mode. The truth source is sealed on the host, so edits that bypass the plugin are caught; the plugin runs each feature's verify command itself to decide a pass, an independent session reviews the delivery against the design, and you confirm it done. Cluster mode plans first and opens several parallel sessions once you confirm the grouping, in separate git worktrees where isolation is needed. The panel gathers what needs a human, chain-level token and estimated cost budgets are available, and Feishu notices and remote approvals for background sessions can come through the sidecar plugin.",
+    "detail": "docs/DETAIL.md"
+  },
+  "ui": {
+    "acceptCoverage": "Accept",
+    "revokeCoverage": "Revoke",
+    "delete": "Delete",
+    "confirmDelete": "Delete this chain? Its features, progress, handoff brief, and audit log are removed too; this cannot be undone.",
+    "deleteBlocked": "Pause the chain before deleting it",
+    "raiseHandoffLimit": "Raise handoff limit",
+    "handoffTitle": "{title} · handoff {n}",
+    "subtaskTitle": "{title} · subtask",
+    "reviewTitle": "Independent review {n} · {title}",
+    "reviewPartTitle": "Independent review {n} part · {title}",
+    "featureReviewTitle": "Feature review · {title}",
+    "mappingReviewTitle": "Mapping review · {title}"
+  }
+}

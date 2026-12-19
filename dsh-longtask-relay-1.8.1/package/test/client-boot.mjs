@@ -107,15 +107,22 @@ function boot(options = {}) {
 const strict = boot()
 assert.deepEqual(
   strict.injected.sort(),
-  ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'sidebar.panellist'],
+  ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'sidebar.panellist', 'sidebar.panellist.trailing'],
 )
-assert.equal(strict.registrations.length, 8, 'expected eight slot registrations')
+assert.equal(strict.registrations.length, 9, 'expected nine slot registrations')
 const names = strict.registrations.map(entry => entry.options.name).sort()
-assert.deepEqual(names, ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'sidebar.panellist'])
+assert.deepEqual(names, ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'sidebar.panellist', 'sidebar.panellist.trailing'])
+assert.equal(strict.registrations.find(entry => entry.options.name === 'sidebar.panellist.trailing').options.id, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'main').options.key, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'sidebar.panellist').options.id, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'conversation.input.dock').options.id, 'relay-launch')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'conversation.input.dock').options.locale, 'relay')
+// The relay status strip must sort above the built-in goal bar (`order: 10` in
+// dsh-client-ui-goal) and queue dock (`order: 20` in dsh-client-ui-conversation),
+// so an active goal or queued prompt never pushes it below.
+const statusRegistration = strict.registrations.find(entry => entry.options.id === 'relay-status')
+assert.ok(statusRegistration, 'relay-status must be registered')
+assert.ok(statusRegistration.options.order < 10, 'relay-status must sit above the goal bar (order 10) and queue dock (order 20)')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'plugins.bundle.config').options.key, 'dsh-longtask-relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'plugins.detail.actions').options.locale, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'plugins.detail.actions').options.id, 'relay-update')
@@ -140,7 +147,7 @@ const withRemote = boot({
     },
   },
 })
-assert.equal(withRemote.registrations.length, 8, 'a live remote must not change the registrations')
+assert.equal(withRemote.registrations.length, 9, 'a live remote must not change the registrations')
 assert.deepEqual(watched.map(item => item.event).sort(), ['approval/request', 'user-questions/request'])
 
-console.log('client boot check passed: 8 slots registered (2 session tabs, 2 composer docks, 1 detail action), locale namespace registered, decision streams watched')
+console.log('client boot check passed: 9 slots registered (2 session tabs, 2 composer docks, 1 detail action, 1 sidebar count), locale namespace registered, decision streams watched')
