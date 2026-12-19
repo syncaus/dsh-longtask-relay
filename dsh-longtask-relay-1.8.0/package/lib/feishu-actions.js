@@ -1,0 +1,92 @@
+/**
+ * Turn a Feishu card button press into the same RelayRemote operations the
+ * in-app panel uses. Authority was already checked by lib/feishu.js (host id,
+ * approver open_id, current item snapshot and card buttons).
+ */
+import { parseOverturn } from './inbox.js'
+
+/**
+ * @param {import('./remote.js').RelayRemote} remote - relay Remote service.
+ * @param {object} item - current inbox item the card showed.
+ * @param {string} act - button action.
+ * @param {{ reason?: string, by?: string }} [extra] - form text and approver id.
+ * @returns {Promise<string>} user-visible outcome.
+ */
+export async function actOnCard(remote, item, act, { reason = '', by = '' } = {}) {
+  const action = item.action
+  const chainId = item.chainId
+  const run = value => Promise.resolve(value)
+  switch (action?.type) {
+    case 'accept':
+      if (act === 'reject') {
+        await run(remote.rejectChain(chainId, reason))
+        return '已驳回'
+      }
+      await run(remote.acceptChain(chainId, action.seen))
+      return '已验收'
+    case 'restart-review':
+      await run(remote.restartReview(chainId))
+      return '已重新开评审'
+    case 'launch':
+      await run(remote.launchCluster(chainId, undefined, action.seen))
+      return '已按计划启动'
+    case 'approve-commands':
+      await run(remote.approveCommands(chainId, action.commands, action.refs))
+      return `已批准 ${action.commands.length} 条命令`
+    case 'verify-proposal':
+      await run(remote.decideVerifyProposal(chainId, action.featureId, act === 'approve', action.seen))
+      return act === 'approve' ? '已批准' : '已拒绝'
+    case 'user-words': {
+      const text = act === 'say-as-is' ? action.words : reason
+      await run(remote.sayToSession(chainId, action.sessionId ?? null, text, `feishu:${by}`, action.seen, action.target))
+      return act === 'say-as-is' ? '已把这句话原样发进会话' : '已把你的原话发进会话'
+    }
+    case 'source-release':
+      await run(remote.decideSourceRelease(chainId, action.key, act === 'approve'))
+      return act === 'approve' ? '已移出' : '已保留'
+    case 'confirm-sources':
+      await run(remote.confirmSources(chainId, action.seen))
+      return '已确认'
+    case 'accept-coverage':
+      await run(remote.acceptCoverageMany(chainId))
+      return '已接受列出的部分覆盖'
+    case 'clear-blocker':
+      await run(remote.clearBlocker(chainId, reason, action.sessionId))
+      return reason ? '已清除阻塞，并把说明转告会话' : '已清除阻塞'
+    case 'answer-blocker': {
+      const choice = Number(/^choose:(\d+)$/.exec(act)?.[1] ?? NaN)
+      const picked = await run(remote.answerBlocker(chainId, action.sessionId ?? null, choice))
+      return `已选 ${['①', '②', '③', '④'][choice] ?? choice + 1}：${picked.option}${picked.told ? '' : '（会话不在线，已记进 decisions.md，下一棒会读到）'}`
+    }
+    case 'resume':
+      await run(remote.setPaused(chainId, false))
+      return '已继续'
+    case 'project-defaults':
+      await run(remote.decideProjectDefaults(chainId, act === 'approve'))
+      return act === 'approve' ? '已批准' : '这条链不用'
+    case 'no-baseline':
+      await run(remote.confirmNoBaseline(chainId, action.seen))
+      return '已确认不带基线'
+    case 'origin-gaps':
+      await run(remote.decideOriginGaps(chainId, act === 'hand', reason, action.seen))
+      return act === 'hand' ? '已交给链头' : '已记为不纳入'
+    case 'review-dispute':
+      await run(remote.decideReviewDispute(chainId, action.featureId, act === 'reopen'))
+      return act === 'reopen' ? '已重开' : '已维持'
+    case 'rulings': {
+      if (act === 'confirm') {
+        const done = await run(remote.decideRulings(chainId, action.ids, true, undefined, `feishu:${by}`))
+        return `已确认 ${done.decided.length} 条裁定`
+      }
+      const parsed = parseOverturn(reason, action.pending ?? action.ids)
+      if (parsed === null) throw new Error('要先写待确认的编号（空格分开），再写说明')
+      const done = await run(remote.decideRulings(chainId, parsed.ids, false, parsed.note, `feishu:${by}`))
+      return `已推翻 ${done.decided.join('、')}${done.told ? '，说明已发给链头' : '，链头不在线，等它回来补发'}`
+    }
+    case 'raise-handoff-limit':
+      await run(remote.raiseHandoffLimit(chainId, action.to))
+      return `交接上限改为 ${action.to}`
+    default:
+      throw new Error(`unknown action ${action?.type}`)
+  }
+}

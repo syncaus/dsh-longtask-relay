@@ -1,0 +1,1128 @@
+/**
+ * Model-facing relay tools.
+ *
+ * Definitions use raw JSON Schema (the profile cannot resolve `defineTool`),
+ * so every parameter is validated in `execute` before the engine sees it.
+ * A refused operation returns `{ ok: false, code, message }` instead of
+ * throwing, so the model can react without losing the call result.
+ */
+import { continuitySchema, validateContinuity, evidenceGaps } from './continuity.js'
+import { RelayError } from './chain-store.js'
+import { blockerRecommend, optionAction } from './engine.js'
+import { evidenceIssue } from './evidence.js'
+import { pushLine } from './push-state.js'
+
+/** Render one JSON value as the tool result text. */
+function renderJson(_args, value) {
+  return [{ type: 'text', text: JSON.stringify(value) }]
+}
+
+/** Open object schema accepting any JSON value. */
+const ANY_OBJECT = { type: 'object', additionalProperties: true }
+
+/** Clip a long string for a compact, model-facing payload. */
+function clipText(value, max) {
+  if (typeof value !== 'string' || value.length <= max) return value
+  return `${value.slice(0, max)}…`
+}
+
+/**
+ * Model-facing status summary.
+ * The relay panel still reads the full engine status through the Host Remote;
+ * this projection drops what a supervisor never needs: every retired leg, the
+ * full objective, and the command line behind a background job.
+ * @param {object} chain - one entry of `engine.status()`.
+ * @returns {object} compact chain summary.
+ */
+function compactStatus(chain) {
+  const sessions = Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []
+  const active = sessions.filter(session => session.retiredAt === null || session.retiredAt === undefined)
+  const jobs = chain.jobs
+  const conflicts = Array.isArray(chain.conflicts) ? chain.conflicts : []
+  const blocker = chain.blocker
+  const goal = chain.head?.goal
+  return {
+    chainId: chain.chainId,
+    title: clipText(chain.title, 120),
+    status: chain.status,
+    ...(chain.status === 'paused' && chain.pauseReason ? { pauseReason: clipText(chain.pauseReason, 500) } : {}),
+    mode: chain.mode,
+    progress: `${chain.featuresDone ?? 0}/${chain.featuresTotal ?? 0}`,
+    currentSessionId: chain.currentSessionId,
+    currentRole: chain.currentRole,
+    waitingOn: chain.waitingOn ?? [],
+    sessions: chain.sessions,
+    retiredSessions: sessions.length - active.length,
+    handoffCount: chain.handoffCount,
+    maxHandoffs: chain.maxHandoffs,
+    coveragePartial: chain.coveragePartial ?? 0,
+    launchPending: chain.launchPending === true,
+    // GitHub #82 C5: where each launched group works; a worktree group's features are done (and verified) in its worktree.
+    ...(Array.isArray(chain.groups) && chain.groups.length > 0 ? { groups: chain.groups } : {}),
+    handoffPending: chain.handoffPending === true,
+    commandsPending: chain.commandsPending ?? 0,
+    verifyProposalsPending: chain.verifyProposalsPending ?? 0,
+    sourceReleasesPending: chain.sourceReleasesPending ?? 0,
+    ...(chain.reviewEvidence ? {reviewEvidence:Object.fromEntries(Object.entries(chain.reviewEvidence)
+      .sort(([,a],[,b])=>Number(!!b.unchecked?.length)-Number(!!a.unchecked?.length)||String(b.at).localeCompare(String(a.at)))
+      .slice(0,8).map(([id,v])=>[id,{...v,unchecked:v.unchecked?.slice(0,3).map(s=>clipText(s,160))}]))} : {}),
+    reviewDisputesPending: chain.reviewDisputesPending ?? 0,
+    rulingsPending: chain.rulingsPending ?? 0,
+    projectDefaultsPending: chain.projectDefaultsPending != null,
+    // GitHub #104: only when set; the compact summary stays small.
+    ...(chain.noBaselinePending != null ? { noBaselinePending: true } : {}),
+    ...(chain.originGapsPending != null ? { originGapsPending: chain.originGapsPending.items?.length ?? 0 } : {}),
+    ...(chain.tokens ? { tokens: chain.tokens } : {}),
+    ...(chain.estimatedUsd ? { estimatedUsd: chain.estimatedUsd } : {}),
+    // DSH's tokenUsage projection covers every session of this chain; USD is our estimate from configured prices.
+    costCovers: 'all sessions of this chain; token usage is DSH-native (tokenUsage projection) and estimated USD uses configured prices',
+    finishing: chain.finishing === true,
+    // GitHub #99: how far the final run has got ({ done, total, command }).
+    ...(chain.finishing === true && chain.finishProgress != null ? { finishProgress: chain.finishProgress } : {}),
+    busy: chain.busy ?? null,
+    blocker: blocker === null || blocker === undefined
+      ? null
+      : { kind: blocker.kind, who: blocker.who, action: clipText(blocker.action ?? '', 300), ...(Array.isArray(blocker.options) ? { options: blocker.options } : {}), ...(blocker.recommend != null ? { recommend: blocker.recommend } : {}), ...(typeof blocker.userWords === 'string' ? { userWords: blocker.userWords } : {}), since: blocker.since ?? null },
+    pausedBy: chain.pausedBy ?? null,
+    // GitHub #48: whether the chain's commits reached the remote.
+    ...(pushLine(chain.push) === null ? {} : { push: pushLine(chain.push) }),
+    // A frozen truth source and an open review do not show in `status`; a model reading only
+    // this projection would keep planning work that every write will refuse.
+    tamper: chain.tamper ?? null,
+    // GitHub #44/#45: its directory is gone; only deleting it in the relay panel frees its sessions.
+    ...(chain.truthMissing === true ? { truthMissing: true } : {}),
+    // SB7: what the source baseline says is done and left, computed by the plugin.
+    ...(chain.mappingReview == null ? {} : { mappingReview: chain.mappingReview }),
+    ...(chain.sourcesView == null ? {} : { sources: chain.sourcesView.error ? `baseline ${chain.sourcesView.file} unreadable: ${clipText(chain.sourcesView.error, 200)}` : chain.sourcesView.line, ...(chain.sourcesView.needsConfirm ? { sourcesWaiting: chain.sourcesView.needsConfirm } : {}) }),
+    review: chain.review === null || chain.review === undefined
+      ? null
+      : {
+        round: chain.review.round ?? null,
+        outcome: chain.review.outcome ?? null,
+        failedRounds: chain.review.failedRounds ?? 0,
+        limitReached: chain.review.limitReached === true,
+        skipped: chain.review.skipped ?? null,
+        sessionId: chain.review.sessionId ?? null,
+        // GitHub #94 suggestion 1: a final review split in parts, and how many have answered.
+        ...(Array.isArray(chain.review.parts) && chain.review.parts.length > 0 ? { parts: { total: chain.review.parts.length, answered: chain.review.parts.filter(part => part.submittedAt != null).length, mainAnswered: chain.review.pendingMain != null } } : {}),
+      },
+    lastError: chain.lastError === null || chain.lastError === undefined ? null : clipText(chain.lastError, 300),
+    stall: chain.stall ?? null,
+    jobs: jobs === null || jobs === undefined
+      ? null
+      : { running: jobs.running, labels: (jobs.labels ?? []).slice(0, 1).map(value => clipText(value, 120)) },
+    conflicts: conflicts.map(conflict => ({
+      chainId: conflict.chainId,
+      title: clipText(conflict.title ?? '', 80),
+      paths: (conflict.paths ?? []).slice(0, 5).map(value => clipText(value, 120)),
+      features: conflict.features ?? null,
+    })),
+    objective: clipText(chain.objective ?? '', 120),
+    cwd: chain.cwd,
+    updatedAt: chain.updatedAt,
+    head: chain.head === undefined
+      ? null
+      : {
+        planMode: chain.head.planMode === true,
+        held: chain.head.goalHeld === true,
+        pausedByRelay: chain.head.goalPausedByRelay === true,
+        goal: goal === null || goal === undefined
+          ? null
+          : {
+            phase: goal.phase,
+            activation: goal.activation,
+            roundsStarted: goal.roundsStarted ?? 0,
+            maxGoalRounds: goal.maxGoalRounds ?? 0,
+            blockedMessage: goal.blockedMessage === null || goal.blockedMessage === undefined
+              ? null
+              : clipText(goal.blockedMessage, 200),
+          },
+      },
+    sessionsDetail: active.map(session => ({
+      sessionId: session.sessionId,
+      role: session.role,
+      parentSessionId: session.parentSessionId ?? null,
+      running: session.running === true,
+      loaded: session.loaded === true,
+      pressureRatio: session.pressureRatio ?? null,
+      peakRatio: session.peakRatio ?? null,
+      compactions: session.compactions ?? 0,
+      // K32: whether a worker that does not run is done, blocked, or stopped with work left.
+      state: session.running === true ? 'running'
+        : session.blocker !== null && session.blocker !== undefined ? 'blocked'
+          : typeof session.parentSessionId !== 'string' ? 'idle'
+            : (session.openFeatures ?? []).length === 0 ? 'done' : 'stopped',
+      openFeatures: (session.openFeatures ?? []).slice(0, 20),
+      blocker: session.blocker === null || session.blocker === undefined
+        ? null
+        : { kind: session.blocker.kind, who: session.blocker.who, action: clipText(session.blocker.action ?? '', 300), ...(Array.isArray(session.blocker.options) ? { options: session.blocker.options } : {}), ...(session.blocker.recommend != null ? { recommend: session.blocker.recommend } : {}), ...(typeof session.blocker.userWords === 'string' ? { userWords: session.blocker.userWords } : {}), since: session.blocker.since ?? null },
+    })),
+  }
+}
+
+/**
+ * Clip long strings in one audit detail, keeping the structure and reporting
+ * whether anything was cut.
+ * @param {unknown} value - detail value.
+ * @param {number} [max] - maximum string length.
+ * @returns {{ detail: unknown, truncated: boolean }} clipped detail.
+ */
+function clipDetail(value, max = 300) {
+  let truncated = false
+  const walk = (input) => {
+    if (typeof input === 'string') {
+      if (input.length <= max) return input
+      truncated = true
+      return `${input.slice(0, max)}…`
+    }
+    if (Array.isArray(input)) return input.map(walk)
+    if (input !== null && typeof input === 'object') {
+      const out = {}
+      for (const [key, item] of Object.entries(input)) out[key] = walk(item)
+      return out
+    }
+    return input
+  }
+  return { detail: walk(value), truncated }
+}
+
+/**
+ * Turn a thrown failure into a result the model can read.
+ * @param {unknown} error - thrown value.
+ * @returns {object} refusal result.
+ */
+function refusal(error) {
+  if (error instanceof RelayError) return { ok: false, code: error.code, message: error.message }
+  throw error
+}
+
+/**
+ * Refuse a delegated caller.
+ * @param {object|undefined} agent - calling agent.
+ * @returns {object|undefined} refusal result, when the caller is a subagent.
+ */
+function subagentRefusal(agent) {
+  const depth = agent?.session?.header?.delegationDepth
+  if (typeof depth === 'number' && depth > 0) {
+    return { ok: false, code: 'subagent_caller', message: 'A delegated subagent cannot operate a relay chain.' }
+  }
+  return undefined
+}
+
+/**
+ * Register the relay tools in the current scope.
+ * @param {object} ctx - plugin context (`tools` injected).
+ * @param {import('./engine.js').RelayEngine} engine - relay engine.
+ * @returns {void}
+ */
+export function registerTools(ctx, engine) {
+  const call = (agent) => {
+    const refused = subagentRefusal(agent)
+    if (refused !== undefined) return refused
+    return undefined
+  }
+
+  ctx.tools.register({
+    name: 'relay_start',
+    description: 'Start a long-running task as a relay chain. The calling session becomes the initializer: it must '
+      + 'write the truth source (features.json, PROGRESS.md, HANDOFF.md) and then work one feature at a time. '
+      + 'Later sessions are created automatically when this one nears its context limit.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        objective: { type: 'string', description: 'The complete task objective, in one paragraph.' },
+        cwd: { type: 'string', description: 'Workspace directory; defaults to the session working directory.' },
+        maxHandoffs: { type: 'integer', description: 'Handoff cap for this chain; defaults to the plugin setting.' },
+        mode: {
+          type: 'string',
+          enum: ['relay', 'cluster'],
+          description: '`cluster` starts with a planning phase and a human-confirmed parallel launch; the default `relay` is a single chain.',
+        },
+        sources: { type: 'string', description: 'Optional source baseline file inside the workspace (e.g. .relay/sets/<set>.json, or markdown "- [ID] title" with indented text and "bar:" lines): the requirement item by item, with original text and pass bar. Every item must then map to a feature ("sources") or be excluded with a reason; the baseline as imported is confirmed at the start, and a later change to it or an exclusion waits for a human.' },
+      },
+      required: ['objective'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_start needs a calling agent.' }
+      if (typeof args?.objective !== 'string' || args.objective.trim().length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'objective must be a non-empty string.' }
+      }
+      if (args.cwd !== undefined && typeof args.cwd !== 'string') {
+        return { ok: false, code: 'invalid_arguments', message: 'cwd must be a string.' }
+      }
+      if (args.maxHandoffs !== undefined && (!Number.isInteger(args.maxHandoffs) || args.maxHandoffs < 1)) {
+        return { ok: false, code: 'invalid_arguments', message: 'maxHandoffs must be an integer of at least 1.' }
+      }
+      if (args.mode !== undefined && args.mode !== 'relay' && args.mode !== 'cluster') {
+        return { ok: false, code: 'invalid_arguments', message: 'mode must be relay or cluster.' }
+      }
+      if (args.sources !== undefined && (typeof args.sources !== 'string' || args.sources.trim().length === 0)) {
+        return { ok: false, code: 'invalid_arguments', message: 'sources must name a baseline file.' }
+      }
+      try {
+        const input = {
+          agent: exec.agent,
+          objective: args.objective,
+          cwd: args.cwd,
+          maxHandoffs: args.maxHandoffs,
+          sources: args.sources,
+        }
+        return { ok: true, ...(args.mode === 'cluster' ? engine.startCluster(input) : engine.start(input)) }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: args => ({ card: 'generic', title: 'Start relay chain', kind: 'other', rawInput: args?.objective }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_status',
+    description: 'Read a compact status of every relay chain: progress, current session, active sessions, blockers, '
+      + 'and workers that still run. Retired legs are summarized; the relay panel shows the full track.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        chainId: { type: 'string', description: 'Limit the result to one chain.' },
+        includeContext: { type:'boolean', description:'With chainId, return original objective, human rulings, head notes and verification gaps.' },
+      },
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    isConcurrencySafe: () => true,
+    execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      try {
+        const chains = engine.status()
+        if (typeof args?.chainId === 'string' && args.chainId.length > 0) {
+          const found = chains.filter(chain => chain.chainId === args.chainId).map(compactStatus)
+  if (args.includeContext === true && found.length) {
+    const {chain,store} = engine.findChain(args.chainId)
+    const features = store.readFeatures(chain.chainId)?.features ?? []
+    const caller = chain.sessions.find(session => session.sessionId === exec.agent?.id)
+    // Only the current head sees the proposed next step; workers, reviewers and
+    // retired legs get the context notes without it.
+    const hideNext = caller === undefined || caller.sessionId !== chain.currentSessionId || caller.role === 'reviewer'
+    const continuity = chain.continuity ?? {revision:0}
+    const visibleContinuity = hideNext
+      ? Object.fromEntries(Object.entries(continuity).filter(([key]) => key !== 'next'))
+      : continuity
+    return {ok:true,chains:found,context:{
+      objective:chain.objective,standingRulings:chain.standingRulings ?? null,
+      continuity:visibleContinuity,evidenceGaps:evidenceGaps(features),
+    }}
+  }
+          return { ok: true, chains: found }
+        }
+        return { ok: true, chains: chains.slice(0, 8).map(compactStatus), total: chains.length }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: () => ({ card: 'generic', title: 'Read relay status', kind: 'read' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_checkpoint',
+    description: 'Record progress on a relay chain. Existing entries keep their id and title; only passes, '
+      + 'evidence, coverage, notes, and a still-empty verify change; a new verify for a feature that has one is recorded as a proposal a human approves in the relay panel (one that keeps the old command whole and only adds checks after it with && is approved at once). passes=true makes the plugin run the feature\'s '
+      + 'verify command itself; the feature passes only when it exits 0, and the result lists the output of any '
+      + 'failure. Work discovered after initialization is appended with addFeatures plus a reason, never by '
+      + 'rewriting the list. Call with ready=true once the session is wrapped up and a handoff may proceed. '
+      + 'Partial coverage and verify commands are approved by a human in the relay panel.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+        features: {
+          type: 'array',
+          description: 'Field patches for existing features.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              passes: { type: 'boolean', description: 'true runs the verify command now; the feature passes only on exit 0.' },
+              evidence: { type: 'string', description: 'What you checked, in your words. The plugin records the command result itself.' },
+              verify: { type: 'string', description: 'Verify command for a feature that has none yet (a command line, or statusCheck/verifyFast/verifyFull). It runs through sh; on Windows through Git Bash, as your Bash tool does (cmd.exe only without Git Bash).' },
+              notes: { type: 'string' },
+              sources: { type: 'array', items: { type: 'string' }, description: 'Source baseline ids this feature also delivers; they are added to its existing ones (sources only grow).' },
+              coverage: {
+                type: 'string',
+                enum: ['full', 'partial', 'smoke'],
+                description: 'How much of the behaviour was actually verified: full = end to end, '
+                  + 'partial = only some branches/platforms/paths, smoke = it answers at all. A pass with partial or smoke needs rest.',
+              },
+              rest: {
+                type: 'object',
+                additionalProperties: false,
+                description: 'Where the part a partial or smoke pass left unverified goes, so it is not lost once the coverage is accepted; listed at the finish and to the human.',
+                properties: {
+                  what: { type: 'string', description: 'What was not verified (a real deployment, another platform, the error paths).' },
+                  kind: { type: 'string', enum: ['feature', 'deferred'], description: 'feature: another feature of this chain verifies it (ref = its id; add one with addFeatures); deferred: done elsewhere (ref = an issue, a later chain, a document).' },
+                  ref: { type: 'string' },
+                },
+                required: ['what', 'kind', 'ref'],
+              },
+            },
+            required: ['id'],
+          },
+        },
+        addFeatures: {
+          type: 'array',
+          description: 'Work discovered after initialization. Appended only; ids may not repeat.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              priority: { type: 'integer' },
+              verify: { type: 'string' },
+              coverage: { type: 'string', enum: ['full', 'partial', 'smoke'] },
+              notes: { type: 'string' },
+              files: { type: 'array', items: { type: 'string' }, description: 'Path prefixes the feature changes; the changes a pass is told its verify leaves out are only those under them.' },
+              noCode: { type: 'boolean', description: 'true when the feature changes no code (it opens an issue, checks production): no changed file is said to be left out by its verify.' },
+              dependsOn: { type: 'array', items: { type: 'string' } },
+              acceptance: { type: 'array', items: { type: 'string' }, description: 'Observable results that prove the feature; the review judges each one.' },
+              splitFrom: { type: 'string', description: 'The feature this one is a part of, when a feature a worker returned is split; a part of a worktree group\'s feature is worked in that group\'s worktree.' },
+              sources: { type: 'array', items: { type: 'string' }, description: 'Source baseline ids this feature delivers (a chain started with a baseline).' },
+            },
+            required: ['id', 'title'],
+          },
+        },
+        rulings: {
+          type: 'array',
+          description: 'Rulings you made on your own where the spec and plan say nothing (you went with the recommended way): each is logged in decisions.md. One marked userVisible (it changes what a user sees: an error code, a message, when a notice goes out, a default) is also listed for a human in the relay panel to confirm or overturn when they choose; any other is only logged. Nobody stops for them: go on working. An overturned one comes back to the chain\'s head with what the human wants instead.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string', description: 'Optional; the plugin numbers it R1, R2, ... otherwise. Giving an id a human has not decided rewrites that ruling.' },
+              summary: { type: 'string', description: 'What you decided and why, in one or two sentences.' },
+              userVisible: { type: 'boolean', description: 'true when it changes what a user sees or gets.' },
+              ifWrong: { type: 'string', description: 'What it costs if the human wants it otherwise.' },
+            },
+            required: ['summary'],
+          },
+        },
+        releaseSources: {
+          type: 'array',
+          description: 'Propose taking a source baseline item off a feature that delivers it and excluding it instead, when a human decided it is done elsewhere (kind deferred, with ref) or not at all (kind dropped). Nothing changes until a human approves it in the relay panel; you are told when they decide.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              feature: { type: 'string', description: 'The feature whose sources list it now.' },
+              reason: { type: 'string' },
+              kind: { type: 'string', enum: ['deferred', 'dropped'] },
+              ref: { type: 'string', description: 'Where a deferred item is done instead: a chain, an issue, a document.' },
+            },
+            required: ['id', 'feature', 'reason'],
+          },
+        },
+        commands: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'Propose a new project-level command, found needed after the list was written (lint added to verifyFast, say). It is never written by you: it waits for a human to approve it in the relay panel, and you are told when they decide. A retired session may send this (and features[].verify) alone.',
+          properties: {
+            statusCheck: { type: 'string' },
+            verifyFast: { type: 'string' },
+            verifyFull: { type: 'string' },
+            remoteGate: { type: 'string', description: 'Optional: run at relay_finish after every local command passed, as a gate of its own (wait for the CI run of the pushed commit, say: gh run watch). Failing, it holds the finish as a failing verifyFull does.' },
+          },
+        },
+        excludeSources: {
+          type: 'array',
+          description: 'Source baseline items this chain does not deliver, each with the reason; a human confirms the list before the chain finishes.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              reason: { type: 'string' },
+              kind: { type: 'string', enum: ['deferred', 'dropped'], description: 'deferred: done somewhere else (give ref); dropped: the whole set does not do it (only a human confirmation takes it off what remains).' },
+              ref: { type: 'string', description: 'Where a deferred item is done instead: a chain, an issue, a document.' },
+            },
+            required: ['id', 'reason'],
+          },
+        },
+        reason: {
+          type: 'string',
+          description: 'Why these features were missing at initialization; required with addFeatures and appended to PROGRESS.md.',
+        },
+        blocker: {
+          type: 'object',
+          description: 'Current blocker, or null to clear it. kind=external pauses the chain until a human unblocks it; a delegated worker\'s pauses only that worker.',
+          additionalProperties: false,
+          properties: {
+            kind: { type: 'string', enum: ['external', 'code', 'decision'] },
+            who: { type: 'string', description: 'Who must act: human or model.' },
+            action: { type: 'string', description: 'The concrete action that clears the blocker, or the one question a human must answer. Name only actions that exist, by the panel\'s own words: in the relay panel a human can clear the blocker, approve or change a verify command (verifyFull included, on the 功能 page), accept partial coverage (the to-do 「部分验证待接受」, button 「接受」), waive a failing verifyFull for one finish (功能 page, 「豁免整体验证一次」, with a reason), raise the time limit of every verify command (settings page, 「verify 命令超时（秒）」), or reopen a cluster group that did not open (会话 page, 「重开组 G2」, offered only while none of its features passes or is delegated; it then opens by itself once nothing stands in its way). Clearing a blocker, or picking a text option, approves, accepts or waives nothing; an option given with does accepts or waives with the press. Partial coverage needs no blocker: it comes to the human as a to-do of its own. A human picking or clearing in the panel is not the user speaking in your session: what the permission check stopped needs userWords.' },
+            userWords: { type: 'string', description: 'For an action the permission check (auto mode) stopped, or one only the user\'s own words in the session authorize (production data, the main branch, a deploy): the sentence the user should say in this session, such as "我授权改生产库的测试数据". A pick or a clear in the relay panel or its notifications reaches you as the plugin\'s message and authorizes nothing; the human can send their own reply to an open background session from the relay panel or reply directly in an interactive session. Not with options.' },
+            recommend: {
+              type: 'object',
+              additionalProperties: false,
+              description: 'Required with options: the one you would pick and why, in a sentence the human reads beside the buttons (the relay panel and its notifications mark it 推荐). Recommend what you would do with the human\'s goals in mind, not the safest-sounding one.',
+              properties: {
+                option: { type: 'integer', minimum: 1, maximum: 4, description: 'The option you recommend, counted from 1.' },
+                why: { type: 'string', description: 'Why, in one sentence (at most 300 characters).' },
+              },
+              required: ['option', 'why'],
+            },
+            options: {
+              type: 'array',
+              minItems: 2,
+              maxItems: 4,
+              items: {
+                anyOf: [
+                  { type: 'string' },
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      label: { type: 'string' },
+                      does: {
+                        type: 'object',
+                        additionalProperties: false,
+                        description: 'Exactly one: what a press does beside answering, as the panel button does it.',
+                        properties: {
+                          acceptCoverage: { type: 'string', description: 'A passing feature id: the press accepts its partial coverage.' },
+                          waiveVerifyFull: { type: 'string', description: 'The reason, as the human will read it: the press waives a failing verifyFull for one finish.' },
+                        },
+                      },
+                    },
+                    required: ['label', 'does'],
+                  },
+                ],
+              },
+              description: 'For a choice only a human makes (a decision blocker must have them, with recommend): 2 to 4 short, self-contained answers, one per button in the relay panel and its notifications. The pick comes back to you as a <relay_blocker_answer> message and is recorded in decisions.md. One question per blocker. A text option only answers. An option that should also accept partial coverage or waive verifyFull is { label, does: { acceptCoverage: "<id>" } } or { label, does: { waiveVerifyFull: "<reason>" } }: the press then does it, and the button says so in the plugin\'s words. An authorization the permission check enforces is not a pick: use userWords for it.',
+            },
+          },
+          required: ['kind'],
+        },
+        ready: { type: 'boolean', description: 'true when this session finished wrapping up and may be handed off.' },
+        blocked: { type: 'boolean', description: 'true when the work cannot continue without a human.' },
+        continuity: continuitySchema,
+        note: { type: 'string', description: 'One line appended to PROGRESS.md; required to explain a blocker. From a retired session (alone, or with verify proposals): passed to the chain\'s current session as <relay_note>, up to 4000 characters.' },
+      },
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    async execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_checkpoint needs a calling agent.' }
+      if (args?.features !== undefined && !Array.isArray(args.features)) {
+        return { ok: false, code: 'invalid_arguments', message: 'features must be an array.' }
+      }
+      if (Array.isArray(args?.features) && args.features.some(update => update !== null && typeof update === 'object' && 'acceptedBy' in update)) {
+        return { ok: false, code: 'invalid_arguments', message: 'acceptedBy is human-only; accept partial coverage in the relay panel.' }
+      }
+      for (const update of args?.features ?? []) {
+        if (update === null || typeof update !== 'object' || typeof update.id !== 'string') {
+          return { ok: false, code: 'invalid_arguments', message: 'every feature update needs a string id.' }
+        }
+        if ('verification' in update) {
+          return { ok: false, code: 'invalid_arguments', message: 'verification is written by the plugin when it runs the verify command.' }
+        }
+        if (update.verify !== undefined && (typeof update.verify !== 'string' || update.verify.trim().length === 0)) {
+          return { ok: false, code: 'invalid_arguments', message: `${update.id}: verify must be a non-empty command line.` }
+        }
+        // GitHub #37: one line, as in the pane; a human approving a proposal with a break in it would approve two commands.
+        if (/[\r\n]/.test(update.verify?.trim() ?? '')) {
+          return { ok: false, code: 'invalid_arguments', message: `${update.id}: verify must be one command line, without line breaks (join steps with &&, or put them in a script).` }
+        }
+        // With plugin verification the command result is the evidence; the model's text is a note.
+        if (update.passes === true && engine.config?.pluginVerify !== true) {
+          const issue = evidenceIssue(update.evidence, {
+            requireStrong: engine.config?.requireStrongEvidence !== false,
+          })
+          if (issue !== undefined) {
+            return { ok: false, code: 'evidence_too_weak', message: `${update.id}: ${issue}` }
+          }
+        }
+      }
+      if (args?.addFeatures !== undefined) {
+        if (!Array.isArray(args.addFeatures) || args.addFeatures.length === 0) {
+          return { ok: false, code: 'invalid_arguments', message: 'addFeatures must be a non-empty array.' }
+        }
+        if (typeof args.reason !== 'string' || args.reason.trim().length === 0) {
+          return { ok: false, code: 'missing_reason', message: 'addFeatures needs a reason explaining why the initializer missed this work.' }
+        }
+        for (const entry of args.addFeatures) {
+          if (entry === null || typeof entry !== 'object' || typeof entry.id !== 'string' || typeof entry.title !== 'string') {
+            return { ok: false, code: 'invalid_arguments', message: 'every new feature needs a string id and title.' }
+          }
+          if (typeof entry.verify === 'string' && /[\r\n]/.test(entry.verify.trim())) {
+            return { ok: false, code: 'invalid_arguments', message: `${entry.id}: verify must be one command line, without line breaks (join steps with &&, or put them in a script).` }
+          }
+        }
+      }
+      const blocker = args?.blocker === null || args?.blocker === undefined ? args?.blocker : args.blocker
+      if (blocker !== undefined && blocker !== null) {
+        if (typeof blocker !== 'object' || typeof blocker.kind !== 'string') {
+          return { ok: false, code: 'invalid_arguments', message: 'blocker needs a kind.' }
+        }
+        if (!['external', 'code', 'decision'].includes(blocker.kind)) {
+          return { ok: false, code: 'invalid_arguments', message: 'blocker.kind must be external, code, or decision.' }
+        }
+        if (blocker.kind === 'external' && (typeof blocker.action !== 'string' || blocker.action.trim().length === 0)) {
+          return { ok: false, code: 'invalid_arguments', message: 'an external blocker must name the action that clears it.' }
+        }
+        const options = blocker.options
+        if (blocker.userWords !== undefined && (typeof blocker.userWords !== 'string' || blocker.userWords.trim().length === 0 || blocker.userWords.length > 300)) {
+          return { ok: false, code: 'invalid_arguments', message: 'blocker.userWords must be the sentence the user says in the session, at most 300 characters.' }
+        }
+        if (blocker.userWords !== undefined && options !== undefined) {
+          return { ok: false, code: 'invalid_arguments', message: 'blocker.userWords and blocker.options do not go together: a pick in the pane reaches you as the plugin\'s message and does not authorize what only the user\'s own words do. Give userWords alone.' }
+        }
+        const labelOf = option => (typeof option === 'string' ? option : option?.label)
+        if (options !== undefined && (!Array.isArray(options) || options.length < 2 || options.length > 4 || options.some(option => typeof labelOf(option) !== 'string' || labelOf(option).trim().length === 0 || labelOf(option).length > 300))) {
+          return { ok: false, code: 'invalid_arguments', message: 'blocker.options must be 2 to 4 non-empty answers of at most 300 characters each (a text, or { label, does }).' }
+        }
+        // The human mostly takes the session's pick: options come with the one it recommends, and why.
+        if (options !== undefined && blockerRecommend(blocker) === null) {
+          return { ok: false, code: 'invalid_arguments', message: 'options need recommend: { option: <which one, counted from 1>, why: "<one sentence, at most 300 characters>" }: the option you would pick and why. The human sees it marked 推荐 beside the buttons.' }
+        }
+        if (options !== undefined && options.some(option => typeof option !== 'string' && optionAction(option.does) === null)) {
+          return { ok: false, code: 'invalid_arguments', message: 'an option given as { label, does } needs does with exactly one of acceptCoverage (a feature id) or waiveVerifyFull (the reason, at most 300 characters); a plain answer is a text.' }
+        }
+        // GitHub #61: a text option that names a panel action does not do it; the human pressed one and nothing happened.
+        const namesAction = /(?<![不别])(接受[^，。；,;]{0,12}覆盖|豁免)|(?<!not |n't |no )(waive|accept\S*( \S+){0,2} coverage)/i
+        const naming = options === undefined ? undefined : options.find(option => typeof option === 'string' && namesAction.test(option))
+        if (naming !== undefined) {
+          return { ok: false, code: 'invalid_arguments', message: `option "${naming.slice(0, 80)}" names a panel action, but a text option only answers: pressing it would accept or waive nothing. Give it as { label, does: { acceptCoverage: "<feature id>" } } or { label, does: { waiveVerifyFull: "<reason>" } } so the press does it. Partial coverage needs no blocker at all: it reaches the human as a to-do of its own.` }
+        }
+        // A decision only a human can make needs buttons to make it with: a blocker the human can only clear loses
+        // the choice, and the session asks again.
+        if (blocker.kind === 'decision' && blocker.who !== 'model' && options === undefined && blocker.userWords === undefined) {
+          return { ok: false, code: 'invalid_arguments', message: 'a decision blocker needs options: give 2 to 4 answers the human picks from (one question per blocker); the pick comes back to you as a <relay_blocker_answer> message. A decision you settle yourself is no blocker (or set who: "model"); an authorization only the user\'s own words in the session give takes userWords instead.' }
+        }
+      }
+      try {
+        if (args?.continuity !== undefined) {
+          const {chain} = engine.resolveChain(exec.agent,args.chainId)
+          validateContinuity(chain,exec.agent,args.continuity)
+        }
+        // GitHub #82 E-F14: a wrap-up the checkpoint would refuse runs and writes nothing first.
+        if (args?.ready === true) {
+          const refused = engine.readyRefusalOf?.(exec.agent, args?.chainId)
+          if (refused !== undefined) return refused
+        }
+        // GitHub #105: a partial or smoke pass without rest runs no verify first.
+        const restRefused = engine.restRefusalOf?.(exec.agent, args?.chainId, args?.features, args?.addFeatures)
+        if (restRefused !== undefined) return { ok: false, code: 'invalid_arguments', message: restRefused }
+        let verified
+        let held = {}
+        const passing = (args?.features ?? []).filter(update => update.passes === true)
+        if (engine.config?.pluginVerify === true && passing.length > 0) {
+          const overrides = new Map((args?.features ?? [])
+            .filter(update => typeof update.verify === 'string')
+            .map(update => [update.id, update.verify]))
+          const run = await engine.verifyFeatures({
+            agent: exec.agent,
+            chainId: args?.chainId,
+            ids: passing.map(update => update.id),
+            overrides,
+            updates: passing,
+          })
+          if (run.ok !== true) return run
+          verified = run.verified
+          // GitHub #96: a feature held on other sessions' work is not recorded now; the rest of the checkpoint is.
+          if (Array.isArray(run.held) && run.held.length > 0) {
+            held = { heldPasses: run.held, heldNote: run.heldMessage, heldItems: run.heldItems }
+            args = { ...args, features: (args?.features ?? []).filter(update => !run.held.includes(update.id)) }
+          }
+        }
+        // GitHub #62: a checkpoint that may freeze the list runs the project's approved plan checks first (once per state of the truth files).
+        if ((args?.features?.length ?? 0) > 0 || (args?.addFeatures?.length ?? 0) > 0 || args?.ready === true || typeof args?.note === 'string') {
+          await engine.runPlanChecksFor?.(exec.agent, args?.chainId)
+        }
+        const result = engine.checkpoint({
+          agent: exec.agent,
+          chainId: args?.chainId,
+          features: args?.features,
+          addFeatures: args?.addFeatures,
+          reason: args?.reason,
+          blocker,
+          ready: args?.ready,
+          blocked: args?.blocked,
+          note: args?.note,
+          continuity: args?.continuity,
+          verified,
+          excludeSources: args?.excludeSources,
+          commands: args?.commands,
+          releaseSources: args?.releaseSources,
+          rulings: args?.rulings,
+        })
+        return {
+          ok: true,
+          ...result,
+          ...held,
+          ...(verified === undefined
+            ? {}
+            : { verified: [...verified.entries()].map(([id, run]) => ({ id, command: run.command, exitCode: run.exitCode, durationMs: run.durationMs })) }),
+        }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: () => ({ card: 'generic', title: 'Record relay progress', kind: 'other' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_finish',
+    description: 'Ask to complete a relay chain. Refused unless every feature passes; the refusal lists what is '
+      + 'still pending. The plugin then re-runs every verify command (a feature that fails again is reopened), '
+      + 'a fresh read-only session reviews the delivery against SPEC.md and PLAN.md, and a human confirms it in '
+      + 'the relay panel. The chain is done only after that confirmation; stop and wait once this returns ok.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+        evidence: { type: 'string', description: 'How the whole objective was verified, in one paragraph.' },
+      },
+      required: ['evidence'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    async execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_finish needs a calling agent.' }
+      if (typeof args?.evidence !== 'string' || args.evidence.trim().length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'evidence must be a non-empty string.' }
+      }
+      try {
+        return await engine.finishForSession({ agent: exec.agent, chainId: args.chainId, evidence: args.evidence })
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: () => ({ card: 'generic', title: 'Finish relay chain', kind: 'other' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_review',
+    description: 'Independent review only: submit your verdict on a finished chain, on the one feature a feature review '
+      + 'was opened for (exactly one verdict then), or on the feature list a mapping review was opened for before the '
+      + 'list is frozen (one verdict per feature on its acceptance items against their source; findings quote the source, '
+      + 'no file paths needed; gaps go back to the head). Only the review session the '
+      + 'plugin opened may call it, once. Give every feature a verdict (match, mismatch, missing), findings with '
+      + 'file paths for every mismatch or missing, evidence (the files and places read) for every match of a final or '
+      + 'feature review, the design requirements no feature covers, on a final review requirementsCheck (how you went through the requirements), and a summary. '
+      + 'Mismatched and missing features go back to the implementers; an all-match review goes to a human.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        verdicts: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              verdict: { type: 'string', enum: ['match', 'mismatch', 'missing'] },
+              readScope: {type:'string',enum:['full','partial','none'],description:'Feature review: actual workspace access.'},
+              reran: {type:'boolean',description:'Reviewer personally reran the verification.'},
+              unchecked: {type:'array',items:{type:'string'},description:'Critical acceptance conditions that could not be checked.'},
+              findings: { type: 'string', description: 'What differs from the design and where; required unless match.' },
+              evidence: { type: 'string', description: 'For a match on a final or feature review: for each acceptance item, the file and place (path:line, or path and symbol) you read that meets it. Required with match there.' },
+            },
+            required: ['id', 'verdict'],
+          },
+        },
+        uncovered: { type: 'array', items: { type: 'string' }, description: 'Design requirements no feature covers.' },
+        originGaps: {
+          type: 'array',
+          description: 'Mapping or final review of a chain whose baseline names origin documents: each requirement those documents state that no baseline item carries and no exclusion names, with the heading it is under. It goes to a human, who decides whether the chain takes it in; it changes no verdict.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              path: { type: 'string', description: 'The origin document.' },
+              section: { type: 'string', description: 'The heading the requirement is under.' },
+              requirement: { type: 'string', description: 'The requirement, quoted or closely paraphrased.' },
+            },
+            required: ['section', 'requirement'],
+          },
+        },
+        exclusions: {
+          type: 'array',
+          description: 'Final review of a chain with source items excluded ("Not in this chain" in your brief): one entry per excluded id, ok when its reason holds up, questionable (with why) when it does not; a questionable one goes to a human.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              id: { type: 'string' },
+              verdict: { type: 'string', enum: ['ok', 'questionable'] },
+              why: { type: 'string', description: 'Why the exclusion does not hold up (questionable), or what you checked that holds it up (ok); required with either.' },
+            },
+            required: ['id', 'verdict'],
+          },
+        },
+        summary: { type: 'string', description: 'One paragraph on how the delivery compares with the design.' },
+        requirementsCheck: { type: 'string', description: 'Final review only, required there: how you went through the design\'s requirements for coverage: which sections or requirements of SPEC.md / PLAN.md you checked, and the features or files each maps to.' },
+      },
+      required: ['verdicts', 'summary'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_review needs a calling agent.' }
+      // Empty when nothing is left to judge (every feature carried over, or judged by part reviewers): the engine
+      // checks that every feature listed to judge has its verdict.
+      if (!Array.isArray(args?.verdicts)) {
+        return { ok: false, code: 'invalid_arguments', message: 'verdicts must list every feature listed to judge.' }
+      }
+      for (const item of args.verdicts) {
+        if (item === null || typeof item !== 'object' || typeof item.id !== 'string' || !['match', 'mismatch', 'missing'].includes(item.verdict)) {
+          return { ok: false, code: 'invalid_arguments', message: 'every verdict needs a feature id and match, mismatch, or missing.' }
+        }
+        if (item.findings !== undefined && typeof item.findings !== 'string') {
+          return { ok: false, code: 'invalid_arguments', message: 'findings must be a string.' }
+        }
+        if (item.evidence !== undefined && typeof item.evidence !== 'string') {
+          return { ok: false, code: 'invalid_arguments', message: 'evidence must be a string.' }
+        }
+      }
+      if (args.uncovered !== undefined && (!Array.isArray(args.uncovered) || args.uncovered.some(item => typeof item !== 'string'))) {
+        return { ok: false, code: 'invalid_arguments', message: 'uncovered must be an array of strings.' }
+      }
+      if (typeof args.summary !== 'string' || args.summary.trim().length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'summary must be a non-empty string.' }
+      }
+      if (args.originGaps !== undefined && (!Array.isArray(args.originGaps) || args.originGaps.some(item => item === null || typeof item !== 'object' || typeof item.section !== 'string' || typeof item.requirement !== 'string' || (item.path !== undefined && typeof item.path !== 'string')))) {
+        return { ok: false, code: 'invalid_arguments', message: 'every originGaps entry needs a section and a requirement (path is a string).' }
+      }
+      try {
+        if (args.exclusions !== undefined && (!Array.isArray(args.exclusions) || args.exclusions.some(item => item === null || typeof item !== 'object' || typeof item.id !== 'string' || !['ok', 'questionable'].includes(item.verdict) || (item.why !== undefined && typeof item.why !== 'string')))) {
+          return { ok: false, code: 'invalid_arguments', message: 'every exclusions entry needs an id and ok or questionable (why is a string).' }
+        }
+        if (args.requirementsCheck !== undefined && typeof args.requirementsCheck !== 'string') {
+          return { ok: false, code: 'invalid_arguments', message: 'requirementsCheck must be a string.' }
+        }
+        return { ok: true, ...engine.submitReview({ agent: exec.agent, verdicts: args.verdicts, uncovered: args.uncovered, exclusions: args.exclusions, summary: args.summary, requirementsCheck: args.requirementsCheck, originGaps: args.originGaps }) }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: () => ({ card: 'generic', title: 'Submit the independent review', kind: 'other' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_spawn',
+    description: 'Delegate part of this chain to a fresh child session. The child gets one message naming the truth '
+      + 'source and the features it owns, works them one at a time, and reports back through relay_checkpoint. '
+      + 'Only the chain\'s current session may delegate, and a feature is delegated to one worker at a time. '
+      + 'With every background session place taken the delegation waits in line (queued: true, its position) and '
+      + 'opens by itself once a place frees; you are told then. Its features stay reserved meanwhile. Give one worker '
+      + 'about as many features as it finishes in one session: the answer warns when a delegation is larger than this '
+      + 'chain\'s workers managed before their context ran out.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        features: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Feature ids this child owns. They must exist, not pass yet, and not already be delegated.',
+        },
+        note: { type: 'string', description: 'Context the child needs but the truth source does not carry.' },
+        agentPreset: { type: 'string', description: 'Optional DSH agent preset for the child session; defaults to the parent session\'s preset.' },
+        workerMcp: { type: 'string', enum: ['relay', 'all'], description: 'relay: the workers load only the relay tools and none of the user\'s MCP servers (smaller context, faster start); all: they load them. Choose relay unless a feature needs one of those servers (a browser, a design tool, a database client). Left out: the workerMcp setting decides.' },
+      },
+      required: ['features'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    async execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_spawn needs a calling agent.' }
+      if (!Array.isArray(args?.features) || args.features.length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'features must name at least one feature.' }
+      }
+      for (const id of args.features) {
+        if (typeof id !== 'string' || id.length === 0) {
+          return { ok: false, code: 'invalid_arguments', message: 'every feature id must be a non-empty string.' }
+        }
+      }
+      if (args.note !== undefined && typeof args.note !== 'string') {
+        return { ok: false, code: 'invalid_arguments', message: 'note must be a string.' }
+      }
+      if (args.agentPreset !== undefined && typeof args.agentPreset !== 'string') {
+        return { ok: false, code: 'invalid_arguments', message: 'agentPreset must be a string.' }
+      }
+      try {
+        return { ok: true, ...await engine.spawn({
+          agent: exec.agent,
+          features: args.features,
+          note: args.note,
+          agentPreset: args.agentPreset,
+          workerMcp: args.workerMcp,
+        }) }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: args => ({
+      card: 'generic',
+      title: 'Delegate features to a child session',
+      kind: 'other',
+      rawInput: Array.isArray(args?.features) ? args.features.join(', ') : undefined,
+    }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_propose',
+    description: 'Cluster mode only: propose how to split the planned features across parallel sessions. Call it once the '
+      + 'plan is approved and features.json lists each feature\'s files and dependsOn. The plugin launches the plan by '
+      + 'itself when nothing stands in its way (with a source baseline: once the mapping review passes); otherwise a human '
+      + 'launches it in the relay panel. You open nothing yourself: stop and wait afterwards.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        groups: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              title: { type: 'string', description: 'Short name of the group.' },
+              features: { type: 'array', items: { type: 'string' }, description: 'Feature ids the group owns.' },
+              isolation: { type: 'string', enum: ['shared', 'worktree'], description: 'shared: same directory; worktree: own copy of the repository.' },
+              reason: { type: 'string', description: 'One sentence on why these features and this isolation.' },
+            },
+            required: ['title', 'features', 'isolation', 'reason'],
+          },
+          description: 'The proposed groups; features that are left out stay with this session.',
+        },
+        note: { type: 'string', description: 'Anything the human should know before confirming.' },
+        workerMcp: { type: 'string', enum: ['relay', 'all'], description: 'relay: the workers load only the relay tools and none of the user\'s MCP servers (smaller context, faster start); all: they load them. Choose relay unless a feature needs one of those servers (a browser, a design tool, a database client). Left out: the workerMcp setting decides.' },
+      },
+      required: ['groups'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_propose needs a calling agent.' }
+      if (!Array.isArray(args?.groups) || args.groups.length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'groups must be a non-empty array.' }
+      }
+      for (const group of args.groups) {
+        if (group === null || typeof group !== 'object' || typeof group.title !== 'string' || typeof group.isolation !== 'string'
+          || typeof group.reason !== 'string' || !Array.isArray(group.features) || group.features.some(id => typeof id !== 'string')) {
+          return { ok: false, code: 'invalid_arguments', message: 'every group needs a title, features (an array of ids), isolation, and reason (strings).' }
+        }
+      }
+      if (args.note !== undefined && typeof args.note !== 'string') {
+        return { ok: false, code: 'invalid_arguments', message: 'note must be a string.' }
+      }
+      try {
+        return {
+          ok: true,
+          ...engine.proposeCluster({ agent: exec.agent, groups: args.groups, note: args.note, workerMcp: args.workerMcp }),
+          message: 'Proposal recorded. The plugin launches it by itself when nothing stands in its way (waitingFor says what it waits for), else a human launches it in the relay panel; do not spawn sessions yourself.',
+        }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: () => ({ card: 'generic', title: 'Propose the cluster launch', kind: 'other' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_audit',
+    description: 'Read the append-only audit log of a relay chain: who started it, which features passed or were '
+      + 'reassigned, delegations, blockers, wrap-up decisions, and handoffs, newest last. Detail strings are clipped '
+      + 'to keep the result small; pass full=true for the raw records.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+        limit: { type: 'integer', description: 'Newest records to return, from 1 to 200; defaults to 20.' },
+        full: { type: 'boolean', description: 'Return raw detail strings instead of clipping them at 300 characters.' },
+      },
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    isConcurrencySafe: () => true,
+    execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      const limit = Number.isInteger(args?.limit) && args.limit > 0 ? Math.min(args.limit, 200) : 20
+      const full = args?.full === true
+      try {
+        const resolved = engine.resolveChain(exec.agent, args?.chainId)
+        const records = engine.audit(resolved.chain.chainId, limit)
+        if (full) return { ok: true, chainId: resolved.chain.chainId, count: records.length, records }
+        const clipped = records.map((record) => {
+          const { detail, truncated } = clipDetail(record.detail)
+          return truncated ? { ...record, detail, truncated: true } : record
+        })
+        const truncated = clipped.some(record => record.truncated === true)
+        return {
+          ok: true,
+          chainId: resolved.chain.chainId,
+          count: clipped.length,
+          records: clipped,
+          ...(truncated
+            ? { detailTruncated: true, note: 'Detail strings are clipped to 300 characters; pass full=true for the raw records.' }
+            : {}),
+        }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: () => ({ card: 'generic', title: 'Read relay audit log', kind: 'read' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_recall',
+    description: 'Search this chain\'s memory for lines that contain every word of the query: HANDOFF, the automatic '
+      + 'handoff history, PROGRESS, decisions, traps, features, and the audit log. Use it before reading whole files — '
+      + 'the ledgers grow across handoffs and full reads waste context.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        query: { type: 'string', description: 'Words to look for; a line must contain all of them (case-insensitive).' },
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+        limit: { type: 'integer', description: 'Maximum matches to return, from 1 to 100; defaults to 30.' },
+      },
+      required: ['query'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    isConcurrencySafe: () => true,
+    execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (typeof args?.query !== 'string' || args.query.trim().length === 0) {
+        return { ok: false, code: 'invalid_arguments', message: 'query must be a non-empty string.' }
+      }
+      try {
+        return { ok: true, ...engine.recall({ agent: exec.agent, chainId: args.chainId, query: args.query, limit: args.limit }) }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: args => ({ card: 'generic', title: 'Search relay memory', kind: 'read', rawInput: args?.query }),
+  })
+
+  // OPT3: a review session has no shell, so the plugin runs git diff for it.
+  ctx.tools.register({
+    name: 'relay_diff',
+    description: 'Show what this chain changed since it started (read-only). Without path: the changed files with '
+      + 'line counts, the commits, and untracked files. With path (a file or folder from that list): its full diff. '
+      + 'Long answers are cut off; narrow them with path.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        path: { type: 'string', description: 'A file or folder, relative to the workspace; omit for the summary.' },
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+      },
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    isConcurrencySafe: () => true,
+    async execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      try {
+        return { ok: true, ...await engine.diff({ agent: exec.agent, chainId: args?.chainId, path: args?.path }) }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: args => ({ card: 'generic', title: 'Show relay diff', kind: 'read', rawInput: args?.path }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_lock',
+    description: 'Take a named lock before heavy work (a full test run, a build, a browser e2e) so parallel sessions '
+      + 'do not run it at once: action=acquire takes or renews it, or queues you and you get a <relay_lock_granted> '
+      + 'message when it is yours (do not poll); release gives it up; status lists the locks. A lock is held for a '
+      + 'lease (default 30 minutes); a session that retires gives its locks up. minFreeMemoryGb refuses while free '
+      + 'memory is lower.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+        action: { type: 'string', enum: ['acquire', 'release', 'status'] },
+        name: { type: 'string', description: 'Lock name; defaults to heavy.' },
+        scope: { type: 'string', enum: ['machine', 'chain'], description: 'machine (default): every chain on this computer; chain: this chain only.' },
+        leaseMinutes: { type: 'number', description: 'How long the lock is held without renewing, 1-240; defaults to 30.' },
+        minFreeMemoryGb: { type: 'number', description: 'With acquire: refuse while less memory than this is free.' },
+      },
+      required: ['action'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    async execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_lock needs a calling agent.' }
+      try {
+        return { ok: true, ...engine.lock({ agent: exec.agent, chainId: args?.chainId, action: args?.action, name: args?.name, scope: args?.scope, leaseMinutes: args?.leaseMinutes, minFreeMemoryGb: args?.minFreeMemoryGb }) }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: args => ({ card: 'generic', title: `Relay lock ${String(args?.action ?? '')}`, kind: 'other' }),
+  })
+
+  ctx.tools.register({
+    name: 'relay_control',
+    description: 'Pause or resume automatic handoff for a relay chain, hand it off immediately, or take a delegated '
+      + 'worker\'s unfinished features back, or wake an idle worker at once (with note: answer its blocker). Only the chain\'s head may call it (a worker or a reviewer may not), and a session resumes only a pause a session made, not one a human made; deleting a chain is a human '
+      + 'action in the relay panel. A pause stops automatic handoff and new rounds; it does not stop a turn already running, '
+      + 'which finishes first. A handoff is refused while the chain\'s current session is running a turn, so the '
+      + 'current session never hands itself off with it: it finishes its wrap-up with relay_checkpoint ready=true.',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        chainId: { type: 'string', description: 'Chain id; defaults to the chain this session belongs to.' },
+        action: {
+          type: 'string',
+          enum: ['pause', 'resume', 'handoff', 'reclaim', 'continue'],
+          description: 'pause stops automatic handoff; resume restarts it; handoff runs one now; reclaim returns a worker\'s unfinished features; continue wakes an idle worker now instead of after stallMinutes.',
+        },
+        sessionId: { type: 'string', description: 'Worker session for action=reclaim or action=continue.' },
+        note: { type: 'string', description: 'With action=continue: your answer to a worker blocked on you (a blocker it raised with who: model). It goes to the worker with the prompt to go on, and clears that blocker.' },
+        reason: { type: 'string', description: 'With action=pause, required: what the chain waits for and what lets it go on ("等需求方部署 8fcad753e 到生产，部署后继续"). It is shown to the human as a to-do with a resume button and shown in the relay panel and notifications. Waiting on a human\'s choice or authorization is better a relay_checkpoint blocker (options or userWords).' },
+      },
+      required: ['action'],
+    },
+    output: { schema: ANY_OBJECT, render: renderJson },
+    async execute(args, exec) {
+      const refused = call(exec.agent)
+      if (refused !== undefined) return refused
+      if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_control needs a calling agent.' }
+      const action = args?.action
+      try {
+        if (action === 'pause') return { ok: true, ...engine.setPaused({ agent: exec.agent, chainId: args.chainId, paused: true, reason: args.reason }) }
+        if (action === 'resume') return { ok: true, ...engine.setPaused({ agent: exec.agent, chainId: args.chainId, paused: false }) }
+        if (action === 'handoff') return { ok: true, ...await engine.handoffNow({ agent: exec.agent, chainId: args.chainId }) }
+        if (action === 'continue') return { ok: true, ...engine.continueWorker({ agent: exec.agent, chainId: args.chainId, sessionId: args.sessionId, note: args.note }) }
+        if (action === 'reclaim') {
+          return { ok: true, ...engine.reclaimDelegation({ agent: exec.agent, chainId: args.chainId, sessionId: args.sessionId }) }
+        }
+        return { ok: false, code: 'invalid_arguments', message: 'action must be pause, resume, handoff, reclaim, or continue.' }
+      } catch (error) {
+        return refusal(error)
+      }
+    },
+    presentCall: args => ({ card: 'generic', title: `Relay ${String(args?.action ?? 'control')}`, kind: 'other' }),
+  })
+}
