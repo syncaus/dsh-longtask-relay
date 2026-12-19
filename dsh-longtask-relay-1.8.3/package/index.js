@@ -9,7 +9,7 @@ import { Config, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
-import { relaySessionProjection } from './lib/projection.js'
+import { relaySessionProjection, relayUsageProjection } from './lib/projection.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
@@ -40,9 +40,12 @@ export function apply(ctx, config) {
     const projections = ctx.get('sessionProjections')
     if (typeof projections?.getProjections !== 'function') return
     try {
-      const snapshot = projections.getProjections(session, ['tokenUsage'])
+      const snapshot = projections.getProjections(session, ['tokenUsage', 'relayUsage'])
       const usage = snapshot?.values?.tokenUsage
-      if (usage !== undefined && usage !== null) engine.noteUsage(session.id, { breakdown: usage })
+      const billing = snapshot?.values?.relayUsage
+      if (usage !== undefined && usage !== null) {
+        engine.noteUsage(session.id, { breakdown: usage, ...(billing === undefined || billing === null ? {} : { billing }) })
+      }
     } catch (error) {
       engine.warn(`could not read token usage for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -176,13 +179,22 @@ export function apply(ctx, config) {
   // projection is optional so a composition without projections still runs.
   ctx.inject(['sessionProjections'], (scope) => {
     let handle
+    let usageHandle
     scope.effect(() => {
       void Promise.resolve(scope.sessionProjections.register(relaySessionProjection()))
         .then((registered) => { handle = registered })
         .catch((error) => {
           engine.warn(`projection registration failed: ${error instanceof Error ? error.message : String(error)}`)
         })
-      return () => { handle?.dispose?.() }
+      void Promise.resolve(scope.sessionProjections.register(relayUsageProjection()))
+        .then((registered) => { usageHandle = registered })
+        .catch((error) => {
+          engine.warn(`usage projection registration failed: ${error instanceof Error ? error.message : String(error)}`)
+        })
+      return () => {
+        handle?.dispose?.()
+        usageHandle?.dispose?.()
+      }
     }, 'longtask-relay projection')
   })
 }

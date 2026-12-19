@@ -21,6 +21,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { relayHome } from './home.js'
 import { sameDir } from './seals.js'
 import { assertWritable } from './fence.js'
+import { COST_MODEL } from './pricing.js'
 
 /** Stable error codes reported by tools. */
 export const RELAY_CODES = Object.freeze({
@@ -755,6 +756,7 @@ export class ChainStore {
     const now = new Date().toISOString()
     const record = {
       version: 1,
+      costModel: COST_MODEL,
       chainId,
       objective: requireString(objective, 'objective'),
       title: typeof title === 'string' && title.trim().length > 0 ? title.trim() : objective.trim().slice(0, 40),

@@ -6,6 +6,7 @@
  * profile cannot resolve one, and this plugin needs four checks.
  */
 import { isAbsolute } from 'node:path'
+import { LEGACY_USD_PER_CNY } from './pricing.js'
 
 /** Every accepted setting and its default. */
 export const DEFAULT_CONFIG = Object.freeze({
@@ -177,14 +178,14 @@ export const DEFAULT_CONFIG = Object.freeze({
    * plugins' (the relay tools), which keeps the tool list of every worker out of its context and starts it faster.
    */
   workerMcp: 'all',
-  /** A chain whose estimated token cost (configured prices) reaches this many USD gets an external blocker (0: no cap). */
-  maxChainCostUsd: 0,
+  /** A chain whose estimated cost in yuan (configured peak rates, DeepSeek official off-peak at half price) reaches this gets an external blocker (0: no cap). */
+  maxChainCostCny: 0,
   /** Maximum total tokens reported by DSH for the sessions of one chain (0: no cap). */
   maxChainTokens: 0,
-  /** Per-million-token prices used to estimate cost from DSH's native token usage. */
-  inputUsdPerMillion: 0,
-  cachedUsdPerMillion: 0,
-  outputUsdPerMillion: 0,
+  /** Peak-rate prices in yuan per million tokens used to estimate cost from DSH's native token usage. */
+  inputCnyPerMillion: 0,
+  cachedCnyPerMillion: 0,
+  outputCnyPerMillion: 0,
   /** The switch of the webhook and command notices: off keeps their settings and sends nothing. */
   notifyEnabled: true,
   /** P5: a URL relayd POSTs a JSON notice to when a chain waits for a human ('' : off). */
@@ -201,6 +202,20 @@ export const DEFAULT_CONFIG = Object.freeze({
   /** GitHub #41: open_ids (ou_…, comma-separated) whose button presses count; '' : nobody's. */
   feishuApprovers: '',
 })
+
+/**
+ * USD settings of earlier versions, still accepted on read. The old price
+ * settings priced every hour at one rate; resolving treats that rate as the
+ * off-peak rate, so existing configurations keep their off-peak estimate and
+ * peak hours cost twice as much (never less than before). The old cap keeps
+ * its CNY value at the conversion the panel used (1 CNY = 0.15 USD).
+ */
+const LEGACY_USD_SETTINGS = new Map([
+  ['maxChainCostUsd', 'maxChainCostCny'],
+  ['inputUsdPerMillion', 'inputCnyPerMillion'],
+  ['cachedUsdPerMillion', 'cachedCnyPerMillion'],
+  ['outputUsdPerMillion', 'outputCnyPerMillion'],
+])
 
 /**
  * Validate one setting.
@@ -284,12 +299,12 @@ function issueFor(name, value) {
     if (!['all', 'relay'].includes(value)) return 'workerMcp must be all or relay'
     return undefined
   }
-  if (name === 'maxChainCostUsd') {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 'maxChainCostUsd must be a number of dollars, 0 for no cap'
+  if (name === 'maxChainCostCny') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e6) return 'maxChainCostCny must be a number of yuan from 0 to 1000000, 0 for no cap'
     return undefined
   }
-  if (['inputUsdPerMillion', 'cachedUsdPerMillion', 'outputUsdPerMillion'].includes(name)) {
-    if (!Number.isFinite(value) || value < 0 || value > 1e6) return 'Invalid USD rate'
+  if (['inputCnyPerMillion', 'cachedCnyPerMillion', 'outputCnyPerMillion'].includes(name)) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e6) return 'Invalid CNY rate'
     return undefined
   }
   if (name === 'maxChainTokens' || name === 'compactTokenLimit') {
@@ -338,6 +353,22 @@ function issueFor(name, value) {
 }
 
 /**
+ * Validate one legacy USD setting. Kept separate so the CNY fields above stay
+ * the only ones engine code reads.
+ * @param {string} name - legacy setting name.
+ * @param {unknown} value - candidate value.
+ * @returns {string|undefined} an issue message, or undefined when valid.
+ */
+function legacyIssueFor(name, value) {
+  if (name === 'maxChainCostUsd') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 'maxChainCostUsd must be a number of dollars, 0 for no cap'
+    return undefined
+  }
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1e6) return 'Invalid USD rate'
+  return undefined
+}
+
+/**
  * Merge defaults with a raw config object, rejecting unknown or invalid keys.
  * @param {unknown} raw - raw config from the Loader.
  * @returns {object} complete config.
@@ -348,16 +379,34 @@ export function resolveConfig(raw) {
   }
   const given = raw ?? {}
   const issues = []
+  const configured = {}
+  const migrated = {}
   for (const [name, value] of Object.entries(given)) {
-    if (!(name in DEFAULT_CONFIG)) {
+    if (name in DEFAULT_CONFIG) {
+      const issue = issueFor(name, value)
+      if (issue !== undefined) issues.push(issue)
+      else configured[name] = value
+      continue
+    }
+    const modernName = LEGACY_USD_SETTINGS.get(name)
+    if (modernName === undefined) {
       issues.push(`${name} is not a recognised setting`)
       continue
     }
-    const issue = issueFor(name, value)
-    if (issue !== undefined) issues.push(issue)
+    const issue = legacyIssueFor(name, value)
+    if (issue !== undefined) {
+      issues.push(issue)
+      continue
+    }
+    // A new-format field wins when both are present; the legacy key is ignored.
+    if (modernName in given) continue
+    const converted = name === 'maxChainCostUsd' ? value / LEGACY_USD_PER_CNY : value * 2 / LEGACY_USD_PER_CNY
+    const convertedIssue = issueFor(modernName, converted)
+    if (convertedIssue !== undefined) issues.push(convertedIssue)
+    else migrated[modernName] = converted
   }
   if (issues.length > 0) throw new Error(issues.join('; '))
-  const merged = { ...DEFAULT_CONFIG, ...given }
+  const merged = { ...DEFAULT_CONFIG, ...migrated, ...configured }
   // The wrap-up has to start before the forced handoff, or the second ratio
   // can never apply.
   if (merged.wrapupRatio >= merged.handoffRatio) {

@@ -10,22 +10,22 @@ import { evidenceGaps } from './continuity.js'
 import { commandRef } from './approval-ref.js'
 import { estimateChain } from './estimate.js'
 import { diffSince } from './worktree.js'
-import { displayRole, chainSummary, overlapPath, workspaceKey, claimsOf, isGateCommand, readAgainOnce, contentStamp, HANDOFF_LIMIT_ACTION, estimateSessionCost } from './engine.js'
+import { displayRole, chainSummary, overlapPath, workspaceKey, claimsOf, isGateCommand, readAgainOnce, contentStamp, HANDOFF_LIMIT_ACTION } from './engine.js'
+import { estimatedChainCostNano, estimatedSessionCostNano } from './pricing.js'
 import { isProposalGuidanceBlocker } from './approval-guidance.js'
 
 export const viewMethods = {
   /**
-   * Estimated USD for a chain at the current configured prices, computed from
-   * its cumulative token buckets so a price change reprices past usage too.
+   * Estimated cost of a chain in integer nano-CNY at the current configured
+   * rates, computed from its token buckets so a price change reprices the new
+   * model's usage too. Legacy chains add their frozen old estimates.
    */
-  estimatedCostUsd(chain) {
-    let total = 0
-    for (const mark of Object.values(chain.tokenMarks ?? {})) total += estimateSessionCost(mark, this.config)
-    return Math.round(total * 1e9) / 1e9
+  estimatedCostNanoCny(chain) {
+    return estimatedChainCostNano(chain, this.config)
   },
-  /** Estimated USD for one session of the chain at the current prices. */
-  sessionEstimatedCostUsd(chain, sessionId) {
-    return estimateSessionCost(chain.tokenMarks?.[sessionId], this.config)
+  /** Estimated cost of one session of the chain in integer nano-CNY. */
+  sessionEstimatedCostNanoCny(chain, sessionId) {
+    return estimatedSessionCostNano(chain, sessionId, this.config)
   },
 
   /**
@@ -342,7 +342,7 @@ export const viewMethods = {
               conflicts: this.crossChainConflicts(chain, document, peers),
               jobs: this.jobsOf(chain),
               tamper: this.guard.tamperOf(chainId),
-              estimatedUsd: this.estimatedCostUsd(chain),
+              estimatedCnyNano: this.estimatedCostNanoCny(chain),
             }),
             // GitHub #82 C5: the launched groups, where each works and how it stands, for relay_status.
             groups: groupsOf(chain.launchPlan, document),
@@ -375,7 +375,7 @@ export const viewMethods = {
             reviewFault: this.liveReviewFault(chain),
             // GitHub #48: the branch and how many of its commits are not pushed, by git's last answer.
             push: this.pushStates?.of(chain.cwd) ?? null,
-            // DSH supplies token usage only; the USD figure is our estimate from configured prices.
+            // DSH supplies token usage only; the nano-CNY figure is our estimate from configured prices.
             tokens: chain.tokens ?? 0,
             // A finish owns the chain until its commands settle; the panel disables the actions
             // the engine would refuse anyway.
@@ -388,7 +388,7 @@ export const viewMethods = {
             sessionsDetail: chain.sessions.map(session => ({
               ...this.sessionSnapshot(session),
               openFeatures: (document?.features ?? []).filter(feature => feature.assignedSessionId === session.sessionId && !feature.passes).map(feature => feature.id),
-              estimatedUsd: this.sessionEstimatedCostUsd(chain, session.sessionId) || null,
+              estimatedCnyNano: this.sessionEstimatedCostNanoCny(chain, session.sessionId) || null,
               blockerGuidance: isProposalGuidanceBlocker(session, pendingVerifyProposals),
             })),
             head: this.headState(chain),
@@ -538,7 +538,7 @@ export const viewMethods = {
         conflicts: this.crossChainConflicts(chain, document),
         jobs: this.jobsOf(chain),
         tamper: this.guard.tamperOf(chainId),
-        estimatedUsd: this.estimatedCostUsd(chain),
+        estimatedCnyNano: this.estimatedCostNanoCny(chain),
       }),
       // Sealed and on-disk text of each changed file, for the human's decision.
       tamperDetail: this.guard.tamperDetail(chainId, store),
@@ -754,7 +754,7 @@ export const viewMethods = {
         waitingOn,
         conflicts: this.crossChainConflicts(chain, document),
         jobs: this.jobsOf(chain),
-        estimatedUsd: this.estimatedCostUsd(chain),
+        estimatedCnyNano: this.estimatedCostNanoCny(chain),
       }),
       head: this.headState(chain),
       self: describe(self),

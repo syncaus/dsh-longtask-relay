@@ -33,6 +33,7 @@ import { loadBaseline } from './sources.js'
 import { createIssueStates } from './issue-state.js'
 import { createPushStates, prePushHook, pushLine } from './push-state.js'
 import { tmpdir } from 'node:os'
+import { COST_MODEL, estimatedChainCostNano, formatCnyNano, legacyEstimatesNano } from './pricing.js'
 import { releaseAllToolPolicies } from './dsh-tool-policy.js'
 import { sessionTitle } from './labels.js'
 
@@ -137,29 +138,6 @@ export function relayMessage(text) {
 }
 
 /**
- * Estimate one session's USD cost from its cumulative token buckets and the
- * configured per-million prices. DSH reports tokens, never money.
- * @param {object|undefined} mark - one `tokenMarks` entry.
- * @param {object} config - resolved plugin config with the three price fields.
- * @returns {number} USD estimate (0 when unpriced or nothing was used).
- */
-export function estimateSessionCost(mark, config) {
-  if (mark === null || typeof mark !== 'object') return 0
-  const input = config?.inputUsdPerMillion ?? 0
-  const cachedPrice = config?.cachedUsdPerMillion ?? 0
-  const output = config?.outputUsdPerMillion ?? 0
-  // A mark captured when an existing session joined the chain carries the usage it had before
-  // the chain (`offset`): only the growth since that baseline is charged to the chain.
-  const offset = mark.offset ?? {}
-  const uncached = Math.max(0, (mark.uncached ?? 0) - (offset.uncached ?? 0))
-  const cacheWrite = Math.max(0, (mark.cacheWrite ?? 0) - (offset.cacheWrite ?? 0))
-  const cachedTokens = Math.max(0, (mark.cached ?? 0) - (offset.cached ?? 0))
-  const outputTokens = Math.max(0, (mark.output ?? 0) - (offset.output ?? 0))
-  const usd = ((uncached + cacheWrite) * input + cachedTokens * cachedPrice + outputTokens * output) / 1e6
-  return Number.isFinite(usd) && usd > 0 ? Math.round(usd * 1e9) / 1e9 : 0
-}
-
-/**
  * Normalize DSH's native cumulative tokenUsage projection.
  * @param {unknown} breakdown - tokenUsage value.
  * @returns {{ uncached: number, cached: number, cacheWrite: number, output: number, total: number }|null}
@@ -176,6 +154,25 @@ export function tokenUsageOf(breakdown) {
   }
   usage.total = usage.uncached + usage.cached + usage.cacheWrite + usage.output
   return usage
+}
+
+/**
+ * Normalize the `relayUsage` projection into the two token-bucket groups the
+ * cost model prices: full-rate usage and DeepSeek off-peak usage.
+ * @param {unknown} value - projection view value.
+ * @returns {{ full: object, offPeak: object }|null} billing buckets, or null when malformed.
+ */
+export function billingOf(value) {
+  if (value === null || typeof value !== 'object') return null
+  const bucketsOf = (group) => {
+    if (group === null || typeof group !== 'object') return null
+    const keys = ['uncached', 'cached', 'cacheWrite', 'output']
+    if (!keys.every(key => Number.isSafeInteger(group[key]) && group[key] >= 0)) return null
+    return { uncached: group.uncached, cached: group.cached, cacheWrite: group.cacheWrite, output: group.output }
+  }
+  const full = bucketsOf(value.full)
+  const offPeak = bucketsOf(value.offPeak)
+  return full === null || offPeak === null ? null : { full, offPeak }
 }
 
 /**
@@ -197,7 +194,7 @@ export function displayRole(session) {
   return session.parentSessionId !== null && session.parentSessionId !== undefined ? 'worker' : 'head'
 }
 
-export function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], estimatedUsd } = {}) {
+export function chainSummary(chain, { progress, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], estimatedCnyNano } = {}) {
   const current = chain.sessions.find(session => session.sessionId === chain.currentSessionId)
   return {
     chainId: chain.chainId,
@@ -207,7 +204,7 @@ export function chainSummary(chain, { progress, stall = null, conflicts = [], jo
     status: chain.status,
     handoffCount: chain.handoffCount,
     tokens: chain.tokens ?? 0,
-    estimatedUsd: estimatedUsd ?? Object.values(chain.estimates ?? {}).reduce((a,b)=>a+b,0),
+    estimatedCnyNano: estimatedCnyNano ?? legacyEstimatesNano(chain.estimates),
     maxHandoffs: chain.maxHandoffs,
     featuresTotal: progress?.total ?? 0,
     featuresDone: progress?.done ?? 0,
@@ -2003,6 +2000,7 @@ export class RelayEngine {
     // An existing session carries usage from before this chain (and maybe from earlier chains):
     // keep it as the mark's offset so only growth from here is charged.
     const usageBaseline = this.usageBaseline(agent.session)
+    const billingBaseline = this.billingBaseline(agent.session)
     const updated = store.update(chain.chainId, record => {
       record.sessions.push({
         sessionId: agent.session.id,
@@ -2031,6 +2029,10 @@ export class RelayEngine {
             cached: usageBaseline.cached,
             cacheWrite: usageBaseline.cacheWrite,
             output: usageBaseline.output,
+            ...(billingBaseline === null ? {} : {
+              billing: billingBaseline,
+              billingOffset: { full: { ...billingBaseline.full }, offPeak: { ...billingBaseline.offPeak } },
+            }),
             offset: {
               uncached: usageBaseline.uncached,
               cached: usageBaseline.cached,
@@ -4284,19 +4286,23 @@ export class RelayEngine {
    * DSH's `tokenUsage` projection supplies cumulative per-session totals
    * ({ uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens });
    * the chain keeps a high-water mark per session so a retry replacement or a
-   * reload is idempotent. USD is never reported by DSH: `maxChainCostUsd` is
-   * only compared with the plugin's estimate from these tokens and the
-   * configured per-million prices.
+   * reload is idempotent. `relayUsage` supplies the same session's cumulative
+   * full-rate and DeepSeek off-peak buckets, attributed per provider attempt;
+   * without it the cumulative tokens are priced at the full configured rate.
+   * DSH reports tokens, never money: `maxChainCostCny` is compared with the
+   * plugin's integer nano-CNY estimate from these tokens and the configured
+   * peak prices.
    * @param {string} sessionId - session id.
-   * @param {{ breakdown?: object }} report - DSH tokenUsage projection value.
+   * @param {{ breakdown?: object, billing?: object }} report - projection values.
    * @returns {void}
    */
-  noteUsage(sessionId, { breakdown } = {}) {
+  noteUsage(sessionId, { breakdown, billing } = {}) {
     const membership = this.membershipForSession(sessionId)
     if (membership === undefined) return
     const { chain, store } = membership
     const usage = tokenUsageOf(breakdown)
     if (usage === null) return
+    const priced = billingOf(billing)
     let deltaTokens = 0
     const updated = store.update(chain.chainId, (record) => {
       const previous = record.tokenMarks?.[sessionId]
@@ -4305,18 +4311,32 @@ export class RelayEngine {
       const first = previous === undefined
       const previousTotal = previous?.tokens ?? 0
       deltaTokens = first ? usage.total : Math.max(0, usage.total - previousTotal)
-      if (first || usage.total > previousTotal) {
-        record.tokenMarks = {
-          ...(record.tokenMarks ?? {}),
-          [sessionId]: {
+      const grown = first || usage.total > previousTotal
+      if (grown || priced !== null) {
+        const mark = {
+          ...(previous ?? {}),
+        }
+        if (grown) {
+          Object.assign(mark, {
             tokens: usage.total,
             uncached: usage.uncached,
             cached: usage.cached,
             cacheWrite: usage.cacheWrite,
             output: usage.output,
-            ...(previous?.offset === undefined ? {} : { offset: previous.offset }),
-          },
+          })
         }
+        if (priced !== null) {
+          mark.billing = priced
+          if (mark.billingOffset === undefined) {
+            // A mark that already existed on a chain from before the peak/off-peak
+            // model: its earlier usage stays covered by the frozen legacy estimate,
+            // so only growth from this sample on is priced by the new model.
+            const legacyMark = previous !== undefined && record.costModel !== COST_MODEL
+            const zero = { uncached: 0, cached: 0, cacheWrite: 0, output: 0 }
+            mark.billingOffset = legacyMark ? priced : { full: { ...zero }, offPeak: { ...zero } }
+          }
+        }
+        record.tokenMarks = { ...(record.tokenMarks ?? {}), [sessionId]: mark }
       }
       // Migrate/remove formats from the old Codex-reported-cost implementation.
       delete record.codexTokens
@@ -4325,31 +4345,24 @@ export class RelayEngine {
       delete record.costMarks
       delete record.rateLimit
       if (deltaTokens) record.tokens = (record.tokens ?? 0) + deltaTokens
-      // Price every recorded bucket at the configured rates instead of only
-      // the growth since the last sample: setting prices (or changing them)
-      // reprices the usage already on record, including the active chain.
-      const estimates = {}
-      for (const [id, mark] of Object.entries(record.tokenMarks ?? {})) {
-        const usd = estimateSessionCost(mark, this.config)
-        if (usd > 0) estimates[id] = usd
-      }
-      if (Object.keys(estimates).length > 0) record.estimates = estimates
-      else delete record.estimates
+      // Legacy chains keep their frozen `estimates`; the new model reprices its
+      // billing buckets on every read from the current configured rates.
     })
     this.statusCache = null
     if (deltaTokens === 0) return
-    const cap = this.config.maxChainCostUsd ?? 0
-    const estimated = Object.values(updated.estimates ?? {}).reduce((sum, value) => sum + value, 0)
+    const cap = this.config.maxChainCostCny ?? 0
+    const capNano = Math.round(cap * 1e9)
+    const estimated = estimatedChainCostNano(updated, this.config)
     let action
-    if (cap > 0 && estimated >= cap) {
-      action = `本链会话按 DSH token 用量和配置单价估算的费用已达 maxChainCostUsd 上限（估算 $${estimated.toFixed(2)} / 上限 $${cap}），请核对实际账单后调整预算并解除阻塞。`
+    if (cap > 0 && estimated >= capNano) {
+      action = `本链会话按 DSH token 用量和配置单价估算的费用已达 maxChainCostCny 上限（估算 ${formatCnyNano(estimated)} / 上限 ${formatCnyNano(capNano)}，DeepSeek 官方渠道闲时按半价、旧链保留原估算），请核对实际账单后调整预算并解除阻塞。`
     } else if (this.config.maxChainTokens > 0 && (updated.tokens ?? 0) >= this.config.maxChainTokens) {
       action = `本链会话累计使用 ${updated.tokens ?? 0} tokens，已达 maxChainTokens 上限。请调整预算后解除阻塞。`
     }
     if (action === undefined || updated.blocker?.kind === 'external' || updated.blocker?.kind === 'decision') return
     if (updated.status !== 'active' && updated.status !== 'initializing') return
     this.recordBlocker(store, chain.chainId, { kind: 'external', who: 'human', action })
-    this.record(store, chain.chainId, { kind: 'blocker.set', actor: 'system', detail: { kind: 'external', action, cap: cap > 0 ? cap : null, estimatedUsd: estimated, tokens: updated.tokens ?? 0 } })
+    this.record(store, chain.chainId, { kind: 'blocker.set', actor: 'system', detail: { kind: 'external', action, cap: cap > 0 ? cap : null, estimatedCnyNano: estimated, tokens: updated.tokens ?? 0 } })
   }
 
   /**
@@ -4366,6 +4379,24 @@ export class RelayEngine {
       return tokenUsageOf(snapshot?.values?.tokenUsage)
     } catch (error) {
       this.warn(`could not read the token usage baseline for ${session?.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /**
+   * Read the cumulative full-rate / off-peak token buckets for a session that is
+   * joining a chain. Null when the Host does not offer the relayUsage projection.
+   * @param {object} session - live DSH session.
+   * @returns {{ full: object, offPeak: object }|null} billing buckets.
+   */
+  billingBaseline(session) {
+    const projections = this.ctx.get('sessionProjections')
+    if (typeof projections?.getProjections !== 'function') return null
+    try {
+      const snapshot = projections.getProjections(session, ['relayUsage'])
+      return billingOf(snapshot?.values?.relayUsage)
+    } catch (error) {
+      this.warn(`could not read the billing baseline for ${session?.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
       return null
     }
   }

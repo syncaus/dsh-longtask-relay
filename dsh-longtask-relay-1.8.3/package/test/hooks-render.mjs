@@ -911,7 +911,7 @@ assert.equal(rejectButton.props.disabled, true, 'rejecting needs a reason first'
 // review evidence, remote gate/CI gaps, and the composer status strip.
 const portBoot = boot({
   gates: {
-    chain: { tokens: 12345, estimatedUsd: 0.42, costUsd: 0 },
+    chain: { tokens: 12345, estimatedCnyNano: 2800000000 },
     detail: {
       continuity: { revision: 2, corrections: 'keep the CLI flags', decisions: 'reuse events', risks: 'prod untested', next: 'run the tests' },
       evidenceGaps: { passed: 1, total: 1, limited: { count: 1, ids: ['F001'] }, missingEvidence: { count: 0, ids: [] }, withoutSuccessfulRun: { count: 0, ids: [] } },
@@ -1009,7 +1009,7 @@ assert.match(wordsCall[1].seen, /I authorize this/)
 // the selected chain's estimated cost when the Host supplies them.
 let balanceRequest = null
 const balanceBoot = boot({
-  gates: { chain: { estimatedUsd: 0.42 } },
+  gates: { chain: { estimatedCnyNano: 2800000000 } },
   account: {
     async getBalance(metadata) {
       balanceRequest = metadata

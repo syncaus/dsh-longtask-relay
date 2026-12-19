@@ -15,6 +15,8 @@ import { resolveConfig } from '../lib/config.js'
 import { RelayEngine, clusterConflicts, displayRole } from '../lib/engine.js'
 import { ChainFingerprints } from '../lib/fingerprints.js'
 import { SealStore } from '../lib/seals.js'
+import { relayUsageProjection } from '../lib/projection.js'
+import { COST_MODEL, formatCnyNano, isDeepSeekOffPeak, legacyEstimatesNano, sessionCostNano } from '../lib/pricing.js'
 import {
   renderClusterLaunchedNotice, renderClusterPlanningPrompt, renderDelegationPrompt, renderHandoffPrompt,
   renderContinuePrompt, renderInitializerPrompt, renderReviewPrompt, renderWorkerContinuePrompt, renderWrapupPrompt, stateBlockLines, stateBlockText, progressTail, truthPaths,
@@ -201,12 +203,20 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
   let ratio = 0.2
   let goal
   const projectedUsage = new Map()
+  const projectedBilling = new Map()
   const services = {
     tokenMeter: {
       contextPressure: () => ({ pressureTokens: Math.round(ratio * 1000), contextWindow: 1000 }),
       measure: () => ({ totalTokens: Math.round(ratio * 1000) }),
     },
-    sessionProjections: { getProjections: (session, keys) => ({ values: keys.includes('tokenUsage') ? { tokenUsage: projectedUsage.get(session.id) } : {} }) },
+    sessionProjections: {
+      getProjections: (session, keys) => ({
+        values: {
+          ...(keys.includes('tokenUsage') ? { tokenUsage: projectedUsage.get(session.id) } : {}),
+          ...(keys.includes('relayUsage') ? { relayUsage: projectedBilling.get(session.id) } : {}),
+        },
+      }),
+    },
     agents: { get: id => (id === newSessionId ? newAgent : id === 'session-old' ? oldAgent : undefined) },
     sessions: { flush: async () => true },
     sessionController: {
@@ -274,7 +284,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
     next.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
     return next
   }
-  return { engine, calls, oldAgent, newAgent, local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage) }
+  return { engine, calls, oldAgent, newAgent, local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage), setProjectedBilling: (id, billing) => projectedBilling.set(id, billing) }
 }
 
 await checkAsync('crossing the wrapup ratio starts the wrap-up without handing off', async () => {
@@ -7463,8 +7473,8 @@ check('a checkpoint with blocked=true and no blocker object pauses the chain and
   assert.deepEqual(notices.map(notice => notice.detail.action), ['log in'], 'a blocker object raises its own notice, not a second one')
 })
 
-check('DSH native usage: tokens and estimated USD drive budgets; legacy reported cost and quota are ignored', () => {
-  const world = fakeWorld({ maxChainTokens: 1000, maxChainCostUsd: 0.01, inputUsdPerMillion: 10, cachedUsdPerMillion: 1, outputUsdPerMillion: 20, cooldownMs: 0 })
+check('DSH native usage: tokens and estimated CNY drive budgets; legacy reported cost and quota are ignored', () => {
+  const world = fakeWorld({ maxChainTokens: 1000, maxChainCostCny: 0.01, inputCnyPerMillion: 10, cachedCnyPerMillion: 1, outputCnyPerMillion: 20, cooldownMs: 0 })
   const head = world.local.readChain(world.chain.chainId).currentSessionId
   // DSH reports token usage, never USD or subscription quota. Codex-only reports must do nothing.
   world.engine.noteUsage(head, { totalCostUsd: 500, rateLimit: { utilization: 1 } })
@@ -7476,8 +7486,8 @@ check('DSH native usage: tokens and estimated USD drive budgets; legacy reported
   world.engine.noteUsage(head, { breakdown: { uncachedInputTokens: 400, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0 } })
   chain = world.local.readChain(world.chain.chainId)
   assert.equal(chain.tokens, 500)
-  const estimated = Object.values(chain.estimates ?? {}).reduce((sum, value) => sum + value, 0)
-  assert.ok(Math.abs(estimated - 0.006) < 1e-9, String(estimated))
+  assert.equal(chain.estimates, undefined, 'new chains no longer write legacy USD estimates')
+  assert.equal(world.engine.detail(chain.chainId).chain.estimatedCnyNano, 6000000, '0.006 yuan in nano-CNY')
   assert.equal(chain.blocker ?? null, null, 'estimated cost below the cap does not block')
   assert.equal(chain.costUsd, undefined, 'the old reported-total fields are removed on the DSH-native path')
   world.engine.noteUsage(head, { breakdown: { uncachedInputTokens: 600, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 } })
@@ -8716,13 +8726,14 @@ await checkAsync('DSH port: remoteGate is its own approved gate and can be waive
 })
 
 check('DSH port: native token usage is cumulative, idempotent, priced and enforces maxChainTokens', () => {
-  const world = fakeWorld({ maxChainTokens: 100, inputUsdPerMillion: 1, cachedUsdPerMillion: 0.5, outputUsdPerMillion: 2, maxChainCostUsd: 0, cooldownMs: 0 })
+  const world = fakeWorld({ maxChainTokens: 100, inputCnyPerMillion: 1, cachedCnyPerMillion: 0.5, outputCnyPerMillion: 2, maxChainCostCny: 0, cooldownMs: 0 })
   const chainId = world.chain.chainId
   const usage = { uncachedInputTokens: 60, outputTokens: 30, cacheReadTokens: 20, cacheWriteTokens: 0 }
   world.engine.noteUsage('session-old', { breakdown: usage })
   let chain = world.local.readChain(chainId)
   assert.equal(chain.tokens, 110)
-  assert.ok(chain.estimates['session-old'] > 0, 'configured prices estimate cost')
+  assert.equal(chain.estimates, undefined, 'new chains price from token marks on read')
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 130000, 'configured prices estimate cost in nano-CNY')
   assert.equal(chain.blocker?.kind, 'external')
   assert.match(chain.blocker.action, /maxChainTokens/)
   world.engine.noteUsage('session-old', { breakdown: usage })
@@ -8737,27 +8748,28 @@ check('DSH port: native token usage is cumulative, idempotent, priced and enforc
   assert.equal(world.local.readChain(chainId).tokens, 120, 'growth that stays below the high-water mark is not charged again')
   world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 61, outputTokens: 49, cacheReadTokens: 20, cacheWriteTokens: 0 } })
   assert.equal(world.local.readChain(chainId).tokens, 130, 'only growth above the high-water mark is charged')
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 169000, 'the estimate follows the high-water buckets')
 })
 
-check('DSH port: configured prices price already-recorded token usage on read and on the next sample', () => {
-  const world = fakeWorld({ inputUsdPerMillion: 0, cachedUsdPerMillion: 0, outputUsdPerMillion: 0, cooldownMs: 0 })
+check('DSH port: configured CNY prices price already-recorded token usage on read', () => {
+  const world = fakeWorld({ inputCnyPerMillion: 0, cachedCnyPerMillion: 0, outputCnyPerMillion: 0, cooldownMs: 0 })
   const chainId = world.chain.chainId
   world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 } })
-  assert.equal(world.local.readChain(chainId).estimates, undefined, 'unpriced usage records no estimate')
-  assert.equal(world.engine.detail(chainId).chain.estimatedUsd, 0, 'no cost shows while prices are 0')
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 0, 'no cost shows while prices are 0')
   // Setting the prices later reprices the usage already on record.
-  world.engine.config.inputUsdPerMillion = 1
-  world.engine.config.cachedUsdPerMillion = 0.5
-  world.engine.config.outputUsdPerMillion = 2
-  const expected = (1000 * 1 + 2000 * 0.5 + 500 * 2) / 1e6
+  world.engine.config.inputCnyPerMillion = 1
+  world.engine.config.cachedCnyPerMillion = 0.5
+  world.engine.config.outputCnyPerMillion = 2
+  const expectedNano = 3000000 // (1000*1 + 2000*0.5 + 500*2) / 1e6 yuan
   const listed = world.engine.status().find(chain => chain.chainId === chainId)
-  assert.ok(Math.abs(listed.estimatedUsd - expected) < 1e-9, `status reprices recorded usage: ${listed.estimatedUsd}`)
+  assert.equal(listed.estimatedCnyNano, expectedNano, `status reprices recorded usage: ${listed.estimatedCnyNano}`)
   const detail = world.engine.detail(chainId)
-  assert.ok(Math.abs(detail.chain.estimatedUsd - expected) < 1e-9, `detail reprices recorded usage: ${detail.chain.estimatedUsd}`)
-  assert.ok(Math.abs(listed.sessionsDetail.find(session => session.sessionId === 'session-old').estimatedUsd - expected) < 1e-9, 'the session row reprices recorded usage')
-  // The persisted estimates follow the new prices on the next sample.
+  assert.equal(detail.chain.estimatedCnyNano, expectedNano, `detail reprices recorded usage: ${detail.chain.estimatedCnyNano}`)
+  assert.equal(listed.sessionsDetail.find(session => session.sessionId === 'session-old').estimatedCnyNano, expectedNano, 'the session row reprices recorded usage')
+  // The next sample keeps the same estimate; new-model usage is priced on read, not persisted.
   world.engine.noteUsage('session-old', { breakdown: { uncachedInputTokens: 1000, outputTokens: 500, cacheReadTokens: 2000, cacheWriteTokens: 0 } })
-  assert.ok(Math.abs(world.local.readChain(chainId).estimates['session-old'] - expected) < 1e-9, 'stored estimates use the current prices')
+  assert.equal(world.local.readChain(chainId).estimates, undefined, 'no legacy estimates are written')
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, expectedNano, 'the estimate is stable across samples')
 })
 
 check('DSH port: relay_status includeContext shows head-only next only to the current non-reviewer head', () => {
@@ -9273,7 +9285,7 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
 })
 
 check('token accounting: usage an initializer already had before the chain is kept as offset; only growth is charged', () => {
-  const world = fakeWorld({ maxChainTokens: 1000, inputUsdPerMillion: 1, cachedUsdPerMillion: 0.5, outputUsdPerMillion: 2, maxChainCostUsd: 0, cooldownMs: 0 })
+  const world = fakeWorld({ maxChainTokens: 1000, inputCnyPerMillion: 1, cachedCnyPerMillion: 0.5, outputCnyPerMillion: 2, maxChainCostCny: 0, cooldownMs: 0 })
   const makeAgent = (id) => ({ id, session: { id, header: { cwd: world.chain.cwd } }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup() {}, inject() {} })
   const first = makeAgent('session-baseline')
   world.setProjectedUsage('session-baseline', { uncachedInputTokens: 400, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 0 })
@@ -9286,9 +9298,8 @@ check('token accounting: usage an initializer already had before the chain is ke
   world.engine.noteUsage('session-baseline', { breakdown: { uncachedInputTokens: 500, outputTokens: 150, cacheReadTokens: 500, cacheWriteTokens: 0 } })
   chain = world.local.readChain(started.chainId)
   assert.equal(chain.tokens, 450)
-  const usd = Object.values(chain.estimates ?? {}).reduce((sum, value) => sum + value, 0)
-  const expected = (100 * 1 + 300 * 0.5 + 50 * 2) / 1e6
-  assert.ok(Math.abs(usd - expected) < 1e-9, `${usd} vs ${expected}`)
+  const expectedNano = 350000 // (100*1 + 300*0.5 + 50*2) / 1e6 yuan
+  assert.equal(world.engine.detail(started.chainId).chain.estimatedCnyNano, expectedNano)
   world.engine.noteUsage('session-baseline', { breakdown: { uncachedInputTokens: 500, outputTokens: 150, cacheReadTokens: 500, cacheWriteTokens: 0 } })
   assert.equal(world.local.readChain(started.chainId).tokens, 450, 'the same cumulative usage is not charged twice')
 
@@ -9299,6 +9310,273 @@ check('token accounting: usage an initializer already had before the chain is ke
   assert.equal(world.local.readChain(later.chainId).tokens ?? 0, 0)
   world.engine.noteUsage('session-baseline-2', { breakdown: { uncachedInputTokens: 1000, outputTokens: 300, cacheReadTokens: 700, cacheWriteTokens: 0 } })
   assert.equal(world.local.readChain(later.chainId).tokens, 100, 'only growth after this chain started is charged')
+})
+
+check('cost config: legacy USD settings migrate to CNY peak rates; new fields win; bad values rejected', () => {
+  const migrated = resolveConfig({
+    maxChainCostUsd: 1.5,
+    inputUsdPerMillion: 0.15,
+    cachedUsdPerMillion: 0.003,
+    outputUsdPerMillion: 0.6,
+  })
+  assert.ok(Math.abs(migrated.inputCnyPerMillion - 2) < 1e-9, `input migrated: ${migrated.inputCnyPerMillion}`)
+  assert.ok(Math.abs(migrated.cachedCnyPerMillion - 0.04) < 1e-9, `cached migrated: ${migrated.cachedCnyPerMillion}`)
+  assert.ok(Math.abs(migrated.outputCnyPerMillion - 8) < 1e-9, `output migrated: ${migrated.outputCnyPerMillion}`)
+  assert.ok(Math.abs(migrated.maxChainCostCny - 10) < 1e-9, `cap migrated: ${migrated.maxChainCostCny}`)
+  assert.equal('inputUsdPerMillion' in migrated, false, 'resolved config exposes only the CNY fields')
+  assert.equal('maxChainCostUsd' in migrated, false, 'resolved config exposes only the CNY fields')
+  const preferNew = resolveConfig({ inputUsdPerMillion: 0.15, inputCnyPerMillion: 3 })
+  assert.equal(preferNew.inputCnyPerMillion, 3, 'a new-format field wins over the legacy one')
+  assert.equal(preferNew.cachedCnyPerMillion, 0, 'an overridden legacy triple is not half-migrated')
+  const zeros = resolveConfig({ inputUsdPerMillion: 0, cachedUsdPerMillion: 0, outputUsdPerMillion: 0, maxChainCostUsd: 0 })
+  assert.equal(zeros.inputCnyPerMillion, 0)
+  assert.equal(zeros.maxChainCostCny, 0)
+  assert.throws(() => resolveConfig({ maxChainCostCny: -1 }), /maxChainCostCny/)
+  assert.throws(() => resolveConfig({ inputCnyPerMillion: '3' }), /Invalid CNY rate/)
+  assert.throws(() => resolveConfig({ maxChainCostUsd: -1 }), /maxChainCostUsd/)
+  assert.throws(() => resolveConfig({ maxChainCost: 1 }), /not a recognised setting/)
+  assert.equal(resolveConfig({}).maxChainCostCny, 0, 'new caps default to no cap and zero rates')
+})
+
+// Beijing wall clock to epoch milliseconds; China has no daylight saving time.
+const beijing = (year, month, day, hour, minute = 0, second = 0) => Date.UTC(year, month - 1, day, hour - 8, minute, second)
+
+await checkAsync('relay plugin registers the relayUsage projection beside relaySession', async () => {
+  const world = fakeWorld()
+  const registered = []
+  const cleanups = []
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-projection-home-'))
+  const ctx = {
+    logger: { warn: () => {} },
+    get: name => world.engine.ctx.get(name),
+    provide: () => {},
+    effect: (fn) => { const out = fn(); if (typeof out === 'function') cleanups.push(out) },
+    on: () => () => {},
+    inject: (names, callback) => {
+      if (!names.includes('sessionProjections')) return
+      callback({
+        sessionProjections: {
+          register: definition => { registered.push(definition); return Promise.resolve({ async dispose() {} }) },
+        },
+        effect: (fn) => { const out = fn(); if (typeof out === 'function') cleanups.push(out) },
+      })
+    },
+    tools: { register: () => () => {} },
+  }
+  try {
+    applyPlugin(ctx, {})
+    await Promise.resolve()
+    assert.deepEqual(registered.map(definition => definition.key), ['relaySession', 'relayUsage'])
+    const usage = registered.find(definition => definition.key === 'relayUsage')
+    assert.equal(usage.wire.summary, false, 'usage buckets stay out of every session row')
+    assert.equal(typeof usage.apply, 'function')
+  } finally {
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
+  }
+})
+
+check('DeepSeek off-peak calendar: Beijing weekday windows, weekends and public holidays; unknown years bill peak', () => {
+  assert.equal(new Date(Date.UTC(2026, 11, 21)).getUTCDay(), 1, '2026-12-21 is a Monday')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 8, 59, 59)), true, '08:59:59 is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 9)), false, '09:00 is peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 11, 59, 59)), false, '11:59:59 is peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 12)), true, '12:00 is off-peak: the morning window is [9,12)')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 13, 59, 59)), true, 'lunch is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 14)), false, '14:00 is peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 17, 59, 59)), false, '17:59:59 is peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 21, 18)), true, '18:00 is off-peak: the afternoon window is [14,18)')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 12, 20, 10)), true, 'Sunday 10:00 is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 10, 1, 10)), true, 'National Day Thursday is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 2, 23, 10)), true, 'Spring Festival Monday is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2026, 10, 10, 10)), true, 'a make-up workday on Saturday is still off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2027, 6, 9, 10)), true, '2027 Dragon Boat Wednesday is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2027, 10, 4, 10)), true, '2027 National Day Monday is off-peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2028, 3, 1, 10)), false, 'an unknown year weekday bills peak')
+  assert.equal(isDeepSeekOffPeak(beijing(2028, 3, 4, 10)), true, 'weekends stay off-peak in an unknown year')
+  assert.equal(isDeepSeekOffPeak(Number.NaN), false, 'a missing time bills peak')
+})
+
+/** Fold events through the projection and return its wire view. */
+function foldUsage(events) {
+  const definition = relayUsageProjection()
+  let state = definition.init()
+  for (const event of events) state = definition.apply(state, event)
+  return definition.wire.view(state)
+}
+
+const sampleUsage = (inputTokens, outputTokens, cacheReadTokens = 0, cacheWriteTokens = 0) => ({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens })
+const messageEvent = (turn, step, time, provider, usage, model = 'deepseek-flash') => ({
+  type: 'assistant/message',
+  time,
+  data: { turn, step, usage, stream: [], message: { source: { provider, model } } },
+})
+const attemptEvent = (turn, step, time, usage) => ({
+  type: 'assistant/attempt',
+  time,
+  data: { turn, step, stream: [{ type: 'chunk', chunk: { type: 'usage', usage } }] },
+})
+const zeroUsage = { uncached: 0, cached: 0, cacheWrite: 0, output: 0 }
+
+check('relayUsage projection: attempt start time and provider decide the bucket; replacement and retries are not double counted', () => {
+  // A Monday step that starts at 08:59:59 and settles after 09:00 is attributed to its start: off-peak.
+  let totals = foldUsage([
+    { type: 'step/start', time: beijing(2026, 12, 21, 8, 59, 59), data: { turn: 1, step: 1 } },
+    messageEvent(1, 1, beijing(2026, 12, 21, 9, 0, 5), 'deepseek-account', sampleUsage(1000, 500, 2000, 0)),
+  ])
+  assert.deepEqual(totals.offPeak, { uncached: 1000, cached: 2000, cacheWrite: 0, output: 500 })
+  assert.deepEqual(totals.full, zeroUsage)
+  // A retry starts a new attempt at llm/retry-started: the first attempt stays peak, the retry is off-peak.
+  totals = foldUsage([
+    { type: 'step/start', time: beijing(2026, 12, 21, 11, 59, 50), data: { turn: 1, step: 1 } },
+    attemptEvent(1, 1, beijing(2026, 12, 21, 11, 59, 59), sampleUsage(100, 10)),
+    { type: 'llm/retry', time: beijing(2026, 12, 21, 12, 0, 0), data: { turn: 1, step: 1, provider: 'deepseek-account' } },
+    { type: 'llm/retry-started', time: beijing(2026, 12, 21, 12, 0, 1), data: { turn: 1, step: 1, retry: 1 } },
+    attemptEvent(1, 1, beijing(2026, 12, 21, 12, 0, 5), sampleUsage(200, 20)),
+  ])
+  assert.deepEqual(totals.full, { uncached: 100, cached: 0, cacheWrite: 0, output: 10 }, 'the first attempt is full price')
+  assert.deepEqual(totals.offPeak, { uncached: 200, cached: 0, cacheWrite: 0, output: 20 }, 'the retried attempt uses the retry start and its provider')
+  // The committed message of the retried attempt replaces the attempt sample, not adds to it.
+  const withMessage = foldUsage([
+    { type: 'step/start', time: beijing(2026, 12, 21, 11, 59, 50), data: { turn: 1, step: 1 } },
+    attemptEvent(1, 1, beijing(2026, 12, 21, 11, 59, 59), sampleUsage(100, 10)),
+    { type: 'llm/retry', time: beijing(2026, 12, 21, 12, 0, 0), data: { turn: 1, step: 1, provider: 'deepseek-account' } },
+    { type: 'llm/retry-started', time: beijing(2026, 12, 21, 12, 0, 1), data: { turn: 1, step: 1, retry: 1 } },
+    attemptEvent(1, 1, beijing(2026, 12, 21, 12, 0, 5), sampleUsage(200, 20)),
+    messageEvent(1, 1, beijing(2026, 12, 21, 12, 0, 6), 'deepseek-account', sampleUsage(200, 20)),
+  ])
+  assert.deepEqual(withMessage, totals, 'an equal committed message keeps the totals unchanged')
+  // The official API-key route has the same discount; another provider pays full price even on a Sunday.
+  totals = foldUsage([
+    { type: 'step/start', time: beijing(2026, 12, 20, 10), data: { turn: 1, step: 1 } },
+    messageEvent(1, 1, beijing(2026, 12, 20, 10, 0, 1), 'deepseek-official', sampleUsage(10, 5)),
+    { type: 'step/start', time: beijing(2026, 12, 20, 11), data: { turn: 2, step: 1 } },
+    messageEvent(2, 1, beijing(2026, 12, 20, 11, 0, 1), 'openrouter', sampleUsage(30, 7)),
+  ])
+  assert.deepEqual(totals.offPeak, { uncached: 10, cached: 0, cacheWrite: 0, output: 5 })
+  assert.deepEqual(totals.full, { uncached: 30, cached: 0, cacheWrite: 0, output: 7 })
+  // An attempt before any committed message uses the last known route; malformed usage samples are ignored.
+  totals = foldUsage([
+    { type: 'step/start', time: beijing(2026, 12, 21, 10), data: { turn: 1, step: 1 } },
+    attemptEvent(1, 1, beijing(2026, 12, 21, 10, 0, 5), { inputTokens: -1, outputTokens: 5 }),
+    messageEvent(1, 1, beijing(2026, 12, 21, 10, 0, 6), 'deepseek-account', sampleUsage(50, 5)),
+    { type: 'step/start', time: beijing(2026, 12, 21, 12, 30), data: { turn: 2, step: 1 } },
+    attemptEvent(2, 1, beijing(2026, 12, 21, 12, 30, 5), sampleUsage(70, 7)),
+  ])
+  assert.deepEqual(totals.full, { uncached: 50, cached: 0, cacheWrite: 0, output: 5 })
+  assert.deepEqual(totals.offPeak, { uncached: 70, cached: 0, cacheWrite: 0, output: 7 }, 'the attempt inherits deepseek-account from the previous message')
+})
+
+check('CNY pricing: official off-peak usage is half price in integer nano-CNY; legacy USD estimates keep their old value', () => {
+  const config = { inputCnyPerMillion: 2, cachedCnyPerMillion: 0.04, outputCnyPerMillion: 8 }
+  const oneMillion = (bucket) => ({ billing: { full: bucket === 'full' ? { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 0 } : zeroUsage, offPeak: bucket === 'offPeak' ? { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 0 } : zeroUsage } })
+  assert.equal(sessionCostNano(oneMillion('full'), config), 2_000_000_000, '1M uncached at peak: 2 yuan')
+  assert.equal(sessionCostNano(oneMillion('offPeak'), config), 1_000_000_000, '1M uncached off-peak: 1 yuan')
+  assert.equal(sessionCostNano({ billing: { full: zeroUsage, offPeak: { uncached: 0, cached: 1_000_000, cacheWrite: 0, output: 0 } } }, config), 20_000_000, 'cache read at half price: 0.02 yuan')
+  assert.equal(sessionCostNano({ uncached: 1, cached: 0, cacheWrite: 0, output: 0 }, { inputCnyPerMillion: 0.02 }), 20, 'one token at 0.02 yuan/M is 20 nano-CNY')
+  assert.equal(sessionCostNano({ uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 0, offset: { uncached: 500_000, cached: 0, cacheWrite: 0, output: 0 } }, config), 1_000_000_000, 'a mark without billing buckets prices growth at full rate')
+  assert.equal(sessionCostNano({ billing: { full: zeroUsage, offPeak: zeroUsage } }, config), 0)
+  assert.equal(sessionCostNano(undefined, config), 0)
+  assert.equal(legacyEstimatesNano({ old: 0.42 }), 2_800_000_000, '0.42 USD at 1 CNY = 0.15 USD is 2.80 yuan')
+  assert.equal(formatCnyNano(2_800_000_000), '¥2.80')
+  assert.equal(formatCnyNano(2_000_000_000), '¥2.00')
+  assert.match(formatCnyNano(Number.MAX_SAFE_INTEGER + 10), /^¥\d+\.\d\d$/, 'a malformed huge amount still formats as yuan')
+})
+
+check('relay usage: billing buckets price official off-peak at half and new-model usage is repriced from current CNY rates', () => {
+  const world = fakeWorld({ inputCnyPerMillion: 2, cachedCnyPerMillion: 0.04, outputCnyPerMillion: 8, maxChainCostCny: 0, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const head = world.local.readChain(chainId).currentSessionId
+  world.engine.noteUsage(head, {
+    breakdown: { uncachedInputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 100_000 }, offPeak: { ...zeroUsage } },
+  })
+  // 1M × 2 + 0.1M × 8 = 2.8 yuan at the full rate.
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 2_800_000_000)
+  world.engine.noteUsage(head, {
+    breakdown: { uncachedInputTokens: 2_000_000, outputTokens: 200_000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 100_000 }, offPeak: { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 100_000 } },
+  })
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 4_200_000_000, 'the off-peak half adds 1.4 yuan')
+  const listed = world.engine.status().find(chain => chain.chainId === chainId)
+  assert.equal(listed.estimatedCnyNano, 4_200_000_000)
+  assert.equal(listed.sessionsDetail.find(session => session.sessionId === head).estimatedCnyNano, 4_200_000_000)
+  world.engine.config.outputCnyPerMillion = 16
+  // full: 1M×2 + 0.1M×16 = 3.6; off-peak: (2 + 1.6)/2 = 1.8; total 5.4 yuan.
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 5_400_000_000, 'a price change reprices the new model usage on read')
+})
+
+check('relay usage: maxChainCostCny blocks with a CNY estimate and names the cap', () => {
+  const world = fakeWorld({ inputCnyPerMillion: 2, outputCnyPerMillion: 8, maxChainCostCny: 4, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const head = world.local.readChain(chainId).currentSessionId
+  world.engine.noteUsage(head, {
+    breakdown: { uncachedInputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 100_000 }, offPeak: { ...zeroUsage } },
+  })
+  assert.equal(world.local.readChain(chainId).blocker ?? null, null, '2.80 yuan is below the 4 yuan cap')
+  world.engine.noteUsage(head, {
+    breakdown: { uncachedInputTokens: 2_000_000, outputTokens: 200_000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 2_000_000, cached: 0, cacheWrite: 0, output: 200_000 }, offPeak: { ...zeroUsage } },
+  })
+  const chain = world.local.readChain(chainId)
+  assert.equal(chain.blocker?.kind, 'external')
+  assert.match(chain.blocker.action, /maxChainCostCny/)
+  assert.match(chain.blocker.action, /¥5\.60 \/ 上限 ¥4\.00/)
+  assert.match(chain.blocker.action, /DSH token 用量和配置单价估算/)
+  assert.equal(chain.status, 'paused')
+})
+
+check('legacy chains keep frozen USD estimates, exclude old usage from the new model, and price only new growth', () => {
+  const world = fakeWorld({ inputCnyPerMillion: 2, cachedCnyPerMillion: 0.04, outputCnyPerMillion: 8, maxChainCostCny: 0, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  world.local.update(chainId, record => {
+    delete record.costModel
+    record.estimates = { 'session-old': 0.42 }
+    record.tokenMarks = { 'session-old': { tokens: 330, uncached: 60, cached: 20, cacheWrite: 0, output: 30 } }
+  })
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 2_800_000_000, 'the legacy estimate keeps its CNY value')
+  // The first billing sample after the upgrade covers pre-upgrade usage: it becomes the offset, not a new charge.
+  world.engine.noteUsage('session-old', {
+    breakdown: { uncachedInputTokens: 160, outputTokens: 80, cacheReadTokens: 20, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 160, cached: 20, cacheWrite: 0, output: 80 }, offPeak: { ...zeroUsage } },
+  })
+  let chain = world.local.readChain(chainId)
+  assert.equal(chain.estimates['session-old'], 0.42, 'the legacy estimate stays frozen')
+  assert.deepEqual(chain.tokenMarks['session-old'].billingOffset, { full: { uncached: 160, cached: 20, cacheWrite: 0, output: 80 }, offPeak: zeroUsage })
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 2_800_000_000, 'pre-upgrade usage is not charged twice')
+  // New growth after the upgrade is priced by the new model: +1M uncached at full rate = 2 yuan.
+  world.engine.noteUsage('session-old', {
+    breakdown: { uncachedInputTokens: 1_000_160, outputTokens: 80, cacheReadTokens: 20, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 1_000_160, cached: 20, cacheWrite: 0, output: 80 }, offPeak: { ...zeroUsage } },
+  })
+  chain = world.local.readChain(chainId)
+  assert.equal(chain.estimates['session-old'], 0.42)
+  assert.equal(world.engine.detail(chainId).chain.estimatedCnyNano, 4_800_000_000, 'frozen legacy 2.80 + new growth 2.00')
+  const listed = world.engine.status().find(chain => chain.chainId === chainId)
+  assert.equal(listed.sessionsDetail.find(session => session.sessionId === 'session-old').estimatedCnyNano, 4_800_000_000)
+})
+
+check('relay usage: an initializer joining a chain keeps pre-chain full/off-peak buckets as its billing offset', () => {
+  const world = fakeWorld({ inputCnyPerMillion: 2, cachedCnyPerMillion: 0.04, outputCnyPerMillion: 8, maxChainCostCny: 0, cooldownMs: 0 })
+  const makeAgent = (id) => ({ id, session: { id, header: { cwd: world.chain.cwd } }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup() {}, inject() {} })
+  const agent = makeAgent('session-billing-baseline')
+  world.setProjectedUsage('session-billing-baseline', { uncachedInputTokens: 400, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 0 })
+  world.setProjectedBilling('session-billing-baseline', { full: { uncached: 400, cached: 200, cacheWrite: 0, output: 100 }, offPeak: { ...zeroUsage } })
+  const started = world.engine.start({ agent, objective: 'billing baseline', cwd: world.chain.cwd })
+  let chain = world.local.readChain(started.chainId)
+  assert.equal(chain.costModel, COST_MODEL)
+  assert.equal(world.engine.detail(started.chainId).chain.estimatedCnyNano, 0, 'pre-chain usage is not charged')
+  assert.deepEqual(chain.tokenMarks['session-billing-baseline'].billingOffset, { full: { uncached: 400, cached: 200, cacheWrite: 0, output: 100 }, offPeak: zeroUsage })
+  world.engine.noteUsage('session-billing-baseline', {
+    breakdown: { uncachedInputTokens: 1_000_400, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 1_000_400, cached: 200, cacheWrite: 0, output: 100 }, offPeak: { ...zeroUsage } },
+  })
+  chain = world.local.readChain(started.chainId)
+  assert.equal(chain.tokens, 1_000_000)
+  assert.equal(world.engine.detail(started.chainId).chain.estimatedCnyNano, 2_000_000_000, 'only post-chain growth is priced')
 })
 
 rmSync(workspace, { recursive: true, force: true })
