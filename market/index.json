@@ -116,6 +116,45 @@
           }
         }
       ]
+    },
+    {
+      "name": "dsh-dev-guard",
+      "title": {
+        "en": "Dev guard",
+        "zh": "开发操作守卫"
+      },
+      "description": {
+        "en": "Checks every bash and pwsh command against a table of real-world pitfalls before it runs and denies dangerous forms (git push into a pipe, git add -A, --no-verify, directory checkout, full CI rerun, and more), returning the rule name and the fix. Denials are appended to ~/.dev-guard/denials.log. Also registers the harvest-rules skill for turning local rules into new guards.",
+        "zh": "在 bash / pwsh 命令执行前按规则表检查命令文本，命中踩过坑的写法（git push 接管道、git add -A、--no-verify、整目录 checkout、CI 整轮重跑等）就拒绝，并告诉模型规则 id 和改法。每次拒绝追加到 ~/.dev-guard/denials.log。另注册 harvest-rules 技能，把本机规则整理成新守卫。"
+      },
+      "icon": "https://cdn.jsdelivr.net/gh/syncaus/dsh-dev-guard@main/icon.svg",
+      "author": "syncaus",
+      "repository": {
+        "url": "https://github.com/syncaus/dsh-dev-guard"
+      },
+      "metadata": {
+        "keywords": [
+          "guard",
+          "rules",
+          "shell",
+          "git",
+          "dev-guard"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.4.1",
+          "publishTimestamp": 1797670652,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-dev-guard",
+            "commit": "7fdee54a682cac9d94dc1a74743521df08925f1f"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ]
     }
   ]
 }
