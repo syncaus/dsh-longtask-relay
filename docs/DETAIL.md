@@ -108,6 +108,6 @@
 - 链结构由插件记录，DSH 本身不维护顶层会话之间的关系。
 - 新会话要重新付一遍 system prompt 和工具 schema 的成本。
 - 未加载的会话没有实时上下文数字。
-- 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。
+- 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。索引文件损坏或丢失时，从 Host 的封印（`seals/`）重建活链索引，损坏的文件另存为 `index.json.corrupt-<时间戳>`。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。

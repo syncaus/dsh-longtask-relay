@@ -111,6 +111,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `/relay launch` | 按已提交的启动方案开出各组会话（等价于输入框上方的启动条和面板的「启动」） |
 | `/relay pause` / `/relay resume` | 暂停 / 恢复当前会话的链；效果与面板按钮一致 |
 | `/relay handoff` | 立即交接一次，效果与面板按钮一致；会话还在跑时会拒绝 |
+| `/relay compact` | 用 DSH 原生 `compaction.compactNow` 压缩当前会话（会话需空闲），作为必须保留上下文时的兜底 |
 
 命令不经过模型，直接由 Host 执行。
 
@@ -224,12 +225,14 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `maxConcurrentSessions` | `4` | 插件自建的后台/接力/评审会话并发上限；不含用户的初始会话，满了自动排队重试 |
 | `workerMcp` | `all` | `relay` 时工作会话通过 DSH 工具限制隐藏 `mcp__*` MCP 工具，保留内置工具 |
 | `maxChainTokens` | `0` | 单链累计 token 上限（来自 DSH `tokenUsage` 投影），0 不限 |
-| `maxChainCostUsd` | `0` | 单链估算费用上限（USD）；按 DSH 原生 token 用量和下面单价估算，不是账单金额 |
-| `inputUsdPerMillion` / `cachedUsdPerMillion` / `outputUsdPerMillion` | `0` | 估算费用用的每百万 token 单价（USD） |
+| `maxChainCostCny` | `0` | 单链估算费用上限（人民币元）；按 DSH 原生 token 用量、下面配置的高峰单价与 DeepSeek 官方渠道闲时半价估算，不是账单金额 |
+| `inputCnyPerMillion` / `cachedCnyPerMillion` / `outputCnyPerMillion` | `0` | 估算费用用的每百万 token 高峰单价（人民币元） |
 | `notifyEnabled` | `true` | 是否启用 Webhook / 本机命令 / 飞书外部通知开关（站内面板不受影响） |
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送 |
 | `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，`RELAY_NOTICE_*` 环境变量带内容 |
 | `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | 关闭 / 空 | 自建飞书应用长连接待办卡片；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
+
+**费用估算口径**：DSH 只上报 token 用量，金额是插件估算，不是账单。`relayUsage` 会话投影按每次模型调用（同一 turn/step 的重试尝试替换一次，`llm/retry-started` 关闭旧尝试）归集用量，并用请求发起时刻（`step/start` 或重试开始）判定高峰/闲时。DeepSeek 官方渠道（`deepseek-account`、`deepseek-official`）适用官方峰谷规则：北京时间周一至周五（不含中国法定节假日）9:00–12:00、14:00–18:00 为高峰；其余时段以及周末、法定节假日全天为闲时，按配置单价的一半计费。其他渠道、拿不到时间或渠道的用量按配置的高峰单价固定计费。国家法定节假日表内置 2026–2027 年（国办发明电〔2025〕7号、〔2026〕10号），其他年份的工作日按高峰计费，每年国务院通知发布后在 `lib/pricing.js` 补表。金额内部是整数纳元（1e-9 元）。旧版本按 USD 单价估算的链保留原估算（按 1 CNY = 0.15 USD 折成人民币），只有升级后的新用量走新算法和当前单价；旧 USD 配置字段（`maxChainCostUsd`、`inputUsdPerMillion`、`cachedUsdPerMillion`、`outputUsdPerMillion`）仍可读，旧单价按“原值视为闲时价”换算成人民币高峰价（`× 2 / 0.15`），旧上限按 `÷ 0.15` 折算成人民币。
 
 **重要**：两个比例分工不同 —— `wrapupRatio`（默认 0.50）开始收尾，`handoffRatio`（默认 0.70）在收尾之后仍然到点就强制交接；前者必须小于后者，配置校验会拒绝反过来的组合。`compaction-basic` 默认在上下文窗口的 0.8 处压缩，如果它先压缩，压力会被降到很低，本插件就不会触发。请保证 `handoffRatio < compaction.thresholdRatio`（默认 0.70 < 0.80），或者把压缩阈值调到 0.9、把 `handoffRatio` 调到 0.78。
 
@@ -264,5 +267,5 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 一个 Host 进程内的运行态不跨进程共享：峰值压力、判定冷却、交接中的忙标记。压缩次数、收尾时间、`ready` 和链结构都持久化在链文件里，重启或重载后恢复，不会重复收尾。
 - 委派给 subagent 的调用会被工具拒绝。
 - worktree 组要求工作区是 git 仓库、已跟踪文件没有未提交改动；合并后的 worktree 和分支不会自动删除。规划会话上下文吃紧时会交接给新的规划会话；子会话上下文吃紧时把未完成的功能交回链头。
-- 独立 Codex relayd / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供 USD 账单或订阅额度窗口，费用上限仅按配置单价估算。关闭整个 DSH Host 后不会后台执行。
+- 独立 Codex relayd / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
 - 飞书侧挂需要配置自建飞书应用并安装 SDK，并确保 bundle 的 `longtask-relay-feishu` 行已加载；未配置时只走站内面板与 Webhook / 命令通知。真实飞书长连接与按钮回传仍需在配置后实机验证。DSH 原生审批中只有接力链会话的 `approval/request` 会进入飞书远程授权卡片，审批人以外的用户、过期卡片和断开连接的请求都不会被放行；普通问答 `user-questions/request` 仍留在 DSH 原生界面。

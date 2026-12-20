@@ -32,11 +32,9 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.8.3'
-    /** CNY per USD used for display: same convention as the context insights panel (1 CNY = 0.15 USD). */
-    const USD_CNY_RATE = 0.15
-    /** Render an estimated USD amount in RMB. */
-    const formatCny = usd => `¥${(usd / USD_CNY_RATE).toFixed(2)}`
+    const PLUGIN_VERSION = '1.8.4'
+    /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
+    const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
     const STRINGS = {
       panel: '长任务接力',
@@ -119,6 +117,8 @@ window.__ModuleLoader__.load({
       pressure: '上下文',
       peak: '峰值',
       compactions: '压缩',
+      contextMix: '构成 系统 {system} / 工具 {tools} / 消息 {messages}',
+      pruneSaved: '已裁剪 {chars} 字符',
       noFeatures: '还没有功能清单',
       partialCoverage: '部分验证',
       acceptedByHuman: '人工接受',
@@ -528,7 +528,7 @@ window.__ModuleLoader__.load({
       noUsageRecord: '无记录',
       balanceLabel: 'DeepSeek账号余额',
       chainCostLabel: '当前任务链消耗',
-      costHint: '按 DSH 上报的 token 用量和插件设置里的每百万 token 单价（USD）估算，再按 1 CNY = 0.15 USD 折算成人民币；不是账单金额，单价为 0 时费用不显示。',
+      costHint: '按 DSH 上报的 token 用量逐次请求估算（人民币）：DeepSeek 官方渠道（deepseek-account、官方 API key）按设置里的高峰单价计费，北京时间周一至周五 9:00–12:00、14:00–18:00（不含法定节假日）以外半价；其他渠道按高峰单价固定计费；改价只重算新算法下的记录，旧链保留原估算。不是账单金额，单价为 0 且无旧估算时费用不显示。内置 2026–2027 年法定节假日，其他年份按高峰计费。',
       statusDockEmpty: '未被长任务接力管理',
       statusDockOpen: '打开接力面板',
     }
@@ -614,6 +614,8 @@ window.__ModuleLoader__.load({
       pressure: 'Context',
       peak: 'peak',
       compactions: 'Compactions',
+      contextMix: 'Mix system {system} / tools {tools} / messages {messages}',
+      pruneSaved: 'Pruned {chars} chars',
       noFeatures: 'No features recorded yet',
       partialCoverage: 'Partial proof',
       acceptedByHuman: 'Accepted by human',
@@ -1023,7 +1025,7 @@ window.__ModuleLoader__.load({
       noUsageRecord: 'No record',
       balanceLabel: 'DeepSeek account balance',
       chainCostLabel: 'Current chain cost',
-      costHint: 'Estimated from DSH token usage and the per-million prices in plugin settings (USD), then converted to CNY at 1 CNY = 0.15 USD; not a bill. Hidden while the prices are 0.',
+      costHint: 'Estimated in CNY from DSH token usage per request: DeepSeek official routes (deepseek-account, official API key) use the configured peak prices and half price outside Beijing time Monday–Friday 9:00–12:00 and 14:00–18:00 (excluding public holidays); other routes pay the peak price all day; a price change reprices only records under the new model, legacy chains keep their old estimates. Not a bill; hidden while the prices are 0 and no legacy estimate exists. Public holidays for 2026–2027 are built in; other years pay peak rates.',
       statusDockEmpty: 'Not managed by long-task relay',
       statusDockOpen: 'Open relay panel',
     }
@@ -1128,10 +1130,10 @@ window.__ModuleLoader__.load({
         title: '预算与通知',
         fields: [
           { key: 'maxChainTokens', label: '单链 Token 上限', kind: 'int', min: 0, hint: '累计 DSH 会话上报的输入（含缓存）与输出 token；0 表示不限' },
-          { key: 'maxChainCostUsd', label: '单链费用上限（USD，估算）', kind: 'number', min: 0, step: 0.1, hint: '按 DSH 原生 token 用量与下面的单价估算费用，不是账单金额；0 表示不限' },
-          { key: 'inputUsdPerMillion', label: '输入单价（USD / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算未缓存输入费用' },
-          { key: 'cachedUsdPerMillion', label: '缓存输入单价（USD / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算缓存读取费用' },
-          { key: 'outputUsdPerMillion', label: '输出单价（USD / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算输出费用' },
+          { key: 'maxChainCostCny', label: '单链费用上限（人民币，估算）', kind: 'number', min: 0, step: 0.1, hint: '按 DSH 原生 token 用量与下面的高峰单价估算费用（DeepSeek 官方渠道闲时自动半价），不是账单金额；0 表示不限' },
+          { key: 'inputCnyPerMillion', label: '输入单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算未缓存输入；DeepSeek 官方渠道闲时按此价一半' },
+          { key: 'cachedCnyPerMillion', label: '缓存输入单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算缓存读取；DeepSeek 官方渠道闲时按此价一半' },
+          { key: 'outputCnyPerMillion', label: '输出单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算输出；DeepSeek 官方渠道闲时按此价一半' },
           { key: 'notifyEnabled', label: '启用外部通知', kind: 'boolean', hint: '有待办时通过 Webhook 或本机命令提醒；站内面板始终显示' },
           { key: 'notifyWebhook', label: '通知 Webhook', kind: 'text', secret: true, hint: 'POST JSON；飞书/Lark 自定义机器人地址会自动按文本消息格式发送。清空即关闭；不改请保持 (set)' },
           { key: 'notifyCommand', label: '通知命令', kind: 'text', secret: true, hint: '有待办时以 shell 执行；RELAY_NOTICE_* 环境变量带上内容。清空即关闭；不改请保持 (set)' },
@@ -2400,8 +2402,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 // Cluster chains run several sessions at once under one card.
                 live > 1 ? h('span', {}, t('rowParallel'), h('b', {}, String(live))) : null,
                 h('span', {}, t('peak'), h('b', {}, `${pct(peak)}%`)),
-                h('span', { title: t('costHint') }, t('estimatedCostLabel'), h('b', {}, (chain.estimatedUsd ?? 0) > 0
-                  ? formatCny(chain.estimatedUsd ?? 0)
+                h('span', { title: t('costHint') }, t('estimatedCostLabel'), h('b', {}, (chain.estimatedCnyNano ?? 0) > 0
+                  ? formatCny(chain.estimatedCnyNano ?? 0)
                   : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')))),
                 // The round cap is a budget for the whole chain, so the list shows it too.
                 chain.head?.goal
@@ -2457,6 +2459,17 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   : `${t('pressure')} ${pct(reading)}%${usage}`
               const lasted = span(session.joinedAt, retired ? session.retiredAt : undefined)
               const second = `${t('compactions')} ${session.compactions ?? 0}${lasted === '' ? '' : `${t('sep')}${lasted}`}`
+              const mix = session.contextBreakdown
+              const mixText = value => (typeof value === 'number' && value > 0 ? kilo(value) || String(Math.round(value)) : '0')
+              const mixLine = mix === null || mix === undefined
+                ? null
+                : t('contextMix')
+                  .replace('{system}', mixText(mix.systemTokens))
+                  .replace('{tools}', mixText(mix.toolsTokens))
+                  .replace('{messages}', mixText(mix.messageTokens))
+              const pruneLine = session.pruneSavedChars
+                ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars))
+                : null
               const kids = kidsOf(session.sessionId)
               return h('li', {
                 key: session.sessionId,
@@ -2479,6 +2492,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   h(Gauge, { ratio: reading, peak, muted: retired || state === 'unloaded' }),
                   h('span', { className: 'relay-leg-line' }, first),
                   h('span', { className: 'relay-leg-line' }, second),
+                  mixLine === null ? null : h('span', { className: 'relay-leg-line' }, mixLine),
+                  pruneLine === null ? null : h('span', { className: 'relay-leg-line' }, pruneLine),
                 ),
                 kids.length === 0 ? null : h('ul', { className: 'relay-kids' }, kids.map((kid) => {
                   const mine = owned(kid.sessionId)
@@ -3788,8 +3803,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           }
           metas.push({
             label: t('estimatedCostLabel'),
-            value: (chain.estimatedUsd ?? 0) > 0
-              ? formatCny(chain.estimatedUsd ?? 0)
+            value: (chain.estimatedCnyNano ?? 0) > 0
+              ? formatCny(chain.estimatedCnyNano ?? 0)
               : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')),
             tone: 'brand',
           })
@@ -5246,7 +5261,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           })
           const chainWaits = chain => sessionsOf(chain).some(session => waiting.has(session.sessionId))
           const selectedChain = chains.find(chain => chain.chainId === selectedId) ?? null
-          const selectedCost = selectedChain?.estimatedUsd ?? 0
+          const selectedCost = selectedChain?.estimatedCnyNano ?? 0
 
           return h('div', { className: 'relay-page' },
             h('style', { 'data-plugin': 'longtask-relay' }, CSS),
