@@ -7,7 +7,7 @@
  */
 import { RelayError } from './chain-store.js'
 
-const USAGE = 'Usage: /relay [start <objective> | cluster <objective> | launch | status | pause | resume | handoff]'
+const USAGE = 'Usage: /relay [start <objective> | cluster <objective> | launch | status | pause | resume | handoff | compact]'
 
 /**
  * Execute one `/relay` invocation.
@@ -95,6 +95,15 @@ export async function handleRelayCommand(engine, invocation) {
         return { kind: 'error', text: `${result.code ?? 'handoff refused'}: ${result.message ?? 'try again when the session is idle'}` }
       }
       return { kind: 'success', text: `Handed off ${chainId} to ${result.newSessionId} (handoff #${result.handoffNo}).` }
+    }
+    if (sub === 'compact') {
+      const result = await engine.compactNow({ agent: invocation.agent, chainId })
+      return {
+        kind: 'success',
+        text: result.compacted
+          ? `Compacted ${result.sessionId} on ${chainId}.`
+          : `Nothing to compact for ${result.sessionId} on ${chainId}.`,
+      }
     }
     return { kind: 'error', text: `Unknown sub-command "${sub}".\n${USAGE}` }
   } catch (error) {

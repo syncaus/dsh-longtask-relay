@@ -557,7 +557,8 @@ await checkAsync('an external blocker pauses the head goal and clearing it resum
     note: 'need authorization',
     blocker: { kind: 'external', who: 'human', action: 'authorize the cutover' },
   })
-  assert.equal(goals.views.get('session-old').phase, 'paused', 'the goal round driver would keep the blocked chain working')
+  assert.equal(goals.views.get('session-old').phase, 'blocked', 'the native goal is blocked with durable reason instead of merely paused')
+  assert.deepEqual(goals.ops('block')[0].reason, { code: 'relay-blocker', message: 'authorize the cutover' })
   assert.deepEqual(world.local.readChain(world.chain.chainId).goalPausedByRelay, { sessionId: 'session-old', goalId: 'goal-old' })
   assert.ok(auditOf(world, 'goal.paused').some(record => record.detail.why === 'blocker'))
   world.engine.checkpoint({ agent: world.oldAgent, blocker: null })
@@ -3371,6 +3372,7 @@ function withGoals(world, initial = {}) {
     },
     disarm(agent) { views.get(agent.id).activation = 'disarmed'; log.push({ op: 'disarm', agentId: agent.id }) },
     pause(agent, ref) { Object.assign(views.get(agent.id), { phase: 'paused' }); log.push({ op: 'pause', agentId: agent.id, ...ref }) },
+    block(agent, ref, reason) { Object.assign(views.get(agent.id), { phase: 'blocked', activation: 'disarmed', blockedReason: reason }); log.push({ op: 'block', agentId: agent.id, ...ref, reason }) },
     resume(agent, ref) { Object.assign(views.get(agent.id), { phase: 'active', activation: 'armed' }); log.push({ op: 'resume', agentId: agent.id, ...ref }) },
     complete(agent, ref) { Object.assign(views.get(agent.id), { phase: 'complete' }); log.push({ op: 'complete', agentId: agent.id, ...ref }) },
   }
@@ -5347,7 +5349,7 @@ await checkAsync('a blocker recorded by the supervisor itself pauses the worker 
   const { engine, local, chain } = world
   engine.recordBlocker(local, chain.chainId, { kind: 'external', who: 'human', action: 'continue limit reached' })
   assert.equal(local.readChain(chain.chainId).status, 'paused')
-  assert.equal(goals.views.get('session-head').phase, 'paused', 'the head goal kept running under a blocker pause')
+  assert.equal(goals.views.get('session-head').phase, 'blocked', 'the head goal is blocked with the chain instead of running')
   assert.equal(goals.views.get('session-w1').phase, 'paused', 'the worker goal kept running under a blocker pause')
   engine.recordBlocker(local, chain.chainId, null)
   assert.equal(goals.views.get('session-head').phase, 'active')
@@ -5561,7 +5563,8 @@ await checkAsync('the chain pausing, by the panel, by a session itself or by an 
   const blocked = await launchedWithGoals()
   blocked.world.engine.checkpoint({ agent: blocked.world.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
   assert.equal(blocked.world.local.readChain(blocked.world.chain.chainId).status, 'paused')
-  assert.deepEqual(blocked.goals.ops('pause').map(op => op.agentId).sort(), ['session-head', 'session-w1', 'session-w2'], 'the head goal kept driving the blocked chain')
+  assert.deepEqual(blocked.goals.ops('block').map(op => op.agentId), ['session-head'], 'the head goal is blocked with the chain')
+  assert.deepEqual(blocked.goals.ops('pause').map(op => op.agentId).sort(), ['session-w1', 'session-w2'], 'worker goals keep pausing')
 })
 
 await checkAsync('resuming through setPaused or clearBlocker resumes the worker goals that still own work, and only those the plugin paused', async () => {
@@ -5586,7 +5589,7 @@ await checkAsync('resuming through setPaused or clearBlocker resumes the worker 
   const blockedId = blocked.world.chain.chainId
   blocked.world.engine.checkpoint({ agent: blocked.world.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
   passFeatures(blocked.world, ['F002', 'F004'])
-  assert.equal(blocked.goals.views.get('session-head').phase, 'paused', 'an external blocker must stop the head goal too')
+  assert.equal(blocked.goals.views.get('session-head').phase, 'blocked', 'an external blocker blocks the head goal too')
   blocked.world.engine.clearBlocker({ chainId: blockedId })
   assert.equal(blocked.world.local.readChain(blockedId).status, 'active')
   assert.deepEqual(blocked.goals.ops('resume').map(op => op.agentId).sort(), ['session-head', 'session-w2'], 'the blocker paused the head goal, so clearing it resumes it; w1 owns nothing now')
@@ -7689,7 +7692,7 @@ await checkAsync('kadda F004: a feature review a relayd restart carried over and
   const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(world.engine.featureReviewWaits.has('session-new'), false)
-  assert.deepEqual(closed, ['session-idle'], 'a reviewer that gave its verdict ends its own turn')
+  assert.deepEqual(closed, ['session-idle', 'session-new'], 'the idle reviewer is let go, and the reviewer that gave its verdict has its turn cancelled')
 })
 
 await checkAsync('OPT11: a feature review whose session opened after the chain went on to its final review is let go, not started', async () => {
@@ -9292,6 +9295,21 @@ await checkAsync('notifications: notices to a busy head are held and delivered a
   assert.equal(world.engine.flushNotices('session-old'), false, 'nothing is delivered twice')
   assert.equal(world.engine.notifyAgent(world.oldAgent, '<relay_c>three</relay_c>'), true)
   assert.equal(delivered.at(-1), '<relay_c>three</relay_c>', 'an idle session is told at once')
+  // A running DSH session sees held notices at its next step: actionable ones by steer,
+  // informational ones by inject, with no separate follow-up turn queued.
+  const steered = []
+  const injected = []
+  world.oldAgent.status = 'running'
+  world.oldAgent.steer = message => steered.push(message.content[0].text)
+  world.oldAgent.inject = message => injected.push(message.content[0].text)
+  assert.equal(world.engine.notifyAgent(world.oldAgent, '<relay_info>info</relay_info>', { deliver: 'inject' }), true)
+  assert.equal(world.engine.notifyAgent(world.oldAgent, '<relay_act>act</relay_act>'), true)
+  assert.equal(steered.length, 0)
+  assert.equal(injected.length, 0)
+  assert.equal(world.engine.flushNotices('session-old'), true)
+  assert.deepEqual(steered, ['<relay_act>act</relay_act>'])
+  assert.deepEqual(injected, ['<relay_info>info</relay_info>'])
+  assert.equal(world.engine.flushNotices('session-old'), false)
 })
 
 await checkAsync('DSH port: session events judge a running relay head at step boundaries, and idle flushes held notices first', async () => {
@@ -9300,7 +9318,9 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   const cleanups = []
   const ctx = {
     logger: { warn: () => {} },
-    get: name => world.engine.ctx.get(name),
+    get: name => name === 'sessionProjections'
+      ? { getProjections: () => ({ values: { tokenUsage: { uncachedInputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 } } }) }
+      : world.engine.ctx.get(name),
     provide: () => {},
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
@@ -9311,27 +9331,51 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
   const evaluated = []
   const flushed = []
+  const pruned = []
+  const usageCalls = []
   const originalEvaluate = RelayEngine.prototype.evaluate
   const originalFlush = RelayEngine.prototype.flushNotices
+  const originalPrune = RelayEngine.prototype.pruneToolResults
+  const originalQueueUsage = RelayEngine.prototype.queueUsage
+  const originalNoteUsage = RelayEngine.prototype.noteUsage
   RelayEngine.prototype.evaluate = function record(agent, options) { evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
   RelayEngine.prototype.flushNotices = function record(sessionId) { flushed.push(sessionId); return false }
+  RelayEngine.prototype.pruneToolResults = function record(agent) { pruned.push(agent.id); return 0 }
+  RelayEngine.prototype.queueUsage = function record(sessionId, report) { usageCalls.push(['queue', sessionId, report?.breakdown?.outputTokens]) }
+  RelayEngine.prototype.noteUsage = function record(sessionId, report) { usageCalls.push(['immediate', sessionId, report?.breakdown?.outputTokens]) }
   try {
     applyPlugin(ctx, {})
     handlers.get('agent/created')({ agent: world.head })
+    usageCalls.length = 0
     world.head.status = 'running'
     const onEvent = handlers.get('session/event')
     onEvent(world.head.session, { type: 'assistant/message', data: { turn: 1, step: 1 } })
     assert.deepEqual(evaluated.at(-1), ['session-head', true], 'an assistant message of a running relay head is judged as a step')
+    assert.deepEqual(flushed, ['session-head'], 'held notices are flushed at the step boundary')
+    assert.equal(pruned.length, 0, 'no tool result has landed yet')
     const before = evaluated.length
     onEvent(world.head.session, { type: 'tool/call', data: { name: 'pwsh' } })
     assert.equal(evaluated.length, before, 'the step judgment runs once at its boundary, not on every event')
+    onEvent(world.head.session, { type: 'tool/result', data: { turn: 1, step: 1 } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(pruned, ['session-head'], 'an oversized tool result is pruned through the native pruner')
+    assert.equal(flushed.length, 2)
+    assert.equal(evaluated.length, before + 1)
+    assert.deepEqual(usageCalls, [['queue', 'session-head', 5]], 'assistant usage samples are buffered on the hot path')
     world.head.status = 'idle'
     handlers.get('agent/status')({ agent: world.head, status: 'idle' })
-    assert.deepEqual(flushed, ['session-head'], 'held notices are delivered when the session turns idle')
+    assert.deepEqual(flushed, ['session-head', 'session-head', 'session-head'], 'held notices are delivered when the session turns idle')
     assert.deepEqual(evaluated.at(-1), ['session-head', false], 'the idle evaluation runs normally after the flush')
+    usageCalls.length = 0
+    onEvent(world.head.session, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(usageCalls, [['immediate', 'session-head', 5]], 'turn/end flushes usage immediately')
   } finally {
     RelayEngine.prototype.evaluate = originalEvaluate
     RelayEngine.prototype.flushNotices = originalFlush
+    RelayEngine.prototype.pruneToolResults = originalPrune
+    RelayEngine.prototype.queueUsage = originalQueueUsage
+    RelayEngine.prototype.noteUsage = originalNoteUsage
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome
     for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
@@ -9366,6 +9410,93 @@ check('token accounting: usage an initializer already had before the chain is ke
   assert.equal(world.local.readChain(later.chainId).tokens, 100, 'only growth after this chain started is charged')
 })
 
+await checkAsync('finish holds the head goal for the final run and releases it when the finish fails', async () => {
+  const setup = () => {
+    const world = fakeWorld()
+    world.engine.config.pluginVerify = false
+    world.engine.config.independentReview = false
+    world.engine.config.requireHumanFinish = false
+    world.engine.config.requireAcceptance = false
+    freezeList(world)
+    world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
+    return world
+  }
+  const ok = setup()
+  const okGoals = withGoals(ok, { 'session-old': goalView() })
+  markGoal(ok, 'goal-old')
+  let seen
+  const realFinish = ok.engine.finish.bind(ok.engine)
+  ok.engine.finish = (...args) => {
+    seen = { phase: okGoals.views.get('session-old').phase, activation: okGoals.views.get('session-old').activation, marker: ok.local.readChain(ok.chain.chainId).goalPausedByRelay }
+    return realFinish(...args)
+  }
+  const result = await ok.engine.finishVerified({ agent: ok.oldAgent, evidence: 'done' })
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(seen.phase, 'paused', 'the goal round driver must not wake the head while the final commands run')
+  assert.deepEqual(seen.marker, { sessionId: 'session-old', goalId: 'goal-old' })
+  assert.equal(okGoals.ops('complete').length, 1)
+  assert.ok(auditOf(ok, 'goal.paused').some(record => record.detail.why === 'finish'))
+
+  const bad = setup()
+  const badGoals = withGoals(bad, { 'session-old': goalView() })
+  markGoal(bad, 'goal-old')
+  let badSeen
+  bad.engine.finish = () => {
+    badSeen = badGoals.views.get('session-old').phase
+    throw new Error('finish crashed')
+  }
+  await assert.rejects(() => bad.engine.finishVerified({ agent: bad.oldAgent, evidence: 'done' }), /finish crashed/)
+  assert.equal(badSeen, 'paused')
+  assert.equal(badGoals.views.get('session-old').phase, 'active', 'a failed finish hands the goal back')
+  assert.equal(badGoals.views.get('session-old').activation, 'armed')
+  assert.equal(bad.local.readChain(bad.chain.chainId).goalPausedByRelay ?? null, null)
+  assert.equal(badGoals.ops('resume').length, 1)
+})
+
+await checkAsync('retiring sessions cancels their active turn through DSH Agent.cancel', async () => {
+  const world = fakeWorld()
+  const cancelled = []
+  world.oldAgent.cancel = (cause, options) => cancelled.push({ id: 'session-old', cause, options })
+  await world.engine.handoffNow({ agent: world.oldAgent })
+  assert.equal(cancelled.length, 1)
+  assert.equal(cancelled[0].cause.kind, 'hook')
+  assert.match(cancelled[0].cause.reason, /relay handoff to session-new/)
+  assert.equal(cancelled[0].options.keepInbox, false)
+
+  const reviewWorld = gateWorld({ featureReview: true })
+  const revCalls = []
+  const originalGet = reviewWorld.engine.ctx.get.bind(reviewWorld.engine.ctx)
+  const reviewer = { id: 'session-rev', cancel: (cause, options) => revCalls.push({ cause, options }) }
+  reviewWorld.engine.ctx.get = name => name === 'agents'
+    ? { get: id => id === 'session-rev' ? reviewer : originalGet('agents').get(id) }
+    : originalGet(name)
+  reviewWorld.local.update(reviewWorld.chain.chainId, record => {
+    record.sessions.push({ sessionId: 'session-rev', role: 'reviewer', index: record.sessions.length, joinedAt: new Date().toISOString(), parentSessionId: null })
+  })
+  assert.equal(reviewWorld.engine.retireFeatureReviewer(reviewWorld.local, reviewWorld.chain.chainId, 'session-rev', 'feature-review-timeout'), true)
+  assert.equal(revCalls.length, 1)
+  assert.equal(revCalls[0].cause.kind, 'hook')
+  assert.match(revCalls[0].cause.reason, /feature-review-timeout/)
+})
+
+check('DSH native toolResultPruner is called for relay sessions and failures stay contained', () => {
+  const world = fakeWorld()
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  const seen = []
+  world.engine.ctx.get = name => name === 'toolResultPruner'
+    ? { pruneSession: session => { seen.push(session.id); return { charsRemoved: 123 } } }
+    : originalGet(name)
+  assert.equal(world.engine.pruneToolResults(world.oldAgent), 123)
+  assert.deepEqual(seen, ['session-old'])
+  const warned = []
+  world.engine.warn = message => warned.push(message)
+  world.engine.ctx.get = name => name === 'toolResultPruner'
+    ? { pruneSession: () => { throw new Error('prune failed') } }
+    : originalGet(name)
+  assert.equal(world.engine.pruneToolResults(world.oldAgent), 0)
+  assert.match(warned.join('\n'), /could not prune tool results for session-old: prune failed/)
+})
+
 check('cost config: legacy USD settings migrate to CNY peak rates; new fields win; bad values rejected', () => {
   const migrated = resolveConfig({
     maxChainCostUsd: 1.5,
@@ -9394,43 +9525,6 @@ check('cost config: legacy USD settings migrate to CNY peak rates; new fields wi
 
 // Beijing wall clock to epoch milliseconds; China has no daylight saving time.
 const beijing = (year, month, day, hour, minute = 0, second = 0) => Date.UTC(year, month - 1, day, hour - 8, minute, second)
-
-await checkAsync('relay plugin registers the relayUsage projection beside relaySession', async () => {
-  const world = fakeWorld()
-  const registered = []
-  const cleanups = []
-  const previousHome = process.env.DSH_HOME
-  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-projection-home-'))
-  const ctx = {
-    logger: { warn: () => {} },
-    get: name => world.engine.ctx.get(name),
-    provide: () => {},
-    effect: (fn) => { const out = fn(); if (typeof out === 'function') cleanups.push(out) },
-    on: () => () => {},
-    inject: (names, callback) => {
-      if (!names.includes('sessionProjections')) return
-      callback({
-        sessionProjections: {
-          register: definition => { registered.push(definition); return Promise.resolve({ async dispose() {} }) },
-        },
-        effect: (fn) => { const out = fn(); if (typeof out === 'function') cleanups.push(out) },
-      })
-    },
-    tools: { register: () => () => {} },
-  }
-  try {
-    applyPlugin(ctx, {})
-    await Promise.resolve()
-    assert.deepEqual(registered.map(definition => definition.key), ['relaySession', 'relayUsage'])
-    const usage = registered.find(definition => definition.key === 'relayUsage')
-    assert.equal(usage.wire.summary, false, 'usage buckets stay out of every session row')
-    assert.equal(typeof usage.apply, 'function')
-  } finally {
-    if (previousHome === undefined) delete process.env.DSH_HOME
-    else process.env.DSH_HOME = previousHome
-    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
-  }
-})
 
 check('DeepSeek off-peak calendar: Beijing weekday windows, weekends and public holidays; unknown years bill peak', () => {
   assert.equal(new Date(Date.UTC(2026, 11, 21)).getUTCDay(), 1, '2026-12-21 is a Monday')
@@ -9631,6 +9725,130 @@ check('relay usage: an initializer joining a chain keeps pre-chain full/off-peak
   chain = world.local.readChain(started.chainId)
   assert.equal(chain.tokens, 1_000_000)
   assert.equal(world.engine.detail(started.chainId).chain.estimatedCnyNano, 2_000_000_000, 'only post-chain growth is priced')
+})
+
+await checkAsync('usage accounting: hot samples are buffered, unchanged samples do not rewrite relay.json, and native contextBreakdown is read', async () => {
+  const world = fakeWorld({ cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  let writes = 0
+  const originalWrite = world.local.writeChain.bind(world.local)
+  world.local.writeChain = (...args) => { writes += 1; return originalWrite(...args) }
+  const breakdown = { uncachedInputTokens: 400, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 0 }
+  world.engine.queueUsage('session-old', { breakdown })
+  assert.equal(writes, 0, 'a hot sample is held until the throttle or a durable boundary')
+  assert.equal(world.local.readChain(chainId).tokens ?? 0, 0)
+  world.engine.flushPendingUsage()
+  assert.equal(writes, 1)
+  assert.equal(world.local.readChain(chainId).tokens, 700)
+  world.engine.noteUsage('session-old', { breakdown })
+  assert.equal(writes, 1, 'the same cumulative sample is not written again')
+  world.engine.queueUsage('session-old', { breakdown })
+  world.engine.flushPendingUsage()
+  assert.equal(writes, 1, 'a queued duplicate is skipped too')
+
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  world.engine.ctx.get = name => name === 'sessionProjections'
+    ? { getProjections: (_session, keys) => ({ values: keys.includes('contextBreakdown') ? { contextBreakdown: { systemTokens: 100, toolsTokens: 200, messageTokens: 300 } } : {} }) }
+    : originalGet(name)
+  assert.deepEqual(world.engine.contextBreakdownOf(world.oldAgent.session), {
+    systemTokens: 100, toolsTokens: 200, messageTokens: 300, totalTokens: 600,
+  })
+  const snapshot = world.engine.sessionSnapshot({ sessionId: 'session-old', index: 0, role: 'initializer', joinedAt: new Date().toISOString() })
+  assert.deepEqual(snapshot.contextBreakdown, { systemTokens: 100, toolsTokens: 200, messageTokens: 300, totalTokens: 600 })
+  world.engine.dispose()
+})
+
+check('native jobs events keep chain job status incremental and wake an idle owner once on settlement', () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  const running = { id: 'pwsh-1', kind: 'pwsh', owner: 'session-old', label: 'full rig', status: 'running' }
+  let listCalls = 0
+  let listener
+  let unsubscribed = 0
+  const jobs = {
+    list(caller) { listCalls += 1; return caller === 'session-old' ? [running] : [] },
+    events: { subscribe(filter, fn) { assert.deepEqual(filter, { owners: 'all' }); listener = fn; return () => { unsubscribed += 1 } } },
+  }
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  world.engine.ctx.get = name => {
+    if (name === 'jobs') return jobs
+    if (name === 'agents') return { ...originalGet(name), list: () => [world.oldAgent] }
+    return originalGet(name)
+  }
+  const off = world.engine.observeJobs(jobs)
+  const summary = () => world.engine.status().find(item => item.chainId === chainId)
+  assert.deepEqual(summary().jobs, { running: 1, labels: ['full rig'] })
+  const callsAfterSeed = listCalls
+  world.engine.statusCache = null
+  assert.deepEqual(summary().jobs, { running: 1, labels: ['full rig'] })
+  assert.equal(listCalls, callsAfterSeed, 'later reads use the event-fed cache instead of jobs.list per session')
+  listener({ type: 'progress', job: { ...running, progress: 'step 2' } })
+  listener({ type: 'settled', job: { ...running, status: 'completed' } })
+  assert.equal(world.engine.jobsOf(world.local.readChain(chainId)), null)
+  const told = []
+  world.oldAgent.followup = message => told.push(message.content[0].text)
+  listener({ type: 'registered', job: { id: 'pwsh-2', kind: 'pwsh', owner: 'session-old', label: 'tests', status: 'running' } })
+  listener({ type: 'settled', job: { id: 'pwsh-2', kind: 'pwsh', owner: 'session-old', label: 'tests', status: 'completed' } })
+  assert.equal(told.length, 1, 'an idle owner is woken once for a settled job')
+  assert.match(told[0], /^<relay_job_settled>[\s\S]*tests/)
+  off()
+  assert.equal(unsubscribed, 1)
+  assert.equal(world.engine.jobsObserved, false)
+})
+
+await checkAsync('native compaction fallback: /relay compact runs through agent.runMaintenance and reports a no-op', async () => {
+  const world = fakeWorld()
+  const calls = []
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  world.engine.ctx.get = name => name === 'compaction'
+    ? { async compactNow(agent, signal) { calls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { summary: [{ type: 'text', text: 'summary' }] } } }
+    : originalGet(name)
+  let maintenance = 0
+  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
+  const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
+  assert.equal(result.kind, 'success')
+  assert.match(result.text, /Compacted session-old/)
+  assert.equal(maintenance, 1)
+  assert.deepEqual(calls, [{ agent: 'session-old', aborted: false }])
+  world.engine.ctx.get = name => name === 'compaction' ? { async compactNow() { return null } } : originalGet(name)
+  const none = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
+  assert.equal(none.kind, 'success')
+  assert.match(none.text, /Nothing to compact/)
+  world.oldAgent.runMaintenance = async () => { throw new Error('session is active') }
+  const failed = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
+  assert.equal(failed.kind, 'error')
+  assert.match(failed.text, /native compaction did not run: session is active/)
+})
+
+await checkAsync('retiring a session drops held notices and inbox; pruner skips small results and records savings', async () => {
+  const world = fakeWorld()
+  let inboxCleared = 0
+  world.oldAgent.inbox.clear = () => { inboxCleared += 1 }
+  world.oldAgent.cancel = () => {}
+  world.oldAgent.status = 'running'
+  world.engine.notifyAgent(world.oldAgent, '<relay_a>held</relay_a>')
+  assert.equal(world.engine.pendingNotices.get('session-old').length, 1)
+  world.engine.cancelAgent('session-old', 'test retire')
+  assert.equal(world.engine.pendingNotices.has('session-old'), false)
+  assert.equal(inboxCleared, 1)
+
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  let pruneCalls = 0
+  const pruner = {
+    config: { thresholdChars: 100, headChars: 50, tailChars: 20 },
+    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
+    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 500 } },
+  }
+  world.engine.ctx.get = name => name === 'toolResultPruner' ? pruner : originalGet(name)
+  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
+  assert.equal(pruneCalls, 0, 'a small result does not scan the whole surface')
+  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(200) }] }), 500)
+  assert.equal(pruneCalls, 1)
+  assert.deepEqual(world.engine.pruneStats.get('session-old'), { runs: 1, charsRemoved: 500 })
+  const snapshot = world.engine.sessionSnapshot({ sessionId: 'session-old', index: 0, role: 'initializer', joinedAt: new Date().toISOString() })
+  assert.equal(snapshot.pruneSavedChars, 500)
+  assert.equal(world.engine.pruneToolResults(world.oldAgent), 500, 'a legacy call without blocks still scans')
+  assert.equal(pruneCalls, 2)
 })
 
 rmSync(workspace, { recursive: true, force: true })

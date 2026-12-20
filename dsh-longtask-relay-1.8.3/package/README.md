@@ -111,6 +111,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `/relay launch` | 按已提交的启动方案开出各组会话（等价于输入框上方的启动条和面板的「启动」） |
 | `/relay pause` / `/relay resume` | 暂停 / 恢复当前会话的链；效果与面板按钮一致 |
 | `/relay handoff` | 立即交接一次，效果与面板按钮一致；会话还在跑时会拒绝 |
+| `/relay compact` | 用 DSH 原生 `compaction.compactNow` 压缩当前会话（会话需空闲），作为必须保留上下文时的兜底 |
 
 命令不经过模型，直接由 Host 执行。
 

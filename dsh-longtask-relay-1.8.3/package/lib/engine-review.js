@@ -86,9 +86,9 @@ export const reviewMethods = {
    * @returns {boolean} whether this call marked it retired.
    */
   retireFeatureReviewer(store, chainId, sessionId, reason) {
-    // A reviewer let go without its verdict (orphaned, restarted, superseded, timed out) is closed: a prompt it still
-    // runs, or one a restart sends it again, would only end in reviewer_only. One that gave its verdict ends its turn.
-    if (reason !== 'feature-review' && reason !== 'mapping-review') this.ctx.get('agents')?.get(sessionId)?.retire?.()
+    // DSH has no Agent.retire(): cancel the active turn so a reviewer let go mid-review (or one
+    // that just gave its verdict) stops spending tokens instead of running to a final answer.
+    this.cancelAgent(sessionId, `reviewer retired (${reason})`)
     let marked = false
     store.update(chainId, (record) => {
       const entry = record.sessions.find(session => session.sessionId === sessionId)
@@ -786,6 +786,7 @@ export const reviewMethods = {
       this.members.set(createdSessionId, { chainId: chain.chainId, truthDir: store.truthDir })
       this.misses.delete(createdSessionId)
       for (const id of openFeatureReviews) {
+        this.cancelAgent(id, 'feature review superseded by final review')
         controller.retire?.(id)
         this.featureReviewWaits.get(id)?.()
       }
@@ -1006,6 +1007,7 @@ export const reviewMethods = {
     for (const item of kept) counts[item.verdict] += 1
     const round = chain.review?.round ?? 1
     this.record(store, chain.chainId, { kind: 'review.part-submitted', actor: entry.sessionId, detail: { round, part: entry.reviewPart + 1, counts } })
+    this.cancelAgent(entry.sessionId, 'review part submitted')
     this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the part's work is done
     this.statusCache = null
     const fresh = store.readChain(chain.chainId)
@@ -1077,6 +1079,7 @@ export const reviewMethods = {
       })
       const waitingFor = out.map(part => part.index + 1)
       this.record(store, chain.chainId, { kind: 'review.main-submitted', actor: entry.sessionId, detail: { round: chain.review?.round ?? 1, waitingFor } })
+      this.cancelAgent(entry.sessionId, 'review main submitted')
       this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: its work is done; the parts conclude
       this.statusCache = null
       return { chainId: chain.chainId, outcome: 'waiting', status: 'reviewing', waitingForParts: waitingFor }
@@ -1162,6 +1165,7 @@ export const reviewMethods = {
         retire(record)
       })
       this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
+      this.cancelAgent(entry.sessionId, 'review submitted')
       this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the reviewer's work is done
       if (!this.config.requireHumanFinish) this.completeChain(store.readChain(chain.chainId), store, entry.sessionId, chain.review?.evidence)
       this.statusCache = null
@@ -1179,6 +1183,7 @@ export const reviewMethods = {
         retire(record)
       })
       this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
+      this.cancelAgent(entry.sessionId, 'review submitted')
       this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the reviewer's work is done
       this.statusCache = null
       return { chainId: chain.chainId, outcome, status: 'awaiting_acceptance', counts }
@@ -1203,6 +1208,7 @@ export const reviewMethods = {
       this.record(store, chain.chainId, { kind: 'feature.reopened', actor: entry.sessionId, detail: { id: item.id, by: 'review', verdict: item.verdict } })
     }
     this.record(store, chain.chainId, { kind: 'review.submitted', actor: entry.sessionId, detail: { round, outcome, counts } })
+    this.cancelAgent(entry.sessionId, 'review submitted')
     this.ctx.get('sessionController')?.retire?.(entry.sessionId) // K47: the reviewer's work is done
     this.sendBack(store.readChain(chain.chainId), store, {
       by: 'review',
@@ -1369,6 +1375,7 @@ export const reviewMethods = {
       createdSessionId = created.sessionId
       const chain = same()
       if (chain === undefined) {
+        this.cancelAgent(createdSessionId, 'review superseded')
         controller.retire?.(createdSessionId)
         this.record(store, chainId, { kind: 'review.superseded', actor: 'system', detail: { round, part: index + 1, sessionId: createdSessionId } })
         return
@@ -1457,7 +1464,10 @@ export const reviewMethods = {
     })
     this.statusCache = null
     const controller = this.ctx.get('sessionController')
-    for (const sessionId of new Set([...live, ...(typeof extraSessionId === 'string' ? [extraSessionId] : [])])) controller?.retire?.(sessionId)
+    for (const sessionId of new Set([...live, ...(typeof extraSessionId === 'string' ? [extraSessionId] : [])])) {
+      this.cancelAgent(sessionId, 'review failed')
+      controller?.retire?.(sessionId)
+    }
   },
 
   /**

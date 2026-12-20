@@ -36,19 +36,27 @@ export function apply(ctx, config) {
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
   /** Read DSH's replay-aware cumulative token usage for one session, if available. */
-  const noteUsage = (session) => {
+  const readUsage = (session) => {
     const projections = ctx.get('sessionProjections')
-    if (typeof projections?.getProjections !== 'function') return
+    if (typeof projections?.getProjections !== 'function') return null
     try {
       const snapshot = projections.getProjections(session, ['tokenUsage', 'relayUsage'])
       const usage = snapshot?.values?.tokenUsage
       const billing = snapshot?.values?.relayUsage
       if (usage !== undefined && usage !== null) {
-        engine.noteUsage(session.id, { breakdown: usage, ...(billing === undefined || billing === null ? {} : { billing }) })
+        return { breakdown: usage, ...(billing === undefined || billing === null ? {} : { billing }) }
       }
     } catch (error) {
       engine.warn(`could not read token usage for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
     }
+    return null
+  }
+  /** Hot-path samples are buffered and written at most once per throttle window; durable boundaries flush at once. */
+  const noteUsage = (session, { immediate = false } = {}) => {
+    const report = readUsage(session)
+    if (report === null) return
+    if (immediate) engine.noteUsage(session.id, report)
+    else engine.queueUsage(session.id, report)
   }
 
   const remote = new RelayRemote(engine)
@@ -56,6 +64,7 @@ export function apply(ctx, config) {
 
   ctx.effect(() => {
     registerTools(ctx, engine)
+    const offJobs = engine.observeJobs?.(ctx.get('jobs'))
 
     // Re-discovery: a restarted Host has no in-memory membership, so opening a
     // session re-reads the workspace truth index and makes its chain visible.
@@ -72,7 +81,7 @@ export function apply(ctx, config) {
         engine.scheduleWrapupDeadline(agent)
         if (located !== undefined) {
           engine.applyToolPolicy?.(agent)
-          noteUsage(agent.session)
+          noteUsage(agent.session, { immediate: true })
         }
       } catch (error) {
         engine.warn(`could not locate ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
@@ -81,7 +90,7 @@ export function apply(ctx, config) {
 
     const offStatus = ctx.on('agent/status', ({ agent, status }) => {
       if (status !== 'idle') return
-      noteUsage(agent.session)
+      noteUsage(agent.session, { immediate: true })
       // Notices that arrived while the session was working are delivered together as one turn.
       engine.flushNotices(agent.id)
       void engine.evaluate(agent).catch((error) => {
@@ -98,6 +107,10 @@ export function apply(ctx, config) {
       if ((event.type === 'assistant/message' || event.type === 'tool/result') && engine.members.has(session.id)) {
         const live = ctx.get('agents')?.get?.(session.id)
         if (live !== undefined && live.status !== 'idle') {
+          // Deliver held notices at the next step boundary: actionable ones by steer, informational
+          // ones by inject, instead of each waiting for (and waking) a separate follow-up turn.
+          engine.flushNotices(session.id)
+          if (event.type === 'tool/result') queueMicrotask(() => engine.pruneToolResults(live, { blocks: event.data?.message?.content }))
           void engine.evaluate(live, { step: true }).catch((error) => {
             engine.warn(`step supervision failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
           })
@@ -107,7 +120,7 @@ export function apply(ctx, config) {
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
-        queueMicrotask(() => noteUsage(session))
+        queueMicrotask(() => noteUsage(session, { immediate: true }))
       }
       if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'llm/retry-started') {
         queueMicrotask(() => noteUsage(session))
@@ -148,6 +161,7 @@ export function apply(ctx, config) {
     }
 
     return () => {
+      offJobs?.()
       offCreated()
       offStatus()
       offEvent()
@@ -164,7 +178,7 @@ export function apply(ctx, config) {
       const dispose = scope.commands.register({
         name: 'relay',
         description: 'Start or inspect a long-task relay chain',
-        input: { hint: '[start <objective> | cluster <objective> | launch | status | pause | resume | handoff]' },
+        input: { hint: '[start <objective> | cluster <objective> | launch | status | pause | resume | handoff | compact]' },
         handler: invocation => handleRelayCommand(engine, invocation),
       })
       return () => dispose()

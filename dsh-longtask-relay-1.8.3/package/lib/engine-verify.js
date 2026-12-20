@@ -316,7 +316,7 @@ export const verifyMethods = {
         && (session.sessionId === chain.currentSessionId || this.isWorker(session)))
       for (const session of live) {
         try {
-          this.notifySession(session.sessionId, notice)
+          this.notifySession(session.sessionId, notice, { deliver: 'inject' })
         } catch (error) {
           this.warn(`could not tell ${session.sessionId} the standing rulings: ${error instanceof Error ? error.message : String(error)}`)
         }
@@ -861,7 +861,7 @@ export const verifyMethods = {
       })
       const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
       try {
-        this.notifyAgent(head, renderGreenBeforeWorkNotice({ chainId: chain.chainId, entries: green }))
+        this.notifyAgent(head, renderGreenBeforeWorkNotice({ chainId: chain.chainId, entries: green }), { deliver: 'inject' })
       } catch (error) {
         this.warn(`could not tell ${chain.currentSessionId} about verify commands that already pass: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -1466,7 +1466,7 @@ export const verifyMethods = {
       for (const name of skipped) lines.push(`  - ${name}: not run, its command waits for approval in the panel`)
       store.appendProgress(chain.chainId, `${lines.join('\n')}\n`)
       try {
-        this.notifySession(sessionId, renderUpkeepNotice({ chainId: chain.chainId, upkeep }))
+        this.notifySession(sessionId, renderUpkeepNotice({ chainId: chain.chainId, upkeep }), { deliver: 'inject' })
       } catch (error) {
         this.warn(`could not tell ${sessionId} the upkeep results: ${error instanceof Error ? error.message : String(error)}`)
       }

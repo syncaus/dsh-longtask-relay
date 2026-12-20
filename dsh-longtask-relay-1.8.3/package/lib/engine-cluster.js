@@ -111,7 +111,7 @@ export const clusterMethods = {
         })),
         remaining,
         total: owned.length,
-      }))
+      }), { deliver: 'inject' })
     } catch (error) {
       this.warn(`could not queue the worker report to ${headId}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -2065,7 +2065,7 @@ export const clusterMethods = {
     entry.retireReason = reason
     this.record(store, chain.chainId, { kind: 'worker.retired', actor: 'system', detail: { sessionId: entry.sessionId, reason } })
     try {
-      agent?.retire?.()
+      this.cancelAgent(agent, `worker retired (${reason})`)
     } catch (error) {
       this.warn(`could not close the retired worker ${entry.sessionId}: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -2340,7 +2340,7 @@ export const clusterMethods = {
           }
         } else if (this.isWorker(entry)) {
           // UI13: a worker retired before relayd closed retired workers still has its background session open.
-          this.ctx.get('agents')?.get(entry.sessionId)?.retire?.()
+          this.cancelAgent(entry.sessionId, 'worker already retired')
         }
       }
       // OPT15: a feature review opened before Host restarted has no timeout or queue any more: let it go, and

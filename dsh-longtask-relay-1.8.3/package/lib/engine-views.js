@@ -85,6 +85,8 @@ export const viewMethods = {
     const live = this.ctx.get('agents')?.get(session.sessionId)
     const stats = this.stats.get(session.sessionId)
     const pressure = live === undefined ? { tokens: 0, window: 0, ratio: 0 } : this.pressure(live.session)
+    const contextBreakdown = live === undefined ? null : this.contextBreakdownOf(live.session)
+    const pruned = this.pruneStats.get(session.sessionId)
     return {
       sessionId: session.sessionId,
       role: displayRole(session),
@@ -102,6 +104,8 @@ export const viewMethods = {
       pressureRatio: Number(pressure.ratio.toFixed(3)),
       pressureTokens: pressure.tokens,
       contextWindow: pressure.window,
+      ...(contextBreakdown === null ? {} : { contextBreakdown }),
+      ...(pruned === undefined || pruned.charsRemoved === 0 ? {} : { pruneSavedChars: pruned.charsRemoved, pruneRuns: pruned.runs }),
       blocker: session.blocker ?? null,
     }
   },
@@ -271,6 +275,19 @@ export const viewMethods = {
   jobsOf(chain) {
     const registry = this.ctx.get('jobs')
     if (registry === undefined || typeof registry.list !== 'function') return null
+    if (this.jobsObserved) {
+      this.seedJobCache(registry)
+      const ids = new Set((Array.isArray(chain.sessions) ? chain.sessions : []).map(session => session.sessionId))
+      const labels = []
+      let running = 0
+      for (const job of this.jobsById.values()) {
+        if (job.status !== 'running' && job.status !== 'stopping') continue
+        if (typeof job.owner === 'string' && !ids.has(job.owner)) continue
+        running += 1
+        if (labels.length < 3) labels.push(job.label)
+      }
+      return running === 0 ? null : { running, labels }
+    }
     const sessions = Array.isArray(chain.sessions) ? chain.sessions : []
     const ordered = [chain.currentSessionId, ...sessions.map(session => session.sessionId)]
     const seen = new Set()
@@ -294,6 +311,137 @@ export const viewMethods = {
       }
     }
     return running === 0 ? null : { running, labels }
+  },
+
+  /**
+   * Attach the native jobs event stream so chain status reads use an incremental cache
+   * instead of calling jobs.list for every session on every poll.
+   * @param {object|undefined} registry - native jobs service.
+   * @returns {(() => void)|undefined} disposer, or undefined when the registry has no events.
+   */
+  observeJobs(registry) {
+    if (registry === undefined || registry === null || typeof registry.events?.subscribe !== 'function') return undefined
+    let unsubscribe
+    try {
+      unsubscribe = registry.events.subscribe({ owners: 'all' }, event => this.noteJobEvent(event))
+    } catch (error) {
+      this.warn(`could not subscribe to native jobs events: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+    this.jobsObserved = true
+    this.jobsSeeded = false
+    let disposed = false
+    const dispose = () => {
+      if (disposed) return
+      disposed = true
+      if (this.jobsCleanup === dispose) {
+        this.jobsCleanup = null
+        this.jobsObserved = false
+        this.jobsSeeded = false
+        this.jobsById.clear()
+      }
+      try {
+        if (typeof unsubscribe === 'function') unsubscribe()
+      } catch {
+        /* already disposed with the registry or agent context */
+      }
+    }
+    this.jobsCleanup = dispose
+    return dispose
+  },
+
+  /** Seed the jobs cache once for jobs that were already running when this Host loaded. */
+  seedJobCache(registry) {
+    if (this.jobsSeeded) return
+    this.jobsSeeded = true
+    const ids = new Set()
+    for (const agent of this.ctx.get('agents')?.list?.() ?? []) {
+      const id = agent?.id ?? agent?.session?.id
+      if (typeof id === 'string') ids.add(id)
+    }
+    for (const [, store] of this.stores) {
+      let chainIds = []
+      try {
+        chainIds = store.listChainIds()
+      } catch {
+        continue
+      }
+      for (const chainId of chainIds) {
+        let chain
+        try {
+          chain = store.readChain(chainId)
+        } catch {
+          continue
+        }
+        for (const session of chain?.sessions ?? []) {
+          if (typeof session.sessionId === 'string') ids.add(session.sessionId)
+        }
+      }
+    }
+    for (const id of ids) {
+      let listed = []
+      try {
+        listed = registry.list(id)
+      } catch {
+        continue
+      }
+      for (const job of listed) {
+        if (job?.id === undefined) continue
+        if (job.status !== 'running' && job.status !== 'stopping') continue
+        this.jobsById.set(job.id, this.jobView(job))
+      }
+    }
+  },
+
+  /** Normalize one native JobView into the fields chain status needs. */
+  jobView(job) {
+    const owner = typeof job.owner === 'string' ? job.owner : undefined
+    const label = typeof job.label === 'string' && job.label.length > 0
+      ? job.label
+      : (typeof job.kind === 'string' && job.kind.length > 0 ? job.kind : 'job')
+    return { id: job.id, ...(owner === undefined ? {} : { owner }), status: job.status, label: label.slice(0, 200) }
+  },
+
+  /**
+   * Fold one native job lifecycle event into the jobs cache. A job that settles while its
+   * relay session is idle wakes that session once with an informational notice, so waiting on a
+   * long test/build does not need repeated goal-round polls.
+   * @param {object} event - native JobEvent.
+   * @returns {void}
+   */
+  noteJobEvent(event) {
+    const job = event?.job
+    if (job === undefined || job === null || job.id === undefined) return
+    this.statusCache = null
+    if (event.type === 'removed' || event.type === 'settled') {
+      this.jobsById.delete(job.id)
+      if (event.type === 'settled') this.noteJobSettled(job)
+      return
+    }
+    if (event.type === 'registered' || event.type === 'progress' || event.type === 'stopping') {
+      this.jobsById.set(job.id, this.jobView(job))
+    }
+  },
+
+  /** Wake an idle relay session once when a background job it owns finishes. */
+  noteJobSettled(job) {
+    if (typeof job?.owner !== 'string') return
+    const membership = this.membershipForSession(job.owner)
+    if (membership === undefined) return
+    const { chain } = membership
+    const entry = chain.sessions.find(session => session.sessionId === job.owner)
+    if (entry === undefined || (entry.retiredAt !== null && entry.retiredAt !== undefined)) return
+    if (chain.status !== 'active' && chain.status !== 'initializing') return
+    const agent = this.ctx.get('agents')?.get?.(job.owner)
+    if (agent === undefined || agent.status !== 'idle') return
+    if ((agent.inbox?.nextTurn?.length ?? 0) > 0 || (agent.inbox?.nextStep?.length ?? 0) > 0) return
+    const label = typeof job.label === 'string' && job.label.length > 0 ? job.label.slice(0, 120) : 'background job'
+    const status = typeof job.status === 'string' ? job.status : 'settled'
+    try {
+      this.notifyAgent(agent, `<relay_job_settled>\nBackground job ${job.id} (${label}) settled with status ${status}. Read its output with job_output if you were waiting for it, then check the chain and continue.\n</relay_job_settled>`, { deliver: 'inject' })
+    } catch (error) {
+      this.warn(`could not tell ${job.owner} that job ${job.id} settled: ${error instanceof Error ? error.message : String(error)}`)
+    }
   },
 
   /** Snapshot every chain this Host knows about. */

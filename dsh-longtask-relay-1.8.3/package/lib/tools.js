@@ -147,6 +147,8 @@ function compactStatus(chain) {
       pressureRatio: session.pressureRatio ?? null,
       peakRatio: session.peakRatio ?? null,
       compactions: session.compactions ?? 0,
+      ...(session.contextBreakdown ? { contextBreakdown: session.contextBreakdown } : {}),
+      ...(session.pruneSavedChars ? { pruneSavedChars: session.pruneSavedChars } : {}),
       // K32: whether a worker that does not run is done, blocked, or stopped with work left.
       state: session.running === true ? 'running'
         : session.blocker !== null && session.blocker !== undefined ? 'blocked'

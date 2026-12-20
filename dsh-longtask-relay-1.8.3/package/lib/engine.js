@@ -175,6 +175,17 @@ export function billingOf(value) {
   return full === null || offPeak === null ? null : { full, offPeak }
 }
 
+/** Whether two normalized billing bucket pairs hold the same token counts. */
+function billingSame(left, right) {
+  if (left === null || left === undefined || right === null || right === undefined) return false
+  for (const group of ['full', 'offPeak']) {
+    for (const key of ['uncached', 'cached', 'cacheWrite', 'output']) {
+      if ((left[group]?.[key] ?? 0) !== (right[group]?.[key] ?? 0)) return false
+    }
+  }
+  return true
+}
+
 /**
  * Render a chain summary for tools and the panel.
  * @param {object} chain - chain record.
@@ -629,6 +640,9 @@ export const MERGE_WAIT_MS = 60_000
 /** K22: minutes an operation may hold a chain before the hold is reported as stuck. */
 const BUSY_STUCK_MINUTES = 10
 
+/** Milliseconds between two persisted usage samples of a busy session. */
+const USAGE_FLUSH_MS = 5000
+
 /** K22: the chains an operation holds, with when it took each, so a hold that never ends can be told and reported. */
 class BusyChains extends Set {
   constructor() {
@@ -823,6 +837,18 @@ export class RelayEngine {
     this.featureReviewPending = new Map()
     /** Per session, relay notices held while it was busy; delivered together at the next idle. */
     this.pendingNotices = new Map()
+    /** Session id → latest token projection sample waiting for the throttled disk write. @type {Map<string, {breakdown?: object, billing?: object}>} */
+    this.pendingUsage = new Map()
+    /** Pending timer handle for {@link RelayEngine#flushPendingUsage}. */
+    this.usageFlushTimer = null
+    /** Per session, how many tool-result prune passes ran and how many characters they removed. @type {Map<string, {runs: number, charsRemoved: number}>} */
+    this.pruneStats = new Map()
+    /** Native jobs views by job id, kept current through the jobs event stream. @type {Map<string, {id: string, owner?: string, status?: string, label?: string}>} */
+    this.jobsById = new Map()
+    /** Whether the native jobs event stream is attached; without it jobsOf falls back to registry.list(). */
+    this.jobsObserved = false
+    this.jobsSeeded = false
+    this.jobsCleanup = null
     /** OPT8: per chain, the merge probe in flight. */
     this.conflictProbes = new Map()
     this.unloaded = false
@@ -1181,9 +1207,12 @@ export class RelayEngine {
    * @param {string} sessionId - the relay id.
    */
   forgetSession(sessionId) {
+    this.flushPendingUsage(sessionId)
     this.members.delete(sessionId)
     this.misses.delete(sessionId)
     this.stats.delete(sessionId)
+    this.pendingNotices.delete(sessionId)
+    this.pruneStats.delete(sessionId)
     this.freshSessions?.delete(sessionId)
     this.recentActivity.delete(sessionId)
     const dispose = this.toolRestrictions?.get(sessionId)
@@ -1779,23 +1808,26 @@ export class RelayEngine {
 
   /**
    * Queue a relay notice for one session. When the session is running (or already has a turn
-   * queued), notices are held and delivered together at its next idle so a burst of worker
-   * reports, verify notices or review outcomes does not wake one turn per notice.
+   * queued), notices are held and delivered together at its next step boundary or idle, so a
+   * burst of worker reports, verify notices or review outcomes does not wake one turn per notice.
    * @param {string} sessionId - target session.
    * @param {string} text - notice text.
+   * @param {{ deliver?: 'steer'|'inject' }} [options] - busy-session delivery: steer (the default,
+   *   consumed at the next step, wakes an idle driver) or inject (context only, no wake).
    * @returns {boolean} whether it was queued or buffered.
    */
-  notifySession(sessionId, text) {
-    return this.notifyAgent(this.ctx.get('agents')?.get?.(sessionId), text)
+  notifySession(sessionId, text, options) {
+    return this.notifyAgent(this.ctx.get('agents')?.get?.(sessionId), text, options)
   }
 
   /**
    * Like {@link RelayEngine#notifySession} for an agent already looked up.
    * @param {object|undefined} agent - target agent.
    * @param {string} text - notice text.
+   * @param {{ deliver?: 'steer'|'inject' }} [options] - busy-session delivery mode.
    * @returns {boolean} whether it was queued or buffered.
    */
-  notifyAgent(agent, text) {
+  notifyAgent(agent, text, { deliver = 'steer' } = {}) {
     if (agent === undefined || agent === null || typeof text !== 'string' || text.length === 0) return false
     const inbox = agent.inbox
     const queued = (inbox?.nextTurn?.length ?? 0) > 0 || (inbox?.nextStep?.length ?? 0) > 0
@@ -1812,15 +1844,18 @@ export class RelayEngine {
     const key = typeof agent.id === 'string' ? agent.id : agent.session?.id
     if (typeof key !== 'string') return false
     const pending = this.pendingNotices.get(key) ?? []
-    pending.push(text)
+    pending.push({ text, deliver: deliver === 'inject' ? 'inject' : 'steer' })
     this.pendingNotices.set(key, pending)
     return true
   }
 
   /**
-   * Deliver the notices held while a session was busy as one follow-up turn.
-   * @param {string} sessionId - session that became idle.
-   * @returns {boolean} whether a follow-up was queued.
+   * Deliver the notices held while a session was busy. A still-running session gets one steer
+   * (actionable) and one inject (informational) at its next step instead of a new follow-up turn;
+   * an idle session gets one combined follow-up, which also picks up anything an inject might
+   * otherwise leave parked.
+   * @param {string} sessionId - target session.
+   * @returns {boolean} whether anything was queued.
    */
   flushNotices(sessionId) {
     const pending = this.pendingNotices.get(sessionId)
@@ -1829,11 +1864,158 @@ export class RelayEngine {
     const agent = this.ctx.get('agents')?.get?.(sessionId)
     if (agent === undefined || typeof agent.followup !== 'function') return false
     try {
-      agent.followup(relayMessage(pending.join('\n')))
-      return true
+      if (agent.status === 'idle') {
+        agent.followup(relayMessage(pending.map(item => item.text).join('\n')))
+        return true
+      }
+      let queued = false
+      const steer = pending.filter(item => item.deliver !== 'inject').map(item => item.text)
+      const inject = pending.filter(item => item.deliver === 'inject').map(item => item.text)
+      if (steer.length > 0) {
+        const message = relayMessage(steer.join('\n'))
+        if (typeof agent.steer === 'function') { agent.steer(message); queued = true }
+        else { agent.followup(message); queued = true }
+      }
+      if (inject.length > 0) {
+        const message = relayMessage(inject.join('\n'))
+        if (typeof agent.inject === 'function') { agent.inject(message); queued = true }
+        else { agent.followup(message); queued = true }
+      }
+      return queued
     } catch (error) {
       this.warn(`could not queue ${pending.length} held notice(s) for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
       return false
+    }
+  }
+
+  /**
+   * Stop a retired session from spending more of its current turn. DSH's native Agent.cancel
+   * aborts the active turn; older hosts exposed retire(), kept as a fallback.
+   * @param {object|string|undefined} agentOrId - live agent or its session id.
+   * @param {string} reason - why it is stopped, for the cancellable activity's cause.
+   * @returns {boolean} whether a live session was asked to stop.
+   */
+  cancelAgent(agentOrId, reason = 'relay session retired') {
+    const agent = typeof agentOrId === 'string' ? this.ctx.get('agents')?.get?.(agentOrId) : agentOrId
+    if (agent === undefined || agent === null) return false
+    const sessionId = typeof agent.id === 'string' ? agent.id : agent.session?.id
+    if (typeof sessionId === 'string') this.pendingNotices.delete(sessionId)
+    let handled = false
+    if (typeof agent.cancel === 'function') {
+      try {
+        agent.cancel({ kind: 'hook', reason }, { keepInbox: false })
+        handled = true
+      } catch (error) {
+        this.warn(`could not cancel ${agent.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (!handled && typeof agent.retire === 'function') {
+      try {
+        agent.retire()
+        handled = true
+      } catch (error) {
+        this.warn(`could not retire ${agent.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    // Native cancel discards pending context when keepInbox is false; clear whatever else the
+    // inbox still holds so a retired session cannot consume a stale notice on its next wake.
+    try {
+      agent.inbox?.clear?.()
+    } catch (error) {
+      this.warn(`could not clear the inbox of ${agent.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return handled
+  }
+
+  /**
+   * Prune oversized tool results in one live session with DSH's model-free pruner. Safe to call
+   * repeatedly: it only rewrites nodes whose content is still over the native threshold.
+   * @param {object|undefined} agent - live session whose surface is pruned.
+   * @param {{ blocks?: Array<object>, force?: boolean }} [options] - the just-landed content lets
+   *   small results skip the whole-surface scan; force scans even when the new result is small.
+   * @returns {number} characters removed.
+   */
+  pruneToolResults(agent, { blocks, force = false } = {}) {
+    const session = agent?.session
+    if (session === undefined) return 0
+    const pruner = this.ctx.get('toolResultPruner')
+    if (typeof pruner?.pruneSession !== 'function') return 0
+    try {
+      if (!force && Array.isArray(blocks) && blocks.length > 0 && typeof pruner.measureContent === 'function') {
+        const threshold = Number.isInteger(pruner.config?.thresholdChars) ? pruner.config.thresholdChars : 8192
+        if (pruner.measureContent(blocks) <= threshold) return 0
+      }
+      const result = pruner.pruneSession(session)
+      const removed = Number.isFinite(result?.charsRemoved) ? Math.max(0, result.charsRemoved) : 0
+      const sessionId = agent.id ?? session.id
+      if (typeof sessionId === 'string') {
+        const stats = this.pruneStats.get(sessionId) ?? { runs: 0, charsRemoved: 0 }
+        stats.runs += 1
+        stats.charsRemoved += removed
+        this.pruneStats.set(sessionId, stats)
+        if (removed > 0) this.statusCache = null
+      }
+      return removed
+    } catch (error) {
+      this.warn(`could not prune tool results for ${agent.id ?? session.id}: ${error instanceof Error ? error.message : String(error)}`)
+      return 0
+    }
+  }
+
+  /**
+   * Read DSH's native context composition projection for one live session.
+   * @param {object|undefined} session - live DSH session.
+   * @returns {{ systemTokens: number, toolsTokens: number, messageTokens: number, totalTokens: number }|null} breakdown.
+   */
+  contextBreakdownOf(session) {
+    if (session === undefined) return null
+    const projections = this.ctx.get('sessionProjections')
+    if (typeof projections?.getProjections !== 'function') return null
+    try {
+      const snapshot = projections.getProjections(session, ['contextBreakdown'])
+      const value = snapshot?.values?.contextBreakdown
+      if (value === null || typeof value !== 'object') return null
+      const count = raw => (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : 0)
+      const systemTokens = count(value.systemTokens)
+      const toolsTokens = count(value.toolsTokens)
+      const messageTokens = count(value.messageTokens)
+      return { systemTokens, toolsTokens, messageTokens, totalTokens: systemTokens + toolsTokens + messageTokens }
+    } catch (error) {
+      this.warn(`could not read context breakdown for ${session?.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
+      return null
+    }
+  }
+
+  /**
+   * Explicit native compaction for one live relay session. DSH's compactNow is an idle
+   * maintenance transaction that summarizes useful history even below automatic thresholds;
+   * it is the manual fallback for a session that must keep its context instead of handing off.
+   * @param {{ agent?: object, chainId?: string }} [input] - session or chain to compact.
+   * @returns {Promise<{ok: true, chainId: string, sessionId: string, compacted: boolean}>} outcome.
+   */
+  async compactNow({ agent, chainId } = {}) {
+    const { chain } = this.resolveChain(agent, chainId)
+    const target = agent ?? this.ctx.get('agents')?.get?.(chain.currentSessionId)
+    if (target === undefined || target === null) {
+      throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no loaded session to compact`)
+    }
+    const compaction = this.ctx.get('compaction')
+    if (typeof compaction?.compactNow !== 'function') {
+      throw new RelayError(RELAY_CODES.invalid, 'this Host does not offer native session compaction')
+    }
+    if (typeof target.runMaintenance !== 'function') {
+      throw new RelayError(RELAY_CODES.invalid, 'this session cannot run idle maintenance compaction')
+    }
+    try {
+      const result = await target.runMaintenance(signal => compaction.compactNow(target, signal))
+      return {
+        ok: true,
+        chainId: chain.chainId,
+        sessionId: target.id ?? target.session?.id,
+        compacted: result !== null && result !== undefined,
+      }
+    } catch (error) {
+      throw new RelayError(RELAY_CODES.busy, `native compaction did not run: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -2540,7 +2722,7 @@ export class RelayEngine {
     if (blocked === true && !worker && updated !== undefined && updated.status === 'paused') {
       // A session that reports itself blocked pauses the chain; its own goal
       // must stop too, or the goal driver sends it straight back to work.
-      this.pauseHeadGoalForBlock(updated, store, 'blocked')
+      this.pauseHeadGoalForBlock(updated, store, updated.pausedBy === 'blocker' ? 'blocker' : 'blocked')
     }
     if (ready === true) this.record(store, chain.chainId, { kind: 'session.ready', actor })
     if (blocked === true || blocker !== undefined) {
@@ -2710,7 +2892,7 @@ export class RelayEngine {
    * paused.
    * @param {object} chain - chain record.
    * @param {import('./chain-store.js').ChainStore} store - its store.
-   * @param {'blocker'|'blocked'|'deleted'|'review'|'acceptance'} why - audit reason.
+   * @param {'blocker'|'blocked'|'deleted'|'review'|'acceptance'|'finish'} why - audit reason.
    * @returns {boolean} true when this call paused the goal.
    */
   pauseHeadGoalForBlock(chain, store, why) {
@@ -2720,14 +2902,27 @@ export class RelayEngine {
     if (head === undefined || head.view.phase !== 'active' || head.view.activation === 'disarmed'
       || typeof head.goals.pause !== 'function') return false
     try {
-      head.goals.pause(head.agent, { id: head.view.id, revision: head.view.revision })
+      const ref = { id: head.view.id, revision: head.view.revision }
+      let blocked = false
+      if (why === 'blocker' && typeof head.goals.block === 'function') {
+        try {
+          const message = typeof chain.blocker?.action === 'string' && chain.blocker.action.trim().length > 0
+            ? chain.blocker.action.trim()
+            : 'relay chain waits for a human'
+          head.goals.block(head.agent, ref, { code: 'relay-blocker', message })
+          blocked = true
+        } catch (error) {
+          this.warn(`could not block the goal of ${head.agent.id}; pausing it instead: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      if (!blocked) head.goals.pause(head.agent, ref)
       store.update(chain.chainId, record => {
         record.goalPausedByRelay = { sessionId: head.agent.id, goalId: head.view.id }
       })
       this.record(store, chain.chainId, {
         kind: 'goal.paused',
         actor: 'system',
-        detail: { sessionId: head.agent.id, goalId: head.view.id, why },
+        detail: { sessionId: head.agent.id, goalId: head.view.id, why, ...(blocked ? { blocked: true } : {}) },
       })
       return true
     } catch (error) {
@@ -3992,6 +4187,10 @@ export class RelayEngine {
         this.record(gate.store, gate.chain.chainId, { kind: 'verify.final-skipped', actor: agent?.session?.id ?? 'host', detail: { command: stood.command, timeoutSeconds: stood.timeoutSeconds } })
         return { ok: false, code: 'verify_failed', message, blockers: [{ kind: 'verifyFull', message, items: [{ command: stood.command, exitCode: null, timedOut: true, timeoutSeconds: stood.timeoutSeconds }] }], features: [] }
       }
+      // The final run takes minutes; an armed goal would keep waking the head every few
+      // seconds just to poll relay_status ("finish still running"). Hold it until the chain
+      // is done/reviewing; the finally below releases it when the finish leaves the chain active.
+      this.pauseHeadGoalForBlock(gate.chain, gate.store, 'finish')
       let finalRun
       if (this.config.pluginVerify) {
         const { commands } = this.commandsOf(gate.chain.chainId, gate.document)
@@ -4062,6 +4261,10 @@ export class RelayEngine {
     } finally {
       this.finishingChains.delete(gate.chain.chainId)
       this.finishProgress.delete(gate.chain.chainId)
+      const settled = gate.store.readChain(gate.chain.chainId)
+      if (settled !== undefined && (settled.status === 'active' || settled.status === 'initializing')) {
+        this.releasePausedGoal(settled, gate.store, 'finish')
+      }
     }
   }
 
@@ -4282,6 +4485,55 @@ export class RelayEngine {
   }
 
   /**
+   * Buffer a token projection sample from a busy turn. The latest sample per session is kept,
+   * and all pending sessions are written at most once per {@link USAGE_FLUSH_MS}; durable
+   * boundaries (turn/end, idle, disposal) flush immediately.
+   * @param {string} sessionId - session id.
+   * @param {{ breakdown?: object, billing?: object }} report - projection values.
+   * @returns {void}
+   */
+  queueUsage(sessionId, report = {}) {
+    if (this.unloaded || typeof sessionId !== 'string' || sessionId.length === 0) return
+    if (report.breakdown === undefined && report.billing === undefined) return
+    this.pendingUsage.set(sessionId, report)
+    if (this.usageFlushTimer !== null) return
+    const handle = setTimeout(() => {
+      this.usageFlushTimer = null
+      this.flushPendingUsage()
+    }, USAGE_FLUSH_MS)
+    handle.unref?.()
+    this.usageFlushTimer = handle
+  }
+
+  /**
+   * Write buffered usage samples (all, or one session when given).
+   * @param {string} [sessionId] - one session to flush; omitted flushes every pending session.
+   * @returns {void}
+   */
+  flushPendingUsage(sessionId) {
+    if (sessionId === undefined && this.usageFlushTimer !== null) {
+      clearTimeout(this.usageFlushTimer)
+      this.usageFlushTimer = null
+    }
+    const ids = sessionId === undefined
+      ? [...this.pendingUsage.keys()]
+      : (this.pendingUsage.has(sessionId) ? [sessionId] : [])
+    for (const id of ids) {
+      const report = this.pendingUsage.get(id)
+      this.pendingUsage.delete(id)
+      try {
+        this.noteUsage(id, report)
+      } catch (error) {
+        this.warn(`could not record token usage for ${id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    if (this.pendingUsage.size === 0 && this.usageFlushTimer !== null) {
+      clearTimeout(this.usageFlushTimer)
+      this.usageFlushTimer = null
+    }
+  }
+
+  /**
    * Add DSH's native token usage to a chain and apply the configured budgets.
    * DSH's `tokenUsage` projection supplies cumulative per-session totals
    * ({ uncachedInputTokens, outputTokens, cacheReadTokens, cacheWriteTokens });
@@ -4297,12 +4549,21 @@ export class RelayEngine {
    * @returns {void}
    */
   noteUsage(sessionId, { breakdown, billing } = {}) {
+    // A durable sample supersedes whatever the throttle still holds for this session.
+    this.pendingUsage.delete(sessionId)
     const membership = this.membershipForSession(sessionId)
     if (membership === undefined) return
     const { chain, store } = membership
     const usage = tokenUsageOf(breakdown)
     if (usage === null) return
     const priced = billingOf(billing)
+    const previous = chain.tokenMarks?.[sessionId]
+    const legacy = chain.codexTokens !== undefined || chain.costUsd !== undefined || chain.sessionCosts !== undefined
+      || chain.costMarks !== undefined || chain.rateLimit !== undefined
+    if (!legacy && previous !== undefined && (previous.tokens ?? 0) >= usage.total
+      && (priced === null || billingSame(previous.billing, priced))) {
+      return
+    }
     let deltaTokens = 0
     const updated = store.update(chain.chainId, (record) => {
       const previous = record.tokenMarks?.[sessionId]
@@ -4624,7 +4885,8 @@ export class RelayEngine {
       clear()
       const view = this.goalOf(agent)
       const goals = this.ctx.get('goals')
-      if (view === undefined || view.id !== marker.goalId || view.phase !== 'paused'
+      const relayBlocked = view?.phase === 'blocked' && view.blockedReason?.code === 'relay-blocker'
+      if (view === undefined || view.id !== marker.goalId || (view.phase !== 'paused' && !relayBlocked)
         || view.roundsStarted >= view.maxGoalRounds || typeof goals?.resume !== 'function') return
       goals.resume(agent, { id: view.id, revision: view.revision })
       this.record(store, chain.chainId, {
@@ -4967,7 +5229,7 @@ export class RelayEngine {
       // A goal cannot be paused before its session is loaded; do it the first
       // time that session reports idle, or a blocked chain keeps getting rounds.
       if (chain.status === 'paused' && (chain.pausedBy === 'blocker' || chain.pausedBy === 'blocked')) {
-        this.pauseHeadGoalForBlock(chain, store, 'blocked')
+        this.pauseHeadGoalForBlock(chain, store, chain.pausedBy === 'blocker' && chain.blocker != null ? 'blocker' : 'blocked')
       }
       // A review or a delivery holds the goal too: a finish on an unloaded head could not
       // pause it, and a goal round would only reach a chain that refuses work.
@@ -6349,7 +6611,8 @@ export class RelayEngine {
       && existing.kind === 'external'
       && typeof existing.action === 'string'
       && existing.action.startsWith(GOAL_BLOCKER_PREFIX)
-    if (view === undefined || view.phase !== 'blocked') {
+    const relayBlocked = view?.phase === 'blocked' && view.blockedReason?.code === 'relay-blocker'
+    if (view === undefined || view.phase !== 'blocked' || relayBlocked) {
       if (goalOwned) this.recordBlocker(store, chain.chainId, null)
       return false
     }
@@ -6370,6 +6633,9 @@ export class RelayEngine {
 
   /** Stop the retired session from continuing on its own. */
   retire(oldAgent, chain, newSessionId, handoffNo) {
+    // DSH has no retire(): abort the old turn so a mid-turn handoff does not let the
+    // retired head keep spending tokens or editing files until it reaches a final answer.
+    this.cancelAgent(oldAgent, `relay handoff to ${newSessionId}`)
     if (this.config.notifyOldSession) {
       try {
         oldAgent.inject(relayMessage(renderRetireNotice({ chainId: chain.chainId, newSessionId, handoffNo })))
@@ -6394,6 +6660,17 @@ export class RelayEngine {
   /** Stop every pending action on unload. */
   dispose() {
     this.unloaded = true
+    this.flushPendingUsage()
+    try {
+      this.jobsCleanup?.()
+    } catch {
+      /* the jobs registry may already be disposed with the agent context */
+    }
+    this.jobsCleanup = null
+    this.jobsObserved = false
+    this.jobsById.clear()
+    this.pendingNotices.clear()
+    this.pruneStats.clear()
     this.locks.dispose()
     for (const timer of this.timers.values()) clearTimeout(timer.handle)
     this.timers.clear()
