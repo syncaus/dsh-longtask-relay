@@ -9962,6 +9962,45 @@ await checkAsync('scoped native services: pruner and compaction resolve from the
   world.engine.dispose()
 })
 
+await checkAsync('preset-isolated services: native agentPresets.serviceFor bridges the isolate realm to toolResultPruner and compaction', async () => {
+  const world = fakeWorld()
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  let pruneCalls = 0
+  const pruner = {
+    config: { thresholdChars: 10, headChars: 6, tailChars: 2 },
+    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
+    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 20 } },
+  }
+  const compactionCalls = []
+  const agentPresets = {
+    serviceFor(agent, name) {
+      assert.equal(agent, world.oldAgent)
+      if (name === 'toolResultPruner') return pruner
+      if (name === 'compaction') {
+        return { async compactNow(target, signal) { compactionCalls.push({ agent: target.id, aborted: signal?.aborted === true }); return { summary: [] } } }
+      }
+      return undefined
+    },
+  }
+  world.engine.ctx.get = name => name === 'agentPresets'
+    ? agentPresets
+    : (name === 'toolResultPruner' || name === 'compaction') ? undefined : originalGet(name)
+  // The agent context is inside the preset scope's child chain and cannot reach an
+  // isolated sibling service; the native registry's serviceFor is the bridge.
+  world.oldAgent.ctx = { get: () => undefined }
+  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(20) }] }), 20)
+  assert.equal(pruneCalls, 1)
+  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
+  assert.equal(pruneCalls, 1)
+  let maintenance = 0
+  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
+  const compacted = await world.engine.compactNow({ agent: world.oldAgent })
+  assert.equal(compacted.compacted, true)
+  assert.equal(maintenance, 1)
+  assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
+  world.engine.dispose()
+})
+
 rmSync(workspace, { recursive: true, force: true })
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`)
