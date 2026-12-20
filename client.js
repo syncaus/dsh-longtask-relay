@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.8.8'
+    const PLUGIN_VERSION = '1.9.0'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -1073,9 +1073,7 @@ window.__ModuleLoader__.load({
       {
         title: '交接行为',
         fields: [
-          { key: 'autoHandoff', label: '自动交接', kind: 'boolean', hint: '允许自动收尾与交接；关掉后只能手动操作（自动续跑也停）' },
-          { key: 'autoContinue', label: '自动续跑', kind: 'boolean', hint: '链头空闲且没有 goal 驱动时自动续跑下一个功能' },
-          { key: 'maxAutoContinues', label: '续跑次数上限', kind: 'int', min: 1, hint: '每个会话自动续跑的次数上限，到顶记阻塞' },
+          { key: 'autoHandoff', label: '自动交接', kind: 'boolean', hint: '允许自动收尾与交接；关掉后只能手动操作' },
           { key: 'maxHandoffs', label: '交接次数上限', kind: 'int', min: 1, max: 1000, hint: '新建链的默认交接次数上限；已经在跑的链在面板详情里用「调高交接上限 +8」调整（链启动时如果工具显式传了次数，以工具参数为准）' },
           { key: 'notifyOldSession', label: '给旧会话留言', kind: 'boolean', hint: '交接后给旧会话留一条退役说明' },
         ],
@@ -1083,14 +1081,12 @@ window.__ModuleLoader__.load({
       {
         title: '目标与计划',
         fields: [
-          { key: 'inheritGoal', label: '新会话继承目标', kind: 'boolean', hint: '交接时新会话沿用旧会话的 goal 目标，轮次只给剩余部分，轮次上限成为整条链的预算；关掉后新会话不继承（仍可由「给新会话建目标」新建）' },
-          { key: 'seedGoalOnHandoff', label: '给新会话建目标', kind: 'boolean', hint: '交接后给新会话建一个 goal，让它按目标轮次自动继续；需要目标功能可用。集群链的链头不受此项控制：clusterGoals 开着时始终给新链头建 goal' },
-          { key: 'goalRoundsPerHandoff', label: '新目标的轮次上限', kind: 'int', min: 1, hint: '给新会话 goal 分配的续轮上限' },
+          { key: 'inheritGoal', label: '新会话继承目标', kind: 'boolean', hint: '交接时新会话沿用你为旧会话设置的 goal 目标，轮次只给剩余部分；关掉后新会话改用链目标新建 goal。自动续行统一由原生 goal 驱动' },
+          { key: 'goalRoundsPerHandoff', label: '新目标的轮次上限', kind: 'int', min: 1, hint: '给链头、子会话和交接后的新会话分配的 goal 续轮上限' },
           { key: 'rearmGoalOnReload', label: '重启后恢复目标续行', kind: 'boolean', hint: 'DSH 重启或插件重载后，恢复本插件建的 goal 的自动续行；关掉后需要人在输入框里手动恢复（用户自己建的 goal 不受影响）' },
           { key: 'pauseGoalOnRetire', label: '退役时暂停旧目标', kind: 'boolean', hint: '交接后暂停旧会话的 goal' },
           { key: 'inheritPlanMode', label: '新会话继承计划模式', kind: 'boolean', hint: '旧会话处于计划模式时，接力会话和子会话也以计划模式启动；关掉后新会话退出计划模式' },
           { key: 'maxClusterSessions', label: '集群最多分几组', kind: 'int', min: 1, max: 12, hint: '集群模式一次启动最多开几个并行会话' },
-          { key: 'clusterGoals', label: '集群启动时建目标', kind: 'boolean', hint: '启动时给主会话和每个子会话各建一个 goal；集群链交接时也给新链头建一个，子会话不会跑一轮就停' },
         ],
       },
       {
