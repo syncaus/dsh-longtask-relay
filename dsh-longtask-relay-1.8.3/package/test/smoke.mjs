@@ -6,7 +6,7 @@
 import { autoLaunch } from './manual-launch.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir as osTmpdir } from 'node:os'
 import { tmpdir } from './tmp.mjs'
 import { join, relative } from 'node:path'
@@ -155,6 +155,60 @@ check('the chain index remembers a chain across lifetimes', () => {
   assert.equal(index.entries().length, 1)
   index.remember(chain)
   assert.equal(index.entries().length, 1, 'remember duplicated the entry')
+})
+
+check('a corrupt host index is rebuilt from the seals, leaving trashed chains out', () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-index-heal-'))
+  const workspace = mkdtempSync(join(tmpdir(), 'relay-index-heal-ws-'))
+  const local = ChainStore.forCwd(workspace)
+  const live = local.create({ objective: 'live chain', cwd: workspace })
+  const gone = local.create({ objective: 'trashed chain', cwd: workspace })
+  const seals = new SealStore(home)
+  seals.update(live.chainId, entry => {
+    entry.truthDir = local.truthDir
+    entry.relay = JSON.stringify(local.readChain(live.chainId))
+  })
+  seals.update(gone.chainId, entry => {
+    entry.truthDir = local.truthDir
+    entry.relay = JSON.stringify(local.readChain(gone.chainId))
+    entry.trashed = true
+  })
+  writeFileSync(join(home, 'index.json'), '\0'.repeat(1075))
+  const index = new ChainIndex(home)
+  assert.deepEqual(index.entries().map(entry => entry.chainId), [live.chainId])
+  assert.equal(index.locate(live.chainId), local.truthDir)
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'index.json'), 'utf8')).chains.map(entry => entry.chainId), [live.chainId])
+  assert.equal(index.entries().map(entry => entry.chainId).length, 1, 'the repaired index is read back')
+  assert.ok(readdirSync(home).some(name => name.startsWith('index.json.corrupt-')), 'the corrupt file is kept for diagnosis')
+})
+
+check('remember merges a new chain into a corrupt index rebuilt from the seals', () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-index-merge-'))
+  const sealedWorkspace = mkdtempSync(join(tmpdir(), 'relay-index-merge-sealed-'))
+  const sealedStore = ChainStore.forCwd(sealedWorkspace)
+  const sealed = sealedStore.create({ objective: 'sealed chain', cwd: sealedWorkspace })
+  const seals = new SealStore(home)
+  seals.update(sealed.chainId, entry => {
+    entry.truthDir = sealedStore.truthDir
+    entry.relay = JSON.stringify(sealedStore.readChain(sealed.chainId))
+  })
+  writeFileSync(join(home, 'index.json'), '\0'.repeat(1075))
+  const otherWorkspace = mkdtempSync(join(tmpdir(), 'relay-index-merge-new-'))
+  const otherStore = ChainStore.forCwd(otherWorkspace)
+  const added = otherStore.create({ objective: 'new chain', cwd: otherWorkspace })
+  const index = new ChainIndex(home)
+  index.remember(otherStore.readChain(added.chainId))
+  assert.deepEqual(new Set(index.entries().map(entry => entry.chainId)), new Set([sealed.chainId, added.chainId]))
+})
+
+check('the panel list after a restart still shows the chain when the host index was zeroed', () => {
+  const world = fakeWorld()
+  const indexFile = world.engine.chainIndex.file
+  writeFileSync(indexFile, '\0'.repeat(1075))
+  const restarted = world.rebuild()
+  assert.deepEqual(restarted.status().map(chain => chain.chainId), [world.chain.chainId])
+  assert.equal(JSON.parse(readFileSync(indexFile, 'utf8')).chains.length, 1)
+  restarted.dispose()
 })
 
 /** Build a fake agent and the services the engine reads. */
