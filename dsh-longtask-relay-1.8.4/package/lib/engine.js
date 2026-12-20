@@ -1938,7 +1938,9 @@ export class RelayEngine {
   pruneToolResults(agent, { blocks, force = false } = {}) {
     const session = agent?.session
     if (session === undefined) return 0
-    const pruner = this.ctx.get('toolResultPruner')
+    // DSH web/desktop mounts the tool-result pruner inside each agent preset's isolated
+    // scope, not at the Host root: prefer the live agent's own context and fall back to root.
+    const pruner = this.scopedService(agent, 'toolResultPruner')
     if (typeof pruner?.pruneSession !== 'function') return 0
     try {
       if (!force && Array.isArray(blocks) && blocks.length > 0 && typeof pruner.measureContent === 'function') {
@@ -1987,6 +1989,24 @@ export class RelayEngine {
   }
 
   /**
+   * Resolve a service from an agent's scoped context first, then from the plugin's root
+   * context. Host-level DSH rows such as toolResultPruner/compaction live in the agent
+   * preset scope; root-only test hosts and older compositions still resolve at the root.
+   * @param {object|undefined} agent - live agent whose ctx may own the service.
+   * @param {string} name - service key.
+   * @returns {object|undefined} service instance.
+   */
+  scopedService(agent, name) {
+    try {
+      const scoped = agent?.ctx?.get?.(name)
+      if (scoped !== undefined) return scoped
+    } catch {
+      /* fall through to the plugin root */
+    }
+    return this.ctx.get(name)
+  }
+
+  /**
    * Explicit native compaction for one live relay session. DSH's compactNow is an idle
    * maintenance transaction that summarizes useful history even below automatic thresholds;
    * it is the manual fallback for a session that must keep its context instead of handing off.
@@ -1999,7 +2019,7 @@ export class RelayEngine {
     if (target === undefined || target === null) {
       throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no loaded session to compact`)
     }
-    const compaction = this.ctx.get('compaction')
+    const compaction = this.scopedService(target, 'compaction')
     if (typeof compaction?.compactNow !== 'function') {
       throw new RelayError(RELAY_CODES.invalid, 'this Host does not offer native session compaction')
     }

@@ -9851,6 +9851,45 @@ await checkAsync('retiring a session drops held notices and inbox; pruner skips 
   assert.equal(pruneCalls, 2)
 })
 
+await checkAsync('scoped native services: pruner and compaction resolve from the agent preset context when the plugin root has none', async () => {
+  const world = fakeWorld()
+  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
+  world.engine.ctx.get = name => (name === 'toolResultPruner' || name === 'compaction') ? undefined : originalGet(name)
+  let pruneCalls = 0
+  const pruner = {
+    config: { thresholdChars: 10, headChars: 6, tailChars: 2 },
+    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
+    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 20 } },
+  }
+  const compactionCalls = []
+  world.oldAgent.ctx = {
+    get: name => name === 'toolResultPruner'
+      ? pruner
+      : name === 'compaction'
+        ? { async compactNow(agent, signal) { compactionCalls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { summary: [] } } }
+        : undefined,
+  }
+  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
+  assert.equal(pruneCalls, 0, 'a small result skips the scoped pruner too')
+  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(20) }] }), 20)
+  assert.equal(pruneCalls, 1, 'the pruner comes from the agent preset scope, not the disabled root')
+  assert.deepEqual(world.engine.pruneStats.get('session-old'), { runs: 1, charsRemoved: 20 })
+  let maintenance = 0
+  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
+  const compacted = await world.engine.compactNow({ agent: world.oldAgent })
+  assert.equal(compacted.compacted, true)
+  assert.equal(compacted.chainId, world.chain.chainId)
+  assert.equal(maintenance, 1)
+  assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
+  world.oldAgent.ctx = { get: () => { throw new Error('scope is torn down') } }
+  world.engine.ctx.get = originalGet
+  world.engine.ctx.get = name => name === 'toolResultPruner'
+    ? { ...pruner, pruneSession: () => ({ charsRemoved: 7 }) }
+    : originalGet(name)
+  assert.equal(world.engine.pruneToolResults(world.oldAgent), 7, 'a failing scoped lookup falls back to the root service')
+  world.engine.dispose()
+})
+
 rmSync(workspace, { recursive: true, force: true })
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`)
