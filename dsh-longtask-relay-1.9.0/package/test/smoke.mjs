@@ -903,13 +903,19 @@ await checkAsync('a handoff seeds a goal on the successor when configured', asyn
   assert.ok(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'goal.seeded'))
 })
 
-await checkAsync('the successor gets no goal by default', async () => {
+await checkAsync('the successor gets a native goal by default, without any legacy seeding switch', async () => {
   const world = fakeWorld()
   world.setRatio(0.7)
   await world.engine.evaluate(world.oldAgent)
   world.engine.statsFor('session-old').ready = true
   await world.engine.evaluate(world.oldAgent)
-  assert.ok(!world.calls.some(call => call.kind === 'goal-create'))
+  const seeded = world.calls.find(call => call.kind === 'goal-create')
+  assert.ok(seeded !== undefined, 'the native goal-round driver needs a goal on every successor')
+  assert.equal(seeded.agentId, 'session-new')
+  assert.equal(seeded.maxGoalRounds, 16)
+  const entry = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
+  assert.equal(entry.goalId, 'goal-seeded')
+  assert.equal(entry.goalSeeded, true)
 })
 
 await checkAsync('a handoff returns unfinished features the retiring head owns to the main line', async () => {
@@ -1308,7 +1314,7 @@ await checkAsync('clearing a blocker releases a pause the session reported itsel
 })
 
 await checkAsync('K14: a head nudged without progress since the last nudge waits 1, then 2 minutes for the next; progress starts the count again', async () => {
-  const world = fakeWorld({ autoContinue: true, maxAutoContinues: 20 })
+  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
   const chainId = world.chain.chainId
   const stats = world.engine.statsFor('session-old')
   const nudge = () => world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
@@ -1361,7 +1367,7 @@ await checkAsync('K8: while the head\'s window is gone no handoff is decided, ev
 })
 
 await checkAsync('clearing the auto-continue limit grants a new budget', async () => {
-  const world = fakeWorld({ autoContinue: true, maxAutoContinues: 2 })
+  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
   const chainId = world.chain.chainId
   const stats = world.engine.statsFor('session-old')
   stats.autoContinues = 2
@@ -2472,7 +2478,7 @@ await checkAsync('the handoff limit pauses the chain instead of failing it', asy
 })
 
 await checkAsync('autoContinue nudges an idle chain head once', async () => {
-  const world = fakeWorld({ autoContinue: true })
+  const world = fakeWorld({ goalService: false, autoContinue: true })
   world.setRatio(0.2)
   await world.engine.evaluate(world.oldAgent)
   assert.ok(world.calls.some(call => /<relay_continue>/.test(call.text ?? '')))
@@ -2480,7 +2486,7 @@ await checkAsync('autoContinue nudges an idle chain head once', async () => {
 })
 
 await checkAsync('UI13: a head evaluated for the first time after a restart starts from the continues the audit already holds', async () => {
-  const world = fakeWorld({ autoContinue: true, maxAutoContinues: 1 })
+  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 1 })
   world.engine.record(world.local, world.chain.chainId, { kind: 'session.continued', actor: 'system', detail: { feature: 'F001', count: 1 } })
   world.setRatio(0.2)
   await world.engine.evaluate(world.oldAgent)
@@ -2490,7 +2496,7 @@ await checkAsync('UI13: a head evaluated for the first time after a restart star
 })
 
 await checkAsync('autoContinue stops at the configured limit', async () => {
-  const world = fakeWorld({ autoContinue: true, maxAutoContinues: 1 })
+  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 1 })
   world.setRatio(0.2)
   await world.engine.evaluate(world.oldAgent)
   await world.engine.evaluate(world.oldAgent)
@@ -2847,7 +2853,7 @@ await checkAsync('UI11: a worker nobody evaluates any more (its query ended befo
 })
 
 await checkAsync('UI13: after a restart the continue budget is rebuilt from the audit: a head counts since it became the head or the limit was cleared, a worker counts its own', async () => {
-  const head = fakeWorld({ autoContinue: true, maxAutoContinues: 2 })
+  const head = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
   const chainId = head.chain.chainId
   const note = (world, detail, kind = 'session.continued') => world.engine.record(world.local, world.chain.chainId, { kind, actor: 'system', detail })
   note(head, { feature: 'F001', count: 1 })
@@ -3450,11 +3456,13 @@ await checkAsync('a goal with no rounds left is not inherited and is not replace
   assert.equal(entry.goalId, undefined)
 })
 
-await checkAsync('inheritGoal=false inherits nothing and keeps the seeding behaviour', async () => {
+await checkAsync('inheritGoal=false inherits nothing and seeds a fresh chain goal for the successor', async () => {
   const off = fakeWorld({ inheritGoal: false })
   const offGoals = withGoals(off, { 'session-old': goalView() })
   await handOffOnce(off)
-  assert.equal(offGoals.ops('create').length, 0)
+  assert.equal(offGoals.ops('create').length, 1)
+  assert.match(offGoals.ops('create')[0].objective, /engine objective — relay chain/)
+  assert.equal(offGoals.ops('create')[0].maxGoalRounds, 16)
   assert.equal(auditOf(off, 'goal.inherited').length, 0)
 
   const seeded = fakeWorld({ inheritGoal: false, seedGoalOnHandoff: true })
@@ -3469,16 +3477,17 @@ await checkAsync('inheritGoal=false inherits nothing and keeps the seeding behav
   assert.equal(entry.goalId, 'goal-for-session-new')
 })
 
-check('auto-continue stands aside only for an armed goal', () => {
-  const run = activation => {
-    const world = fakeWorld({ autoContinue: true })
-    withGoals(world, { 'session-old': goalView({ activation }) })
+check('native goals own automatic continuation: the plugin fallback stands aside whenever the goals service exists', () => {
+  const run = (activation, goalService = true) => {
+    const world = fakeWorld({ goalService, autoContinue: true })
+    if (goalService) withGoals(world, { 'session-old': goalView({ activation }) })
     const chain = world.local.readChain(world.chain.chainId)
     world.engine.maybeAutoContinue(chain, world.local, world.oldAgent, world.engine.statsFor('session-old'))
     return world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length
   }
-  assert.equal(run('disarmed'), 1, 'a disarmed goal does not drive the session')
-  assert.equal(run('armed'), 0, 'an armed goal is already driving the session')
+  assert.equal(run('armed'), 0, 'an armed goal is driven natively')
+  assert.equal(run('disarmed'), 0, 'even a disarmed goal means the native driver owns the loop; the plugin does not double-run')
+  assert.equal(run(undefined, false), 1, 'only a host without the goals service falls back to the legacy nudge')
 })
 
 await checkAsync('a plugin-created goal is re-armed after a reload and nothing else is', async () => {
@@ -4415,12 +4424,12 @@ await checkAsync('launchCluster opens one worker per shared group and activates 
   assert.equal(plan.sets.length, 0)
 })
 
-await checkAsync('launchCluster creates no goals when clusterGoals is off, and keeps an existing head goal', async () => {
+await checkAsync('launchCluster seeds native goals regardless of the deprecated clusterGoals switch, and keeps an existing head goal', async () => {
   const off = clusterWorld({ clusterGoals: false })
   const offGoals = withGoals(off)
   proposeTwoGroups(off)
   await off.engine.launchCluster({ chainId: off.chain.chainId })
-  assert.equal(offGoals.ops('create').length, 0)
+  assert.deepEqual(offGoals.ops('create').map(op => op.agentId), ['session-w1', 'session-w2', 'session-head'], 'workers and the head get native goals even with the legacy switch off')
   const kept = clusterWorld()
   const keptGoals = withGoals(kept, { 'session-head': goalView() })
   proposeTwoGroups(kept)
@@ -4680,17 +4689,20 @@ await checkAsync('a cluster handoff re-seeds the head goal, keeps the workers vi
   assert.equal(world.calls.filter(call => call.kind === 'followup' && call.sessionId === newHead).length, 0)
 })
 
-await checkAsync('a cluster handoff creates no head goal when clusterGoals is off', async () => {
+await checkAsync('a cluster handoff seeds a fresh native head goal regardless of the deprecated clusterGoals switch', async () => {
   const world = clusterWorld({ clusterGoals: false })
   const goals = withGoals(world)
   proposeTwoGroups(world)
   await world.engine.launchCluster({ chainId: world.chain.chainId })
-  assert.equal(goals.ops('create').length, 0)
+  const before = goals.ops('create').length
+  assert.equal(before, 3, 'workers and head already have native goals')
   writeFreshBrief(world)
   const handed = await world.engine.handoff(world.local.readChain(world.chain.chainId), world.head, 'manual', world.local)
-  assert.equal(goals.ops('create').length, 0)
+  const creates = goals.ops('create')
+  assert.equal(creates.length, before + 1)
+  assert.equal(creates.at(-1).agentId, handed.newSessionId)
   const entry = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === handed.newSessionId)
-  assert.equal(entry.goalId, undefined)
+  assert.equal(entry.goalId, `goal-for-${handed.newSessionId}`)
 })
 
 await checkAsync('previewCluster reports conflicts with group positions and waiting groups, and writes nothing', async () => {
@@ -5766,7 +5778,9 @@ await checkAsync('a goal the user created on a worker is never paused, completed
   world.engine.reclaimDelegation({ agent: world.head, sessionId: 'session-w1' })
   passFeatures(world, ['F002', 'F003', 'F004', 'F005', 'F006'])
   assert.equal(world.engine.finish({ agent: world.head, evidence: 'all pass' }).ok, true)
-  for (const op of ['pause', 'resume', 'complete']) assert.deepEqual(goals.ops(op), [], `${op} must not touch a user goal`)
+  for (const op of ['pause', 'resume', 'complete']) {
+    assert.ok(goals.ops(op).every(entry => entry.agentId === 'session-head'), `${op} must not touch a user goal: ${JSON.stringify(goals.ops(op))}`)
+  }
 })
 
 await checkAsync('one evaluation re-arms the head goal and still opens a releasable waiting group', async () => {
@@ -6369,7 +6383,10 @@ await checkAsync('EFF1: a finish asked again on the same code re-runs only what 
   world.ran.length = 0
   const refused = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(refused.code, 'verify_failed', JSON.stringify(refused))
-  assert.deepEqual(world.ran.slice().sort(), [FLAG_CMD, world.full].sort(), 'the first finish runs everything')
+  assert.deepEqual(world.ran, [world.full], 'FLAG_CMD is reused from the passing run on the same content; only full runs')
+  const firstFinal = world.local.readAudit(world.chain.chainId, 100).filter(record => record.kind === 'verify.final').at(-1)
+  assert.equal(firstFinal.detail.runs.find(run => run.command === FLAG_CMD).reused, true)
+  assert.equal(firstFinal.detail.runs.find(run => run.command === world.full).reused, undefined)
   rmSync(world.flag)
   world.ran.length = 0
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
@@ -6384,14 +6401,15 @@ await checkAsync('EFF1 review: passes from a final run during which the code cha
   const world = gitGateWorld()
   await passAll(world)
   world.approveFull()
+  writeFileSync(join(world.chain.cwd, 'app.txt'), 'v2\n')
   writeFileSync(world.flag, 'x')
   const real = world.engine.runCommand
   world.engine.runCommand = async (command, options) => {
-    if (command === FLAG_CMD) writeFileSync(join(world.chain.cwd, 'app.txt'), 'edited meanwhile\n')
+    if (command === FLAG_CMD) writeFileSync(join(world.chain.cwd, 'app.txt'), 'v3\n')
     return real(command, options)
   }
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
-  writeFileSync(join(world.chain.cwd, 'app.txt'), 'v1\n') // back to what the run started from
+  writeFileSync(join(world.chain.cwd, 'app.txt'), 'v4\n') // a content neither run nor an earlier pass saw
   rmSync(world.flag)
   world.engine.runCommand = real
   world.ran.length = 0
@@ -7699,7 +7717,8 @@ await checkAsync('kadda F004: a feature review a relayd restart carried over and
   assert.deepEqual(closed, ['session-idle'], 'the one that runs nothing is closed; the kept one is not')
   assert.ok(world.engine.audit(world.chain.chainId, 50).some(record => record.kind === 'feature-review.adopted' && record.detail.id === 'F001'))
   await new Promise(resolve => setTimeout(resolve, 100))
-  assert.deepEqual(opened.map(request => request.purpose), ['review'], 'only F002 is reviewed again, not F001')
+  assert.equal(opened.length, 1, 'only F002 is reviewed again, not F001')
+  assert.equal(opened[0].cwd, world.chain.cwd)
   const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(world.engine.featureReviewWaits.has('session-new'), false)
@@ -8031,7 +8050,7 @@ check('the start prompts have the plan checked against the code first: a code ma
 })
 
 await checkAsync('K40: a feature reported done whose command waits for approval is not nudged again; others still are; an approval wakes the head at once', async () => {
-  const world = gateWorld({ autoContinue: true, maxAutoContinues: 20 })
+  const world = gateWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
   const chainId = world.chain.chainId
   const stats = world.engine.statsFor('session-old')
   const nudge = () => {
@@ -8056,7 +8075,7 @@ await checkAsync('K40: a feature reported done whose command waits for approval 
 })
 
 await checkAsync('GitHub #34: a feature with an open verify proposal is not nudged, reported done or not; deciding the proposal lets it be nudged again', async () => {
-  const world = gateWorld({ autoContinue: true, maxAutoContinues: 20 })
+  const world = gateWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
   const chainId = world.chain.chainId
   const stats = world.engine.statsFor('session-old')
   const nudge = () => {
@@ -10009,6 +10028,160 @@ await checkAsync('preset-isolated services: native agentPresets.serviceFor bridg
   assert.equal(compacted.compacted, true)
   assert.equal(maintenance, 1)
   assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
+  world.engine.dispose()
+})
+
+await checkAsync('approval auto-resumes a worker blocked on verify approval, clearing only that blocker', async () => {
+  const world = gateWorld({ featureReview: false })
+  const chainId = world.chain.chainId
+  await world.engine.spawn({ agent: world.oldAgent, features: ['F001'] })
+  const workerId = world.local.readChain(chainId).sessions.find(session => session.parentSessionId === 'session-old').sessionId
+  assert.equal(workerId, 'session-new')
+  const workerCalls = []
+  world.newAgent.followup = (message) => { workerCalls.push(message?.content?.[0]?.text ?? '') }
+  world.engine.checkpoint({ agent: world.newAgent, blocked: true, blocker: { kind: 'external', who: 'human', action: 'approve the verify command in the panel' }, note: 'waiting for approval' })
+  let worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
+  assert.equal(worker.blocker.waitsFor, 'verify-approval', 'the blocker remembers it waits on verify approval')
+  const approved = world.remote.approveCommands(chainId, [FLAG_CMD])
+  assert.ok(approved.resumed.some(item => item.sessionId === workerId), 'the approval resumes the blocked worker')
+  worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
+  assert.equal(worker.blocker, null, 'the verify-approval blocker is cleared by the approval itself')
+  assert.ok(world.local.readAudit(chainId, 100).some(record => record.kind === 'blocker.cleared' && record.detail?.sessionId === workerId), 'the clearance is audited')
+  assert.ok(workerCalls.some(text => /relay_blocker_cleared|relay_worker_continue/.test(text)), JSON.stringify(workerCalls))
+  // An unrelated external blocker on the same worker is not cleared by a later approval.
+  world.engine.checkpoint({ agent: world.newAgent, blocked: true, blocker: { kind: 'external', who: 'human', action: 'rotate the staging password' }, note: 'waiting for password' })
+  worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
+  assert.equal(worker.blocker.waitsFor, undefined, 'a blocker not waiting on verify approval carries no such marker')
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
+  assert.equal(worker.blocker.action, 'rotate the staging password', 'an unrelated blocker stays')
+})
+
+await checkAsync('native subagent hosts a feature reviewer under the live head, registers it in the chain, and releases its activation on retirement', async () => {
+  const world = gateWorld({ featureReview: true })
+  const originalGet = world.engine.ctx.get
+  const started = []
+  const disposed = []
+  let finishResult
+  const result = new Promise(resolve => { finishResult = resolve })
+  const subagents = {
+    async startActivation(spec) {
+      started.push(spec)
+      return { childId: spec.childId, name: 'agent-1', messageId: 'm1', result, dispose: async () => { disposed.push(spec.childId) } }
+    },
+  }
+  world.engine.ctx.get = name => (name === 'subagents' ? subagents : originalGet(name))
+  const callsBefore = world.calls.length
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  const until = async (predicate) => { for (let i = 0; i < 200 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
+  await until(() => started.length === 1)
+  const spec = started[0]
+  assert.equal(spec.provider, 'spawn')
+  assert.equal(spec.parent.id, 'session-old', 'the live chain head is the native parent')
+  assert.match(spec.childId, /^session-/)
+  assert.equal(spec.delivery, 'caller', 'review verdicts return through relay_review, not the parent notice channel')
+  assert.match(spec.prompt[0].text, /<relay_feature_review>/)
+  const newCalls = world.calls.slice(callsBefore)
+  assert.equal(newCalls.some(call => call.kind === 'create'), false, 'no separate top-level session is opened for the reviewer')
+  assert.equal(newCalls.some(call => call.kind === 'prompt'), false, 'the prompt goes through startActivation, not sessionController.prompt')
+  const entry = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === spec.childId)
+  assert.equal(entry?.role, 'reviewer')
+  assert.equal(entry?.featureReview, 'F001')
+  assert.ok(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'feature-review.started' && record.detail?.sessionId === spec.childId))
+  const child = { id: spec.childId, session: { id: spec.childId, header: { cwd: world.chain.cwd } } }
+  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met', readScope: 'full' }, { agent: child })
+  assert.equal(verdict.ok, true, JSON.stringify(verdict))
+  await until(() => disposed.includes(spec.childId))
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+  finishResult({ stopReason: 'completed' })
+})
+
+await checkAsync('ensureHeadGoal gives a single-chain head a native goal and leaves an existing user goal alone', async () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  const id = world.engine.ensureHeadGoal(world.local.readChain(chainId), world.local, world.oldAgent)
+  assert.equal(id, 'goal-seeded')
+  const entry = world.local.readChain(chainId).sessions.find(session => session.sessionId === 'session-old')
+  assert.equal(entry.goalId, 'goal-seeded')
+  assert.equal(entry.goalSeeded, true)
+  assert.equal(world.calls.filter(call => call.kind === 'goal-create').length, 1)
+  const again = world.engine.ensureHeadGoal(world.local.readChain(chainId), world.local, world.oldAgent)
+  assert.equal(again, undefined)
+  assert.equal(world.calls.filter(call => call.kind === 'goal-create').length, 1)
+})
+
+check('DSH port: every chain member gets a native guard refusing direct writes to sealed truth files', () => {
+  const world = fakeWorld({ workerMcp: 'relay', cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const guards = []
+  const agent = {
+    id: 'session-old',
+    session: { id: 'session-old', header: { cwd: world.chain.cwd } },
+    ctx: { get: name => (name === 'tools' ? {
+      getAll: () => ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'].map(name => ({ name })),
+      names: () => ({ restrictable: ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'] }),
+      restrict: () => () => {},
+      guard: guard => { guards.push(guard); return () => {} },
+    } : undefined) },
+  }
+  world.engine.members.set('session-old', { chainId, truthDir: world.local.truthDir })
+  applyNativeToolPolicy(world.engine.ctx, world.engine, agent)
+  const truthDir = join(world.chain.cwd, '.relay', chainId)
+  const guard = guards.at(-1)
+  assert.equal(typeof guard, 'function')
+  assert.match(guard({ name: 'write', arguments: { file_path: join(truthDir, 'features.json') } }), /truth_source_protected/)
+  assert.match(guard({ name: 'edit', arguments: { file_path: join(truthDir, 'features.json') } }), /truth_source_protected/)
+  assert.match(guard({ name: 'write', arguments: { file_path: join(truthDir, 'relay.json') } }), /truth_source_protected/)
+  assert.match(guard({ name: 'apply_patch', arguments: { input: `*** Begin Patch\n*** Update File: .relay/${chainId}/features.json\n@@\n` } }), /truth_source_protected/, 'relative paths resolve against the session cwd')
+  assert.equal(guard({ name: 'write', arguments: { file_path: join(truthDir, 'PROGRESS.md') } }), undefined, 'progress notes stay writable')
+  assert.equal(guard({ name: 'write', arguments: { file_path: join(world.chain.cwd, 'src', 'app.js') } }), undefined)
+  world.engine.dispose()
+})
+
+check('truth tamper audit records before/after hashes and a compact diff summary', () => {
+  const world = sealedWorld()
+  handEditFeatures(world, (document) => {
+    document.features[0].passes = true
+    document.features[0].evidence = 'npm test exit 0: 12/12 passed'
+  })
+  world.local.readFeatures(world.chain.chainId)
+  const record = world.local.readAudit(world.chain.chainId, 100).find(entry => entry.kind === 'truth.tampered')
+  const evidence = record?.detail?.evidence?.find(entry => entry.file === 'features.json')
+  assert.ok(evidence !== undefined, JSON.stringify(record))
+  assert.match(evidence.sealedSha256, /^[0-9a-f]{64}$/)
+  assert.match(evidence.diskSha256, /^[0-9a-f]{64}$/)
+  assert.notEqual(evidence.sealedSha256, evidence.diskSha256)
+  assert.ok(evidence.lines.removed >= 1 && evidence.lines.added >= 1)
+  assert.equal(typeof evidence.firstDiff?.removed, 'string')
+  assert.equal(typeof evidence.firstDiff?.added, 'string')
+  assert.ok(evidence.lines.removed + evidence.lines.added >= 2, JSON.stringify(evidence.lines))
+  assert.equal(evidence.state, 'changed')
+})
+
+await checkAsync('verify result cache reuses a passing run on identical worktree content and invalidates on any file change', async () => {
+  const world = gitGateWorld()
+  const chainId = world.chain.chainId
+  const real = world.engine.runCommand
+  const runs = []
+  world.engine.runCommand = (command, options) => { runs.push(command); return real(command, options) }
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  await world.engine.verifyIdle(chainId)
+  assert.equal(runs.length, 1, 'the baseline ran the shared command once')
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true, evidence: 'exit 0, verified' }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  assert.equal(runs.length, 1, 'F001 reused the passing baseline run on unchanged content')
+  const ran = world.engine.audit(chainId).filter(record => record.kind === 'verify.ran').at(-1)
+  assert.equal(ran.detail.runs[0].reused, true)
+  assert.equal(ran.detail.runs[0].exitCode, 0)
+  assert.ok(world.feature('F001').passes)
+  writeFileSync(join(world.chain.cwd, 'new-file.txt'), 'changed code\n')
+  const second = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true, evidence: 'exit 0, verified' }] }, world.head)
+  assert.equal(second.ok, true, JSON.stringify(second))
+  assert.equal(runs.length, 2, 'an untracked file changed the worktree content, so the command ran again')
+  const ranSecond = world.engine.audit(chainId).filter(record => record.kind === 'verify.ran').at(-1)
+  assert.equal(ranSecond.detail.runs[0].reused, undefined)
   world.engine.dispose()
 })
 

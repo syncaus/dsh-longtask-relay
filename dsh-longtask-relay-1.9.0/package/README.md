@@ -57,7 +57,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 之后每完成一个功能，模型调用 `relay_checkpoint` 记录进度。会话空闲且上下文比例越过阈值时，插件先发一条收尾指令（做完当前单元、写进度、跑验证），下一轮空闲创建新会话并投递交接说明；新会话从真理源重建上下文，而不是复制旧对话。交接说明里带一份未完成功能的紧凑清单（id、标题、verify、files、deps），并要求只读 `HANDOFF.md` 的 `relay:state` 块和 `PROGRESS.md` 尾部；`decisions.md` / `traps.md` / `history.md` 用 `relay_recall` 检索，不整份读，`PLAN.md` / `features.json` 只在需要时读。交接时，退役链头名下仍未完成的功能会交回主线（审计记 `delegation.reclaimed`），新链头的「我的任务」能看到；已通过但挂在退役主线腿上的功能保留负责人，作为主线历史显示。每次交接，插件把上一份交接说明自动追加到 `history.md`。
 
-**并行与续跑**：`relay_spawn` 把一部分功能交给子会话并行做；子会话上下文吃紧时，插件让它收尾并把未完成的功能交还链（清掉分配、写 PROGRESS），而不是只能压缩。父会话可以用 `relay_control(action="reclaim")` 随时收回。打开 `autoContinue` 后，链头空闲且没有 goal 驱动时会自动续跑下一个未委派的功能，超过 `maxAutoContinues` 记阻塞并暂停链。
+**并行与续跑**：`relay_spawn` 把一部分功能交给子会话并行做；子会话上下文吃紧时，插件让它收尾并把未完成的功能交还链（清掉分配、写 PROGRESS），而不是只能压缩。父会话可以用 `relay_control(action="reclaim")` 随时收回。自动续行统一交给 DSH 原生 goal（`goal-round-driver`）：链头、worker 和交接后的新会话都会得到一个原生 goal，轮次上限是 `goalRoundsPerHandoff`；目标用完轮次后按原生 block 处理，插件不再并行维护第二套自动续跑循环（`autoContinue` / `maxAutoContinues` 仅在没有 goals 服务的旧宿主上作为回退，且不再出现在设置页）。
 
 交接前会检查 `HANDOFF.md` 是否新鲜：没有 `relay:state` 块、或内容还是当前会话接手时的那一份（按内容比对，不看文件时间，所以切分支、拷贝工作区不会被当成重写），就先收尾并给 `staleHandoffMinutes` 的宽限；仍不新鲜才交接，交接说明里会明确写"上一份已陈旧，以 PROGRESS / features / git 为准"。
 
@@ -81,8 +81,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 功能清单在启动那一刻冻结。规划阶段可以反复改清单、重新提交方案；启动之后再手改功能的 id 或标题会被拒绝。
 - worktree 组会真的在独立的 git worktree（分支 `relay/<链>/<组>`）里开会话并行做；要求工作区是 git 仓库、已跟踪文件没有未提交改动。组的功能全部通过后，`autoMergeOnFinish`（默认开）在结束链时自动合并；关掉则在面板逐个组点「合并到工作区」。合并冲突转成链头的阻塞；功能全部通过、只差合并的组在 `relay_finish` 时自动合并。没开成功的组可以在面板「重开这一组」。
 - 规划中的链不能暂停；规划时记的阻塞只显示、不改状态，但有未解除的阻塞时不能启动。规划会话上下文吃紧时也会收尾并自动交接给新的规划会话（链仍是「规划中」）；离开「规划中」只有两条路：启动，或删除这条链。
-- 开启 `clusterGoals`（默认开）时，启动会给主会话和每个子会话各建一个 goal，子会话不会跑一轮就停。子会话的 goal 跟着它的活走：手上没有未完成的功能、或链处于暂停时，它被暂停；链恢复运行且它还有活时恢复（只恢复插件暂停的，你手动暂停的不动）；链结束时标为完成；会话重新加载后恢复一次续行。子会话没加载时不处理，加载后补上。
-- 链头交接后仍然是一条集群链：新链头接手监督。`clusterGoals` 开着时会按 `goalRoundsPerHandoff` 给新链头建一个 goal（不受 `seedGoalOnHandoff` 限制），交接提示词会列出仍在跑的 worker 和它们未完成的功能，并要求复跑 verify；新链头的「下游」页签列出整条链的 worker（包括前任链头派出的）。worker 有功能通过时会收到一条 `<relay_worker_report>` 提醒去验收；只写进度、没有功能转通过的 checkpoint 不会打扰链头。worker 会话本身不会消失，也不重新洗牌。
+- 启动会给主会话和每个子会话各建一个原生 goal（不再受旧开关 `clusterGoals` / `seedGoalOnHandoff` 控制，旧配置键仍被接受但忽略），子会话不会跑一轮就停。子会话的 goal 跟着它的活走：手上没有未完成的功能、或链处于暂停时，它被暂停；链恢复运行且它还有活时恢复（只恢复插件暂停的，你手动暂停的不动）；链结束时标为完成；会话重新加载后恢复一次续行。子会话没加载时不处理，加载后补上。用户自己已经设在会话上的 goal 不会被覆盖。
+- 链头交接后仍然是一条集群链：新链头接手监督。交接总会按 `goalRoundsPerHandoff` 给新链头建一个新 goal（你自己建的 goal 在 `inheritGoal` 开着时沿用剩余轮次），交接提示词会列出仍在跑的 worker 和它们未完成的功能，并要求复跑 verify；新链头的「下游」页签列出整条链的 worker（包括前任链头派出的）。worker 有功能通过时会收到一条 `<relay_worker_report>` 提醒去验收；只写进度、没有功能转通过的 checkpoint 不会打扰链头。worker 会话本身不会消失，也不重新洗牌。
 
 ## 工具
 
@@ -125,18 +125,18 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 模型和人都不能再靠改文件或一句「做完了」结束一条链。从功能清单冻结到链完成，要过四道关：
 
-1. **真理源封存**。清单第一次被 `relay_checkpoint` 接受时（集群模式是启动那一刻），插件把 `features.json`、`PLAN.md`、`SPEC.md` 连同一直在维护的 `relay.json` 的规范化全文存一份到 `~/.dsh/longtask-relay/seals/`。之后插件每次读取都和这份封存比对（JSON 按键排序比，文本统一换行后比，git 换行转换不算改动）。发现不一致：
-   - 记一条 `truth.tampered` 审计，面板「需要你处理」里出现这条链；
+1. **真理源封存**。清单第一次被 `relay_checkpoint` 接受时（集群模式是启动那一刻），插件把 `features.json`、`PLAN.md`、`SPEC.md` 连同一直在维护的 `relay.json` 的规范化全文存一份到 `~/.dsh/longtask-relay/seals/`。同时插件用 DSH 原生 `agent.ctx.tools.guard()` 给链头、worker 和评审会话装上写前守卫：`write` / `edit` / `apply_patch` 直接改 `.relay/<chainId>/features.json` 或 `relay.json` 会被拒绝（`truth_source_protected`），必须走 `relay_checkpoint` / `relay_propose` / `relay_review`；shell 命令仍由封存兜底。之后插件每次读取都和这份封存比对（JSON 按键排序比，文本统一换行后比，git 换行转换不算改动）。发现不一致：
+   - 记一条 `truth.tampered` 审计（附每个变更文件的封存/磁盘 sha256、行数变化和首处差异摘要），面板「需要你处理」里出现这条链；
    - 引擎按封存版本判断（例如手写的 `status: "done"`、`passes: true`、`acceptedBy: "human"` 都不生效），磁盘上的改动原样保留作证据；
    - 这条链的所有工作区写入都被拒（`truth_tampered`），不监督、不交接，链头 goal 暂停；
    - 人在面板的篡改卡里对照两份内容，选「恢复封存版本」或「采纳磁盘改动」（必填理由，写进审计），链才继续。
    冻结时，清单里所有没有插件验证记录的 `passes: true` 一律打回 `false`，防止初始化会话在冻结前预置「已完成」。审计日志同时写一份到 `~/.dsh/longtask-relay/audit/`，面板和 `relay_audit` 读这份，工作区里的 `audit.jsonl` 被删改不影响记录。
-2. **插件执行验证命令**。见上文：`passes=true` 时插件亲自跑 verify，退出码 0 才通过。插件是在 Host 进程里执行命令的，不在会话沙箱里，所以每条命令第一次执行前要由人在面板的「验证命令」卡里批准（`requireCommandApproval`）；未批准时 checkpoint 返回 `verify_unapproved`，命令已经写进 `features.json`，模型继续做别的、稍后重试。功能的 `verify` 为空时可以在同一次 checkpoint 里补一条，同样走「先落盘、再由人批准」。**已经存在的命令工具改不了**（返回 `verify_locked`）：要换命令只能手改 `features.json` 里的 `verify`，再在面板的篡改卡里「采纳磁盘改动」并重新批准这条命令。批准按「命令 + 它验证的功能」记：后来新增的功能复用一条已批准的命令，也要重新批准。
-3. **finish 重跑 + 独立评审**。`relay_finish` 的门禁全过后，插件把所有功能的命令（去重）和 `verifyFull` 在当前状态下重跑一遍：某条功能的命令现在失败了，这条功能被重开（审计 `feature.regressed`），finish 被拒。全部通过后链进入「评审中」，插件新开一个**评审会话**（计划模式、只读，不是任何实现过的会话），给它 SPEC / PLAN / decisions 的路径和建链时记录的起点提交，要求它对照设计逐条判定 match / mismatch / missing，并列出设计里没有功能覆盖的需求，用 `relay_review` 提交：
+2. **插件执行验证命令**。见上文：`passes=true` 时插件亲自跑 verify，退出码 0 才通过。插件是在 Host 进程里执行命令的，不在会话沙箱里，所以每条命令第一次执行前要由人在面板的「验证命令」卡里批准（`requireCommandApproval`）；未批准时 checkpoint 返回 `verify_unapproved`，命令已经写进 `features.json`，模型继续做别的、稍后重试。功能的 `verify` 为空时可以在同一次 checkpoint 里补一条，同样走「先落盘、再由人批准」。**已经存在的命令工具改不了**（返回 `verify_locked`）：要换命令只能手改 `features.json` 里的 `verify`，再在面板的篡改卡里「采纳磁盘改动」并重新批准这条命令。批准按「命令 + 它验证的功能」记：后来新增的功能复用一条已批准的命令，也要重新批准。worker 因为等这条批准而挂起 external 阻塞时，批准命令（或批准 verify 提案、面板直接设定 verify）会自动清掉该 worker 的这条阻塞、恢复它的 goal 并唤醒它，不再需要人再点一次「继续」；与之无关的阻塞（例如等密码、等本人回复）不会被清掉。
+3. **finish 重跑 + 独立评审**。`relay_finish` 的门禁全过后，插件把所有功能的命令（去重）和 `verifyFull` 在当前状态下重跑一遍：某条功能的命令现在失败了，这条功能被重开（审计 `feature.regressed`），finish 被拒。成功跑过的验证结果按「工作区内容指纹 + 目录 + 命令」缓存，同一份代码上的 baseline、功能验证和终验不重复执行；任何已跟踪或未跟踪文件变化都会使指纹变化而重新运行。全部通过后链进入「评审中」，插件在活着的链头下启动一个**原生 subagent 评审员**（`startActivation` provider `spawn`、`delivery: caller`、独立只读工具策略，不是任何实现过的会话；无原生 subagent 服务的宿主回退为单独顶层评审会话），给它 SPEC / PLAN / decisions 的路径和建链时记录的起点提交，要求它对照设计逐条判定 match / mismatch / missing，并列出设计里没有功能覆盖的需求，用 `relay_review` 提交：
    - 全部 match 且没有未覆盖需求 → 进入「待验收」；
    - 有不一致或缺失 → 对应功能重开（发现写进 notes 和 `REVIEW.md`），未覆盖需求写进 PROGRESS，链回到进行中并唤醒链头会话；
    - 连续 `maxReviewRounds` 轮没通过 → 不再开新评审，直接交给人决定。
-   评审会话所有写工具都被拒（`reviewer_read_only`）。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来时链暂停在「评审会话未能启动」，面板可以「重新评审」。Host 不能新建会话时跳过评审直接待验收，面板标「未经独立评审」。
+   评审会话所有写工具都被拒（`reviewer_read_only`）；原生 subagent 评审员在评审结束、超时或被替换时随 activation 一起释放，不再留在侧栏。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来时链暂停在「评审会话未能启动」，面板可以「重新评审」。Host 不能新建会话且没有原生 subagent 服务时跳过评审直接待验收，面板标「未经独立评审」。
 4. **人工终验**。「待验收」的链只能由人在面板点「确认完成」变成已完成（这时才完成链头 goal），或「驳回」（必填理由，发给链头会话，评审轮数清零）回到进行中。
 
 这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`），改配置本身会写进宿主侧审计。
@@ -191,23 +191,23 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `wrapupTimeoutMinutes` | `10` | 收尾后空闲多久仍然强制交接 |
 | `staleHandoffMinutes` | `5` | 收尾后多久内必须写出新鲜的 HANDOFF；到期仍陈旧就带着警告交接 |
 | `stallMinutes` | `15` | 链头一直在跑，却这么久既没写真理源、也没有任何会话动作（消息、工具调用、后台作业事件）时，面板和 `relay_status` 标出「N 分钟无进展」（多半卡在一条长命令或后台作业里）；只做提示，不暂停、不交接 |
-| `autoContinue` | `false` | 链头空闲且无 goal 驱动时，自动续跑下一个功能；`autoHandoff` 关闭时不生效 |
-| `maxAutoContinues` | `20` | 每个会话自动续跑的次数上限，到顶记阻塞并暂停 |
+| `autoContinue` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时由 `goal-round-driver` 独占自动续行；仅无 goals 服务的旧宿主把它当回退开关 |
+| `maxAutoContinues` | `20` | 已废弃，仅与旧宿主回退 `autoContinue` 配套的续跑次数上限 |
 | `commitTruth` | `true` | 收尾/初始化提示里是否要求提交真理源；关掉只记录 sha256 |
 | `agentPreset` | 空 | 新会话使用的 preset；空表示继承当前会话 |
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
 | `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作直接失败并记为阻塞 |
 | `pauseGoalOnRetire` | `true` | 交接后暂停旧会话的 goal |
-| `seedGoalOnHandoff` | `false` | 交接后给新会话建一个 goal，让目标轮驱动继续跑；需要目标服务可用。集群链的链头例外：`clusterGoals` 开着时，交接总会给新链头建 goal |
-| `goalRoundsPerHandoff` | `16` | 给新会话 goal 分配的续轮上限 |
-| `inheritGoal` | `true` | 交接时新会话沿用你自己建的 goal，轮次只给剩余部分（上限减已用轮次），整条链共用一份轮次预算；插件按 `seedGoalOnHandoff` 建的 goal 不继承；关掉后不继承 |
+| `seedGoalOnHandoff` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时每个链头、worker 和交接后的新会话都会自动获得 goal |
+| `goalRoundsPerHandoff` | `16` | 给链头、worker 和交接后的新会话分配的 goal 续轮上限 |
+| `inheritGoal` | `true` | 交接时新会话沿用你自己建的 goal，轮次只给剩余部分（上限减已用轮次）；插件建的 goal 不继承，每次交接新建；关掉后统一新建 |
 | `rearmGoalOnReload` | `true` | Host 重启或插件重载后，恢复本插件建的 goal 的自动续行；用户自己建的 goal 不动 |
 | `maxClusterSessions` | `4` | 集群模式一次启动最多分几组 |
 | `worktreeRoot` | 空 | 工作树存放目录；留空放在仓库旁，可填仓库外的绝对路径 |
 | `worktreeReserveGiB` | `5` | 工作树所在卷保留的空闲空间 |
 | `worktreeBudgetGiB` | `2` | 每个工作树的估算预算，用于计算可用并发 |
 | `worktreeConcurrency` | `3` | 每条链同时活跃的独立工作树组上限 |
-| `clusterGoals` | `true` | 集群启动时给主会话和每个子会话各建一个 goal；集群链交接时也给新链头建一个 |
+| `clusterGoals` | `true` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时集群启动总会给主会话和子会话建 goal |
 | `inheritPlanMode` | `true` | 旧会话处于计划模式时，接力会话和子会话也以计划模式启动 |
 | `notifyOldSession` | `true` | 交接后给旧会话留一条退役说明 |
 | `pauseOnExternalBlocker` | `true` | 遇到「只有人能解」的阻塞（`kind=external`）时暂停该链 |
@@ -241,13 +241,13 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - **`passes` 由插件验证**：默认（`pluginVerify` 开）由插件执行 verify 命令判定，见「门禁」。关掉 `pluginVerify` 时退回旧规则：`evidence` 里要出现命令、退出码或计数，`relay_checkpoint` 写入 `passes=true` 时先挡一道（`evidence_too_weak`），`relay_finish` 再复核一遍。
 - **数字不许手写**：真理源里的计数必须来自 `statusCheck` 的输出引用，否则下一棒会把过时数字当事实。
 - **阻塞分三类**：`external`（等人：账号、机器、只有 owner 能做的决定）、`code`（等自己修）、`decision`（等一个选择）。`external` 会暂停链并写下「谁要做哪件事才解开」，避免继续开新会话空转；链头的 goal 会随链一起暂停，否则目标轮会绕过暂停继续给会话发指令。面板解除阻塞时一并恢复这个 goal。
-- **与桌面端目标功能的关系**：目标（goal）管一个会话内的自动续轮，接力管换会话，两者串行互补。开启 `seedGoalOnHandoff` 后，交接会给新会话按链目标和当前进度建一个 goal，新会话由目标轮驱动继续，而不是跑完交接说明就停住。反过来，链头会话的 goal 进入 `blocked` 时（例如轮次耗尽），链会被记为 external 阻塞并暂停；在目标条里恢复或清除 goal 后，链的这条阻塞会立即解除（不再等下一次空闲评估），恢复链时也会马上核对 goal 并清理这类过期阻塞。对插件按 `seedGoalOnHandoff` 建的 goal，把 `pauseOnExternalBlocker` 关掉时只记录阻塞、继续交接，让新会话重新拿到轮次预算。
+- **与桌面端目标功能的关系**：目标（goal）管一个会话内的自动续轮，接力管换会话，两者串行互补。有原生 goals 服务时，链头、worker 和交接后的新会话总会按链目标和当前进度建一个 goal，新会话由目标轮驱动继续；插件自己的自动续跑回退只在宿主没有 goals 服务时生效。反过来，链头会话的 goal 进入 `blocked` 时（例如轮次耗尽），链会被记为 external 阻塞并暂停；在目标条里恢复或清除 goal 后，链的这条阻塞会立即解除（不再等下一次空闲评估），恢复链时也会马上核对 goal 并清理这类过期阻塞。对插件建的 goal，把 `pauseOnExternalBlocker` 关掉时只记录阻塞、继续交接，让新会话重新拿到轮次预算。
 - **发现新工作只能追加**：`relay_checkpoint` 的 `addFeatures` 需要 `reason`，追加动作会写进 `PROGRESS.md`，让「初始化时没想到」这件事留下痕迹。
 
 ## 与目标模式、计划模式的配合
 
 - 收尾指令发出后和交接开始时，插件会取消旧会话 goal 的自动续行（只取消续行，goal 本身的阶段不变），避免旧会话在收尾后又被目标轮推着继续干活，或在新会话已经启动时多跑一轮。
-- 交接时新会话继承旧会话的 goal：你自己建的 goal 会被继承，目标不变、轮次只给剩余部分；本会话显示的是它拿到的剩余额度。旧 goal 轮次用完时不继承，链记一条阻塞等你处理。插件按 `seedGoalOnHandoff` 建的 goal 不继承，每次交接照旧按 `goalRoundsPerHandoff` 新建；集群链例外：`clusterGoals` 开着时，即使 `seedGoalOnHandoff` 是关的，交接也会给新链头建 goal，否则没人验收 worker。你的 goal 处于阻塞或被你暂停时，不会被换成新建的 goal；阻塞的 goal 在交接后还会留下一条阻塞，等你处理。`inheritGoal` 关掉后回到 `seedGoalOnHandoff` 的旧行为（集群链仍按 `clusterGoals` 建链头 goal）。
+- 交接时新会话继承旧会话的 goal：你自己建的 goal 会被继承，目标不变、轮次只给剩余部分；本会话显示的是它拿到的剩余额度。旧 goal 轮次用完时不继承，链记一条阻塞等你处理。插件建的 goal 不继承，每次交接都按 `goalRoundsPerHandoff` 新建（链头、worker 一律如此，不论旧配置 `seedGoalOnHandoff` / `clusterGoals`）。你的 goal 处于阻塞或被你暂停时，不会被换成新建的 goal；阻塞的 goal 在交接后还会留下一条阻塞，等你处理。`inheritGoal` 关掉后一律新建链 goal。
 - 本插件建的 goal 在 Host 重启或插件重载后会被恢复自动续行；用户自己建的 goal 不动。链进入评审或待验收时，链头 goal 先暂停；人在面板确认完成时，本插件建的 goal 一并标为完成；评审不通过或被驳回时 goal 恢复。
 - 在面板里暂停一条链会同时暂停链头会话的 goal，恢复链时把这个 goal 一并恢复；会话自己调用 `relay_control` 暂停链不动 goal。
 - 旧会话处于计划模式时，接力会话和子会话也以计划模式启动。

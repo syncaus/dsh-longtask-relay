@@ -48,9 +48,9 @@ export const DEFAULT_CONFIG = Object.freeze({
    * accepted anyway (the handoff brief then carries a warning).
    */
   staleHandoffMinutes: 5,
-  /** Whether the supervisor nudges an idle chain head to keep going. relayd runs with true (server.js CLAUDE_DEFAULTS). */
+  /** Legacy fallback only: nudge an idle head when the Host mounts no native goals service. Ignored when goals exists. */
   autoContinue: false,
-  /** Automatic continuations allowed per session before a blocker is recorded. */
+  /** Legacy fallback budget with autoContinue (hosts without native goals only). */
   maxAutoContinues: 20,
   /** Whether wrap-up and initialization prompts tell the session to commit. */
   commitTruth: true,
@@ -74,14 +74,9 @@ export const DEFAULT_CONFIG = Object.freeze({
   workerApproval: 'never',
   /** Whether to pause an armed goal on the retired session. */
   pauseGoalOnRetire: true,
-  /**
-   * Whether the handoff successor gets a goal of its own.
-   * A goal keeps the DSH goal-round driver continuing the session between turns;
-   * without one the successor runs the handoff prompt and then stops, which
-   * leaves an unattended chain idle until a human writes again.
-   */
+  /** Deprecated, accepted for old profiles: every head and handoff successor now gets a native goal when the goals service exists. */
   seedGoalOnHandoff: false,
-  /** Goal-round cap given to a seeded goal. */
+  /** Goal-round cap given to a plugin-seeded goal (head, handoff successor, worker). */
   goalRoundsPerHandoff: 16,
   /**
    * Whether a handoff successor gets a goal with the retiring session's objective and its
@@ -128,7 +123,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   worktreeBudgetGiB: 2,
   /** Most active independent worktree groups per chain. */
   worktreeConcurrency: 3,
-  /** Whether a cluster launch gives the planning session and each launched worker a goal. */
+  /** Deprecated, accepted for old profiles: native goals are always seeded when the goals service exists. */
   clusterGoals: true,
   /**
    * Whether the plugin runs a feature's verify command itself before it may pass, and re-runs every
@@ -241,7 +236,7 @@ function issueFor(name, value) {
     if (!Number.isInteger(value) || value < 1 || value > 20) return `${name} must be an integer from 1 to 20`
     return undefined
   }
-  if (name === 'handoffAfterCompactions' || name === 'hardCompactions' || name === 'goalRoundsPerHandoff') {
+    if (name === 'handoffAfterCompactions' || name === 'hardCompactions' || name === 'goalRoundsPerHandoff') {
     if (!Number.isInteger(value) || value < 1) return `${name} must be an integer of at least 1`
     return undefined
   }

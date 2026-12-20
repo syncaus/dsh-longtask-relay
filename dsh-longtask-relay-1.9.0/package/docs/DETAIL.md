@@ -69,10 +69,10 @@
 2. 插件注入一条收尾指令：做完当前功能、重写 `PROGRESS.md`、跑一次验证、重写 `HANDOFF.md`，不要开始新功能。
 3. 收尾轮结束、会话再次空闲（或模型调用 `relay_checkpoint(ready=true)`；`ready` 要求 `HANDOFF.md` 里已经有 `relay:state` 块，并且内容不再是本会话接手时的那一份，否则被拒绝，避免空交接或把上一棒的说明原样交下去）。
 4. 插件创建新会话：同一工作目录、同一 preset，命名成「任务 · 接力 N」，加入同一工作区。
-5. 投递交接说明：目标、链 id、交接序号、真理源绝对路径、当前进度、下一件事、热身步骤（读三份文件、跑验证）、以及「一次只做一个功能」的规则。开启 `seedGoalOnHandoff` 时，还会按链目标和当前进度给新会话建一个 goal，交给目标轮驱动继续。
+5. 投递交接说明：目标、链 id、交接序号、真理源绝对路径、当前进度、下一件事、热身步骤（读三份文件、跑验证）、以及「一次只做一个功能」的规则。有原生 goals 服务时，插件总会按链目标和当前进度给新会话建一个 goal，交给原生 goal-round-driver 继续（旧的 `seedGoalOnHandoff` 开关只被兼容接受，不再起作用）。
 6. 旧会话收到退役说明，其 goal 被暂停，不再参与判定。插件同时把旧会话写的 `HANDOFF.md` 全文追加到 `history.md`（带会话 id、交接原因、时间），所以更早的交接不会因为 `HANDOFF.md` 被覆盖而丢失；新会话用 `relay_recall` 按关键词检索这些历史，而不是全量读。
 
-与目标模式、计划模式的关系：收尾指令发出后和交接开始时，插件取消旧会话 goal 的自动续行，防止旧会话在收尾后继续被目标轮驱动。新会话继承你自己建的 goal，轮次只给剩余部分（`inheritGoal`），没有剩余轮次就不继承并记一条阻塞；本插件建的 goal 不继承，每次交接重新建；本插件建的 goal 在每次会话加载时各恢复一次续行（`rearmGoalOnReload`，不是每次空闲都恢复），链进入评审 / 待验收时暂停，你在面板确认完成时标为完成，面板暂停 / 恢复链时同步暂停 / 恢复它。旧会话处于计划模式时新会话也以计划模式启动（`inheritPlanMode`），而计划模式下不能 `relay_start`，批准后的计划写进 `PLAN.md`。
+与目标模式、计划模式的关系：收尾指令发出后和交接开始时，插件取消旧会话 goal 的自动续行，防止旧会话在收尾后继续被目标轮驱动。新会话继承你自己建的 goal，轮次只给剩余部分（`inheritGoal`），没有剩余轮次就不继承并记一条阻塞；本插件建的 goal 不继承，每次交接重新建；本插件建的 goal 在每次会话加载时各恢复一次续行（`rearmGoalOnReload`，不是每次空闲都恢复），链进入评审 / 待验收时暂停，你在面板确认完成时标为完成，面板暂停 / 恢复链时同步暂停 / 恢复它。旧会话处于计划模式时新会话也以计划模式启动（`inheritPlanMode`），而计划模式下不能 `relay_start`，批准后的计划写进 `PLAN.md`。自动续行只由原生 goal-round-driver 驱动；插件自有的续跑回退仅在没有 goals 服务的旧宿主上生效。
 
 链头会话的 goal 如果进入 `blocked`（例如轮次耗尽），插件把它记成 external 阻塞并暂停链；在目标条里恢复或清除 goal 后，这条阻塞会自动解除。`pauseOnExternalBlocker=false` 时只记录阻塞、继续交接，让新会话拿到新的轮次预算；这只适用于插件自己建的 goal。你自己建的 goal 处于 `blocked` 时，交接后会留下一条阻塞，不会换成新 goal。
 
@@ -86,7 +86,7 @@
 | 成功压缩 ≥ `handoffAfterCompactions` 且比例 ≥ `compactedRatioFloor` | 进入收尾（压缩过说明吃紧过） |
 | 成功压缩 ≥ `hardCompactions`（默认 2） | 不等边界直接交接；若 HANDOFF 陈旧则先收尾 |
 | 已收尾，且 `ready=true` / 比例 ≥ `handoffRatio`（默认 0.70）/ 空闲超 `wrapupTimeoutMinutes` / 陈旧宽限到期 | 交接（陈旧时交接说明带警告） |
-| 链头空闲、无 blocker、无 goal 驱动且 `autoContinue` 开启 | 续跑下一个未委派功能，超过 `maxAutoContinues` 记阻塞 |
+| 链头有原生 goal 且仍有轮次（由 DSH goal-round-driver 驱动） | 新会话自动续跑下一个未委派功能；轮次耗尽由原生 goal 记 blocker，插件按原逻辑交接或等人处理 |
 | worker 上下文比例 ≥ `wrapupRatio` 或压缩达到 `hardCompactions` | 让它收尾并交还未完成的功能 |
 
 判定只在会话**完全空闲**（没有排队的下一步输入）时进行，所以不会打断正在输入的人类。每次判定之间有 `cooldownMs` 冷却；被冷却挡掉的判定会补一次，收尾后还会挂一个 `wrapupTimeoutMinutes` 的到期重评，插件重载时会按持久化的 `wrapupAt` 重新挂上。

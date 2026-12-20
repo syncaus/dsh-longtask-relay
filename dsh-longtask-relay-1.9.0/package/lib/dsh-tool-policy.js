@@ -11,6 +11,7 @@
  * `agent.ctx.tools.guard()` from @deepseek-ai/dsh-tools. Both are owned by the
  * agent's scoped context and also released explicitly by the engine.
  */
+import { isAbsolute, relative, resolve } from 'node:path'
 
 const REVIEW_ALLOW = new Set([
   'read', 'read_image', 'glob', 'grep',
@@ -18,6 +19,68 @@ const REVIEW_ALLOW = new Set([
 ])
 
 const MCP_PREFIX = 'mcp__'
+
+/** Truth files only the plugin may write: the feature contract and its chain metadata. */
+const PROTECTED_TRUTH_FILES = new Set(['features.json', 'relay.json'])
+
+/** Normalize one path for containment comparison; Windows paths are case-insensitive. */
+function normalizedPath(path) {
+  const absolute = resolve(path)
+  return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
+
+/** Whether `file` resolves inside directory `dir`. */
+function isInside(dir, file) {
+  const rel = relative(normalizedPath(dir), normalizedPath(file))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+/**
+ * Files a file-writing tool call names. Only the native file tools whose
+ * arguments carry a path are covered; shell commands remain the seal's job.
+ * @param {object} execution - native ToolExecution handed to tools.guard().
+ * @returns {Array<string>} target paths as written by the model.
+ */
+function writeTargets(execution) {
+  const name = execution?.name ?? execution?.definition?.name
+  const args = execution?.arguments ?? execution?.args ?? {}
+  if (name === 'write' || name === 'edit') return typeof args.file_path === 'string' && args.file_path.length > 0 ? [args.file_path] : []
+  if (name === 'apply_patch' && typeof args.input === 'string') {
+    const targets = []
+    for (const line of args.input.split(/\r?\n/)) {
+      const match = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line) ?? /^\*\*\* Move to: (.+)$/.exec(line)
+      if (match !== null && match[1].trim().length > 0) targets.push(match[1].trim())
+    }
+    return targets
+  }
+  return []
+}
+
+/**
+ * Guard callback denying direct model writes to the chain's protected truth files.
+ * @param {object} chain - chain record.
+ * @param {object} membership - { chain, store } from engine.locate().
+ * @param {object} agent - live agent.
+ * @returns {(execution: object) => string|undefined} guard.
+ */
+function truthGuard(chain, membership, agent) {
+  const truthRoot = typeof membership?.store?.truthDir === 'string' ? membership.store.truthDir : chain?.truthDir
+  const chainDir = typeof truthRoot === 'string' && typeof chain?.chainId === 'string' ? resolve(truthRoot, chain.chainId) : undefined
+  const base = agent?.session?.header?.cwd ?? chain?.cwd ?? process.cwd()
+  return (execution) => {
+    if (chainDir === undefined) return undefined
+    for (const target of writeTargets(execution)) {
+      const file = isAbsolute(target) ? target : resolve(base, target)
+      const inside = isInside(chainDir, file)
+      if (!inside) continue
+      const rel = relative(normalizedPath(chainDir), normalizedPath(file)).split('\\').join('/')
+      const top = rel.split('/')[0]
+      if (!PROTECTED_TRUTH_FILES.has(top)) continue
+      return `truth_source_protected: ${rel} is written only by the relay plugin; change features through relay_checkpoint / relay_propose / relay_review, never with ${execution?.name ?? 'a file tool'}`
+    }
+    return undefined
+  }
+}
 
 function releasePrevious(engine, agentId) {
   const previous = engine.toolRestrictions?.get(agentId)
@@ -51,10 +114,6 @@ export function applyNativeToolPolicy(ctx, engine, agent) {
   const reviewer = entry.role === 'reviewer'
   const workerRelay = !reviewer && typeof entry.parentSessionId === 'string'
     && (chain.workerMcp ?? engine.config.workerMcp ?? 'all') === 'relay'
-  if (!reviewer && !workerRelay) {
-    releasePrevious(engine, agent.id)
-    return
-  }
   // Restrict and guard MUST be called on the agent's scoped tools service: the
   // plugin-root service is unscoped and restrict() would throw there.
   const tools = agent.ctx?.get?.('tools')
@@ -118,20 +177,25 @@ export function applyNativeToolPolicy(ctx, engine, agent) {
       }))
     } else {
       const mcpNames = [...new Set([...names, ...restrictable])].filter(name => name.startsWith(MCP_PREFIX))
-      if (mcpNames.length > 0 && typeof tools.restrict === 'function') {
+      if (workerRelay && mcpNames.length > 0 && typeof tools.restrict === 'function') {
         try {
           next.push(tools.restrict({ deny: mcpNames }))
         } catch (error) {
           engine.warn(`could not hide MCP tools for worker ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
-      next.push(tools.guard((execution) => {
-        const name = execution?.name ?? execution?.definition?.name
-        if (typeof name === 'string' && name.startsWith(MCP_PREFIX)) {
-          return 'worker_mcp_hidden: this worker was started with workerMcp=relay'
-        }
-        return undefined
-      }))
+      if (workerRelay) {
+        next.push(tools.guard((execution) => {
+          const name = execution?.name ?? execution?.definition?.name
+          if (typeof name === 'string' && name.startsWith(MCP_PREFIX)) {
+            return 'worker_mcp_hidden: this worker was started with workerMcp=relay'
+          }
+          return undefined
+        }))
+      }
+      // Every chain member (head, worker, handoff successor) is refused direct
+      // writes to the sealed feature contract; the seal stays the last line.
+      next.push(tools.guard(truthGuard(chain, membership, agent)))
     }
   } catch (error) {
     for (const dispose of next.reverse()) {

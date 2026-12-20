@@ -394,7 +394,6 @@ export const clusterMethods = {
       const preset = agentPreset ?? this.presetFor(parentAgent)
       const created = await this.createSession(controller, {
         cwd: cwd ?? chain.cwd,
-        purpose: 'worker',
         parentSessionId: parentAgent?.session?.id,
         ...(preset === undefined ? {} : { agentPreset: preset }),
       })
@@ -449,7 +448,7 @@ export const clusterMethods = {
       }
 
       const setup = worktree === undefined ? undefined : await worktreeSetup(worktree.path).catch(() => undefined)
-      if(group) this.seedClusterWorkerGoal(chain,store,createdSessionId,group)
+      this.seedClusterWorkerGoal(chain,store,createdSessionId,group)
       const prompt = renderDelegationPrompt({
         chain,
         truthDir: join(store.truthDir, chain.chainId),
@@ -957,9 +956,9 @@ export const clusterMethods = {
       // native goals.create may replace a complete goal, and without a fresh one the new
       // head has no automatic continuation. Active/paused/blocked goals stay untouched.
       const existingHeadGoal = this.goalOf(head)
-      const headGoalId = this.config.clusterGoals && (existingHeadGoal === undefined || existingHeadGoal.phase === 'complete')
-        ? this.createChainGoal(chain, store, head)
-        : undefined
+    const headGoalId = (existingHeadGoal === undefined || existingHeadGoal.phase === 'complete')
+      ? this.createChainGoal(chain, store, head)
+      : undefined
       // The list that was validated is frozen with the state flip, not while planning and not before the groups opened:
       // a launch that opened nothing must leave the list editable. The sessions exist by now, so a fingerprint
       // that cannot be written only warns.
@@ -1913,16 +1912,19 @@ export const clusterMethods = {
    * @returns {void}
    */
   seedClusterWorkerGoal(chain, store, sessionId, group) {
-    if (!this.config.clusterGoals) return
     const goals = this.ctx.get('goals')
     const child = this.ctx.get('agents')?.get(sessionId)
-    if (goals === undefined || typeof goals.create !== 'function' || child === undefined) {
+    if (goals === undefined || typeof goals.create !== 'function' || typeof goals.get !== 'function' || child === undefined) {
       this.warn(`worker ${sessionId} has no goal: the goals service or the session is unavailable`)
       return
     }
     try {
+      // A goal the user already put on this session is theirs: never replace it.
+      const existing = this.goalOf(child)
+      if (existing !== undefined && existing.phase !== 'complete') return
+      const owned = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === sessionId).map(feature => feature.id)
       const view = goals.create(child, {
-        objective: `${chain.objective} — cluster group ${group.title}: features ${group.features.join(', ')}`,
+        objective: `${chain.objective} — ${group === undefined ? 'delegated work' : `cluster group ${group.title}`}: features ${(group?.features ?? owned).join(', ')}`,
         maxGoalRounds: this.config.goalRoundsPerHandoff,
       })
       if (typeof view?.id !== 'string') return
@@ -2089,8 +2091,9 @@ export const clusterMethods = {
    */
   maybeContinueWorker(chain, store, entry, agent, given) {
     const driver = this.ctx.get('goals')
-    const budget = agent && driver?.reserve && driver.get(agent)
-    if ((!this.config.autoContinue && !budget) || chain.status !== 'active') return
+    // Native goal-round-driver drives every worker that has a goal; the plugin's
+    // own nudge is only the legacy fallback on hosts without the goals service.
+    if ((typeof driver?.create === 'function' && typeof driver?.get === 'function') || !this.config.autoContinue || chain.status !== 'active') return
     if (!this.isWorker(entry) || (entry.retiredAt !== null && entry.retiredAt !== undefined)) return
     if (agent === undefined || agent.status !== 'idle' || agent.hasWork === true) return
     // A worker that reported a blocker waits for its answer (the head, or a human's clear), not for a nudge.
@@ -2143,7 +2146,6 @@ export const clusterMethods = {
     }
     const continueText = relayMessage(renderWorkerContinuePrompt({ chain, truthDir: join(store.truthDir, chain.chainId), features: owned, rulings: chain.standingRulings?.text }))
     try {
-      if (budget && !driver.reserve(agent)) return
       agent.followup(continueText)
     } catch (error) {
       this.warn(`could not queue the continue prompt for worker ${entry.sessionId}: ${error instanceof Error ? error.message : String(error)}`)

@@ -820,11 +820,15 @@ export class RelayEngine {
     }
     /** The verify work queued per chain, so runs in one workspace never overlap. @type {Map<string, Promise<unknown>>} */
     this.verifyQueues = new Map()
+    /** Successful verify runs by worktree content fingerprint + cwd + command, so identical code is not verified twice. */
+    this.verifyResultCache = new Map()
     /** OPT11: per chain, the feature reviews in line; and per review session, what its verdict resolves. */
     this.featureReviewQueues = new Map()
     /** Per chain, the feature review lane: running feature ids, queued jobs and its idle resolver. */
     this.featureReviewLanes = new Map()
     this.featureReviewWaits = new Map()
+    /** Native subagent reviewers started under the live chain head, by session id: { activation, abort }. */
+    this.reviewerActivations = new Map()
     /** GitHub #85: per `chainId\nhandoff` or `chainId\ngroup\nG2`, when it last found every session place taken. */
     this.slotWaiters = new Map()
     /** GitHub #85: per chain, the timer that tries its groups waiting for a session place again. */
@@ -905,7 +909,34 @@ export class RelayEngine {
    */
   handleTamper(chainId, files, store) {
     this.statusCache = null
-    this.record(store, chainId, { kind: 'truth.tampered', actor: 'system', detail: { files } })
+    const evidence = []
+    try {
+      const detail = this.guard.tamperDetail(chainId, store)
+      for (const entry of detail?.files ?? []) {
+        if (!files.includes(entry.file)) continue
+        const sha = text => typeof text === 'string' && text.length > 0 ? createHash('sha256').update(text).digest('hex') : null
+        const a = typeof entry.sealed === 'string' ? entry.sealed.split(/\r?\n/) : []
+        const b = typeof entry.disk === 'string' ? entry.disk.split(/\r?\n/) : []
+        let head = 0
+        while (head < a.length && head < b.length && a[head] === b[head]) head += 1
+        let tail = 0
+        while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1
+        const removed = a.slice(head, a.length - tail)
+        const added = b.slice(head, b.length - tail)
+        const clip = line => (line.length > 120 ? `${line.slice(0, 117)}...` : line)
+        evidence.push({
+          file: entry.file,
+          state: entry.state,
+          sealedSha256: sha(entry.sealed),
+          diskSha256: sha(entry.disk),
+          lines: { sealed: a.length, disk: b.length, removed: removed.length, added: added.length },
+          firstDiff: removed.length > 0 || added.length > 0 ? { removed: clip(removed[0] ?? ''), added: clip(added[0] ?? '') } : null,
+        })
+      }
+    } catch (error) {
+      this.warn(`could not build the tamper evidence for ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    this.record(store, chainId, { kind: 'truth.tampered', actor: 'system', detail: { files, ...(evidence.length > 0 ? { evidence } : {}) } })
     this.warn(`the truth source of ${chainId} was changed outside the plugin: ${files.join(', ')}`)
     let chain
     try {
@@ -1897,7 +1928,10 @@ export class RelayEngine {
    */
   cancelAgent(agentOrId, reason = 'relay session retired') {
     const agent = typeof agentOrId === 'string' ? this.ctx.get('agents')?.get?.(agentOrId) : agentOrId
-    if (agent === undefined || agent === null) return false
+    if (agent === undefined || agent === null) {
+      if (typeof agentOrId === 'string') this.releaseReviewerActivation?.(agentOrId, reason)
+      return false
+    }
     const sessionId = typeof agent.id === 'string' ? agent.id : agent.session?.id
     if (typeof sessionId === 'string') this.pendingNotices.delete(sessionId)
     let handled = false
@@ -1924,6 +1958,7 @@ export class RelayEngine {
     } catch (error) {
       this.warn(`could not clear the inbox of ${agent.id ?? 'session'}: ${error instanceof Error ? error.message : String(error)}`)
     }
+    if (typeof sessionId === 'string') this.releaseReviewerActivation?.(sessionId, reason)
     return handled
   }
 
@@ -2266,6 +2301,15 @@ export class RelayEngine {
     this.misses.delete(agent.session.id)
     // Retro P1: fresh supervisor state; what an earlier chain left here (a wrap-up sent, ready) is not this chain's.
     this.stats.set(agent.session.id, newStats())
+    // Native goals are the only automatic continuation loop on DSH 0.3: every
+    // head gets a goal at the start, not only a cluster head or a handoff successor.
+    if (!cluster) this.ensureHeadGoal(store.readChain(chain.chainId) ?? updated, store, agent)
+    // The head already existed before this chain; install its truth-file guard now.
+    try {
+      this.applyToolPolicy?.(agent)
+    } catch (error) {
+      this.warn(`could not apply the truth-file tool policy for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
     // Retro P1: a session an earlier chain retired (handed to a hosted head) works for this one now: without this its
     // host record stayed retired, every prompt for it was dropped and its handoff could not open.
     const controller = this.ctx.get('sessionController')
@@ -3027,6 +3071,11 @@ export class RelayEngine {
     const options = userWords === null ? blockerOptions(blocker) : null
     const optionActions = userWords === null ? blockerOptionActions(blocker) : null
     const recommend = userWords === null ? blockerRecommend(blocker) : null
+    // A worker whose verify commands wait for a human's approval is blocked on
+    // that approval, not on an unrelated question: remember why, so approving
+    // those commands later can clear this blocker and resume the worker itself.
+    const waitingVerifyApproval = blocker?.kind === 'external' && userWords === null
+      && typeof self.sessionId === 'string' && this.workerPendsVerifyApproval(chain, store, store.readFeatures(chain.chainId), self.sessionId)
     const entry = blocker === null ? null : {
       kind: blocker?.kind ?? null,
       who: userWords !== null ? 'human' : blocker?.who ?? (blocker?.kind === 'external' || options !== null ? 'human' : blocker === undefined ? null : 'model'),
@@ -3035,6 +3084,7 @@ export class RelayEngine {
       ...(optionActions === null ? {} : { optionActions }),
       ...(recommend === null ? {} : { recommend }),
       ...(userWords === null ? {} : { userWords }),
+      ...(waitingVerifyApproval ? { waitsFor: 'verify-approval' } : {}),
       since: new Date().toISOString(),
     }
     store.update(chain.chainId, record => {
@@ -5558,8 +5608,12 @@ export class RelayEngine {
   maybeAutoContinue(chain, store, agent, stats) {
     if (this.isUserInterrupted(chain, agent.id)) return
     const driver = this.ctx.get('goals')
-    const budget = driver?.reserve && driver.get(agent)
-    if (!this.config.autoContinue && !budget) return
+    // Native goal-round-driver owns automatic continuation whenever the goals
+    // service is present (DSH 0.3 base mounts it). The plugin's own nudge is a
+    // legacy fallback for hosts without that service only, and is never armed
+    // alongside it (two loops would double-run).
+    if (typeof driver?.create === 'function' && typeof driver?.get === 'function') return
+    if (!this.config.autoContinue) return
     if (agent.hasWork || agent.codexSuspended || agent.dispatchError || agent.waiting>0 || chain.pendingHandoff) return
     // GitHub #27: a mapping review round a restart interrupted: tell the head the one step that reopens it.
     if (chain.mappingReview?.status === 'running' && !this.mappingRuns.has(chain.chainId) && this.fingerprints.get(chain.chainId) === undefined && !stats.mappingNudged) {
@@ -5581,7 +5635,7 @@ export class RelayEngine {
       const goals = this.ctx.get('goals')
       const view = goals?.get?.(agent)
       // A disarmed goal does not drive the session, so only an armed one wins.
-      if (!driver?.reserve && view !== undefined && view.phase === 'active' && view.activation === 'armed') return
+      if (view !== undefined && view.phase === 'active' && view.activation === 'armed') return
     } catch {
       /* the goal service is optional */
     }
@@ -5647,10 +5701,6 @@ export class RelayEngine {
       rulings: chain.standingRulings?.text,
     }))
     try {
-      if (budget && !driver.reserve(agent)) {
-        if (this.goalOutOfRounds(agent)) this.scheduleEvaluate(agent.id, 100)
-        return
-      }
       agent.followup(continueText)
     } catch (error) {
       this.warn(`could not queue the continue prompt for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
@@ -6010,7 +6060,6 @@ export class RelayEngine {
         const preset = this.presetFor(oldAgent)
         const created = await this.createSession(controller, {
           cwd: chain.cwd,
-          purpose: 'handoff',
           fromSessionId: oldAgent.session.id,
           ...(options.takeoverVia ? { takeoverVia: options.takeoverVia } : {}),
           ...(preset === undefined ? {} : { agentPreset: preset }),
@@ -6376,20 +6425,17 @@ export class RelayEngine {
    */
   continueGoal(chain, store, oldAgent, newAgent) {
     if (newAgent === undefined) return {}
+    const goalsService = this.ctx.get('goals')
+    if (typeof goalsService?.get !== 'function' || typeof goalsService?.create !== 'function') return {}
     const previous = this.goalOf(oldAgent)
     const oldEntry = chain.sessions.find(session => session.sessionId === oldAgent.id)
     const recorded = previous !== undefined && oldEntry?.goalId === previous.id
     const seededPrevious = recorded && (oldEntry.goalSeeded === true
       || (oldEntry.goalSeeded === undefined && this.auditSeeded(store, chain.chainId, previous.id)))
-    if (!this.config.inheritGoal || previous === undefined || (seededPrevious && (!this.ctx.get('goals')?.reserve || this.config.seedGoalOnHandoff || chain.mode === 'cluster')) || previous.phase === 'complete') {
-      let id
-      if (this.config.seedGoalOnHandoff) {
-        id = this.seedGoal(chain, store, newAgent)
-      } else if (chain.mode === 'cluster' && this.config.clusterGoals) {
-        // Without this the new cluster head would stop after its first turn and
-        // nothing would verify the workers' reports.
-        id = this.createChainGoal(chain, store, newAgent)
-      }
+    // A plugin-seeded goal is replaced by a fresh one for the successor; a goal
+    // the user set is inherited with its remaining rounds when inheritGoal is on.
+    if (!this.config.inheritGoal || previous === undefined || seededPrevious || previous.phase === 'complete') {
+      const id = this.createChainGoal(chain, store, newAgent)
       return id === undefined ? {} : { goalId: id, seeded: true }
     }
     // From here the goal is the user's (or one inherited from the user's).
@@ -6533,8 +6579,35 @@ export class RelayEngine {
    * @returns {string|undefined} id of the created goal, when any.
    */
   seedGoal(chain, store, agent) {
-    if (!this.config.seedGoalOnHandoff || agent === undefined) return undefined
+    if (agent === undefined) return undefined
     return this.createChainGoal(chain, store, agent)
+  }
+
+  /**
+   * Give the chain head a native goal when it has none yet (or only a completed
+   * one). An active, paused or blocked goal the user started is left untouched.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - chain store.
+   * @param {object|undefined} agent - live head session.
+   * @returns {string|undefined} the goal the head now runs, when created.
+   */
+  ensureHeadGoal(chain, store, agent) {
+    if (agent === undefined) return undefined
+    const goals = this.ctx.get('goals')
+    if (typeof goals?.create !== 'function' || typeof goals?.get !== 'function') return undefined
+    const existing = this.goalOf(agent)
+    if (existing !== undefined && existing.phase !== 'complete') return undefined
+    const id = this.createChainGoal(chain, store, agent)
+    if (typeof id !== 'string') return undefined
+    store.update(chain.chainId, (record) => {
+      const entry = record.sessions.find(session => session.sessionId === agent.id)
+      if (entry !== undefined) {
+        entry.goalId = id
+        entry.goalSeeded = true
+      }
+    })
+    this.statsFor(agent.id).rearmChecked = true
+    return id
   }
 
   /**
@@ -6701,6 +6774,7 @@ export class RelayEngine {
     this.jobsById.clear()
     this.pendingNotices.clear()
     this.pruneStats.clear()
+    for (const sessionId of [...(this.reviewerActivations?.keys() ?? [])]) this.releaseReviewerActivation?.(sessionId, 'plugin disposed')
     this.locks.dispose()
     for (const timer of this.timers.values()) clearTimeout(timer.handle)
     this.timers.clear()
