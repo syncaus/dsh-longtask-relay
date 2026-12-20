@@ -137,11 +137,23 @@ export const reviewMethods = {
    * @param {object} input - spawn input.
    * @returns {Promise<{ sessionId: string, native: boolean }>} opened reviewer.
    */
-  async startReviewerSession({ chain, store, head, cwd, preset, prompt, requestId, label, register, unregister, shouldPrompt }) {
+  async startReviewerSession({ chain, store, head, cwd, preset, prompt, requestId, label, register, unregister, shouldPrompt, avoidBlockingGoal = false }) {
     const agents = this.ctx.get('agents')
     const parent = typeof chain.currentSessionId === 'string' ? agents?.get(chain.currentSessionId) : undefined
     const subagents = this.ctx.get('subagents')
-    if (subagents !== undefined && typeof subagents.startActivation === 'function' && parent !== undefined) {
+    // A native child of the head keeps the goal-round driver waiting for the
+    // whole subtree before it queues the head's next round. Background feature
+    // and mapping reviews must not hold up the head that way; only a head with
+    // no actively driving goal (or a paused/reviewing chain) hosts them natively.
+    let headDrivesGoal = false
+    if (avoidBlockingGoal && parent !== undefined) {
+      try {
+        const view = this.goalOf(parent)
+        headDrivesGoal = view !== undefined && view.phase === 'active' && view.activation === 'armed'
+      } catch { /* no live goal view: safe to host natively */ }
+    }
+    if (subagents !== undefined && typeof subagents.startActivation === 'function' && parent !== undefined && !headDrivesGoal) {
+      if (typeof shouldPrompt === 'function' && shouldPrompt() === false) return { sessionId: null, native: true, skipped: true }
       const sessionId = `session-${randomUUID()}`
       const abort = new AbortController()
       register(sessionId)
@@ -177,7 +189,7 @@ export const reviewMethods = {
     const created = await this.createSession(controller, { cwd, ...(preset === undefined ? {} : { agentPreset: preset }) })
     const sessionId = created.sessionId
     register(sessionId)
-    if (typeof shouldPrompt === 'function' && shouldPrompt() === false) return { sessionId, native: false }
+    if (typeof shouldPrompt === 'function' && shouldPrompt() === false) return { sessionId, native: false, skipped: true }
     try {
       await controller.prompt({
         requestId: `${requestId}-${randomUUID().slice(0, 8)}`,
@@ -396,7 +408,7 @@ export const reviewMethods = {
   /** @private OPT11: open one feature review and wait for its verdict. */
   async runFeatureReview(chainId, featureId, { passedIn } = {}) {
     const controller = this.ctx.get('sessionController')
-    if (controller === undefined) return
+    if (controller === undefined && typeof this.ctx.get('subagents')?.startActivation !== 'function') return
     const { chain, store } = this.findChain(chainId)
     if (!['active', 'paused'].includes(chain.status)) return
     const feature = store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)
@@ -454,7 +466,7 @@ export const reviewMethods = {
         created = await this.startReviewerSession({
           chain, store, head: this.ctx.get('agents')?.get(chain.currentSessionId), cwd: reviewCwd ?? chain.cwd, preset: undefined,
           prompt: text, requestId: `relay-feature-review-${chain.chainId}-${featureId}`, label: `feature review ${featureId}`,
-          register, unregister,
+          register, unregister, avoidBlockingGoal: true,
           shouldPrompt: () => {
             const current = store.readChain(chain.chainId)
             return ['active', 'paused'].includes(current?.status)
@@ -472,6 +484,10 @@ export const reviewMethods = {
       }
     }
     const sessionId = created.sessionId
+    if (created.skipped === true) {
+      if (typeof sessionId === 'string') this.retireFeatureReviewer(store, chain.chainId, sessionId, 'feature-review-superseded')
+      return
+    }
     if (!created.native) {
       try {
         this.ctx.get('sessionTitle')?.rename(this.ctx.get('agents')?.get(sessionId)?.session ?? { id: sessionId, header: {} }, sessionTitle('featureReview', { title: chain.title }))
@@ -480,7 +496,7 @@ export const reviewMethods = {
       }
     }
     const settled = store.readChain(chain.chainId)
-    if (!['active', 'paused'].includes(settled?.status)) {
+    if (!['active', 'paused'].includes(settled?.status) || store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)?.passes !== true) {
       this.retireFeatureReviewer(store, chain.chainId, sessionId, 'feature-review-superseded')
       return
     }
@@ -786,7 +802,7 @@ export const reviewMethods = {
     if (chain.status !== 'reviewing') throw new RelayError(RELAY_CODES.invalid, `chain ${chain.chainId} is ${chain.status}, not reviewing`)
     const round = chain.review?.round ?? 1
     const controller = this.ctx.get('sessionController')
-    if (controller === undefined) {
+    if (controller === undefined && typeof this.ctx.get('subagents')?.startActivation !== 'function') {
       // Without a way to open a session the review cannot happen; the human sees that it was skipped.
       store.update(chain.chainId, (record) => {
         record.status = this.config.requireHumanFinish ? 'awaiting_acceptance' : record.status
@@ -832,6 +848,9 @@ export const reviewMethods = {
       })
       const reviewBefore = store.readChain(chain.chainId)?.review
       const register = (sessionId) => {
+        const replaced = (store.readChain(chain.chainId)?.sessions ?? [])
+          .filter(session => session.role === 'reviewer' && session.sessionId !== sessionId && (session.retiredAt === null || session.retiredAt === undefined))
+          .map(session => session.sessionId)
         store.update(chain.chainId, (record) => {
           for (const session of record.sessions) {
             if (session.role === 'reviewer' && (session.retiredAt === null || session.retiredAt === undefined)) {
@@ -860,6 +879,7 @@ export const reviewMethods = {
         if (settledNow !== undefined) this.remember(settledNow, store)
         this.members.set(sessionId, { chainId: chain.chainId, truthDir: store.truthDir })
         this.misses.delete(sessionId)
+        for (const id of replaced) this.cancelAgent(id, 'review restarted')
       }
       const unregister = (sessionId) => {
         store.update(chain.chainId, (record) => {
@@ -906,6 +926,7 @@ export const reviewMethods = {
         }
       }
       createdSessionId = created.sessionId
+      if (created.skipped === true) return { started: false, reason: 'superseded' }
       if (!created.native) {
         try {
           const reviewerAgent = this.ctx.get('agents')?.get(createdSessionId)
@@ -925,7 +946,7 @@ export const reviewMethods = {
       const openFeatureReviews = settledBefore.sessions.filter(session => typeof session.featureReview === 'string' && session.sessionId !== createdSessionId && (session.retiredAt === null || session.retiredAt === undefined)).map(session => session.sessionId)
       for (const id of openFeatureReviews) {
         this.cancelAgent(id, 'feature review superseded by final review')
-        controller.retire?.(id)
+        controller?.retire?.(id)
         this.featureReviewWaits.get(id)?.()
       }
       const reviewer = this.ctx.get('agents')?.get(createdSessionId)
@@ -1513,6 +1534,7 @@ export const reviewMethods = {
       }
       if (waited) this.markPartWaiting(store, chainId, mainSessionId, index, null)
       createdSessionId = created.sessionId
+      if (created.skipped === true) return
       if (!created.native) {
         try {
           const partAgent = this.ctx.get('agents')?.get(createdSessionId)
@@ -1524,7 +1546,7 @@ export const reviewMethods = {
       const chain = same()
       if (chain === undefined) {
         this.retireFeatureReviewer(store, chainId, createdSessionId, 'review-superseded')
-        controller.retire?.(createdSessionId)
+        controller?.retire?.(createdSessionId)
         this.record(store, chainId, { kind: 'review.superseded', actor: 'system', detail: { round, part: index + 1, sessionId: createdSessionId } })
         return
       }

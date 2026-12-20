@@ -914,7 +914,7 @@ export class RelayEngine {
       const detail = this.guard.tamperDetail(chainId, store)
       for (const entry of detail?.files ?? []) {
         if (!files.includes(entry.file)) continue
-        const sha = text => typeof text === 'string' && text.length > 0 ? createHash('sha256').update(text).digest('hex') : null
+        const sha = text => typeof text === 'string' ? createHash('sha256').update(text).digest('hex') : null
         const a = typeof entry.sealed === 'string' ? entry.sealed.split(/\r?\n/) : []
         const b = typeof entry.disk === 'string' ? entry.disk.split(/\r?\n/) : []
         let head = 0
@@ -2303,7 +2303,10 @@ export class RelayEngine {
     this.stats.set(agent.session.id, newStats())
     // Native goals are the only automatic continuation loop on DSH 0.3: every
     // head gets a goal at the start, not only a cluster head or a handoff successor.
-    if (!cluster) this.ensureHeadGoal(store.readChain(chain.chainId) ?? updated, store, agent)
+    if (!cluster) {
+      this.releaseStalePluginGoal(store, chain.chainId, agent)
+      this.ensureHeadGoal(store.readChain(chain.chainId) ?? updated, store, agent)
+    }
     // The head already existed before this chain; install its truth-file guard now.
     try {
       this.applyToolPolicy?.(agent)
@@ -2669,6 +2672,7 @@ export class RelayEngine {
     // One that keeps the old command whole and only adds checks after it is approved at once (`extendsCommand`).
     const autoApproved = proposed.length > 0 ? this.proposeVerify(chain, store, agent?.session?.id ?? 'host', proposed) : []
     const waiting = proposed.filter(entry => !autoApproved.includes(entry.id))
+    if (waiting.length > 0 && agent !== undefined) this.statsFor(agent.session.id).verifyApprovalAsked = true
     // GitHub #51: taking a source off a feature waits for a human, like a new verify command.
     const released = releaseSources === undefined ? [] : this.proposeSourceRelease(chain, store, agent?.session?.id ?? 'host', releaseSources)
     // GitHub #98: rulings wait for a human's look; nobody stops for them.
@@ -3074,7 +3078,10 @@ export class RelayEngine {
     // A worker whose verify commands wait for a human's approval is blocked on
     // that approval, not on an unrelated question: remember why, so approving
     // those commands later can clear this blocker and resume the worker itself.
-    const waitingVerifyApproval = blocker?.kind === 'external' && userWords === null
+    const approvalTalk = /批准|审批|提案|approv|proposal|verify|验证|命令|command/i.test(`${blocker?.action ?? ''} ${text}`)
+    const approvalAsked = blocker !== null && blocker !== undefined && this.statsFor(self.sessionId).verifyApprovalAsked === true
+    if (blocker !== null && blocker !== undefined) this.statsFor(self.sessionId).verifyApprovalAsked = false
+    const waitingVerifyApproval = blocker?.kind === 'external' && userWords === null && approvalTalk && approvalAsked
       && typeof self.sessionId === 'string' && this.workerPendsVerifyApproval(chain, store, store.readFeatures(chain.chainId), self.sessionId)
     const entry = blocker === null ? null : {
       kind: blocker?.kind ?? null,
@@ -4880,6 +4887,9 @@ export class RelayEngine {
       return { chainId: chain.chainId, status: chain.status }
     }
     const cancelReview = chain.status === 'reviewing' && paused
+    const cancelledReviewers = cancelReview
+      ? chain.sessions.filter(session => session.role === 'reviewer' && (session.retiredAt === null || session.retiredAt === undefined)).map(session => session.sessionId)
+      : []
     store.update(chain.chainId, record => {
       if (cancelReview) {
         const now = new Date().toISOString()
@@ -4904,6 +4914,7 @@ export class RelayEngine {
         record.lastError = null
       }
     })
+    for (const sessionId of cancelledReviewers) this.cancelAgent(sessionId, 'review cancelled')
     this.record(store, chain.chainId, {
       kind: paused ? 'chain.paused' : 'chain.resumed',
       actor: agent?.session?.id ?? 'host',
@@ -5241,6 +5252,11 @@ export class RelayEngine {
       return
     }
     if (chain.currentSessionId !== agent.id) return
+    // An existing active chain from an older version (or whose goal creation
+    // failed once) gets its native goal back on the next evaluation.
+    if (chain.status === 'active' && entry.goalId === undefined && this.ctx.get('workingDirectory') !== undefined) {
+      this.ensureHeadGoal(store.readChain(chain.chainId) ?? chain, store, agent)
+    }
     // GitHub #91: only a head on its way out (it reported ready, or its wrap-up went out) is handed off while its tasks run.
     if (lingering && this.statsFor(agent.id).ready !== true && !(chain.readySessionId === agent.id && typeof chain.readyAt === 'string') && (chain.wrapupAt === null || chain.wrapupAt === undefined)) return
 
@@ -5607,15 +5623,9 @@ export class RelayEngine {
    */
   maybeAutoContinue(chain, store, agent, stats) {
     if (this.isUserInterrupted(chain, agent.id)) return
-    const driver = this.ctx.get('goals')
-    // Native goal-round-driver owns automatic continuation whenever the goals
-    // service is present (DSH 0.3 base mounts it). The plugin's own nudge is a
-    // legacy fallback for hosts without that service only, and is never armed
-    // alongside it (two loops would double-run).
-    if (typeof driver?.create === 'function' && typeof driver?.get === 'function') return
-    if (!this.config.autoContinue) return
     if (agent.hasWork || agent.codexSuspended || agent.dispatchError || agent.waiting>0 || chain.pendingHandoff) return
     // GitHub #27: a mapping review round a restart interrupted: tell the head the one step that reopens it.
+    // This reminder must not be skipped just because a native goal drives the session.
     if (chain.mappingReview?.status === 'running' && !this.mappingRuns.has(chain.chainId) && this.fingerprints.get(chain.chainId) === undefined && !stats.mappingNudged) {
       stats.mappingNudged = true
       try {
@@ -5625,6 +5635,13 @@ export class RelayEngine {
       }
       return
     }
+    const driver = this.ctx.get('goals')
+    // Native goal-round-driver owns automatic continuation whenever the goals
+    // service is present (DSH 0.3 base mounts it). The plugin's own nudge is a
+    // legacy fallback for hosts without that service only, and is never armed
+    // alongside it (two loops would double-run).
+    if (typeof driver?.create === 'function' && typeof driver?.get === 'function') return
+    if (!this.config.autoContinue) return
     if (stats.ready || stats.wrapupSentAt !== 0) return
     if (chain.blocker !== null && chain.blocker !== undefined) return
     // GitHub #27: the head waits for the mapping review, whose outcome wakes it.
@@ -6608,6 +6625,40 @@ export class RelayEngine {
     })
     this.statsFor(agent.id).rearmChecked = true
     return id
+  }
+
+  /**
+   * A session reused from an older chain whose plugin-seeded goal is still
+   * active/paused/blocked (that chain failed or was deleted, so its goal never
+   * completed) must not carry the old objective into a new chain. Complete that
+   * old plugin goal before the new chain seeds its own; a goal the user set on
+   * the session is never touched.
+   * @param {import('./chain-store.js').ChainStore} store - chain store.
+   * @param {string} currentChainId - chain being started/launched.
+   * @param {object|undefined} agent - live session being reused.
+   * @returns {void}
+   */
+  releaseStalePluginGoal(store, currentChainId, agent) {
+    if (agent === undefined) return
+    const view = this.goalOf(agent)
+    if (view === undefined) return
+    let seededElsewhere = false
+    try {
+      for (const id of store.listChainIds()) {
+        if (id === currentChainId) continue
+        const entry = store.readChain(id)?.sessions?.find(session => session.sessionId === agent.id && session.goalSeeded === true && session.goalId === view.id)
+        if (entry !== undefined) {
+          seededElsewhere = true
+          break
+        }
+      }
+    } catch { /* unreadable old chains do not block the new one */ }
+    if (!seededElsewhere) return
+    try {
+      this.ctx.get('goals')?.complete?.(agent, { id: view.id, revision: view.revision })
+    } catch (error) {
+      this.warn(`could not complete the stale plugin goal ${view.id} on ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**

@@ -963,6 +963,43 @@ export function contentFingerprint(cwd, exclude) {
 }
 
 /**
+ * Stricter worktree fingerprint for reusing a verify result: the tracked and
+ * untracked content fingerprint plus ignored files that a verification could
+ * read or run (`.env*`, generated sources, `dist/`), leaving out the truth
+ * directory (hashed separately by the caller) and dependency/cache trees that
+ * no verify command reads as source.
+ * @param {string} cwd - working directory.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {string|null} fingerprint, or null when it cannot be computed.
+ */
+export function completeContentFingerprint(cwd, exclude) {
+  const base = contentFingerprint(cwd, exclude)
+  if (base === null) return null
+  try {
+    const run = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 })
+    const top = resolve(run(['rev-parse', '--show-toplevel']).toString('utf8').trim())
+    const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
+    const excluded = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null
+    const ignored = run(['ls-files', '--others', '--ignored', '--exclude-standard', '-z']).toString('utf8').split('\0').filter(Boolean)
+    const hash = createHash('sha256').update(base)
+    for (const raw of ignored.sort()) {
+      const name = raw.split('\\').join('/')
+      if (name === '.git' || name.startsWith('.git/') || name === 'node_modules' || name.startsWith('node_modules/') || name.includes('/node_modules/')) continue
+      if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) continue
+      let stat
+      try { stat = statSync(join(top, raw)) } catch { continue }
+      if (!stat.isFile()) continue
+      let content
+      try { content = readFileSync(join(top, raw)) } catch { return null }
+      hash.update(name).update('\0').update(content).update('\0')
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
  * GitHub #68: the code a review read, not the commit it was in: HEAD's files (path and blob) and the tracked changes,
  * the truth directory left out. A commit of the truth files alone (a new verify command, PROGRESS) leaves it the same,
  * where HEAD's id would differ.

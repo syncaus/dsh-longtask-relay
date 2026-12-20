@@ -448,7 +448,6 @@ export const clusterMethods = {
       }
 
       const setup = worktree === undefined ? undefined : await worktreeSetup(worktree.path).catch(() => undefined)
-      this.seedClusterWorkerGoal(chain,store,createdSessionId,group)
       const prompt = renderDelegationPrompt({
         chain,
         truthDir: join(store.truthDir, chain.chainId),
@@ -467,6 +466,9 @@ export const clusterMethods = {
         mode: 'queue',
         content: [{ type: 'text', text: prompt }],
       }, AbortSignal.timeout(60_000))
+      // Seed the goal only after the task prompt is accepted: an idle worker
+      // with an armed goal could otherwise receive a goal round before its brief.
+      this.seedClusterWorkerGoal(chain,store,createdSessionId,group)
 
       this.record(store, chain.chainId, {
         kind: 'delegation.created',
@@ -955,7 +957,8 @@ export const clusterMethods = {
       // A session reused from a finished chain still carries its previous completed goal;
       // native goals.create may replace a complete goal, and without a fresh one the new
       // head has no automatic continuation. Active/paused/blocked goals stay untouched.
-      const existingHeadGoal = this.goalOf(head)
+    this.releaseStalePluginGoal(store, chain.chainId, head)
+    const existingHeadGoal = this.goalOf(head)
     const headGoalId = (existingHeadGoal === undefined || existingHeadGoal.phase === 'complete')
       ? this.createChainGoal(chain, store, head)
       : undefined
@@ -1977,19 +1980,31 @@ export const clusterMethods = {
    */
   syncWorkerGoal(chain, store, entry, given) {
     try {
-      const found = this.workerGoalOf(entry)
+      let currentEntry = entry
+      let found = this.workerGoalOf(currentEntry)
+      // An older chain's worker (or one whose goal creation failed once) gets
+      // its native goal back when it still owns unfinished work.
+      if (found === undefined && (currentEntry.retiredAt === null || currentEntry.retiredAt === undefined) && chain.status === 'active' && this.ctx.get('workingDirectory') !== undefined) {
+        const goalsForBackfill = this.ctx.get('goals')
+        if (typeof goalsForBackfill?.create === 'function' && typeof goalsForBackfill?.get === 'function') {
+          this.seedClusterWorkerGoal(chain, store, currentEntry.sessionId, undefined)
+          const fresh = store.readChain(chain.chainId)?.sessions.find(session => session.sessionId === currentEntry.sessionId)
+          if (fresh !== undefined) currentEntry = fresh
+          found = this.workerGoalOf(currentEntry)
+        }
+      }
       if (found === undefined) return
       const { goals, agent, view } = found
       const ref = { id: view.id, revision: view.revision }
       const detail = { sessionId: agent.id, goalId: view.id }
       const setFlag = value => store.update(chain.chainId, record => {
-        const target = record.sessions.find(session => session.sessionId === entry.sessionId)
+        const target = record.sessions.find(session => session.sessionId === currentEntry.sessionId)
         if (target === undefined) return
         if (value) target.goalPausedByRelay = true
         else delete target.goalPausedByRelay
       })
       // A goal that is no longer paused was taken over by a human: the flag is spent, and a later pause is theirs.
-      let pausedByRelay = entry.goalPausedByRelay === true
+      let pausedByRelay = currentEntry.goalPausedByRelay === true
       if (pausedByRelay && view.phase !== 'paused') {
         setFlag(false)
         pausedByRelay = false
@@ -2005,7 +2020,7 @@ export const clusterMethods = {
       const document = given ?? store.readFeatures(chain.chainId)
       const owns = (document?.features ?? []).some(feature => feature.assignedSessionId === agent.id && !feature.passes)
       // A worker's own blocker stops its goal as a chain pause does (the chain no longer pauses for it).
-      const blocked = entry.blocker !== null && entry.blocker !== undefined
+      const blocked = currentEntry.blocker !== null && currentEntry.blocker !== undefined
       if (!owns || chain.status === 'paused' || blocked) {
         if (view.phase === 'active' && typeof goals.pause === 'function') {
           goals.pause(agent, ref)

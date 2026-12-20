@@ -11,7 +11,8 @@
  * `agent.ctx.tools.guard()` from @deepseek-ai/dsh-tools. Both are owned by the
  * agent's scoped context and also released explicitly by the engine.
  */
-import { isAbsolute, relative, resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 const REVIEW_ALLOW = new Set([
   'read', 'read_image', 'glob', 'grep',
@@ -27,6 +28,21 @@ const PROTECTED_TRUTH_FILES = new Set(['features.json', 'relay.json'])
 function normalizedPath(path) {
   const absolute = resolve(path)
   return process.platform === 'win32' ? absolute.toLowerCase() : absolute
+}
+
+/** Resolve symlinks in an existing path or its nearest existing parent. */
+function canonicalPath(path) {
+  let current = resolve(path)
+  try {
+    return realpathSync.native(current)
+  } catch { /* the target may not exist yet (a new file or a new chain directory) */ }
+  const parent = dirname(current)
+  if (parent === current) return current
+  try {
+    return join(canonicalPath(parent), basename(current))
+  } catch {
+    return current
+  }
 }
 
 /** Whether `file` resolves inside directory `dir`. */
@@ -48,7 +64,8 @@ function writeTargets(execution) {
   if (name === 'apply_patch' && typeof args.input === 'string') {
     const targets = []
     for (const line of args.input.split(/\r?\n/)) {
-      const match = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line) ?? /^\*\*\* Move to: (.+)$/.exec(line)
+      const trimmed = line.trimStart()
+      const match = /^\*\*\* (?:Add|Update|Delete) File:[ \t]*(.+?)\s*$/.exec(trimmed) ?? /^\*\*\* Move to:[ \t]*(.+?)\s*$/.exec(trimmed)
       if (match !== null && match[1].trim().length > 0) targets.push(match[1].trim())
     }
     return targets
@@ -63,14 +80,22 @@ function writeTargets(execution) {
  * @param {object} agent - live agent.
  * @returns {(execution: object) => string|undefined} guard.
  */
-function truthGuard(chain, membership, agent) {
+function truthGuard(ctx, chain, membership, agent) {
   const truthRoot = typeof membership?.store?.truthDir === 'string' ? membership.store.truthDir : chain?.truthDir
-  const chainDir = typeof truthRoot === 'string' && typeof chain?.chainId === 'string' ? resolve(truthRoot, chain.chainId) : undefined
-  const base = agent?.session?.header?.cwd ?? chain?.cwd ?? process.cwd()
+  const chainDir = typeof truthRoot === 'string' && typeof chain?.chainId === 'string' ? canonicalPath(resolve(truthRoot, chain.chainId)) : undefined
   return (execution) => {
     if (chainDir === undefined) return undefined
+    // Relative paths are relative to the session's CURRENT directory, which can
+    // change after the chain started; header.cwd is only the original project.
+    let base = agent?.session?.header?.cwd ?? chain?.cwd ?? process.cwd()
+    try {
+      const targetAgent = execution?.agent ?? agent
+      const working = ctx.get('workingDirectory') ?? targetAgent?.ctx?.get?.('workingDirectory')
+      const current = working?.get?.(targetAgent?.session)
+      if (typeof current === 'string' && current.length > 0) base = current
+    } catch { /* the host may not mount workingDirectory: keep the session base */ }
     for (const target of writeTargets(execution)) {
-      const file = isAbsolute(target) ? target : resolve(base, target)
+      const file = canonicalPath(isAbsolute(target) ? target : resolve(base, target))
       const inside = isInside(chainDir, file)
       if (!inside) continue
       const rel = relative(normalizedPath(chainDir), normalizedPath(file)).split('\\').join('/')
@@ -195,7 +220,7 @@ export function applyNativeToolPolicy(ctx, engine, agent) {
       }
       // Every chain member (head, worker, handoff successor) is refused direct
       // writes to the sealed feature contract; the seal stays the last line.
-      next.push(tools.guard(truthGuard(chain, membership, agent)))
+      next.push(tools.guard(truthGuard(ctx, chain, membership, agent)))
     }
   } catch (error) {
     for (const dispose of next.reverse()) {

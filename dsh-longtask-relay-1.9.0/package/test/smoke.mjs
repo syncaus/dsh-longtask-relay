@@ -10039,6 +10039,8 @@ await checkAsync('approval auto-resumes a worker blocked on verify approval, cle
   assert.equal(workerId, 'session-new')
   const workerCalls = []
   world.newAgent.followup = (message) => { workerCalls.push(message?.content?.[0]?.text ?? '') }
+  const refused = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, { agent: world.newAgent })
+  assert.equal(refused.code, 'verify_unapproved', JSON.stringify(refused))
   world.engine.checkpoint({ agent: world.newAgent, blocked: true, blocker: { kind: 'external', who: 'human', action: 'approve the verify command in the panel' }, note: 'waiting for approval' })
   let worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
   assert.equal(worker.blocker.waitsFor, 'verify-approval', 'the blocker remembers it waits on verify approval')
@@ -10182,6 +10184,95 @@ await checkAsync('verify result cache reuses a passing run on identical worktree
   assert.equal(runs.length, 2, 'an untracked file changed the worktree content, so the command ran again')
   const ranSecond = world.engine.audit(chainId).filter(record => record.kind === 'verify.ran').at(-1)
   assert.equal(ranSecond.detail.runs[0].reused, undefined)
+  world.engine.dispose()
+})
+
+await checkAsync('a verify proposal approved by a human clears the waiting worker blocker just like a command approval', async () => {
+  const world = gateWorld({ featureReview: false })
+  const chainId = world.chain.chainId
+  await world.engine.spawn({ agent: world.oldAgent, features: ['F001'] })
+  const workerId = world.local.readChain(chainId).sessions.find(session => session.parentSessionId === 'session-old').sessionId
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  const proposed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'node -e "process.exit(3)"' }] }, { agent: world.newAgent })
+  assert.ok(Array.isArray(proposed.verifyProposed) && proposed.verifyProposed.includes('F001'), JSON.stringify(proposed))
+  assert.ok(world.local.readChain(chainId).verifyProposals.F001)
+  world.engine.checkpoint({ agent: world.newAgent, blocked: true, blocker: { kind: 'external', who: 'human', action: 'approve the verify proposal in the panel' }, note: 'waiting for proposal approval' })
+  let worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
+  assert.equal(worker.blocker.waitsFor, 'verify-approval', 'an open proposal also counts as waiting for approval')
+  const decided = world.remote.decideVerifyProposal(chainId, 'F001', true)
+  assert.equal(decided.approved, true)
+  assert.ok(decided.resumed.some(item => item.sessionId === workerId))
+  worker = world.local.readChain(chainId).sessions.find(session => session.sessionId === workerId)
+  assert.equal(worker.blocker, null)
+  assert.equal(world.local.readChain(chainId).verifyProposals.F001, undefined)
+})
+
+await checkAsync('cancelling a review releases the native reviewer activation', async () => {
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
+  const chainId = world.chain.chainId
+  world.local.update(chainId, (record) => {
+    record.status = 'reviewing'
+    record.review = { round: 1, sessionId: 'session-rev', startedAt: new Date().toISOString() }
+    record.sessions.push({ sessionId: 'session-rev', role: 'reviewer', index: record.sessions.length, joinedAt: new Date().toISOString(), parentSessionId: null })
+  })
+  let aborted = 0
+  let disposed = 0
+  const fake = {
+    abort: { abort: () => { aborted += 1 } },
+    activation: { dispose: async () => { disposed += 1 } },
+  }
+  world.engine.reviewerActivations.set('session-rev', fake)
+  world.engine.setPaused({ chainId, paused: true })
+  assert.equal(aborted, 1, 'the activation abort signal is fired')
+  assert.equal(disposed, 1, 'the activation is disposed')
+  assert.equal(world.engine.reviewerActivations.has('session-rev'), false)
+  assert.equal(world.local.readChain(chainId).sessions.find(session => session.sessionId === 'session-rev').retireReason, 'review-cancelled')
+})
+
+await checkAsync('verify cache key includes RELAY_BASE and ignored-file changes invalidate a cached pass', async () => {
+  const world = gitGateWorld()
+  const chainId = world.chain.chainId
+  const key = world.engine.verifyCacheKey(world.chain.cwd, 'cmd', 'fp', world.local.readChain(chainId), world.local)
+  const other = { ...world.local.readChain(chainId), baseCommit: 'different-base-commit' }
+  assert.notEqual(world.engine.verifyCacheKey(world.chain.cwd, 'cmd', 'fp', other, world.local), key, 'two chains with different RELAY_BASE must not share a cached run')
+  writeFileSync(join(world.chain.cwd, '.gitignore'), 'ignored.env\n')
+  const real = world.engine.runCommand
+  let runs = 0
+  world.engine.runCommand = (command, options) => { runs += 1; return real(command, options) }
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  await world.engine.verifyIdle(chainId)
+  assert.equal(runs, 1)
+  const chain = world.local.readChain(chainId)
+  await world.engine.runCommands(chain, [FLAG_CMD], chain.cwd)
+  assert.equal(runs, 1, 'unchanged worktree reuses the cached pass')
+  writeFileSync(join(world.chain.cwd, 'ignored.env'), 'SECRET=changed\n')
+  await world.engine.runCommands(chain, [FLAG_CMD], chain.cwd)
+  assert.equal(runs, 2, 'a gitignored file change invalidates the cached pass')
+})
+
+check('truth guard follows the session current working directory and trimmed patch headers', () => {
+  const world = fakeWorld({ cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const guards = []
+  const agent = {
+    id: 'session-old',
+    session: { id: 'session-old', header: { cwd: world.chain.cwd } },
+    ctx: { get: name => (name === 'tools' ? {
+      getAll: () => ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'].map(name => ({ name })),
+      names: () => ({ restrictable: ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'] }),
+      restrict: () => () => {},
+      guard: guard => { guards.push(guard); return () => {} },
+    } : undefined) },
+  }
+  world.engine.members.set('session-old', { chainId, truthDir: world.local.truthDir })
+  applyNativeToolPolicy(world.engine.ctx, world.engine, agent)
+  const guard = guards.at(-1)
+  const truthDir = join(world.chain.cwd, '.relay', chainId)
+  assert.match(guard({ name: 'apply_patch', arguments: { input: `*** Begin Patch\n  *** Update File: .relay/${chainId}/features.json\n@@\n` } }), /truth_source_protected/, 'an indented patch header is still recognised')
+  const originalGet = world.engine.ctx.get
+  world.engine.ctx.get = name => (name === 'workingDirectory' ? { get: () => join(world.chain.cwd, '.relay') } : originalGet(name))
+  assert.match(guard({ name: 'write', arguments: { file_path: `${chainId}/features.json` } }), /truth_source_protected/, 'a relative path resolves against the current working directory, not the original header cwd')
+  world.engine.ctx.get = originalGet
   world.engine.dispose()
 })
 

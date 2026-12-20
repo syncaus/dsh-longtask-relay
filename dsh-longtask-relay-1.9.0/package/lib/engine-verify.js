@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
-import { changedFiles, contentFingerprint, droppedChecks, extendsCommand, gateSegments, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprint, trackedUnder, uncommittedFiles, uncoveredFiles, underPrefixes, verifyHints, verifyScripts } from './verify.js'
+import { changedFiles, completeContentFingerprint, contentFingerprint, droppedChecks, extendsCommand, gateSegments, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprint, trackedUnder, uncommittedFiles, uncoveredFiles, underPrefixes, verifyHints, verifyScripts } from './verify.js'
 import { renderHeldPassNotice, renderUpkeepNotice, rulingLines, renderGreenBeforeWorkNotice, upkeepExit } from './prompts.js'
 
 /** GitHub #79: output of a run that failed for a module not installed (Node, TypeScript, Python). */
@@ -81,7 +81,8 @@ export const verifyMethods = {
     if (reopened) this.record(store, chain.chainId, { kind: 'feature.reopened', actor: 'human', detail: { id: featureId } })
     this.trialRunnable(chain.chainId) // GitHub #82 V4
     const resumed = this.resumeWorkersWaitingForVerify(chain.chainId, 'a human set and approved its verify command')
-    return { chainId: chain.chainId, featureId, command: text, previous, reopened, drops: droppedChecks(previous, text), woken: this.wakeWorkers(chain.chainId, 'verify-set'), resumed }
+    const woken = resumed.length > 0 ? [...new Set(resumed.flatMap(item => item.woken ?? []))] : this.wakeWorkers(chain.chainId, 'verify-set')
+    return { chainId: chain.chainId, featureId, command: text, previous, reopened, drops: droppedChecks(previous, text), woken, resumed }
   },
 
   /**
@@ -511,7 +512,8 @@ export const verifyMethods = {
     }
     if (approve) this.trialRunnable(chain.chainId) // GitHub #82 V4
     const resumed = approve ? this.resumeWorkersWaitingForVerify(chain.chainId, 'a human approved its verify command') : []
-    return { chainId: chain.chainId, featureId, approved: approve, reopened, woken: approve ? this.wakeWorkers(chain.chainId, 'verify-approved') : [], resumed }
+    const woken = !approve ? [] : (resumed.length > 0 ? [...new Set(resumed.flatMap(item => item.woken ?? []))] : this.wakeWorkers(chain.chainId, 'verify-approved'))
+    return { chainId: chain.chainId, featureId, approved: approve, reopened, woken, resumed }
   },
 
   /**
@@ -846,16 +848,16 @@ export const verifyMethods = {
       // verifyFull runs whole, as its run times it.
       if (!reuses.has(at)) reuses.set(at, { fingerprint: () => contentFingerprint(at, store.truthDir) })
       const isFull = command === String(document?.verifyFull ?? '').trim()
-      const fingerprintBefore = isFull ? contentFingerprint(at, store.truthDir) : null
+      const fingerprintBefore = isFull ? completeContentFingerprint(at, store.truthDir) : null
       const run = isFull
         ? await this.runCommand(command, { cwd: at, timeoutMs: this.timeoutOf(chain) * 1000, env: verifyEnv(chain) })
         : (await this.runCommands(chain, [command], at, undefined, reuses.get(at))).get(command)
       if (isFull && fingerprintBefore !== null && run.exitCode === 0 && run.timedOut !== true) {
         try {
-          if (contentFingerprint(at, store.truthDir) === fingerprintBefore) {
+          if (completeContentFingerprint(at, store.truthDir) === fingerprintBefore) {
             if (this.verifyResultCache === undefined) this.verifyResultCache = new Map()
             if (this.verifyResultCache.size >= 256) this.verifyResultCache.delete(this.verifyResultCache.keys().next().value)
-            this.verifyResultCache.set(this.verifyCacheKey(at, command, fingerprintBefore), { ...run, command })
+            this.verifyResultCache.set(this.verifyCacheKey(at, command, fingerprintBefore, chain, store), { ...run, command })
           }
         } catch { /* a cache write is only an optimization */ }
       }
@@ -964,7 +966,8 @@ export const verifyMethods = {
     void this.baselineVerify(chain.chainId, commands)
     this.nudgeFinish(chain.chainId, 'approved verify commands')
     const resumed = this.resumeWorkersWaitingForVerify(chain.chainId, 'a human approved its verify command')
-    return { chainId: chain.chainId, approved: commands.length, commands: this.commandsOf(chain.chainId, document).commands, woken: this.wakeWorkers(chain.chainId, 'commands-approved'), resumed }
+    const woken = resumed.length > 0 ? [...new Set(resumed.flatMap(item => item.woken ?? []))] : this.wakeWorkers(chain.chainId, 'commands-approved')
+    return { chainId: chain.chainId, approved: commands.length, commands: this.commandsOf(chain.chainId, document).commands, woken, resumed }
   },
 
   /**
@@ -985,8 +988,11 @@ export const verifyMethods = {
       return false
     }
     const byCommand = new Map(listed.map(entry => [entry.command, entry]))
+    const proposals = chain.verifyProposals ?? {}
     return (document.features ?? []).some((feature) => {
       if (feature.assignedSessionId !== sessionId || feature.passes === true) return false
+      // An open proposal for its feature also waits on a human decision.
+      if (proposals[feature.id] !== undefined && proposals[feature.id] !== null) return true
       const command = resolveVerify(feature, document)
       if (command.length === 0) return false
       const entry = byCommand.get(command)
@@ -1090,9 +1096,9 @@ export const verifyMethods = {
       if (!exhausted) {
         try {
           const store = this.findChain(chain.chainId).store
-          fingerprintBefore = contentFingerprint(cwd, store.truthDir)
+          fingerprintBefore = completeContentFingerprint(cwd, store.truthDir)
           if (fingerprintBefore !== null) {
-            cacheKey = this.verifyCacheKey(cwd, command, fingerprintBefore)
+            cacheKey = this.verifyCacheKey(cwd, command, fingerprintBefore, chain, store)
             const hit = this.verifyResultCache?.get(cacheKey)
             if (hit !== undefined) {
               run = {
@@ -1134,7 +1140,7 @@ export const verifyMethods = {
       if (cacheKey !== null && fingerprintBefore !== null && run.reused !== true && run.exitCode === 0 && run.timedOut !== true) {
         try {
           const store = this.findChain(chain.chainId).store
-          if (contentFingerprint(cwd, store.truthDir) === fingerprintBefore) {
+          if (completeContentFingerprint(cwd, store.truthDir) === fingerprintBefore) {
             if (this.verifyResultCache === undefined) this.verifyResultCache = new Map()
             if (this.verifyResultCache.size >= 256) this.verifyResultCache.delete(this.verifyResultCache.keys().next().value)
             this.verifyResultCache.set(cacheKey, { ...run, command })
@@ -1156,9 +1162,21 @@ export const verifyMethods = {
    * @param {string} fingerprint - contentFingerprint of the worktree.
    * @returns {string} cache key.
    */
-  verifyCacheKey(cwd, command, fingerprint) {
+  verifyCacheKey(cwd, command, fingerprint, chain, store) {
     const dir = resolve(cwd)
-    return `${process.platform === 'win32' ? dir.toLowerCase() : dir}\u0000${command}\u0000${fingerprint}`
+    let truth = ''
+    if (store !== undefined && typeof chain?.chainId === 'string') {
+      try {
+        const paths = store.paths(chain.chainId)
+        truth = createHash('sha256')
+          .update(readFileSync(paths.features)).update('\0')
+          .update(readFileSync(paths.plan)).update('\0')
+          .update(readFileSync(paths.spec)).digest('hex')
+      } catch {
+        truth = 'truth-unreadable'
+      }
+    }
+    return `${process.platform === 'win32' ? dir.toLowerCase() : dir}\u0000${command}\u0000${fingerprint}\u0000${truth}\u0000${JSON.stringify(verifyEnv(chain ?? {}))}`
   },
 
   /**
@@ -1312,6 +1330,9 @@ export const verifyMethods = {
       if (refusals.some(item => item.code === 'verify_unapproved')) this.statusCache = null
       const held = refusals.filter(item => item.code === 'verify_unapproved' || item.code === 'verify_proposed').map(item => item.id)
       if (held.length > 0) {
+        // The worker is about to be told it waits on a human decision; a blocker
+        // it raises next may therefore be waiting for verify approval.
+        if (worker) this.statsFor(self.sessionId).verifyApprovalAsked = true
         const asked = this.awaitingHuman.get(chain.chainId) ?? new Set()
         for (const id of held) asked.add(id)
         this.awaitingHuman.set(chain.chainId, asked)

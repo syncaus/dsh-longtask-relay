@@ -146,7 +146,7 @@ export const mappingMethods = {
   /** @private Open the reviewer session, send the prompt, and end the round if no verdict comes in time. */
   async startMappingReview(chainId, round) {
     const controller = this.ctx.get('sessionController')
-    if (controller === undefined) {
+    if (controller === undefined && typeof this.ctx.get('subagents')?.startActivation !== 'function') {
       // Synchronous, inside the checkpoint that asked: that checkpoint freezes the list itself, keeping the passes it
       // verified (a freeze here would reset them).
       this.skipMappingReview(chainId, round, 'no way to open a review session here', { freeze: false })
@@ -212,7 +212,7 @@ export const mappingMethods = {
         created = await this.startReviewerSession({
           chain: settled, store, head: this.ctx.get('agents')?.get(chain.currentSessionId), cwd: chain.cwd, preset: undefined,
           prompt: text, requestId: `relay-mapping-review-${chain.chainId}-${round}`, label: 'mapping review',
-          register, unregister, shouldPrompt: () => stillRunning(),
+          register, unregister, shouldPrompt: () => stillRunning(), avoidBlockingGoal: true,
         })
         break
       } catch (error) {
@@ -228,6 +228,7 @@ export const mappingMethods = {
       }
     }
     const sessionId = created.sessionId
+    if (created.skipped === true) return
     if (!stillRunning()) {
       this.retireFeatureReviewer(store, chain.chainId, sessionId, 'mapping-review-superseded')
       return
