@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.8.5'
+    const PLUGIN_VERSION = '1.8.6'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 

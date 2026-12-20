@@ -9191,6 +9191,78 @@ await checkAsync('a stale Feishu card is refreshed to the single replacement ite
   }
 })
 
+await checkAsync('a stale Feishu card offers a refresh button that reloads the latest list without acting', async () => {
+  const sdk = {
+    Client: class { constructor() { this.im = { message: {}, chat: {} } } },
+    EventDispatcher: class { register() { return this } },
+    WSClient: class { start() { return Promise.resolve() } close() {} getConnectionStatus() { return { state: 'connected' } } },
+  }
+  const fresh1 = {
+    key: 'commands:chain-1:h1',
+    kind: 'commands',
+    chainId: 'chain-1',
+    title: 'demo',
+    text: '1 条验证命令等你批准：\nnpm test',
+    action: { type: 'approve-commands', commands: ['npm test'] },
+  }
+  const fresh2 = {
+    key: 'commands:chain-1:h2',
+    kind: 'commands',
+    chainId: 'chain-1',
+    title: 'demo',
+    text: '2 条验证命令等你批准：\nnpm test\nnpm run lint',
+    action: { type: 'approve-commands', commands: ['npm test', 'npm run lint'] },
+  }
+  let current
+  let latestItems = [fresh1]
+  const acted = []
+  const bridge = createFeishu({
+    config: () => ({ feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' }),
+    host: 'host-test',
+    current: () => current,
+    latest: () => latestItems,
+    scanned: () => true,
+    act: async (item, act) => { acted.push([item.key, act]); return `已批准 ${item.action.commands.length} 条命令` },
+    audit: () => {},
+    warn: () => {},
+    loadSdk: async () => sdk,
+    answerMs: 100,
+  })
+  try {
+    await bridge.sync()
+    const stale = await bridge.onCardAction({
+      operator: { open_id: 'ou_owner' },
+      context: { open_message_id: 'om_old' },
+      action: { value: { v: 1, host: 'host-test', key: 'commands:chain-1:old', act: 'approve-commands', snap: 'oldsnap' }, form_value: {} },
+    })
+    assert.equal(acted.length, 0, 'the stale press does not act')
+    const refreshButton = stale.card.data.body.elements.find(element => element.tag === 'button' && element.behaviors?.[0]?.value?.act === 'refresh')
+    assert.ok(refreshButton, 'the refreshed card has an explicit refresh button')
+    assert.equal(refreshButton.text.content, '刷新卡片')
+    latestItems = [fresh2]
+    const refreshed = await bridge.onCardAction({
+      operator: { open_id: 'ou_owner' },
+      context: { open_message_id: 'om_old' },
+      action: { value: refreshButton.behaviors[0].value, form_value: {} },
+    })
+    assert.match(refreshed.toast.content, /卡片已刷新/)
+    assert.equal(acted.length, 0, 'refresh never performs the card action')
+    const freshButton = refreshed.card.data.body.elements.find(element => element.tag === 'button' && element.behaviors?.[0]?.value?.act === 'approve-commands')
+    assert.equal(freshButton.behaviors[0].value.key, fresh2.key)
+    assert.equal(freshButton.behaviors[0].value.snap, snapshotOf(fresh2))
+    current = fresh2
+    const pressed = await bridge.onCardAction({
+      operator: { open_id: 'ou_owner' },
+      context: { open_message_id: 'om_old' },
+      action: { value: freshButton.behaviors[0].value, form_value: {} },
+    })
+    assert.equal(pressed.toast.type, 'success')
+    assert.deepEqual(acted, [[fresh2.key, 'approve-commands']])
+  } finally {
+    bridge.close()
+  }
+})
+
 await checkAsync('feature review: a read-only caveat does not turn a match into missing; a reviewer that read nothing still reopens', async () => {
   const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
   const world = gateWorld({ featureReview: true })
