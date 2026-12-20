@@ -52,6 +52,9 @@ export function buttonsOf(item) {
 /** The key of the settings page's test card: a press on it says who pressed and whether they may act, and does nothing. */
 export const TEST_KEY = 'feishu-test'
 
+/** A press on the "refresh card" button: reload the latest item for this card without acting on it. */
+export const REFRESH_ACT = 'refresh'
+
 /** A fingerprint of what a card showed for an item (its text too): a press on a card whose item changed since is not acted on. */
 export const snapshotOf = item => createHash('sha256').update(JSON.stringify([item.key, item.action ?? null, item.text ?? ''])).digest('hex').slice(0, 16)
 
@@ -64,9 +67,10 @@ const textBlock = content => ({ tag: 'div', text: plain(content) })
  * @param {string} title - the card's title (the item's `title`).
  * @param {string} host - this machine's id, carried in every button.
  * @param {string} [note] - a line under the text (what became of the last press).
+ * @param {{ refresh?: boolean }} [options] - add an explicit "refresh card" button for a stale card.
  * @returns {object} card JSON 2.0.
  */
-export function itemCard(item, title, host, note) {
+export function itemCard(item, title, host, note, { refresh = false } = {}) {
   const value = act => ({ v: 1, host, key: item.key, act, snap: snapshotOf(item) })
   const elements = [textBlock(item.text), ...(item.liveStatus?[textBlock(item.liveStatus)]:[]), ...(note === undefined ? [] : [textBlock(note)])]
   for (const button of buttonsOf(item) ?? []) {
@@ -79,6 +83,9 @@ export function itemCard(item, title, host, note) {
     } else {
       elements.push(element)
     }
+  }
+  if (refresh) {
+    elements.push({ tag: 'button', text: plain('刷新卡片'), type: 'default', behaviors: [{ type: 'callback', value: value(REFRESH_ACT) }] })
   }
   if (buttonsOf(item) === undefined) elements.push(textBlock('在面板里处理'))
   return { schema: '2.0', config: { update_multi: true }, header: { title: plain(title), template: 'orange' }, body: { elements } }
@@ -376,6 +383,17 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
         return toast('error', `你不在审批人名单里。要让你操作，把你的 open_id ${by} 加进 插件设置的 feishuApprovers`)
       }
       if (!scanned()) return toast('info', 'DSH Host 刚启动，还在清点待办；过几秒再按')
+      if (value.act === REFRESH_ACT) {
+        // Refreshing is always allowed for an approver: it only rereads the current
+        // item and never performs the card's approve/reject action.
+        let item = current(value.key)
+        if (item === undefined && typeof latest === 'function') {
+          const candidates = latest(value.key)
+          item = Array.isArray(candidates) && candidates.length === 1 ? candidates[0] : undefined
+        }
+        if (item === undefined) return toast('info', '这项已经不在等待了（在面板处理过，或内容变了）；请打开面板查看最新情况')
+        return { ...toast('success', '卡片已刷新为最新内容，请核对后再操作'), card: { type: 'raw', data: itemCard(item, item.title ?? '接力', host) } }
+      }
       const item = current(value.key)
       if (item === undefined || snapshotOf(item) !== value.snap) {
         // The card is stale (for example one command's script changed and the
@@ -387,8 +405,8 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
         const fresh = Array.isArray(candidates) && candidates.length === 1 ? candidates[0] : undefined
         if (fresh !== undefined) {
           const title = fresh.title ?? item?.title ?? '接力'
-          const note = '列表已更新，已刷新这张卡片；请核对最新内容后再操作'
-          return { ...toast('info', note), card: { type: 'raw', data: itemCard(fresh, title, host, note) } }
+          const note = '列表已更新，已刷新这张卡片；请核对最新内容后再操作；仍变化可点「刷新卡片」'
+          return { ...toast('info', note), card: { type: 'raw', data: itemCard(fresh, title, host, note, { refresh: true }) } }
         }
         remember(messageId)
         return { ...toast('info', '这项已经不在等待（在面板处理过，或内容变了）'), card: { type: 'raw', data: settledCard(item?.title ?? '接力', item?.text ?? '已不在等待', '已在别处处理或内容已变；要看最新情况请打开面板', 'grey') } }
