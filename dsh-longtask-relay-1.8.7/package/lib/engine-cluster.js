@@ -953,7 +953,11 @@ export const clusterMethods = {
         throw new RelayError(RELAY_CODES.io, `no cluster group could be launched: ${failed[0].reason}`)
       }
       const launchedAt = new Date().toISOString()
-      const headGoalId = this.config.clusterGoals && this.goalOf(head) === undefined
+      // A session reused from a finished chain still carries its previous completed goal;
+      // native goals.create may replace a complete goal, and without a fresh one the new
+      // head has no automatic continuation. Active/paused/blocked goals stay untouched.
+      const existingHeadGoal = this.goalOf(head)
+      const headGoalId = this.config.clusterGoals && (existingHeadGoal === undefined || existingHeadGoal.phase === 'complete')
         ? this.createChainGoal(chain, store, head)
         : undefined
       // The list that was validated is frozen with the state flip, not while planning and not before the groups opened:

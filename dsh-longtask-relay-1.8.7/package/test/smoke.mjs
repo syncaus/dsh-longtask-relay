@@ -4427,6 +4427,17 @@ await checkAsync('launchCluster creates no goals when clusterGoals is off, and k
   await kept.engine.launchCluster({ chainId: kept.chain.chainId })
   assert.deepEqual(keptGoals.ops('create').map(op => op.agentId), ['session-w1', 'session-w2'], 'the head already had a goal')
   assert.equal(kept.local.readChain(kept.chain.chainId).sessions[0].goalId, undefined)
+  // A head session reused from a finished chain carries a completed goal: the new
+  // cluster launch replaces it with a fresh chain goal so the head can auto-continue.
+  const reused = clusterWorld()
+  const reusedGoals = withGoals(reused, { 'session-head': goalView({ id: 'goal-previous-chain', phase: 'complete', activation: 'disarmed' }) })
+  proposeTwoGroups(reused)
+  await reused.engine.launchCluster({ chainId: reused.chain.chainId })
+  assert.deepEqual(reusedGoals.ops('create').map(op => op.agentId), ['session-w1', 'session-w2', 'session-head'], 'the completed goal is replaced for the reused head')
+  assert.equal(reused.local.readChain(reused.chain.chainId).sessions.find(session => session.sessionId === 'session-head').goalId, 'goal-for-session-head')
+  assert.equal(reusedGoals.views.get('session-head').phase, 'active')
+  assert.equal(reusedGoals.views.get('session-head').activation, 'armed')
+  assert.ok(auditOf(reused, 'goal.seeded').some(record => record.detail?.goalId === 'goal-for-session-head'))
   // A missing goals service is not an error.
   const bare = clusterWorld()
   proposeTwoGroups(bare)
