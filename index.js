@@ -120,6 +120,11 @@ export function apply(ctx, config) {
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
+        try {
+          engine.reviewerStopped(session.id, reason)
+        } catch (error) {
+          engine.warn(`could not record the ended turn of reviewer ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
         queueMicrotask(() => noteUsage(session, { immediate: true }))
       }
       if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'llm/retry-started') {
@@ -143,6 +148,11 @@ export function apply(ctx, config) {
     // A disposed session leaves no chain behind: drop its per-session caches
     // so a long-lived Host does not keep state for every session ever opened.
     const offDisposed = ctx.on('session/disposed', (session) => {
+      try {
+        engine.reviewerStopped(session.id, 'its session was disposed')
+      } catch (error) {
+        engine.warn(`could not record the disposed reviewer ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
       try {
         engine.forgetSession(session.id)
       } catch (error) {
