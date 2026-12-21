@@ -790,10 +790,29 @@ export const verifyMethods = {
     const { chain, store } = found
     if (['planning', 'reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)) return
     const tried = chain.verifyTrials ?? {}
-    const fresh = this.commandsOf(chain.chainId, store.readFeatures(chain.chainId)).commands
+    const document = store.readFeatures(chainId)
+    const fresh = this.commandsOf(chain.chainId, document).commands
       .filter(entry => entry.approved === true && (entry.features.length > 0 || entry.full) && tried[entry.command] === undefined)
       .map(entry => entry.command)
-    if (fresh.length > 0) void this.baselineVerify(chain.chainId, fresh, { trial: true })
+    if (fresh.length > 0) void this.baselineVerify(chain.chainId, fresh, { trial: true, skip: this.waitingForVerifyAnswer(chain, document) })
+  },
+
+  /**
+   * Features whose builder already reported them done and is waiting for a human's verify answer: its own retry runs
+   * the command as soon as the human answers, so the advisory baseline does not need to run the same command again.
+   * @param {object} chain - chain record.
+   * @param {object|undefined} document - features.json.
+   * @returns {Set<string>} the feature ids.
+   */
+  waitingForVerifyAnswer(chain, document) {
+    const waiting = new Set(this.awaitingHuman.get(chain.chainId) ?? [])
+    for (const session of chain.sessions) {
+      if (session.blocker?.waitsFor !== 'verify-approval') continue
+      for (const feature of document?.features ?? []) {
+        if (feature.assignedSessionId === session.sessionId && feature.passes !== true) waiting.add(feature.id)
+      }
+    }
+    return waiting
   },
 
   /**
@@ -804,7 +823,7 @@ export const verifyMethods = {
    * @param {Array<string>} commands - the approved command lines.
    * @returns {Promise<void>} settles when every run is recorded; never rejects.
    */
-  baselineVerify(chainId, commands, { trial = false } = {}) {
+  baselineVerify(chainId, commands, { trial = false, skip = undefined } = {}) {
     if (!this.config.pluginVerify) return Promise.resolve()
     let found
     try {
@@ -821,7 +840,7 @@ export const verifyMethods = {
       const { chain, store } = this.findChain(chainId)
       const document = store.readFeatures(chain.chainId)
       const byCommand = new Map()
-      for (const feature of (document?.features ?? []).filter(item => !item.passes && wanted.has(resolveVerify(item, document)))) {
+      for (const feature of (document?.features ?? []).filter(item => !item.passes && wanted.has(resolveVerify(item, document)) && skip?.has(item.id) !== true)) {
         const command = resolveVerify(feature, document)
         if (chain.greenBeforeWork?.[feature.id]?.command === command) continue
         byCommand.set(command, [...(byCommand.get(command) ?? []), feature.id])
@@ -963,7 +982,7 @@ export const verifyMethods = {
     this.statusCache = null
     this.record(store, chain.chainId, { kind: 'commands.approved', actor: 'human', detail: { approvals } })
     // OPT6: each newly approved command runs once now, before the features it judges are built.
-    void this.baselineVerify(chain.chainId, commands)
+    void this.baselineVerify(chain.chainId, commands, { skip: this.waitingForVerifyAnswer(chain, document) })
     this.nudgeFinish(chain.chainId, 'approved verify commands')
     const resumed = this.resumeWorkersWaitingForVerify(chain.chainId, 'a human approved its verify command')
     const woken = resumed.length > 0 ? [...new Set(resumed.flatMap(item => item.woken ?? []))] : this.wakeWorkers(chain.chainId, 'commands-approved')
@@ -1062,6 +1081,7 @@ export const verifyMethods = {
   async runCommands(chain, commands, cwd = chain.cwd, onRun = undefined, reuse = undefined) {
     const runs = new Map()
     let exhausted=false
+    let nextFingerprint = null
     const total = new Set(commands).size
     // GitHub #99: the parts of passed commands, at the code they passed on (`reuse.at`); a caller shares one `reuse`
     // across calls: { fingerprint: () => string|null, passed?: Set, at?: string|null, onDone?: (command, run) => void }.
@@ -1096,7 +1116,8 @@ export const verifyMethods = {
       if (!exhausted) {
         try {
           const store = this.findChain(chain.chainId).store
-          fingerprintBefore = completeContentFingerprint(cwd, store.truthDir)
+          fingerprintBefore = nextFingerprint ?? completeContentFingerprint(cwd, store.truthDir)
+          nextFingerprint = null
           if (fingerprintBefore !== null) {
             cacheKey = this.verifyCacheKey(cwd, command, fingerprintBefore, chain, store)
             const hit = this.verifyResultCache?.get(cacheKey)
@@ -1137,16 +1158,21 @@ export const verifyMethods = {
       }
       if (parts !== null && run.exitCode === 0 && run.timedOut !== true) for (const part of parts) reuse.passed.add(part)
       exhausted ||= noSpace(run)
+      let afterFingerprint = null
       if (cacheKey !== null && fingerprintBefore !== null && run.reused !== true && run.exitCode === 0 && run.timedOut !== true) {
         try {
           const store = this.findChain(chain.chainId).store
-          if (completeContentFingerprint(cwd, store.truthDir) === fingerprintBefore) {
+          afterFingerprint = completeContentFingerprint(cwd, store.truthDir)
+          if (afterFingerprint === fingerprintBefore) {
             if (this.verifyResultCache === undefined) this.verifyResultCache = new Map()
             if (this.verifyResultCache.size >= 256) this.verifyResultCache.delete(this.verifyResultCache.keys().next().value)
             this.verifyResultCache.set(cacheKey, { ...run, command })
           }
         } catch { /* a cache write is only an optimization */ }
       }
+      // Commands run one after another without yielding to another session's writes: the state after this command is
+      // what the next one starts from, so its fingerprint is not recomputed from scratch.
+      nextFingerprint = run.reused === true ? fingerprintBefore : afterFingerprint
       runs.set(command, run)
       reuse?.onDone?.(command, run)
     }

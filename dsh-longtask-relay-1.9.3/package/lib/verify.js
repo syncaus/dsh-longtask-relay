@@ -9,7 +9,7 @@
  */
 import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -972,6 +972,59 @@ export function contentFingerprint(cwd, exclude) {
  * @param {string} [exclude] - the truth directory to leave out.
  * @returns {string|null} fingerprint, or null when it cannot be computed.
  */
+const FINGERPRINT_SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.turbo', '.vite', '.cache', '__pycache__', '.pytest_cache', '.parcel-cache', '.nuxt', '.svelte-kit'])
+
+/** @private The ignored files completeContentFingerprint hashes, sorted; null when a directory cannot be read. */
+function ignoredFingerprintFiles(top, excluded) {
+  const listed = execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.'], {
+    cwd: top, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+  })
+  const skipped = (name) => {
+    if (name === '.git' || name.startsWith('.git/')) return true
+    if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) return true
+    return name.split('/').some(part => FINGERPRINT_SKIP_DIRS.has(part))
+  }
+  const files = new Set()
+  const walk = (dir) => {
+    let entries
+    try { entries = readdirSync(join(top, dir), { withFileTypes: true }) } catch { return false }
+    for (const entry of entries) {
+      if (entry.isDirectory() && FINGERPRINT_SKIP_DIRS.has(entry.name)) continue
+      const name = `${dir}/${entry.name}`
+      if (entry.isDirectory()) {
+        if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) continue
+        if (!walk(name)) return false
+        continue
+      }
+      if (entry.isSymbolicLink()) {
+        let target
+        try { target = statSync(join(top, name)) } catch { continue }
+        if (!target.isFile()) continue
+      } else if (!entry.isFile()) continue
+      files.add(name)
+    }
+    return true
+  }
+  for (const raw of listed.toString('utf8').split('\0').filter(Boolean)) {
+    const name = raw.split('\\').join('/').replace(/\/+$/, '')
+    if (name === '' || skipped(name)) continue
+    let kind
+    try { kind = lstatSync(join(top, name)) } catch { continue }
+    if (kind.isSymbolicLink()) {
+      let target
+      try { target = statSync(join(top, name)) } catch { continue }
+      if (target.isFile()) files.add(name)
+      continue
+    }
+    if (kind.isDirectory()) {
+      if (!walk(name)) return null
+    } else if (kind.isFile()) {
+      files.add(name)
+    }
+  }
+  return [...files].sort()
+}
+
 export function completeContentFingerprint(cwd, exclude) {
   const base = contentFingerprint(cwd, exclude)
   if (base === null) return null
@@ -980,17 +1033,12 @@ export function completeContentFingerprint(cwd, exclude) {
     const top = resolve(run(['rev-parse', '--show-toplevel']).toString('utf8').trim())
     const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
     const excluded = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null
-    const ignored = run(['ls-files', '--others', '--ignored', '--exclude-standard', '-z']).toString('utf8').split('\0').filter(Boolean)
+    const ignored = ignoredFingerprintFiles(top, excluded)
+    if (ignored === null) return null
     const hash = createHash('sha256').update(base)
-    for (const raw of ignored.sort()) {
-      const name = raw.split('\\').join('/')
-      if (name === '.git' || name.startsWith('.git/') || name === 'node_modules' || name.startsWith('node_modules/') || name.includes('/node_modules/')) continue
-      if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) continue
-      let stat
-      try { stat = statSync(join(top, raw)) } catch { continue }
-      if (!stat.isFile()) continue
+    for (const name of ignored) {
       let content
-      try { content = readFileSync(join(top, raw)) } catch { return null }
+      try { content = readFileSync(join(top, name)) } catch { return null }
       hash.update(name).update('\0').update(content).update('\0')
     }
     return hash.digest('hex')

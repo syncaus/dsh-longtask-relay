@@ -136,7 +136,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
    - 全部 match 且没有未覆盖需求 → 进入「待验收」；
    - 有不一致或缺失 → 对应功能重开（发现写进 notes 和 `REVIEW.md`），未覆盖需求写进 PROGRESS，链回到进行中并唤醒链头会话；
    - 连续 `maxReviewRounds` 轮没通过 → 不再开新评审，直接交给人决定。
-   评审会话所有写工具都被拒（`reviewer_read_only`）；原生 subagent 评审员在评审结束、超时或被替换时随 activation 一起释放，不再留在侧栏。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来时链暂停在「评审会话未能启动」，面板可以「重新评审」。Host 不能新建会话且没有原生 subagent 服务时跳过评审直接待验收，面板标「未经独立评审」。
+   评审会话所有写工具都被拒（`reviewer_read_only`）；原生 subagent 评审员在评审结束、超时或被替换时随 activation 一起释放，不再留在侧栏。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来，或评审会话没给结论就结束（被父会话中止、被用户取消、出错等）时，链暂停为 `review-failed`，面板和待办列表会提示原因，可以「重新评审」。Host 不能新建会话且没有原生 subagent 服务时跳过评审直接待验收，面板标「未经独立评审」。
 4. **人工终验**。「待验收」的链只能由人在面板点「确认完成」变成已完成（这时才完成链头 goal），或「驳回」（必填理由，发给链头会话，评审轮数清零）回到进行中。
 
 这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`），改配置本身会写进宿主侧审计。

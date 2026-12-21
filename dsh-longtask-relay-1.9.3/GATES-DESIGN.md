@@ -74,7 +74,7 @@
 | reviewing | awaiting_acceptance | relay_review | 全部 match |
 | reviewing | active | relay_review | 有 mismatch/missing/未覆盖 |
 | reviewing | paused（manual） | 面板暂停（只有人） | 取消这轮评审，评审会话退役，不计轮数 |
-| reviewing | paused（review-failed） | startReview | 评审会话建不起来或投递失败 |
+| reviewing | paused（review-failed） | startReview / reviewerStopped | 评审会话建不起来、投递失败，或评审会话没给出结论就结束（如被父会话中止、被用户取消、出错） |
 | reviewing / paused（review-failed） | reviewing | 面板「重新评审」 | 评审会话卡住或没起来 |
 | active / paused | awaiting_acceptance | finish | 不通过的评审已达 `maxReviewRounds` |
 | awaiting_acceptance | done | 面板「确认完成」 | — |

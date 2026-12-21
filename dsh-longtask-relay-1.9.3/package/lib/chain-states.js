@@ -16,7 +16,7 @@ export const CHAIN_TRANSITIONS = {
   completeChain: { to: ['done'], when: 'accepted: by a human, or by itself when no human sign-off is required' },
   startReview: { to: ['awaiting_acceptance', 'paused'], when: 'no session can be opened (to a human when one must sign off), or opening the review failed' },
   concludeReview: { to: ['awaiting_acceptance', 'active'], when: 'the final review passed or found uncovered requirements (to a human), or sent features back (active); split in parts (GitHub #94), once every part and the main reviewer answered' },
-  failSplitReview: { to: ['paused'], when: 'a part of a split final review could not be started, or the review could not be concluded: review-failed, for the panel to run it again' },
+  failSplitReview: { to: ['paused'], when: 'a final review could not be started or concluded, or a reviewer stopped without a verdict (aborted by its parent, say): review-failed, for the panel to run it again' },
   rejectChain: { to: ['active'], when: 'a human sends the delivery back' },
   restartReview: { to: ['reviewing'], when: 'a human retries a review that could not start' },
   launchCluster: { to: ['active'], when: 'a human launches the planned cluster' },

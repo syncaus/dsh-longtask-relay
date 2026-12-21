@@ -7122,6 +7122,93 @@ await checkAsync('a review session that fails to start pauses the chain and the 
   assert.equal(world.status(), 'reviewing')
 })
 
+await checkAsync('a final reviewer aborted by its parent pauses the chain as review-failed and shows a restart to-do', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  const before = world.local.readChain(world.chain.chainId)
+  assert.equal(before.status, 'reviewing')
+  const reviewerId = before.review.sessionId
+  assert.equal(reviewerId, 'session-new')
+  assert.equal(world.engine.reviewerStopped(reviewerId, { kind: 'aborted', reason: { kind: 'parent' } }), true)
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.status, 'paused')
+  assert.equal(chain.pausedBy, 'review-failed')
+  assert.match(chain.lastError, /review session ended without a verdict/)
+  assert.match(chain.lastError, /aborted by its parent session/)
+  assert.equal(chain.review.outcome, null, 'no verdict was submitted')
+  const reviewer = chain.sessions.find(session => session.sessionId === reviewerId)
+  assert.equal(reviewer.retireReason, 'review-failed')
+  assert.ok(reviewer.retiredAt, 'the reviewer is retired')
+  assert.ok(world.engine.audit(chain.chainId).some(record => record.kind === 'review.failed' && record.detail.sessionId === reviewerId))
+  const items = waitingItems(world.engine.status(), {
+    detail: chainId => world.engine.detail(chainId),
+    headGone: () => false,
+    resumeOf: () => null,
+    canSay: () => false,
+  })
+  const todo = items.find(item => item.kind === 'review' && item.chainId === chain.chainId)
+  assert.ok(todo, JSON.stringify(items))
+  assert.equal(todo.action.type, 'restart-review')
+  assert.match(todo.text, /aborted by its parent session/)
+  // The panel's restart opens a fresh review, and the old session ending again changes nothing.
+  const restarted = await world.remote.restartReview(chain.chainId)
+  assert.equal(restarted.started, true)
+  assert.equal(world.status(), 'reviewing')
+  assert.equal(world.engine.reviewerStopped(reviewerId, { kind: 'aborted', reason: { kind: 'parent' } }), false)
+  assert.equal(world.status(), 'reviewing')
+})
+
+await checkAsync('a final reviewer that stops without a verdict is handled; one that submitted is left alone', async () => {
+  const stopped = gateWorld()
+  await passAll(stopped)
+  await stopped.tool('relay_finish').execute({ evidence: 'all done' }, stopped.head)
+  const stoppedId = stopped.local.readChain(stopped.chain.chainId).review.sessionId
+  assert.equal(stopped.engine.reviewerStopped(stoppedId, { kind: 'completed' }), true)
+  assert.equal(stopped.local.readChain(stopped.chain.chainId).status, 'paused')
+  assert.match(stopped.local.readChain(stopped.chain.chainId).lastError, /turn ended without submitting a verdict/)
+
+  const submitted = gateWorld()
+  await passAll(submitted)
+  await submitted.tool('relay_finish').execute({ evidence: 'all done' }, submitted.head)
+  const reviewId = submitted.local.readChain(submitted.chain.chainId).review.sessionId
+  const verdict = await submitted.tool('relay_review').execute({
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
+    summary: 'built as designed',
+    requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+  }, { agent: submitted.newAgent })
+  assert.equal(verdict.outcome, 'passed')
+  // DSH cancels the reviewer's turn once the verdict is in: that turn/end must not turn the delivery into a failure.
+  assert.equal(submitted.engine.reviewerStopped(reviewId, { kind: 'aborted', reason: { kind: 'hook', reason: 'review submitted' } }), false)
+  assert.equal(submitted.status(), 'awaiting_acceptance')
+  assert.equal(submitted.local.readChain(submitted.chain.chainId).pausedBy ?? null, null)
+})
+
+await checkAsync('a split review part that stops without a verdict pauses the chain and lets the other reviewers go', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  const chain = world.local.readChain(world.chain.chainId)
+  const mainId = chain.review.sessionId
+  const partId = 'session-part'
+  world.local.update(chain.chainId, (record) => {
+    record.review.parts = [{ index: 0, features: ['F001'], sessionId: partId }]
+    record.sessions.push({ sessionId: partId, role: 'reviewer', index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: null, reviewRound: 1, reviewPart: 0 })
+  })
+  world.engine.members.set(partId, { chainId: chain.chainId, truthDir: world.local.truthDir })
+  assert.equal(world.engine.reviewerStopped(partId, { kind: 'aborted', reason: { kind: 'parent' } }), true)
+  const paused = world.local.readChain(chain.chainId)
+  assert.equal(paused.status, 'paused')
+  assert.equal(paused.pausedBy, 'review-failed')
+  assert.match(paused.lastError, /review part 1 ended without a verdict/)
+  for (const id of [mainId, partId]) {
+    const entry = paused.sessions.find(session => session.sessionId === id)
+    assert.equal(entry.retireReason, 'review-failed')
+    assert.ok(entry.retiredAt, `${id} is retired`)
+  }
+  assert.ok(world.engine.audit(chain.chainId).some(record => record.kind === 'review.failed' && record.detail.part === 1))
+})
+
 // ---- Fixes from the branch review ----
 
 check('a copy of the chain directory in another truth directory is not the sealed chain', () => {
@@ -9551,6 +9638,40 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   }
 })
 
+await checkAsync('DSH port: a reviewer turn ending or session disposal reaches the engine', async () => {
+  const { world } = await launchedWithGoals()
+  const handlers = new Map()
+  const cleanups = []
+  const ctx = {
+    logger: { warn: () => {} },
+    get: name => (name === 'sessionProjections' ? { getProjections: () => ({ values: {} }) } : world.engine.ctx.get(name)),
+    provide: () => {},
+    effect: (fn) => { cleanups.push(fn()) },
+    on: (event, handler) => { handlers.set(event, handler); return () => {} },
+    inject: () => {},
+    tools: { register: () => () => {} },
+  }
+  const previousHome = process.env.DSH_HOME
+  process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
+  const stopped = []
+  const originalStopped = RelayEngine.prototype.reviewerStopped
+  RelayEngine.prototype.reviewerStopped = function record(sessionId, reason) { stopped.push([sessionId, reason]); return false }
+  try {
+    applyPlugin(ctx, {})
+    const reviewerSession = { id: 'session-reviewer', header: { cwd: world.chain.cwd }, events: [] }
+    const reason = { kind: 'aborted', reason: { kind: 'parent' } }
+    handlers.get('session/event')(reviewerSession, { type: 'turn/end', data: { reason } })
+    assert.deepEqual(stopped, [['session-reviewer', reason]], 'turn/end hands the reviewer and its reason to the engine')
+    handlers.get('session/disposed')(reviewerSession)
+    assert.deepEqual(stopped.at(-1), ['session-reviewer', 'its session was disposed'])
+  } finally {
+    RelayEngine.prototype.reviewerStopped = originalStopped
+    if (previousHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previousHome
+    for (const cleanup of cleanups) if (typeof cleanup === 'function') cleanup()
+  }
+})
+
 check('token accounting: usage an initializer already had before the chain is kept as offset; only growth is charged', () => {
   const world = fakeWorld({ maxChainTokens: 1000, inputCnyPerMillion: 1, cachedCnyPerMillion: 0.5, outputCnyPerMillion: 2, maxChainCostCny: 0, cooldownMs: 0 })
   const makeAgent = (id) => ({ id, session: { id, header: { cwd: world.chain.cwd } }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup() {}, inject() {} })
@@ -10170,6 +10291,37 @@ await checkAsync('native subagent hosts a feature reviewer under the live head, 
   finishResult({ stopReason: 'completed' })
 })
 
+await checkAsync('a native final reviewer whose activation settles without a verdict pauses the chain for a retry', async () => {
+  const world = gateWorld()
+  const originalGet = world.engine.ctx.get
+  const started = []
+  const disposed = []
+  let finishResult
+  const result = new Promise(resolve => { finishResult = resolve })
+  const subagents = {
+    async startActivation(spec) {
+      started.push(spec)
+      return { childId: spec.childId, name: 'agent-1', messageId: 'm1', result, dispose: async () => { disposed.push(spec.childId) } }
+    },
+  }
+  world.engine.ctx.get = name => (name === 'subagents' ? subagents : originalGet(name))
+  await passAll(world)
+  const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(finished.status, 'reviewing')
+  assert.equal(started.length, 1)
+  const childId = started[0].childId
+  assert.equal(world.local.readChain(world.chain.chainId).review.sessionId, childId)
+  finishResult({ stopReason: 'completed' })
+  for (let i = 0; i < 100 && world.status() === 'reviewing'; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  const chain = world.local.readChain(world.chain.chainId)
+  assert.equal(chain.status, 'paused')
+  assert.equal(chain.pausedBy, 'review-failed')
+  assert.match(chain.lastError, /ended without a verdict/)
+  assert.equal(world.engine.reviewerActivations.has(childId), false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.ok(disposed.includes(childId))
+})
+
 await checkAsync('ensureHeadGoal gives a single-chain head a native goal and leaves an existing user goal alone', async () => {
   const world = fakeWorld()
   const chainId = world.chain.chainId
@@ -10255,6 +10407,51 @@ await checkAsync('verify result cache reuses a passing run on identical worktree
   const ranSecond = world.engine.audit(chainId).filter(record => record.kind === 'verify.ran').at(-1)
   assert.equal(ranSecond.detail.runs[0].reused, undefined)
   world.engine.dispose()
+})
+
+await checkAsync('the verify fingerprint includes ignored generated files but skips dependency and cache trees', async () => {
+  const { completeContentFingerprint } = await import('../lib/verify.js')
+  const world = gitGateWorld()
+  const cwd = world.chain.cwd
+  const truthDir = world.local.truthDir
+  writeFileSync(join(cwd, '.gitignore'), 'ignored.env\ndist/\n.next/\nnode_modules/\n')
+  writeFileSync(join(cwd, 'ignored.env'), 'A=1\n')
+  mkdirSync(join(cwd, 'dist'), { recursive: true })
+  writeFileSync(join(cwd, 'dist', 'out.js'), 'v1\n')
+  mkdirSync(join(cwd, '.next', 'cache'), { recursive: true })
+  writeFileSync(join(cwd, '.next', 'cache', 'data'), 'one\n')
+  mkdirSync(join(cwd, 'node_modules', 'pkg'), { recursive: true })
+  writeFileSync(join(cwd, 'node_modules', 'pkg', 'index.js'), 'one\n')
+  const first = completeContentFingerprint(cwd, truthDir)
+  assert.equal(typeof first, 'string', 'the fingerprint is computed')
+  writeFileSync(join(cwd, '.next', 'cache', 'data'), 'two\n')
+  writeFileSync(join(cwd, 'node_modules', 'pkg', 'index.js'), 'two\n')
+  assert.equal(completeContentFingerprint(cwd, truthDir), first, 'dependency and cache trees do not change the fingerprint')
+  writeFileSync(join(cwd, 'dist', 'out.js'), 'v2\n')
+  assert.notEqual(completeContentFingerprint(cwd, truthDir), first, 'generated sources still change it')
+  writeFileSync(join(cwd, 'ignored.env'), 'A=2\n')
+  assert.notEqual(completeContentFingerprint(cwd, truthDir), first, 'ignored env files still change it')
+  world.engine.dispose()
+})
+
+await checkAsync('approving a verify command a worker already reported done skips the duplicate baseline run', async () => {
+  const world = gateWorld()
+  const real = world.engine.runCommand.bind(world.engine)
+  let runs = 0
+  world.engine.runCommand = (command, options) => { runs += 1; return real(command, options) }
+  world.engine.awaitingHuman.set(world.chain.chainId, new Set(['F001', 'F002']))
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  await world.engine.verifyIdle(world.chain.chainId)
+  assert.equal(runs, 0, 'the waiting workers run the command themselves after approval')
+  // A feature nobody reported done is still baselined as before.
+  const other = gateWorld()
+  const otherReal = other.engine.runCommand.bind(other.engine)
+  let otherRuns = 0
+  other.engine.runCommand = (command, options) => { otherRuns += 1; return otherReal(command, options) }
+  other.engine.awaitingHuman.set(other.chain.chainId, new Set(['F001']))
+  other.remote.approveCommands(other.chain.chainId, [FLAG_CMD])
+  await other.engine.verifyIdle(other.chain.chainId)
+  assert.equal(otherRuns, 1, 'the feature whose worker is not waiting still gets its baseline')
 })
 
 await checkAsync('a verify proposal approved by a human clears the waiting worker blocker just like a command approval', async () => {

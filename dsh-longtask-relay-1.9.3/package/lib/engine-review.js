@@ -47,7 +47,71 @@ export function splitReviewParts(ids) {
   return parts
 }
 
+/**
+ * Why a reviewer's session ended before it submitted a verdict, in words the human sees in the review-failed to-do.
+ * @param {object|string|undefined} reason - the turn/end reason, or an activation's stop reason.
+ * @returns {string} the reason.
+ */
+export function reviewerStopText(reason) {
+  if (typeof reason === 'string') return reason
+  if (reason == null || typeof reason !== 'object') return 'the session stopped'
+  if (reason.kind === 'aborted') {
+    const cause = reason.reason
+    if (cause?.kind === 'parent') return 'aborted by its parent session'
+    if (cause?.kind === 'user') return 'aborted by the user'
+    if (cause?.kind === 'disposed') return 'its session was disposed'
+    if (cause?.kind === 'hook') return `aborted by a hook${typeof cause.reason === 'string' && cause.reason.length > 0 ? `: ${cause.reason.slice(0, 120)}` : ''}`
+    if (typeof cause?.kind === 'string') return `aborted (${cause.kind})`
+    return 'aborted'
+  }
+  if (reason.kind === 'completed') return 'the turn ended without submitting a verdict'
+  if (reason.kind === 'error') return `the turn failed${typeof reason.error?.code === 'string' ? ` (${reason.error.code})` : ''}`
+  if (typeof reason.kind === 'string') return `the turn ended (${reason.kind})`
+  if (typeof reason.stopReason === 'string') {
+    return reason.stopReason === 'completed' ? 'the session ended without submitting a verdict' : `the session stopped (${reason.stopReason})`
+  }
+  return 'the session stopped'
+}
+
 export const reviewMethods = {
+  /**
+   * A final-review session stopped without submitting its verdict (its turn ended, aborted by its parent say): the
+   * review cannot conclude by itself, so pause the chain as review-failed for the panel to run it again instead of
+   * leaving it `reviewing` with no to-do.
+   * @param {string} sessionId - reviewer session that stopped.
+   * @param {object|string|undefined} reason - the turn/end reason, or an activation's stop reason.
+   * @returns {boolean} whether this paused the chain's open review.
+   */
+  reviewerStopped(sessionId, reason) {
+    if (this.unloaded || typeof sessionId !== 'string') return false
+    const membership = this.membershipForSession(sessionId)
+    if (membership === undefined) return false
+    const { chain, store } = membership
+    if (chain.status !== 'reviewing') return false
+    const entry = chain.sessions.find(session => session.sessionId === sessionId)
+    if (entry === undefined || entry.role !== 'reviewer' || typeof entry.featureReview === 'string') return false
+    if (entry.retiredAt !== null && entry.retiredAt !== undefined) return false
+    const mainSessionId = chain.review?.sessionId
+    if (typeof mainSessionId !== 'string') return false
+    const isMain = sessionId === mainSessionId
+    const part = typeof entry.reviewPart === 'number' ? chain.review?.parts?.[entry.reviewPart] : undefined
+    if (!isMain && (part === undefined || part.sessionId !== sessionId || part.submittedAt != null)) return false
+    const round = chain.review?.round ?? 1
+    const what = isMain ? 'the review session' : `review part ${entry.reviewPart + 1}`
+    const why = reviewerStopText(reason)
+    const message = `${what} ended without a verdict (${why}); run the review again from the panel`
+    try {
+      this.failSplitReview(store, chain.chainId, mainSessionId, message, sessionId)
+    } catch (error) {
+      this.warn(`could not record the stopped review of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      return false
+    }
+    if (store.readChain(chain.chainId)?.status !== 'paused') return false
+    this.statusCache = null
+    this.record(store, chain.chainId, { kind: 'review.failed', actor: 'system', detail: { round, ...(isMain ? {} : { part: entry.reviewPart + 1 }), error: message.slice(0, 300), sessionId, why: why.slice(0, 120) } })
+    return true
+  },
+
   /**
    * GitHub #43: an independent review that could not run (its session did not open, its prompt did not go) is said
    * where people look (relay_status, the checkpoint's answer, the panel), not only in the audit and relayd.log.
@@ -175,7 +239,13 @@ export const reviewMethods = {
           if (this.reviewerActivations?.get(sessionId)?.activation === activation) this.reviewerActivations.delete(sessionId)
           void Promise.resolve(activation.dispose()).catch(() => {})
         }
-        Promise.resolve(activation.result).then(release, release)
+        Promise.resolve(activation.result).then((result) => {
+          release()
+          this.reviewerStopped(sessionId, { stopReason: result?.stopReason })
+        }, (error) => {
+          release()
+          this.reviewerStopped(sessionId, { kind: 'error', error: { code: 'UNKNOWN' }, message: error instanceof Error ? error.message : String(error) })
+        })
         return { sessionId, native: true }
       } catch (error) {
         try { unregister?.(sessionId) } catch { /* the rollback is best effort */ }
