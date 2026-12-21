@@ -10092,9 +10092,12 @@ await checkAsync('native subagent hosts a feature reviewer under the live head, 
   assert.equal(entry?.role, 'reviewer')
   assert.equal(entry?.featureReview, 'F001')
   assert.ok(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'feature-review.started' && record.detail?.sessionId === spec.childId))
-  const child = { id: spec.childId, session: { id: spec.childId, header: { cwd: world.chain.cwd } } }
+  const child = { id: spec.childId, session: { id: spec.childId, header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
   const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met', readScope: 'full' }, { agent: child })
   assert.equal(verdict.ok, true, JSON.stringify(verdict))
+  const stranger = { id: 'session-other-subagent', session: { id: 'session-other-subagent', header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
+  const refused = await world.tool('relay_status').execute({}, { agent: stranger })
+  assert.equal(refused.code, 'subagent_caller', 'a delegated subagent that is not a registered reviewer is still refused')
   await until(() => disposed.includes(spec.childId))
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   finishResult({ stopReason: 'completed' })
