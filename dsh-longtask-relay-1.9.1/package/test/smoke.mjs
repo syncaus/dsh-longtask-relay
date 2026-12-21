@@ -33,7 +33,7 @@ import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
-import { createFeishu, snapshotOf } from '../lib/feishu.js'
+import { ANSWER_MS, createFeishu, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
 import { apply as applyFeishuSidecar, inject as feishuSidecarInject, name as feishuSidecarName } from '../feishu/index.js'
@@ -9288,6 +9288,73 @@ await checkAsync('a stale Feishu card offers a refresh button that reloads the l
     })
     assert.equal(pressed.toast.type, 'success')
     assert.deepEqual(acted, [[fresh2.key, 'approve-commands']])
+  } finally {
+    bridge.close()
+  }
+})
+
+await checkAsync('a Feishu card press still patches its settled card when the callback response is lost', async () => {
+  assert.ok(ANSWER_MS > 0 && ANSWER_MS <= 1500, 'the callback answer budget stays well inside Feishu 3 s deadline')
+  const patches = []
+  let trigger
+  const sdk = {
+    Client: class {
+      constructor() {
+        this.im = {
+          message: {
+            patch: async ({ path, data }) => {
+              patches.push({ messageId: path.message_id, card: JSON.parse(data.content) })
+              return { data: {} }
+            },
+          },
+          chat: { list: async () => ({ data: { items: [{ chat_id: 'oc_test', name: 'relay' }] } }) },
+        }
+      }
+    },
+    EventDispatcher: class {
+      register(handlers) {
+        trigger = handlers['card.action.trigger']
+        return this
+      }
+    },
+    WSClient: class {
+      start() { return Promise.resolve() }
+      close() {}
+      getConnectionStatus() { return { state: 'connected' } }
+    },
+  }
+  const item = {
+    key: 'blocker:chain-1:session-1:abc',
+    kind: 'blocker',
+    chainId: 'chain-1',
+    title: 'demo',
+    text: '工作会话 要你动手：x',
+    action: { type: 'clear-blocker', sessionId: 'session-1' },
+  }
+  let acted = 0
+  const bridge = createFeishu({
+    config: () => ({ feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' }),
+    host: 'host-test',
+    current: () => item,
+    scanned: () => true,
+    act: async () => { acted += 1; return '已清除阻塞' },
+    audit: () => {},
+    warn: () => {},
+    loadSdk: async () => sdk,
+  })
+  try {
+    await bridge.sync()
+    const value = { v: 1, host: 'host-test', key: item.key, act: 'clear-blocker', snap: snapshotOf(item) }
+    const result = await trigger({ operator: { open_id: 'ou_owner' }, context: { open_message_id: 'om_lost' }, action: { value, form_value: {} } })
+    assert.equal(acted, 1, 'the press is acted on once')
+    assert.equal(result.toast.type, 'success')
+    // Feishu discarded the callback response. The card must still leave its buttons.
+    for (let i = 0; i < 60 && patches.length === 0; i += 1) await new Promise(resolve => setTimeout(resolve, 50))
+    const fallback = patches.find(entry => entry.messageId === 'om_lost')
+    assert.ok(fallback, 'the card must be patched even when the callback response never lands')
+    const text = JSON.stringify(fallback.card)
+    assert.ok(text.includes('已清除阻塞'), 'the fallback patch carries the outcome')
+    assert.ok(!text.includes('"tag":"button"'), 'the settled card has no action buttons left')
   } finally {
     bridge.close()
   }
