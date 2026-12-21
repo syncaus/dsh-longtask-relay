@@ -122,6 +122,7 @@ window.__ModuleLoader__.load({
       noFeatures: '还没有功能清单',
       partialCoverage: '部分验证',
       acceptedByHuman: '人工接受',
+      acceptedByReview: '评审接受',
       acceptCoverage: '接受',
       revokeCoverage: '撤销接受',
       raiseHandoffLimit: '调高交接上限',
@@ -619,6 +620,7 @@ window.__ModuleLoader__.load({
       noFeatures: 'No features recorded yet',
       partialCoverage: 'Partial proof',
       acceptedByHuman: 'Accepted by human',
+      acceptedByReview: 'Accepted by review',
       acceptCoverage: 'Accept',
       revokeCoverage: 'Revoke',
       raiseHandoffLimit: 'Raise handoff limit',
@@ -2524,11 +2526,17 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           )
         }
 
+        /** The Host's sign-off test: only a stamped human or feature-review acceptance counts. */
+        const coverageAccepted = feature => (feature.acceptedBy === 'human' || feature.acceptedBy === 'review')
+          && typeof feature.acceptedAt === 'string'
+
         /** One feature: what it is, how far it is proven, and who holds it. */
         function FeatureRow({ feature, onAccept }) {
           const coverage = typeof feature.coverage === 'string' ? feature.coverage : null
           const showsCoverage = feature.passes && coverage !== null && coverage !== 'full'
-          const accepted = feature.acceptedBy === 'human'
+          const humanAccepted = feature.acceptedBy === 'human' && typeof feature.acceptedAt === 'string'
+          const reviewAccepted = feature.acceptedBy === 'review' && typeof feature.acceptedAt === 'string'
+          const accepted = humanAccepted || reviewAccepted
           const owner = typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0
             ? feature.assignedSessionId
             : null
@@ -2550,11 +2558,13 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                       className: `relay-chip ${run.exitCode === 0 ? 'is-success' : 'is-error'}`,
                       title: `${run.command}\n${run.at ?? ''}${run.head ? ` @ ${run.head.slice(0, 8)}` : ''}`,
                     }, `${run.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed')} · exit ${run.exitCode ?? '-'}`),
-                  accepted ? h('span', { className: 'relay-chip is-human' }, t('acceptedByHuman')) : null,
+                  humanAccepted
+                    ? h('span', { className: 'relay-chip is-human' }, t('acceptedByHuman'))
+                    : reviewAccepted ? h('span', { className: 'relay-chip is-success' }, t('acceptedByReview')) : null,
                   owner === null ? null : h('span', { className: 'relay-chip', title: owner }, `${t('owner')} ${shortId(owner)}`),
                   acceptable
-                    ? h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => onAccept(feature, !accepted) },
-                      accepted ? t('revokeCoverage') : t('acceptCoverage'))
+                    ? h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => onAccept(feature, !humanAccepted) },
+                      humanAccepted ? t('revokeCoverage') : t('acceptCoverage'))
                     : null,
                 )
                 : null,
@@ -2595,7 +2605,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           const done = features.filter(feature => feature.passes).length
           const partial = features.filter(feature => feature.passes
             && typeof feature.coverage === 'string' && feature.coverage !== 'full'
-            && feature.acceptedBy !== 'human')
+            && !coverageAccepted(feature))
           const shown = features.filter(feature => {
             if (filter === 'pending') return !feature.passes
             if (filter === 'done') return feature.passes

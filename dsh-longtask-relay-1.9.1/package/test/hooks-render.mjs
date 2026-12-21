@@ -1052,4 +1052,43 @@ await new Promise(resolve => setImmediate(resolve))
 const badgeQuietTree = await badgeQuietBoot.react.settle(badgeQuiet.component, { wide: false })
 assert.deepEqual(collectText(badgeQuietTree), [], 'nothing renders when no item waits for the human')
 
-console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, the account balance and chain cost, the sidebar attention bubble counts pending items, the gate cards render and act, and the DSH port cards/status strip render')
+// A partial coverage a feature review accepted is already signed off: the panel
+// must not count it as waiting for the human, and "accept all" must send only
+// the features the Host's acceptCoverageMany will actually accept.
+const acceptanceFeatures = [
+  { id: 'F001', title: 'review accepted', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'partial', acceptedBy: 'review', acceptedAt: '2026-12-21T10:29:26.000Z' },
+  { id: 'F002', title: 'human accepted', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'partial', acceptedBy: 'human', acceptedAt: '2026-12-21T10:00:00.000Z' },
+  { id: 'F003', title: 'unstamped human', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'partial', acceptedBy: 'human', acceptedAt: null },
+  { id: 'F004', title: 'pending', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'partial', acceptedBy: null, acceptedAt: null },
+]
+const acceptanceBoot = boot({ gates: { chain: { coveragePartial: 2 }, detail: { features: acceptanceFeatures } } })
+const acceptancePanel = acceptanceBoot.registrations.find(entry => entry.options.name === 'main')
+const acceptanceTree = await acceptanceBoot.react.settle(acceptancePanel.component, {})
+const featureRowNodes = nodesOf(acceptanceTree).filter(node => node.type === 'li' && /^relay-feature( |$)/.test(String(node.props?.className ?? '')))
+const rowText = id => {
+  const row = featureRowNodes.find(node => collectText(node).includes(id))
+  assert.ok(row, `the ${id} feature row must render`)
+  return collectText(row).join('|')
+}
+assert.ok(rowText('F001').includes('acceptedByReview'), 'a review-accepted feature shows it was accepted by review')
+assert.ok(!rowText('F001').includes('acceptedByHuman'), 'a review-accepted feature is not labelled as human accepted')
+assert.ok(rowText('F001').includes('acceptCoverage'), 'the human may still countersign a review-accepted feature')
+assert.ok(rowText('F002').includes('acceptedByHuman'), 'a human-accepted feature shows it was accepted by human')
+assert.ok(rowText('F002').includes('revokeCoverage'), 'a human-accepted feature can be revoked')
+assert.ok(!rowText('F003').includes('acceptedByHuman'), 'an unstamped hand edit does not count as accepted')
+assert.ok(rowText('F003').includes('acceptCoverage'), 'an unstamped hand edit must be acceptable from the panel')
+const acceptAll = nodesOf(acceptanceTree).find(node => node.type === 'button' && collectText(node).some(text => text.includes('acceptAllPartial')))
+assert.ok(acceptAll, 'pending partial features still offer accept-all')
+acceptAll.props.onClick()
+await new Promise(resolve => setImmediate(resolve))
+await acceptanceBoot.react.settle(acceptancePanel.component, {})
+const batchCalls = acceptanceBoot.requests.filter(request => request.endpoint === 'relay/acceptCoverageMany')
+assert.equal(batchCalls.length, 1, 'accept-all must call the batch acceptance endpoint once')
+assert.equal(batchCalls[0].args.chainId, 'chain-1')
+assert.deepEqual(Array.from(batchCalls[0].args.featureIds), ['F003', 'F004'], 'accept-all sends only the features the Host still has to accept')
+const reviewedOnlyBoot = boot({ gates: { detail: { features: [acceptanceFeatures[0]] } } })
+const reviewedOnlyPanel = reviewedOnlyBoot.registrations.find(entry => entry.options.name === 'main')
+const reviewedOnlyTree = await reviewedOnlyBoot.react.settle(reviewedOnlyPanel.component, {})
+assert.ok(!nodesOf(reviewedOnlyTree).some(node => node.type === 'button' && collectText(node).some(text => text.includes('acceptAllPartial'))), 'a review-accepted feature alone must not offer accept-all')
+
+console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, the account balance and chain cost, the sidebar attention bubble counts pending items, the gate cards render and act, the DSH port cards/status strip render, and partial acceptance follows the Host sign-off rules')
