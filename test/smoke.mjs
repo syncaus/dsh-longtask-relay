@@ -36,6 +36,7 @@ import { actOnCard } from '../lib/feishu-actions.js'
 import { branchCommitCount, cleanupGroupWorktree, createGroupWorktree, removeFolder } from '../lib/worktree.js'
 import { handleApprovalRequest } from '../lib/head-approval.js'
 import { chainMetrics } from '../scripts/relay-metrics.mjs'
+import { namedDocuments } from '../lib/engine-origin.js'
 import { ANSWER_MS, createFeishu, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
@@ -10714,6 +10715,20 @@ check('GitHub #116 8.9: autoPickRecommended is a boolean config with default tru
   assert.equal(resolveConfig({}).autoPickRecommended, true)
   assert.equal(resolveConfig({ autoPickRecommended: false }).autoPickRecommended, false)
   assert.throws(() => resolveConfig({ autoPickRecommended: 'yes' }), /autoPickRecommended must be a boolean/)
+})
+
+check('no-baseline hold: backlog/todo/issue/notes documents are not design documents; design and PRD documents still are', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-docs-'))
+  try {
+    mkdirSync(join(dir, 'docs', 'backlog'), { recursive: true })
+    for (const file of ['docs/open-issues-backlog.md', 'docs/backlog/B-257.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md']) {
+      writeFileSync(join(dir, file), '# doc\n')
+    }
+    const text = '参照 docs/open-issues-backlog.md、docs/backlog/B-257.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md 完成'
+    assert.deepEqual(namedDocuments(dir, text), ['docs/design.md', 'PRD.md'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 check('GitHub #116 8.9: a full-access session auto-picks the recommended blocker option as a user-visible ruling; options with does still wait', () => {
