@@ -1,6 +1,6 @@
 {
   "name": "dsh-dev-guard",
-  "version": "0.4.1",
+  "version": "0.6.0",
   "type": "module",
   "description": "跨项目的操作纪律：在 bash / pwsh 命令执行前按规则表拦下踩过坑的写法（推送接管道、git add -A、跳过钩子、整目录 checkout、CI 整轮重跑、Windows 裸 python 等），并用 harvest-rules 技能把本机规则整理成新守卫。",
   "license": "MIT",

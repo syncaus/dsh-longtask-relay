@@ -2,7 +2,8 @@
 // 字段：
 //   id       稳定名，拒绝信息里带出，便于在 README 里查
 //   tools    对哪个命令工具生效（规则内部用原插件的 Bash / PowerShell；DSH 的 bash / pwsh 由 index.js 映射）
-//   when     可选的前提，由 index.js 在插件加载时算好（如 'python-is-store-stub'）
+//   when     可选的前提，由 index.js 在插件加载时算好（如 'python-is-store-stub'）；'relay' = 当前目录下有 .relay（接力链项目），后台执行时现查
+//   background 只在工具以 run_in_background 执行时生效
 //   scope    match / unless 作用于哪段文本：'command'（默认）= 剥掉 heredoc 正文后的命令；'full' = 含 heredoc 正文的全文。
 //            只有本来就要看 heredoc 正文的规则才写 'full'，其余一律看命令，免得写进文档的字样误拦；
 //            'unquoted' = 在 'command' 的基础上再清空引号里的数据和注释（见 stripQuotes），给「引号里的 | ; 只是参数」会误拦的规则用。
@@ -23,6 +24,12 @@ const ARGS = String.raw`(?:[^;&|\n]|>&|&>)*`
 const PIPE_REST = String.raw`&?(?:\|&|\|(?!\|)|>&|&>|[^;&|\n)])*`
 /** 推送退出码：${PIPESTATUS[0]}、${PIPESTATUS}、$PIPESTATUS（[1] 起是后面各段的，不算） */
 const PIPESTATUS0 = String.raw`\$(?:PIPESTATUS\b(?!\[)|\{PIPESTATUS(?:\[0\])?\})`
+/** 一条命令开头的位置，跳过环境变量赋值、npx / pnpm exec / python -m 这类外壳和程序所在目录（pip install pytest 里的 pytest 不算） */
+// 带值选项只认「空格接值」且值不以 - 开头，--filter=x 走后一支：同一段文本只有一种匹配法，免得回溯指数级变慢
+const PM = String.raw`(?:pnpm|npm|yarn|bun)(?:\s+(?:--filter|-C) (?!-)\S+|\s+-\S+)*\s+`
+const CMD = String.raw`(?:^|[;&|(\n"'])[ \t]*(?:\w+=\S*\s+)*(?:(?:npx|bunx|uvx|${PM}(?:exec|dlx|x)|(?:uv|poetry)\s+run|[^\s;&|"']*python3?(?:\.exe)?\s+-m|timeout\s+\S+|time|nohup)\s+(?:-\S+\s+)*)*(?:[^\s;&|"']*[/\\])?`
+/** 一条命令到此结束（后面只剩重定向、分隔符或引号） */
+const END = String.raw`(?=\s*(?:$|[;&|)"'\n]|\d?>))`
 
 export const RULES = [
   {
@@ -49,7 +56,7 @@ export const RULES = [
     id: 'no-verify',
     tools: ['Bash', 'PowerShell'],
     scope: 'unquoted', // git commit -m "不再允许 --no-verify" 里的是说明文字
-    match: new RegExp(String.raw`${GIT}(?:commit|push|merge|rebase|am|cherry-pick)\b${ARGS}\s--no-verify\b`),
+    match: new RegExp(String.raw`${GIT}(?:commit|push|merge|rebase|am|cherry-pick)\b${ARGS}\s--no-verify(?![\w-])`), // --no-verify-xxx 是别的参数（#8）；后面是 ) 或引号的仍拦
     message: '不要用 --no-verify 跳过钩子。钩子拦下就修掉它报的问题；修不掉就停下来说明原因。',
     origin: '个人全局规则第 10 节；2026-10-04 用 --no-verify 绕过 pre-push 门禁的违规',
   },
@@ -82,7 +89,8 @@ export const RULES = [
     tools: ['Bash'],
     scope: 'unquoted', // grep -cE "foo|bar" x; echo $? 里的 | 是数据（#5）
     // 管道后的扫描遇下一个单独的 | 就停（从最后一个 | 起匹配即可），否则几千段的管道会从每个 | 各扫一遍到结尾
-    match: new RegExp(String.raw`(?<!\|)\|(?!\|)(?:[^;&|\n]|\|\||>&|&>)*(?:;|&&)\s*echo\b[^;&\n]*\$\?`),
+    // 只拦管道最后一段是过滤命令（tail / head / grep / wc …）的：最后一段就是要看退出码的命令时（printf x | sh hook.sh > log; echo $?），$? 正是它的，放行
+    match: new RegExp(String.raw`(?<!\|)\|(?!\|)\s*(?:head|tail|grep|egrep|fgrep|rg|sed|awk|cut|sort|uniq|wc|tee|tr|cat|less|more|jq|column|nl|fold|rev)\b(?:[^;&|\n]|\|\||>&|&>)*(?:;|&&)\s*echo\b[^;&\n]*\$\?`),
     unless: /set\s+-o\s+pipefail/,
     message: '管道后面 echo $? 拿到的是最后一段（tail / head / grep）的退出码，恒为 0，不是前面命令的。要退出码就别接管道：cmd > 日志文件 2>&1; echo "exit=$?"，再读日志；非要管道就用 ${PIPESTATUS[0]} 或开头加 set -o pipefail;。',
     origin: '个人记忆「管道吞掉退出码」：2026-08-13 三处门禁报 exit=0 实为没测到；2026-08-27 tsc | head 读成 0，真值 2，假绿混到生产',
@@ -231,11 +239,13 @@ export const RULES = [
     id: 'py-stdin-cjk',
     scope: 'full',
     tools: ['Bash'],
-    when: 'windows',
-    match: new RegExp(String.raw`(?:^|[\s;&|(/\\])(?:python3?|py)(?:\.exe)?\s+(?:-\S+\s+)*-\s*<<[\s\S]*[一-鿿]`),
+    // 前提由 index.js 在插件加载时实测：把含中文的脚本经标准输入喂给 python，解出来不是 UTF-8 才启用（#9：Python 3.12/3.14 实测按 UTF-8 解码，不启用）
+    when: 'py-stdin-not-utf8',
+    // 中文须在 python heredoc 的正文里（到结束标记行为止），后面别的 heredoc、git commit -m 里的中文不算（#9）
+    match: new RegExp(String.raw`(?:^|[\s;&|(/\\])(?:python3?|py)(?:\.exe)?\s+(?:-\S+\s+)*-\s*<<-?[ \t]*['"]?([A-Za-z_]\w*)(?!\w)['"]?[^\n]*\n(?:(?!^\t*\1\r?$)[\s\S])*?[一-鿿]`, 'm'),
     unless: /PYTHONUTF8=1|PYTHONIOENCODING=utf-?8|-X\s*utf8/i,
-    message: 'Windows 上 python 从标准输入（python - <<EOF）读脚本按系统代码页（GBK）解码，heredoc 里的中文锚点会变成乱码、替换命中 0 次且不报错。前面加 PYTHONUTF8=1，或把脚本写成 .py 文件再执行；改含中文的源码优先用 Edit 工具。',
-    origin: '一条长任务链的踩坑记录（2026-12-10）：heredoc 喂 python 改中文文件，锚点全部失配',
+    message: '这台机器上 python 从标准输入（python - <<EOF）读脚本不按 UTF-8 解码（会话开始时实测过），heredoc 里的中文锚点会变成乱码、替换命中 0 次且不报错。前面加 PYTHONUTF8=1，或把脚本写成 .py 文件再执行；改含中文的源码优先用 Edit 工具。',
+    origin: '一条长任务链的踩坑记录（2026-12-10）：heredoc 喂 python 改中文文件，锚点全部失配；2026-12-20 #9 改为实测前提并只看 python heredoc 正文',
   },
   {
     id: 'git-ssh-command-empty',
@@ -243,6 +253,36 @@ export const RULES = [
     match: /(?:^|[\s;&|(])GIT_SSH_COMMAND=(?:""|'')?(?=\s|$)/,
     message: 'GIT_SSH_COMMAND= 后面是空值（空白或直接接命令）：git 会把空串当成要执行的 ssh 程序，报 cannot spawn : No such file or directory，pull / push 一个都不执行，而后面的命令照常往下走。要用就写完整值（GIT_SSH_COMMAND="ssh -i key" git ...），不用就整个去掉。',
     origin: '2026-12-13 复盘 P19：后台命令 GIT_SSH_COMMAND= git pull ... && git push ... 报 cannot spawn，推送没发生，随后另一条命令照样释放了任务认领',
+  },
+  {
+    id: 'mklink-relative',
+    tools: ['Bash', 'PowerShell'],
+    // mklink 是 cmd 内建命令，只看 cmd /c 里的（提交说明里的字样不算）。只拦 /J 且目标是相对路径的：
+    // 2026-12-22 实测，链接写相对路径没问题；/D 的相对目标本来就按链接所在目录解析，是正常用法。目标以变量开头的看不出，放行
+    match: new RegExp(String.raw`${AT}cmd(?:\.exe)?\s+(?:/{1,2}\w+\s+)*?/{1,2}c\s[^\n]*?\bmklink\s+/{1,2}J\s+(?:\\?"[^"\n]*"|'[^'\n]*'|[^\s"'&|;]+)\s+(?:\\?"|')?(?![A-Za-z]:)[\w.]`, 'i'),
+    message: 'mklink /J 的目标写了相对路径：它按 cmd 的当前目录解析，不是按链接所在目录；写错了照样报成功，建出的是坏链接，后面才报找不到模块。目标写带盘符的绝对路径（C:\\...）。',
+    origin: '#4：2026-12-14 复盘，worktree 复用另一个 worktree 的依赖时建出坏链接，测试报找不到模块；2026-12-22 实测确认目标按当前目录解析、返回码 0',
+  },
+  {
+    id: 'bg-full-test',
+    tools: ['Bash', 'PowerShell'],
+    when: 'relay', // 普通会话里后台跑测试是正常用法，只在接力链项目里拦：交接后结果通知给已退役的旧会话，新链头拿不到
+    background: 'any',
+    scope: 'unquoted', // git commit -m "后台别跑 pnpm test" 里的是说明文字
+    // 只认后面全是选项的（没有文件、没有 -k / -t 的值）：带了位置参数就当作指定了范围，放行
+    match: new RegExp(String.raw`${CMD}(?:vitest\s+run|jest|py\.?test|${PM}(?:run\s+)?test(?![\w:-]))(?:\s+-\S*)*${END}`),
+    unless: /--shard\b/,
+    message: '接力链里不要后台跑全量测试：交接后后台任务的结果只通知已退役的旧会话，新链头拿不到；会话关闭或宿主退出时任务也会被停。改成前台分片跑（vitest run --shard=1/4，或分批写明测试文件），或推任务分支交给 CI。',
+    origin: '#4：2026-12-14 接力链复盘，后台跑 30 分钟以上的 vitest 全量，交接时结果全无；DSH 适配：后台任务通知旧会话、旧会话退役即丢失结果',
+  },
+  {
+    id: 'read-credential-file',
+    tools: ['Bash', 'PowerShell'],
+    // 读出内容的命令 + 凭证样的文件：名字含 password / aksk / secret / credential 的文本类文件，或私钥、证书文件。
+    // 源码（password.service.ts）不算；ssh -i key.pem 这类按路径引用不算（不是读出内容的命令）
+    match: new RegExp(String.raw`${AT}(?:cat|type|head|tail|less|more|bat|strings|xxd|od|base64|Get-Content|gc)(?:\.exe)?\s${ARGS}?(?:[^\s'";&|]*(?:password|passwd|aksk|secret|credential)[^\s'";&|/\\]*\.(?:txt|json|csv|ini|cfg|conf|env|ya?ml)\b|[^\s'";&|]*\.(?:pem|key|pfx|p12)\b|\bid_(?:rsa|ecdsa|ed25519)\b(?!\.pub))`, 'i'),
+    message: '这是凭证文件（口令、AK/SK、私钥）：只按路径引用（ssh -i <路径>、由程序自己读），不要把内容读进对话。读出来的内容会留在会话记录和日志里。确实需要其中的值，请需求方本人提供或自己在终端里执行。',
+    origin: '2026-12-20 复盘：一条长任务链为登录演示账号读了桌面上的口令文件，随后用拿到的口令作废了 7 个演示后台账号的动态码；规则本是「凭证只按路径引用」',
   },
 ]
 
@@ -392,14 +432,29 @@ function closingQuote(text, start, escapes, powershell = false) {
   return -1
 }
 
-/** 命中的第一条规则；没有就是 undefined。conditions 是会话开始时算出的前提。 */
-export function check(tool, command, conditions) {
+/** 命中的第一条规则；没有就是 undefined。conditions 是会话开始时算出的前提，call 是这次工具调用的后台执行和 timeout。 */
+export function check(tool, command, conditions, call = { background: false }) {
   const bare = tool === 'PowerShell' ? stripPowerShellHereStrings(command) : stripHeredocs(command)
   let unquoted
   return RULES.find(r => {
     if (!r.tools.includes(tool)) return false
     if (r.when !== undefined && !conditions.has(r.when)) return false
+    if (r.background !== undefined && !call.background) return false
     const text = r.scope === 'full' ? command : r.scope === 'unquoted' ? (unquoted ??= stripQuotes(bare, tool === 'PowerShell')) : bare
     return r.match.test(text) && !(r.unless?.test(text) ?? false)
   })
+}
+
+/**
+ * 规则命中的片段，给拒绝日志用（#7）：命中处前后各 80 字；命中段超过 240 字时只留头尾各 120 字。
+ * 取的是规则实际匹配的文本，所以 heredoc 正文、引号里的数据按规则的 scope 可能已被剥掉。
+ */
+export function hitContext(rule, command, tool = 'Bash') {
+  const bare = tool === 'PowerShell' ? stripPowerShellHereStrings(command) : stripHeredocs(command)
+  const text = rule.scope === 'full' ? command : rule.scope === 'unquoted' ? stripQuotes(bare, tool === 'PowerShell') : bare
+  const m = rule.match.exec(text)
+  if (!m) return ''
+  const end = m.index + m[0].length
+  const hit = m[0].length > 240 ? `${m[0].slice(0, 120)} … ${m[0].slice(-120)}` : m[0]
+  return text.slice(Math.max(0, m.index - 80), m.index) + hit + text.slice(end, end + 80)
 }

@@ -2,6 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { apply, createGuard, detectConditions } from '../index.js'
 import { loadHarvestSkill } from '../lib/harvest-skill.js'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 test('guard：DSH 的 bash / pwsh 按规则表拒绝，其他工具与正常命令放行', () => {
   const logged = []
@@ -54,6 +57,44 @@ test('guard：日志失败或规则自身出错都不影响放行/拦截', () =>
   const guard = createGuard({ conditions: new Set(), log: () => {} })
   const hostile = { name: 'bash', get arguments() { throw new Error('bad arguments') } }
   assert.equal(guard(hostile), undefined)
+})
+
+test('guard：接力链里后台全量测试被拦，普通目录或前台放行；命中片段传给日志', () => {
+  const logged = []
+  const guard = createGuard({ conditions: new Set(), log: (id, command, hit) => { logged.push([id, command, hit]) } })
+  const root = mkdtempSync(join(tmpdir(), 'dev-guard-relay-'))
+  try {
+    mkdirSync(join(root, 'proj', '.relay'), { recursive: true })
+    const cwd = join(root, 'proj')
+    const bg = guard({ name: 'bash', arguments: { command: 'pnpm test', run_in_background: true, workdir: cwd } })
+    assert.ok(bg.startsWith('dev-guard [bg-full-test]：'))
+    assert.equal(logged[0][0], 'bg-full-test')
+    assert.ok(logged[0][2].includes('pnpm test'))
+    assert.equal(guard({ name: 'bash', arguments: { command: 'pnpm test', run_in_background: false, workdir: cwd } }), undefined)
+    assert.equal(guard({ name: 'bash', arguments: { command: 'pnpm test', run_in_background: true, workdir: root } }), undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('guard：worktree 里建指向外面的 junction 由磁盘检查拦下，远程宿主跳过', () => {
+  const root = mkdtempSync(join(tmpdir(), 'dev-guard-junction-'))
+  try {
+    const main = join(root, 'main')
+    const wt = join(root, 'wt')
+    const outside = join(root, 'outside')
+    mkdirSync(main, { recursive: true })
+    mkdirSync(wt, { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(wt, '.git'), `gitdir: ${join(main, '.git', 'worktrees', 'wt').replace(/\\/g, '/')}\n`)
+    const guard = createGuard({ conditions: new Set(), log: () => {} })
+    const exec = { name: 'bash', arguments: { command: `cmd /c "mklink /J deps ${outside.replace(/\\/g, '/')}"`, workdir: wt } }
+    const denied = guard(exec)
+    assert.ok(denied.startsWith('dev-guard [worktree-junction]：'))
+    assert.equal(guard({ ...exec, host: { id: 'ssh-box' } }), undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('apply：注册单调 guard；skills 服务存在时注册 harvest-rules 技能，并可清理', () => {

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { check, RULES, stripHeredocs, stripPowerShellHereStrings, stripQuotes } from '../lib/rules.js'
+import { check, hitContext, RULES, stripHeredocs, stripPowerShellHereStrings, stripQuotes } from '../lib/rules.js'
 import { formatDenial, logDenial } from '../lib/denylog.js'
 
 const NONE = new Set()
 const STUB = new Set(['python-is-store-stub'])
 const WIN = new Set(['windows'])
+const NOT_UTF8 = new Set(['py-stdin-not-utf8'])
+const RELAY = new Set(['relay'])
 const LONG = 'x'.repeat(8000)
 
 // [规则 id 或 null（放行）, 工具, 命令, 前提]
@@ -235,16 +237,45 @@ const CASES = [
   [null, 'Bash', 'export MSYS_NO_PATHCONV=1; git show origin/main:docs/a.md', WIN],
   [null, 'Bash', 'git show HEAD:docs/a.md', WIN],
   [null, 'Bash', 'git show origin/main:.relay/sets/a.json', NONE],
-  // py-stdin-cjk（只在 Windows）
-  ['py-stdin-cjk', 'Bash', "backend/venv/Scripts/python.exe - <<'EOF'\ns = open('a.md', encoding='utf-8').read()\nprint('锚点' in s)\nEOF", WIN],
-  [null, 'Bash', "PYTHONUTF8=1 backend/venv/Scripts/python.exe - <<'EOF'\nprint('锚点')\nEOF", WIN],
-  [null, 'Bash', "backend/venv/Scripts/python.exe - <<'EOF'\nprint('anchor')\nEOF", WIN],
+  // no-verify（#8：--no-verify-xxx 不是 --no-verify）
+  ['no-verify', 'Bash', 'git commit -m "x" --no-verify', NONE],
+  [null, 'Bash', 'git commit --no-verify-xxx', NONE],
+  [null, 'Bash', 'git commit -m "不要用 --no-verify"', NONE],
+  // exit-after-pipe（#9：最后一段不是过滤命令时 $? 是真的）
+  ['exit-after-pipe', 'Bash', 'pnpm test | tail -5; echo $?', NONE],
+  [null, 'Bash', 'printf x | sh hook.sh; echo $?', NONE],
+  [null, 'Bash', 'grep -cE "foo|bar" x; echo $?', NONE],
+  // py-stdin-cjk（实测不按 UTF-8 解码才启用）
+  ['py-stdin-cjk', 'Bash', "backend/venv/Scripts/python.exe - <<'EOF'\ns = open('a.md', encoding='utf-8').read()\nprint('锚点' in s)\nEOF", NOT_UTF8],
+  [null, 'Bash', "PYTHONUTF8=1 backend/venv/Scripts/python.exe - <<'EOF'\nprint('锚点')\nEOF", NOT_UTF8],
+  [null, 'Bash', "backend/venv/Scripts/python.exe - <<'EOF'\nprint('anchor')\nEOF", NOT_UTF8],
   [null, 'Bash', "backend/venv/Scripts/python.exe - <<'EOF'\nprint('锚点')\nEOF", NONE],
+  [null, 'Bash', "backend/venv/Scripts/python.exe - <<'EOF'\nprint('锚点')\nEOF", WIN],
+  // mklink-relative
+  ['mklink-relative', 'PowerShell', 'cmd /c "mklink /J C:\\a\\link node_modules"', NONE],
+  [null, 'Bash', 'cmd /c "mklink /J C:\\a\\link D:\\x\\node_modules"', NONE],
+  [null, 'Bash', 'cmd /c "mklink /D C:\\a\\link relative"', NONE],
+  [null, 'Bash', 'git commit -m "mklink /J C:\\a\\link relative"', NONE],
+  // bg-full-test（只在接力链项目、后台执行时拦）
+  ['bg-full-test', 'Bash', 'pnpm test', RELAY, { background: true }],
+  ['bg-full-test', 'PowerShell', 'vitest run', RELAY, { background: true }],
+  [null, 'Bash', 'pnpm test', RELAY, { background: false }],
+  [null, 'Bash', 'pnpm test', NONE, { background: true }],
+  [null, 'Bash', 'pnpm vitest run src/a.test.ts', RELAY, { background: true }],
+  [null, 'Bash', 'pnpm vitest run --shard=1/4', RELAY, { background: true }],
+  [null, 'Bash', 'git commit -m "后台别跑 pnpm test"', RELAY, { background: true }],
+  // read-credential-file
+  ['read-credential-file', 'Bash', 'cat docs/password.txt', NONE],
+  ['read-credential-file', 'PowerShell', 'Get-Content C:\\Users\\me\\.ssh\\id_rsa', NONE],
+  ['read-credential-file', 'Bash', 'head -n 1 config/secret.json', NONE],
+  [null, 'Bash', 'ssh -i ~/.ssh/id_rsa user@host', NONE],
+  [null, 'Bash', 'cat src/password.service.ts', NONE],
+  [null, 'Bash', 'git commit -m "cat docs/password.txt"', NONE],
 ]
 
 test('规则表：该拦的拦、不该拦的放', () => {
-  for (const [want, tool, command, conds] of CASES) {
-    assert.deepEqual([command, check(tool, command, conds ?? NONE)?.id ?? null], [command, want])
+  for (const [want, tool, command, conds, call] of CASES) {
+    assert.deepEqual([command, check(tool, command, conds ?? NONE, call ?? { background: false })?.id ?? null], [command, want])
   }
 })
 
@@ -295,25 +326,36 @@ test('check：PowerShell 双引号里带反引号转义的说明文字不误拦'
   assert.equal(check('PowerShell', 'git reset --hard HEAD~1', NONE)?.id, 'reset-hard-undo')
 })
 
-test('拒绝日志：一行 = 时间、规则 id、命令前 200 字；追加不覆盖；写失败不抛', async () => {
-  const line = formatDenial('add-all', 'git add -A\n' + 'x'.repeat(300), new Date('2026-12-14T00:00:00Z'))
-  const [t, id, cmd] = line.trimEnd().split('\t')
+test('hitContext：命中处前后各 80 字；超长命中段只留头尾', () => {
+  const rule = RULES.find(r => r.id === 'add-all')
+  assert.ok(hitContext(rule, 'echo hi && git add -A && echo done').includes('git add -A'))
+  assert.equal(hitContext(rule, 'git status'), '')
+  const longRule = { scope: 'command', match: /x+/ }
+  const long = hitContext(longRule, `${'a'.repeat(90)}${'x'.repeat(300)}${'b'.repeat(90)}`)
+  assert.ok(long.includes('x'.repeat(120)) && long.includes('…') && long.includes('x'.repeat(120)))
+})
+
+test('拒绝日志：一行 = 时间、规则 id、命令前 200 字、命中片段；追加不覆盖；写失败不抛', async () => {
+  const line = formatDenial('add-all', 'git add -A\n' + 'x'.repeat(300), 'git add -A\n\tmore', new Date('2026-12-14T00:00:00Z'))
+  const [t, id, cmd, hit] = line.trimEnd().split('\t')
   assert.equal(t, '2026-12-14T00:00:00.000Z')
   assert.equal(id, 'add-all')
   assert.equal(cmd.length, 200)
   assert.equal(cmd.startsWith('git add -A x'), true)
+  assert.equal(hit, 'git add -A more')
 
   const dir = await mkdtemp(join(tmpdir(), 'dev-guard-log-'))
   try {
     const file = join(dir, 'nested', 'denials.log')
-    await logDenial('add-all', 'git add -A', file)
-    await logDenial('rerun-full', 'gh run rerun 1', file)
+    await logDenial('add-all', 'git add -A', 'git add -A', file)
+    await logDenial('rerun-full', 'gh run rerun 1', 'gh run rerun 1', file)
     const lines = (await readFile(file, 'utf8')).trimEnd().split('\n')
     assert.deepEqual(lines.map(l => l.split('\t')[1]), ['add-all', 'rerun-full'])
+    assert.deepEqual(lines.map(l => l.split('\t')[3]), ['git add -A', 'gh run rerun 1'])
 
     const blocker = join(dir, 'blocker')
     await writeFile(blocker, 'not a directory', 'utf8')
-    await logDenial('x', 'y', join(blocker, 'denials.log')) // 写失败：不抛
+    await logDenial('x', 'y', '', join(blocker, 'denials.log')) // 写失败：不抛
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
