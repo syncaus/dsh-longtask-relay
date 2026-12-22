@@ -131,7 +131,8 @@ check('truth keys are absolute paths under the chain directory', () => {
   // GitHub #84: the paths are taken out before measuring: they appear several times, and a longer temporary
   // directory pushed a prompt whose own text had not grown past the limit.
   const text = prompt.replaceAll(store.paths(chainId).dir, '<truth>').replaceAll(workspace, '<workspace>')
-  assert.ok(text.length < 1800, `handoff prompt is ${text.length} chars without its paths`)
+  // 2100: the panel-wait rule (PANEL_ACTION_RULE) keeps its full sentence here so a head does not hold a question popup.
+  assert.ok(text.length < 2100, `handoff prompt is ${text.length} chars without its paths`)
 })
 
 check('wrapup prompt names the progress and forbids new features', () => {
@@ -4141,6 +4142,29 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   assert.ok(!clustered.includes('spawn sessions, or hand off; the parent owns that.'))
 })
 
+check('panel approvals wake sessions by themselves: every work prompt forbids holding an ask_user_question popup for a panel click', () => {
+  const truthDir = '/work/.relay/chain-x'
+  const feature = { id: 'F001', title: 't', passes: false, verify: 'npm test' }
+  const handoff = renderHandoffPrompt({
+    chain: { chainId: 'c', objective: 'o', cwd: '/w' },
+    features: { statusCheck: '', features: [feature] },
+    handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir,
+  })
+  const delegation = renderDelegationPrompt({
+    chain: { chainId: 'c', objective: 'o' }, truthDir, parentSessionId: 'p', features: [feature], note: '',
+  })
+  const prompts = {
+    initializer: renderInitializerPrompt({ truthDir, objective: 'o' }),
+    handoff,
+    delegation,
+    planning: renderClusterPlanningPrompt({ truthDir, objective: 'o', maxSessions: 3 }),
+  }
+  for (const [name, text] of Object.entries(prompts)) {
+    assert.ok(text.includes('ask_user_question'), `${name} prompt lacks the panel-wait rule`)
+    assert.match(text, /wakes you/i, `${name} prompt does not say the panel action wakes the session`)
+  }
+})
+
 /** A planning session in a fresh workspace; `sent` collects the follow-up prompts it receives. */
 function plannerIn(world, id = 'session-planner') {
   const { dir } = outsiderIn(world, id)
@@ -6246,6 +6270,7 @@ await checkAsync('a pass with an unapproved command is refused and nothing runs'
   const result = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true, evidence: 'exit 0, 5/5 passed' }] }, world.head)
   assert.equal(result.ok, false)
   assert.equal(result.code, 'verify_unapproved')
+  assert.match(result.message, /ask_user_question/, 'the refusal tells the session not to hold a question popup for the panel approval')
   assert.equal(world.feature('F001').passes, false)
   const detail = world.engine.commandsOf(world.chain.chainId, world.local.readFeatures(world.chain.chainId))
   assert.deepEqual(detail.commands.map(entry => [entry.command, entry.approved]), [[FLAG_CMD, false]])
@@ -10651,6 +10676,27 @@ check('truth tamper audit records before/after hashes and a compact diff summary
   assert.equal(typeof evidence.firstDiff?.added, 'string')
   assert.ok(evidence.lines.removed + evidence.lines.added >= 2, JSON.stringify(evidence.lines))
   assert.equal(evidence.state, 'changed')
+})
+
+check('truth tamper audit diffs JSON by content, not by key order or layout', () => {
+  const world = sealedWorld()
+  const chainId = world.chain.chainId
+  const chainPath = world.local.paths(chainId).chain
+  const record = JSON.parse(readFileSync(chainPath, 'utf8'))
+  // The incident: a worktree move rewrote relay.json outside the plugin with only the location fields changed.
+  const moved = join(workspace, 'moved-worktree')
+  record.cwd = moved
+  record.truthDir = join(moved, '.relay')
+  writeFileSync(chainPath, `${JSON.stringify(record, null, 2)}\n`)
+  world.local.readChain(chainId)
+  const audit = world.local.readAudit(chainId, 100).find(entry => entry.kind === 'truth.tampered')
+  const evidence = audit?.detail?.evidence?.find(entry => entry.file === 'relay.json')
+  assert.ok(evidence !== undefined, JSON.stringify(audit))
+  assert.equal(evidence.state, 'changed')
+  assert.match(evidence.firstDiff?.removed ?? '', /"cwd":/, 'the first diff names a field that really changed, not key order')
+  assert.match(evidence.firstDiff?.added ?? '', new RegExp(`"cwd":.*moved-worktree`))
+  assert.ok(evidence.lines.removed < evidence.lines.sealed - 1, `not a whole-file rewrite: ${JSON.stringify(evidence.lines)}`)
+  assert.ok(evidence.lines.added < evidence.lines.disk - 1, `not a whole-file rewrite: ${JSON.stringify(evidence.lines)}`)
 })
 
 await checkAsync('verify result cache reuses a passing run on identical worktree content and invalidates on any file change', async () => {
