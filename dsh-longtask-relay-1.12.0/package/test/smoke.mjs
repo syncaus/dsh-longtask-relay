@@ -6,7 +6,7 @@
 import { autoLaunch } from './manual-launch.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir as osTmpdir } from 'node:os'
 import { tmpdir } from './tmp.mjs'
 import { join, relative } from 'node:path'
@@ -33,10 +33,11 @@ import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
-import { branchCommitCount, cleanupGroupWorktree, createGroupWorktree, removeFolder } from '../lib/worktree.js'
+import { branchCommitCount, cleanupGroupWorktree, createGroupWorktree, removeFolder, unlinkOutsideLinks } from '../lib/worktree.js'
 import { handleApprovalRequest } from '../lib/head-approval.js'
 import { chainMetrics } from '../scripts/relay-metrics.mjs'
 import { namedDocuments } from '../lib/engine-origin.js'
+import { renderFeatureReviewPrompt, renderUpkeepNotice } from '../lib/prompts.js'
 import { ANSWER_MS, createFeishu, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
@@ -3558,6 +3559,40 @@ await checkAsync('finish completes the goal the plugin created', async () => {
   foreign.local.patchFeatures(foreign.chain.chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
   assert.equal(foreign.engine.finish({ agent: foreign.oldAgent, evidence: 'done' }).ok, true)
   assert.equal(foreignGoals.ops('complete').length, 0, 'a goal the user created is not completed')
+})
+
+await checkAsync('a running head is stopped when the chain finishes; a user-created goal stays paused', async () => {
+  const world = fakeWorld()
+  freezeList(world)
+  const goals = withGoals(world, { 'session-old': goalView() })
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
+  const cancelled = []
+  world.oldAgent.status = 'running'
+  world.oldAgent.cancel = (options, extra) => { cancelled.push({ options, extra }); return true }
+  const result = world.engine.finish({ agent: world.oldAgent, evidence: 'done' })
+  assert.equal(result.ok, true)
+  assert.equal(cancelled.length, 1)
+  assert.equal(cancelled[0].options.kind, 'hook')
+  assert.match(cancelled[0].options.reason, /chain finished/)
+  assert.equal(cancelled[0].extra.keepInbox, false)
+  assert.notEqual(goals.views.get('session-old').phase, 'complete', 'the plugin still does not complete a user-created goal')
+  assert.equal(goals.views.get('session-old').activation, 'disarmed', 'a goal the plugin does not own is disarmed so it cannot start another round')
+  assert.equal(goals.ops('complete').length, 0)
+  assert.equal(world.local.readChain(world.chain.chainId).status, 'done')
+  assert.equal(auditOf(world, 'chain.head-stopped').length, 1)
+  assert.equal(auditOf(world, 'chain.head-stopped')[0].detail.sessionId, 'session-old')
+  world.engine.dispose()
+
+  const idle = fakeWorld()
+  freezeList(idle)
+  withGoals(idle, { 'session-old': goalView() })
+  idle.local.patchFeatures(idle.chain.chainId, [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed' }])
+  let idleCancelled = 0
+  idle.oldAgent.cancel = () => { idleCancelled += 1; return true }
+  assert.equal(idle.engine.finish({ agent: idle.oldAgent, evidence: 'done' }).ok, true)
+  assert.equal(idleCancelled, 0, 'an idle head has no active turn to cancel')
+  assert.equal(auditOf(idle, 'chain.head-stopped').length, 0)
+  idle.engine.dispose()
 })
 
 await checkAsync('a Host pause pauses the goal and a resume restores it', async () => {
@@ -10729,6 +10764,81 @@ check('no-baseline hold: backlog/todo/issue/notes documents are not design docum
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+await checkAsync('GitHub #117: cleanupGroupWorktree unlinks session-made links pointing outside before removing the worktree', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'relay-wt117-'))
+  const wtRoot = mkdtempSync(join(tmpdir(), 'relay-wt117-root-'))
+  const outside = mkdtempSync(join(tmpdir(), 'relay-wt117-out-'))
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', windowsHide: true })
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    writeFileSync(join(repo, 'a.txt'), 'a\n')
+    git('add', 'a.txt')
+    git('commit', '-q', '-m', 'base')
+    writeFileSync(join(outside, 'precious.txt'), 'keep me\n')
+    const tree = await createGroupWorktree({ cwd: repo, chainId: 'chain-117test', groupId: 'G1', worktreeRoot: wtRoot })
+    symlinkSync(outside, join(tree.path, 'linked-out'), process.platform === 'win32' ? 'junction' : 'dir')
+    const walked = unlinkOutsideLinks(tree.path)
+    assert.equal(walked.clear, true)
+    assert.equal(walked.links.includes('linked-out'), true)
+    assert.equal(existsSync(join(tree.path, 'linked-out')), false)
+    assert.equal(readFileSync(join(outside, 'precious.txt'), 'utf8'), 'keep me\n', 'the outside target is untouched')
+    const result = await cleanupGroupWorktree({ cwd: repo, path: tree.path, branch: tree.branch })
+    assert.equal(existsSync(tree.path), false)
+    assert.equal(readFileSync(join(outside, 'precious.txt'), 'utf8'), 'keep me\n')
+    if (result.leftover !== null) await removeFolder(result.leftover)
+  } finally {
+    await removeFolder(repo).catch(() => {})
+    await removeFolder(wtRoot).catch(() => {})
+    await removeFolder(outside).catch(() => {})
+  }
+})
+
+check('GitHub #118: feature review prompt carries rulings that name the feature or its splitFrom, including overturned ones', () => {
+  const truthDir = join(workspace, '.relay-test-118')
+  const text = renderFeatureReviewPrompt({
+    chain: { chainId: 'chain-118', objective: 'test objective' },
+    truthDir,
+    feature: { id: 'F07', title: 'feature seven', acceptance: ['observable'], verify: 'true', files: ['src/a.js'] },
+    baseCommit: 'abc1234',
+    rulings: [
+      { id: 'R1', summary: 'F07 must show the notice', status: 'confirmed' },
+      { id: 'R2', summary: 'F070 is a different feature', status: 'confirmed' },
+      { id: 'R3', summary: 'split from F06: F07 keeps the old format', status: 'overturned', note: 'use the new format' },
+      { id: 'R4', summary: 'F07 related but ignored status', status: 'overturned', note: 'old wording from R4' },
+      { id: 'R5', summary: 'F06 split source ruling', status: 'recorded' },
+    ],
+  })
+  // feature.splitFrom names F06
+  const withSplit = renderFeatureReviewPrompt({
+    chain: { chainId: 'chain-118', objective: 'test objective' },
+    truthDir,
+    feature: { id: 'F07', title: 'feature seven', splitFrom: 'F06', acceptance: ['observable'], verify: 'true' },
+    baseCommit: 'abc1234',
+    rulings: [
+      { id: 'R1', summary: 'F07 must show the notice', status: 'confirmed' },
+      { id: 'R2', summary: 'F070 is a different feature', status: 'confirmed' },
+      { id: 'R3', summary: 'F06 split source ruling', status: 'overturned', note: 'use the new format' },
+    ],
+  })
+  assert.ok(withSplit.includes('R1 (confirmed by a human): F07 must show the notice'))
+  assert.ok(withSplit.includes('R3 (overturned by a human; what they want instead counts)') && withSplit.includes('instead: use the new format'))
+  assert.equal(withSplit.includes('F070'), false, 'a whole feature id only: F070 is not F07')
+  assert.ok(withSplit.includes('decisions.md'))
+  assert.ok(text.length > 0)
+})
+
+check('GitHub #119: upkeep notice says what merge happened before it', () => {
+  const text = renderUpkeepNotice({
+    chainId: 'chain-119',
+    after: 'merging group G1',
+    upkeep: { results: [{ name: 'statusCheck', command: 'true', exitCode: 0, timedOut: false, tail: '' }], skipped: [] },
+  })
+  assert.match(text, /ran the upkeep commands after merging group G1/)
+  assert.match(text, /A failure here is the merged result's/)
 })
 
 check('GitHub #116 8.9: a full-access session auto-picks the recommended blocker option as a user-visible ruling; options with does still wait', () => {

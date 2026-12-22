@@ -8,10 +8,10 @@
 import { worktreeTarget } from './cluster-storage.js'
 import { lstat } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
-import nodeFs, { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import nodeFs, { constants as fsConstants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 // #116 7.3: statfsSync came in Node 18.15; read when called, so an older Node loads the plugin and only skips the disk check.
 import { rm } from 'node:fs/promises'
-import { join, relative, resolve, dirname } from 'node:path'
+import { join, relative, resolve, dirname, sep } from 'node:path'
 import { assertWritable } from './fence.js'
 
 /** K6/K23: a group worktree holds a full checkout (and its node_modules) one folder deeper in name; Windows git needs long paths for it. */
@@ -218,6 +218,46 @@ export function unlinkDirectories(path) {
   return clear
 }
 
+/**
+ * #116 9.1 (GitHub #117): take out every link in a worktree that points outside it (one a session made itself, to an
+ * ignored directory of the main checkout, say): `git worktree remove` deletes what such a link points to. The walk
+ * never goes through a link. A link whose target is gone reaches nothing and stays. Never throws.
+ * @param {string} path - the worktree root.
+ * @returns {{ clear: boolean, links: string[] }} the links found (relative to the root), and false when one is still there.
+ */
+export function unlinkOutsideLinks(path) {
+  let root
+  try { root = realpathSync(path) } catch { return { clear: true, links: [] } }
+  const outside = (target) => {
+    const rel = relative(root, target)
+    return rel === '..' || rel.startsWith(`..${sep}`) || /^[A-Za-z]:/.test(rel) || rel.startsWith('/') || rel.startsWith('\\')
+  }
+  const links = []
+  let clear = true
+  const pending = ['']
+  while (pending.length > 0) {
+    const folder = pending.pop()
+    let entries
+    try { entries = readdirSync(join(path, folder), { withFileTypes: true }) } catch { continue }
+    for (const entry of entries) {
+      if (folder === '' && entry.name === '.git') continue
+      const name = join(folder, entry.name)
+      const full = join(path, name)
+      if (entry.isSymbolicLink()) {
+        let target
+        try { target = realpathSync(full) } catch { continue }
+        if (!outside(target)) continue
+        links.push(name)
+        try { unlinkSync(full) } catch { /* checked below */ }
+        try { lstatSync(full); clear = false } catch { /* gone */ }
+      } else if (entry.isDirectory()) {
+        pending.push(name)
+      }
+    }
+  }
+  return { clear, links }
+}
+
 /** #116 6.2: a `.worktreeinclude` copy stops past these, so a pattern that reaches a dependency tree cannot stall a group. */
 const INCLUDE_MAX_FILES = 1000
 const INCLUDE_MAX_BYTES = 256 * 1024 * 1024
@@ -312,7 +352,7 @@ export async function worktreeSetup(path) {
  */
 export async function removeGroupWorktree({ cwd, path, branch }) {
   // A link still there: git would delete what it points to. The worktree stays, for a human.
-  if (!unlinkDirectories(path)) return
+  if (!unlinkDirectories(path) || !unlinkOutsideLinks(path).clear) return
   await git(cwd, ['worktree', 'remove', '--force', path])
   // GitHub #85: on Windows the remove can unregister the worktree and still leave its folder (a handle held on it);
   // the folder was made a moment ago for nothing else, so what is left of it goes too.
@@ -332,6 +372,7 @@ export async function removeGroupWorktree({ cwd, path, branch }) {
 export async function cleanupGroupWorktree({ cwd, path, branch, rename = renameSync, keepUnmerged = false }) {
   assertWritable(`the worktree ${path}`)
   let leftover = null
+  let unlinked = []
   if (existsSync(join(path, '.git'))) {
     // K37: deleting a worktree with node_modules takes minutes on Windows, and the chain waits meanwhile. Moved
     // aside (a rename in the same folder), git forgets it at once and the folder is deleted afterwards, off the lock.
@@ -344,6 +385,10 @@ export async function cleanupGroupWorktree({ cwd, path, branch, rename = renameS
     // The links go only now (a worktree kept for its changes keeps them too), and first: neither git nor the deletion
     // afterwards may reach through one. One that will not go keeps the worktree.
     if (!unlinkDirectories(path)) throw new Error(`git worktree remove refused: a directory linked into ${path} could not be unlinked; unlink it there by hand`)
+    // #116 9.1 (GitHub #117): links a session made itself are not noted: found by walking the worktree.
+    const external = unlinkOutsideLinks(path)
+    unlinked = external.links
+    if (!external.clear) throw new Error(`git worktree remove refused: ${path} links outside itself (${external.links.slice(0, 5).join(', ')}) and a link could not be taken out; take it out there by hand`)
     const aside = `${path}.removing-${Date.now()}`
     let moved = false
     try {
@@ -368,7 +413,12 @@ export async function cleanupGroupWorktree({ cwd, path, branch, rename = renameS
     if (existsSync(path) && keepUnmerged && (await branchInHead({ cwd, branch })) === null) {
       throw new Error(`the folder ${path} lost its git link and ${branch} is not merged: its files are kept`)
     }
-    if (existsSync(path)) rmSync(path, { recursive: true, force: true })
+    if (existsSync(path)) {
+      const external = unlinkOutsideLinks(path)
+      unlinked = external.links
+      if (!external.clear) throw new Error(`the folder ${path} links outside itself (${external.links.slice(0, 5).join(', ')}) and a link could not be taken out; take it out there by hand`)
+      rmSync(path, { recursive: true, force: true })
+    }
     await git(cwd, ['worktree', 'prune'])
   }
   const deleted = await git(cwd, ['branch', '-d', branch])
@@ -377,7 +427,7 @@ export async function cleanupGroupWorktree({ cwd, path, branch, rename = renameS
     error.leftover = leftover
     throw error
   }
-  return { leftover }
+  return { leftover, unlinked }
 }
 
 /**

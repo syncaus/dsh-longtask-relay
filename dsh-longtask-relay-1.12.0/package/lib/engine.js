@@ -4464,7 +4464,7 @@ export class RelayEngine {
   async finishVerified({ agent, chainId, evidence }) {
     let gate = this.finishGate({ agent, chainId })
     // K26 (GitHub #5): a group branch already merged with git is recorded as merged instead of refusing the finish.
-    if (gate.refusal?.blockers?.some(blocker => blocker.kind === 'merge') && await this.adoptMergedBranches(gate.chain, gate.store) > 0) {
+    if (gate.refusal?.blockers?.some(blocker => blocker.kind === 'merge') && await this.adoptMergedBranches(gate.chain, gate.store, { recheck: false }) > 0) {
       gate = this.finishGate({ agent, chainId })
     }
     // Every feature passes and only worktree groups are left to merge: the finish merges them itself, as the
@@ -4755,8 +4755,27 @@ export class RelayEngine {
     // A finished chain must not keep a goal that sends further rounds. The chain
     // is already done; a failure here only costs a warning.
     this.completeChainGoal(chain, store)
+    // A goal the plugin does not own is not completed, but a finished chain must not let it drive another round either.
+    const remainingGoal = this.headGoal(chain)
+    if (remainingGoal !== undefined) this.holdGoal(chain, store, remainingGoal.agent, 'finished')
     // The workers' own goals end with the chain too; a worker that is not loaded now is reconciled by its first evaluation.
     this.syncWorkerGoals(chain, store)
+    // A finished chain must not leave the head's active turn running: pausing or completing a goal only stops future
+    // rounds, it does not abort a turn already at work. Stop the head now, after chain.finished is recorded.
+    try {
+      const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get?.(chain.currentSessionId) : undefined
+      if (head !== undefined && head.status !== 'idle' && typeof head.cancel === 'function') {
+        if (this.cancelAgent(head, 'chain finished')) {
+          this.record(store, chain.chainId, {
+            kind: 'chain.head-stopped',
+            actor: 'system',
+            detail: { sessionId: head.id ?? chain.currentSessionId },
+          })
+        }
+      }
+    } catch (error) {
+      this.warn(`could not stop the head of finished chain ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
     // The last round of the truth (and the completion line above) has nobody else to commit it:
     // the head session may already be gone, and the prompts only ask sessions to commit while they work (L32).
     // SB8: a chain with a baseline commits its ledger even where the truth source stays out of git.
@@ -5571,6 +5590,10 @@ export class RelayEngine {
     if (chain.foregroundPending && chain.status === 'planning') return
     const entry = chain.sessions.find(session => session.sessionId === agent.id)
     if (entry === undefined) return
+    // #116 9.1 (GitHub #117): a merged group's cleanup waited for this review at work in its worktree: it goes on now.
+    if (!step && entry.role === 'reviewer' && typeof entry.reviewCwd === 'string' && chain.mode === 'cluster' && !this.busyChains.has(chain.chainId)) {
+      await this.lookAfterGroups(chain, store)
+    }
     if (this.isUserInterrupted(chain, agent.id)) return
     // A tampered chain stands still until a human decides; nothing is evaluated on it.
     if (this.guard.tamperOf(chain.chainId) !== null) return

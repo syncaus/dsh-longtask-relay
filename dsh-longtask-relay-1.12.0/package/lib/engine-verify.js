@@ -1660,7 +1660,7 @@ export const verifyMethods = {
    * @param {string} sessionId - the session wrapping up, to tell.
    * @returns {Promise<void>}
    */
-  runUpkeep(chainId, sessionId) {
+  runUpkeep(chainId, sessionId, { after } = {}) {
     return this.runSerialized(chainId, async () => {
       const { chain, store } = this.findChain(chainId)
       const document = store.readFeatures(chain.chainId)
@@ -1676,13 +1676,13 @@ export const verifyMethods = {
       const at = new Date().toISOString()
       const upkeep = { at, results, skipped }
       store.update(chain.chainId, (record) => { record.upkeep = upkeep })
-      this.record(store, chain.chainId, { kind: 'upkeep.ran', actor: 'system', detail: { results: results.map(({ name, command, exitCode, timedOut }) => ({ name, command, exitCode, timedOut })), skipped } })
-      const lines = [`- [${at}] plugin ran the upkeep commands at wrap-up:`]
+      this.record(store, chain.chainId, { kind: 'upkeep.ran', actor: 'system', detail: { results: results.map(({ name, command, exitCode, timedOut }) => ({ name, command, exitCode, timedOut })), skipped, ...(typeof after === 'string' ? { after } : {}) } })
+      const lines = [`- [${at}] plugin ran the upkeep commands ${typeof after === 'string' ? `after ${after}` : 'at wrap-up'}:`]
       for (const result of results) lines.push(`  - ${result.name} (${result.command}): ${upkeepExit(result)}`,...result.tail.split('\n').map(line => `    ${line}`))
       for (const name of skipped) lines.push(`  - ${name}: not run, its command waits for approval in the panel`)
       store.appendProgress(chain.chainId, `${lines.join('\n')}\n`)
       try {
-        this.notifySession(sessionId, renderUpkeepNotice({ chainId: chain.chainId, upkeep }), { deliver: 'inject' })
+        this.notifySession(sessionId, renderUpkeepNotice({ chainId: chain.chainId, upkeep, after }), { deliver: 'inject' })
       } catch (error) {
         this.warn(`could not tell ${sessionId} the upkeep results: ${error instanceof Error ? error.message : String(error)}`)
       }

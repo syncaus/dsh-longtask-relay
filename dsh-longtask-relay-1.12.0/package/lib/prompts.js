@@ -95,7 +95,9 @@ export function upkeepExit(result) {
 export function renderUpkeepNotice(input) {
   return [
     '<relay_upkeep>',
-    `Chain ${input.chainId}: the plugin ran the upkeep commands for your wrap-up (also appended to PROGRESS.md).`,
+    typeof input.after === 'string'
+      ? `Chain ${input.chainId}: the plugin ran the upkeep commands after ${input.after} (also appended to PROGRESS.md). A failure here is the merged result's: fix it in the workspace now, while the group's work is fresh.`
+      : `Chain ${input.chainId}: the plugin ran the upkeep commands for your wrap-up (also appended to PROGRESS.md).`,
     ...input.upkeep.results.flatMap(result => [`- ${result.name} (${result.command}): ${upkeepExit(result)}`, ...result.tail.split('\n').map(line => `    ${line}`)]),
     ...input.upkeep.skipped.map(name => `- ${name}: not run; its command waits for a human's approval in the panel.`),
     'Where PROGRESS.md disagrees with these, fix PROGRESS.md: the command wins. A failure goes into the HANDOFF state block.',
@@ -249,6 +251,7 @@ export function renderInitializerPrompt(input) {
     '- Call relay_finish only when every feature passes and a human has accepted any partial coverage in the',
     '  pane. Finishing re-runs every verify command, then a fresh read-only session reviews the delivery against',
     '  SPEC.md and PLAN.md, then a human confirms it; the chain is done only after that confirmation.',
+    '- Before calling relay_finish, finish every chain delivery action that needs you (commits/pushes, issue updates, releasing a claim): after human confirmation the plugin stops the head\'s active turn, so do not leave chain-tail work for afterwards.',
     'The full rules for this workflow are in the `relay-chain` skill of the longtask-relay plugin; read it if anything above is unclear.',
     '</relay_start>',
   ].join('\n')
@@ -549,7 +552,7 @@ export function renderHandoffPrompt(input) {
     '- Set `coverage` honestly (full / partial / smoke); only a human can accept partial coverage, from the pane.',
     '- Append discovered work with relay_checkpoint `addFeatures` plus a `reason`; never rewrite the list.',
     `- Update ${paths.progress} before you stop.`,
-    '- relay_finish once all pass (re-verify, review, human sign-off follow); on a blocker pass blocker={kind:external|code|decision, who, action}',
+    '- relay_finish once all pass (re-verify, review, human sign-off follow); finish delivery work first; on a blocker pass blocker={kind:external|code|decision, who, action}',
     '  (kind=external pauses the chain until a human unblocks it; a worker\'s pauses only that worker).',
     'Details of these rules: the `relay-chain` skill.',
     '</relay_handoff>',
@@ -598,6 +601,8 @@ export function renderDelegationPrompt(input) {
       `Your files live in the git worktree ${input.worktree.sessionCwd ?? input.worktree.path} on branch ${input.worktree.branch}, which is your working directory.`,
       'Check the branch and git rev-parse --git-dir --git-common-dir first. Work within your assigned files and run the relevant checks before staging. Do not switch branches, merge, or touch the main workspace yourself.',
       'Commit your work there before reporting completion. If Git index access is denied, preserve your edits, report the changed files and test results in an external blocker, and wait. The user can pause and review a host commit from the panel. Never remove a lock, widen permissions, or retry a denied write. On resume verify the commit and remaining diff before continuing.',
+      // #116 9.1 (GitHub #117): a link a session makes is one the cleanup has to find before git deletes through it.
+      'If an ignored directory you need is missing here (a tool, a cache), do not link it in from the main workspace yourself: install or build it in this worktree, and say in your report that the project should list it under worktreeSymlinkDirectories in the DSH plugin settings or in .worktreeinclude.',
       // UI16: a fresh worktree has the tracked files only.
       ...(input.setup?.install || input.setup?.hooks ? [
         'This worktree holds tracked files only. Check which dependencies the assigned tasks actually need. On ENOSPC stop installation, preserve all edits and caches and report an external blocker with the affected volume. Do not retry until space is available.',
@@ -749,7 +754,7 @@ export function renderClusterLaunchedNotice(input) {
     'Rules:',
     '- Work your own features one at a time.',
     '- A worker\'s pass was verified by the plugin running its verify command; check that the change fits the plan.',
-    '- Call relay_finish only when every feature passes; an independent review and a human confirmation follow.',
+    '- Call relay_finish only when every feature passes; an independent review and a human confirmation follow, and human confirmation stops your active turn: finish chain delivery actions (commits/pushes, issue updates, releasing a claim) before calling it.',
     '</relay_cluster_launched>',
   ].join('\n')
 }
@@ -1037,6 +1042,30 @@ export function renderReviewPartPrompt(input) {
 }
 
 /**
+ * #116 9.2 (GitHub #118): the rulings a feature review must hold the code to: those that name the feature (or the one it
+ * was split from), overturned ones with what the human wants instead; the rest are in decisions.md.
+ * @param {object} feature - the feature.
+ * @param {Array<{ id: string, summary: string, status?: string, note?: string }>|undefined} rulings - the chain's rulings.
+ * @param {{ decisions: string }} paths - truth paths.
+ * @returns {string[]} prompt lines.
+ */
+function featureRulingLines(feature, rulings, paths) {
+  const ids = [feature.id, feature.splitFrom].filter(id => typeof id === 'string' && id.length > 0)
+  // A whole id: F07 names F07, not F07a or F070.
+  const patterns = ids.map(id => new RegExp(`(?<![\\w-])${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`))
+  const about = (Array.isArray(rulings) ? rulings : []).filter(ruling => typeof ruling?.summary === 'string' && patterns.some(pattern => pattern.test(ruling.summary)))
+  const shown = about.slice(-20).map(ruling => ruling.status === 'overturned'
+    ? `  - ${ruling.id} (overturned by a human; what they want instead counts): ${ruling.summary.slice(0, 400)} — instead: ${String(ruling.note ?? '').slice(0, 400)}`
+    : `  - ${ruling.id} (${ruling.status === 'confirmed' ? 'confirmed by a human' : 'recorded'}): ${ruling.summary.slice(0, 400)}`)
+  return [
+    '',
+    ...(shown.length === 0 ? [] : ['Rulings recorded on this chain that name this feature; they bind the code as the design does:', ...shown]),
+    `All of the chain's rulings and decisions: ${paths.decisions} (relay_recall finds the ones about ${ids.join(' or ')}).`,
+    ...(shown.length === 0 ? [] : ['In your summary, say for each ruling listed whether the code follows it; one it does not follow makes the verdict a mismatch.']),
+  ]
+}
+
+/**
  * OPT11: first message of a review session opened for one feature that just passed.
  * @param {{ chain: object, truthDir: string, feature: object, baseCommit: string|null, branch?: string }} input - the feature, the chain, and the worktree branch it was built on when not merged yet.
  * @returns {string} the prompt.
@@ -1065,6 +1094,7 @@ export function renderFeatureReviewPrompt(input) {
       '  Judge what was built. In findings, tell apart the acceptance items only not covered (left for later, as the builder says) from what is built wrong; a gap a human accepted as not covered does not send the feature back by itself.',
     ] : []),
     ...(typeof feature.evidence === 'string' && feature.evidence.trim().length > 0 ? [`  the builder's evidence (a claim): ${JSON.stringify(feature.evidence.trim().slice(0, 1500))}`] : []),
+    ...featureRulingLines(feature, input.rulings, paths),
     '',
     ...(typeof input.branch === 'string' ? [`The feature was built in a worktree group on branch ${input.branch}, not merged yet: your working folder is that worktree, and relay_diff shows it.`] : []),
     // GitHub #55: reworked outside its group's worktree after the worker retired.

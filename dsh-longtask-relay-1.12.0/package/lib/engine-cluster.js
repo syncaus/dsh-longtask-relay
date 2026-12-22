@@ -7,7 +7,7 @@ import { deliverCandidate,replayCandidate,checkNewCheckout } from './delivery.js
 import { diskGuard,clusterDisks,storagePlan } from './cluster-storage.js'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
 import { parseWorktreePathList } from './config.js'
 
@@ -1205,7 +1205,7 @@ export const clusterMethods = {
    * @param {{ chainId: string, groupId: string }} input - chain and group id (G1...).
    * @returns {Promise<object>} `{ merged: true, commit, verify }` or `{ merged: false, conflict: true, files }`; throws when the merge was refused with nothing changed.
    */
-  async mergeGroup({ chainId, groupId }) {
+  async mergeGroup({ chainId, groupId, upkeep = true }) {
     const { chain, store } = this.findChain(chainId)
     const plan = chain.launchPlan
     const group = Array.isArray(plan?.groups) ? plan.groups.find(candidate => candidate.id === groupId) : undefined
@@ -1327,6 +1327,9 @@ export const clusterMethods = {
         this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { kind: 'decision', action: chain.blocker.action } })
       }
       const verify = await this.reverifyGroup(store.readChain(chain.chainId) ?? chain, store, group)
+      // #116 9.3 (GitHub #119): a check that spans the repository (a guard over every file) is no feature's verify: the
+      // upkeep commands run after a merge too; not for the merges a finish makes, whose final run checks everything.
+      if (upkeep) void this.runUpkeep(chain.chainId, (store.readChain(chain.chainId) ?? chain).currentSessionId, { after: `merging group ${groupId}` })
       if (verify.ok) await this.settleMergedGroups(store.readChain(chain.chainId) ?? chain, store)
       if (chain.mode === 'cluster') void this.probeClusterConflicts(chain.chainId)
       return { chainId: chain.chainId, groupId, merged: true, commit: outcome.commit, verify }
@@ -1350,7 +1353,7 @@ export const clusterMethods = {
       const group = groups.find(candidate => candidate.id === result.id)
       if (group === undefined || group.features.some(id => document?.features.find(feature => feature.id === id)?.passes !== true)) continue
       try {
-        const outcome = await this.mergeGroup({ chainId: chain.chainId, groupId: result.id })
+        const outcome = await this.mergeGroup({ chainId: chain.chainId, groupId: result.id, upkeep: false })
         if (!outcome.merged) {
           // The head settles the conflict first: merging more groups meanwhile would move the workspace under it.
           failures.push(`Group ${result.id} conflicts with the workspace in ${outcome.files.join(', ')}; the merge was aborted (see the blocker), and no further group was merged.`)
@@ -1371,7 +1374,7 @@ export const clusterMethods = {
    * @param {import('./chain-store.js').ChainStore} store - its store.
    * @returns {Promise<number>} how many groups were recorded as merged.
    */
-  async adoptMergedBranches(chain, store) {
+  async adoptMergedBranches(chain, store, { recheck = true } = {}) {
     if (this.busyChains.has(chain.chainId)) return 0
     const document = store.readFeatures(chain.chainId)
     const groups = Array.isArray(chain.launchPlan?.groups) ? chain.launchPlan.groups : []
@@ -1402,11 +1405,15 @@ export const clusterMethods = {
         // GitHub #82 C6: merged by hand after a conflict: that conflict's blocker goes, and the group's verify runs in the
         // workspace now, as a merge from the panel runs it.
         const current = store.readChain(chain.chainId) ?? chain
-        if (typeof current.blocker?.action === 'string' && current.blocker.action.startsWith(`${MERGE_CONFLICT_PREFIX} group ${result.id} `)) {
+        const conflicted = typeof current.blocker?.action === 'string' && current.blocker.action.startsWith(`${MERGE_CONFLICT_PREFIX} group ${result.id} `)
+        if (conflicted) {
           this.recordBlocker(store, chain.chainId, null)
           this.record(store, chain.chainId, { kind: 'blocker.cleared', actor: 'host', detail: { kind: 'decision', action: current.blocker.action } })
-          await this.reverifyGroup(store.readChain(chain.chainId) ?? chain, store, group)
         }
+        // #116 9.3 (GitHub #119): merged by hand, the group is checked in the workspace as a merge from the panel is, and the
+        // upkeep commands run there; not during a finish, whose final run checks everything (a conflict's merge still is).
+        if (conflicted || recheck) await this.reverifyGroup(store.readChain(chain.chainId) ?? chain, store, group)
+        if (recheck) void this.runUpkeep(chain.chainId, (store.readChain(chain.chainId) ?? chain).currentSessionId, { after: `group ${result.id} was merged by hand` })
       } catch (error) {
         this.warn(`could not check whether group ${result.id}'s branch ${branch} is merged: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -1570,13 +1577,31 @@ export const clusterMethods = {
           }
           continue
         }
-        const { leftover } = await cleanupGroupWorktree({ cwd: chain.cwd, path, branch })
+        // #116 9.1 (GitHub #117): a session still at work in the worktree (a feature review reading it) holds its files
+        // open, the move aside fails and git takes over: the cleanup waits for it; its idle evaluation looks again.
+        const inUse = this.sessionsIn(settledChain, path)
+        if (inUse.length > 0) {
+          if (result.merge.inUseNoted !== true) {
+            setMerge({ ...result.merge, inUseNoted: true })
+            this.record(store, chain.chainId, { kind: 'cluster.cleanup-skipped', actor: 'host', detail: { id: result.id, branch, path, reason: `${inUse.join(', ')} still at work in it; cleaned up once that is done` } })
+          }
+          continue
+        }
+        const { leftover, unlinked } = await cleanupGroupWorktree({ cwd: chain.cwd, path, branch })
         setMerge({ ...result.merge, cleaned: true, ...(leftover === null ? {} : { leftover }) })
-        this.record(store, chain.chainId, { kind: 'cluster.worktree-removed', actor: 'host', detail: { id: result.id, branch, path } })
+        this.record(store, chain.chainId, { kind: 'cluster.worktree-removed', actor: 'host', detail: { id: result.id, branch, path, ...(unlinked.length === 0 ? {} : { unlinked: unlinked.slice(0, 20) }) } })
         if (leftover !== null) this.dropLeftover(chain.chainId, store, result.id, leftover)
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         this.warn(`could not settle the merged group ${result.id} of ${chain.chainId}: ${message}`)
+        // #116 9.1 (GitHub #117): a worktree still there after a failed cleanup is said once per reason, on the audit and to the head.
+        if (existsSync(path) && result.merge.failNoted !== message.slice(0, 300)) {
+          try {
+            setMerge({ ...result.merge, failNoted: message.slice(0, 300) })
+            this.record(store, chain.chainId, { kind: 'cluster.cleanup-failed', actor: 'host', detail: { id: result.id, branch, path, reason: message.slice(0, 300), partial: !existsSync(join(path, '.git')) } })
+            this.tellCleanupFailed(store.readChain(chain.chainId) ?? chain, result.id, path, message)
+          } catch { /* said on the next pass */ }
+        }
         // `git worktree remove` went through and `git branch -d` refused: the worktree is gone for good, only the branch is left.
         if (!existsSync(path)) {
           try {
@@ -1595,6 +1620,34 @@ export const clusterMethods = {
    * (its worktree is gone, or the chain is over): the head is told while the chain runs; a finished chain shows it to the
    * human as its error.
    */
+  /**
+   * #116 9.1 (GitHub #117): the sessions of a chain still at work in a folder (a feature review reading a group's
+   * worktree), but for the group's own worker, which its caller looks at.
+   * @param {object} chain - chain record.
+   * @param {string} path - the folder.
+   * @returns {string[]} their ids.
+   */
+  sessionsIn(chain, path) {
+    const root = resolve(path)
+    const within = folder => typeof folder === 'string' && (resolve(folder) === root || resolve(folder).startsWith(root + sep))
+    return (chain.sessions ?? []).filter((session) => {
+      if (!within(session.reviewCwd)) return false
+      const live = this.ctx.get('agents')?.get(session.sessionId)
+      return session.retiredAt == null || live?.status === 'running' || live?.hasWork === true
+    }).map(session => session.sessionId)
+  },
+
+  /** #116 9.1: tell a running chain's head that a merged group's worktree could not be cleaned up, and why. */
+  tellCleanupFailed(chain, groupId, path, message) {
+    if (chain.status !== 'active' && chain.status !== 'paused') return
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    try {
+      head?.followup(relayMessage(`<relay_cleanup_failed>\nThe merged group ${groupId}'s worktree ${path} could not be cleaned up: ${message.slice(0, 300)}\nIt is kept and tried again later; nothing in it was merged away. Tell the human if it needs their hand.\n</relay_cleanup_failed>`))
+    } catch (error) {
+      this.warn(`could not tell the head of ${chain.chainId} about ${path}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  },
+
   tellBranchAhead(chain, store, groupId, branch, ahead) {
     const text = `group ${groupId}'s branch ${branch} has ${ahead} commit(s) made after it was merged; they are not in the workspace (merge ${branch} there by hand if they belong)`
     if (chain.status === 'active' || chain.status === 'paused') {

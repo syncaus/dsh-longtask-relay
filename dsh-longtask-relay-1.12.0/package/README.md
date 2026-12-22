@@ -257,6 +257,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 交接时新会话继承旧会话的 goal：你自己建的 goal 会被继承，目标不变、轮次只给剩余部分；本会话显示的是它拿到的剩余额度。旧 goal 轮次用完时不继承，链记一条阻塞等你处理。插件建的 goal 不继承，每次交接都按 `goalRoundsPerHandoff` 新建（链头、worker 一律如此，不论旧配置 `seedGoalOnHandoff` / `clusterGoals`）。你的 goal 处于阻塞或被你暂停时，不会被换成新建的 goal；阻塞的 goal 在交接后还会留下一条阻塞，等你处理。`inheritGoal` 关掉后一律新建链 goal。
 - 本插件建的 goal 在 Host 重启或插件重载后会被恢复自动续行；用户自己建的 goal 不动。链进入评审或待验收时，链头 goal 先暂停；人在面板确认完成时，本插件建的 goal 一并标为完成；评审不通过或被驳回时 goal 恢复。
 - 在面板里暂停一条链会同时暂停链头会话的 goal，恢复链时把这个 goal 一并恢复；会话自己调用 `relay_control` 暂停链不动 goal。
+- 链完成（`done`）时插件会取消仍在运行的链头当前 turn（审计 `chain.head-stopped`），避免面板显示结束而对话框还在跑；链头自己的交付动作（提交推送、回填/关闭 issue、释放认领）要在 `relay_finish` 前完成。用户/模型自建的 goal 插件不完成它，只保持暂停/disarm，不会再自动续轮。
 - 旧会话处于计划模式时，接力会话和子会话也以计划模式启动。
 - 计划模式下 `relay_start` 会被拒绝：先把计划做完并批准，再开链。批准后的计划写进 `PLAN.md`，`features.json` 据此拆分。
 - 面板和两个会话标签页会标出处于计划模式的会话；链详情的「目标」一行显示当前会话 goal 的阶段、轮次用量，以及续行是被插件暂缓（等待交接）还是随链暂停。
@@ -269,6 +270,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **跳过权限与 no-baseline 提示（1.11.1）**：路径或文件名属于 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档的，不再被 `namedDocuments` 当作设计文档，不触发 `noBaselineHold`；真正的设计文档（如 `docs/design.md`、`PRD.md`）仍照常要求人在面板确认不带基线。`noBaselineHold` 的消息明确要求会话不要直接改 `relay.json`、真理源文件或 Host 封印来绕过等待，确实只是普通工作文档时请人在面板确认。
 
+**0.2.135 移植补充**：清理合并组 worktree 前先解除会话自建的指向 worktree 外的链接（符号链接/junction），不会顺着链接删除主检出；有评审会话仍在 worktree 内工作时暂缓清理，等它空闲再清；清理失败记 `cluster.cleanup-failed` 并通知链头；委派提示要求 worker 不要自己建链接，缺的目录在 worktree 内安装或通过 `worktreeSymlinkDirectories` / `.worktreeinclude` 配置。功能评审提示带上点名本功能或其 `splitFrom` 的裁定（含被推翻项及人要求的新做法）；手工合并/收编组分支后在工作区重跑组验证并运行 statusCheck/verifyFast（收尾时的合并除外）；部分覆盖的功能评审在跑或排队时不再提前报等人接受。
+
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
@@ -279,6 +282,6 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 未加载的会话没有实时上下文数值，面板显示「未加载」。
 - 一个 Host 进程内的运行态不跨进程共享：峰值压力、判定冷却、交接中的忙标记。压缩次数、收尾时间、`ready` 和链结构都持久化在链文件里，重启或重载后恢复，不会重复收尾。
 - 委派给 subagent 的调用会被工具拒绝。
-- worktree 组要求工作区是 git 仓库、已跟踪文件没有未提交改动；合并后的 worktree 和分支不会自动删除。规划会话上下文吃紧时会交接给新的规划会话；子会话上下文吃紧时把未完成的功能交回链头。
+- worktree 组要求工作区是 git 仓库、已跟踪文件没有未提交改动；合并后的 worktree 和分支会在 worker 空闲且没有评审会话占用时自动清理（有新提交、未提交改动或清理失败时保留并在审计说明）。规划会话上下文吃紧时会交接给新的规划会话；子会话上下文吃紧时把未完成的功能交回链头。
 - 独立 Codex relayd / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
 - 飞书侧挂需要配置自建飞书应用并安装 SDK，并确保 bundle 的 `longtask-relay-feishu` 行已加载；未配置时只走站内面板与 Webhook / 命令通知。真实飞书长连接与按钮回传仍需在配置后实机验证。DSH 原生审批中只有接力链会话的 `approval/request` 会进入飞书远程授权卡片，审批人以外的用户、过期卡片和断开连接的请求都不会被放行；普通问答 `user-questions/request` 仍留在 DSH 原生界面。
