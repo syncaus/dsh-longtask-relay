@@ -197,6 +197,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `agentPreset` | 空 | 新会话使用的 preset；空表示继承当前会话 |
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
 | `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作直接失败并记为阻塞 |
+| `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；面板和飞书照旧可批，先到先算。DSH 下通过原生 `approval/request` 衔接 |
 | `pauseGoalOnRetire` | `true` | 交接后暂停旧会话的 goal |
 | `seedGoalOnHandoff` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时每个链头、worker 和交接后的新会话都会自动获得 goal |
 | `goalRoundsPerHandoff` | `16` | 给链头、worker 和交接后的新会话分配的 goal 续轮上限 |
@@ -204,6 +205,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `rearmGoalOnReload` | `true` | Host 重启或插件重载后，恢复本插件建的 goal 的自动续行；用户自己建的 goal 不动 |
 | `maxClusterSessions` | `4` | 集群模式一次启动最多分几组 |
 | `worktreeRoot` | 空 | 工作树存放目录；留空放在仓库旁，可填仓库外的绝对路径 |
+| `worktreeSymlinkDirectories` | 空 | 相对仓库根、逗号或空格分隔的目录（如 `node_modules dist`）；建组 worktree 时从主检出链接进去（Windows 用 junction），清理前先解除链接，不会顺着链接删主检出 |
+| `worktreeSparsePaths` | 空 | 相对仓库根、逗号或空格分隔的目录；填了用 cone 模式稀疏检出这些目录，留空检出全部 |
 | `worktreeReserveGiB` | `5` | 工作树所在卷保留的空闲空间 |
 | `worktreeBudgetGiB` | `2` | 每个工作树的估算预算，用于计算可用并发 |
 | `worktreeConcurrency` | `3` | 每条链同时活跃的独立工作树组上限 |
@@ -216,6 +219,9 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `pluginVerify` | `true` | 标通过时由插件执行 verify 命令、finish 时重跑全部命令；关掉后回到「看证据文本」的旧规则 |
 | `requireCommandApproval` | `true` | 每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令） |
 | `verifyTimeoutSeconds` | `900` | 单条 verify 命令的超时，超时杀掉进程树并按失败处理 |
+| `finishMinFreeGiB` | `5` | 结束链前工作区所在盘至少要剩这么多 GiB，不够就不跑复验、直接说明原因；`0` 不检查 |
+| `finishStopEarly` | `true` | 结束链复验时先跑上一轮失败的命令；仍失败就停在那里，其余命令这轮不跑、对应功能不重开（反正要先修） |
+| `verifyLanePerWorktree` | `false` | worktree 组的验证在该组自己的目录里并行跑，不再排在整条链的验证队列后面；项目测试占固定端口或共用数据库时可能互相干扰，所以默认关 |
 | `independentReview` | `true` | finish 后开一个只读评审会话，对照 SPEC / PLAN 核验交付 |
 | `featureReview` | `true` | 每个功能通过后开只读会话单独审它；不符即重开（需 `independentReview`） |
 | `requireAcceptance` | `true` | 冻结功能和追加功能时每个功能至少一条 `acceptance` 验收条目 |
@@ -255,6 +261,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 面板和两个会话标签页会标出处于计划模式的会话；链详情的「目标」一行显示当前会话 goal 的阶段、轮次用量，以及续行是被插件暂缓（等待交接）还是随链暂停。
 
 ## 已知限制
+
+**0.2.128–0.2.132 移植补充**：写盘失败（审计、收尾缓存、费用、评审状态、失败输出文件）会在面板「需要你处理」、飞书卡片和 Webhook 通知里出现，点「知道了」清除；收尾复验先跑上轮失败命令，仍失败即停（`finishStopEarly`），失败输出写到 `.relay/<链>/verify-output/`，偶发失败单独重跑并记 `verify.flaky` / 面板验收提示；`maxChainCostCny` / `maxChainTokens` 到顶时用 DSH 原生 `agent.cancel({ kind: 'hook' })` 立即取消该链活跃会话并记 `chain.budget-stopped` 审计。面板新增验证命令编辑（`verifyFull` / `verifyFast` / `statusCheck` / `remoteGate` 及清空远端门禁、每个功能的验证命令）、工作会话「继续」按钮、验证命令提示、验收卡片的 CI 漏检与已接受部分覆盖汇总。链头批准工作会话通过 DSH 原生 `approval/request` 桥接，人工与链头谁先作答谁生效。统计等待/复验/交接待办可用 `node scripts/relay-metrics.mjs <chainId> [--json] [--home <dir>]`（DSH 从 Host 审计日志统计；Claude 的会话 JSONL/USD 字段在 DSH 不存在）。
 
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。

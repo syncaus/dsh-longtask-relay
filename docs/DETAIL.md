@@ -111,3 +111,12 @@
 - 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。索引文件损坏或丢失时，从 Host 的封印（`seals/`）重建活链索引，损坏的文件另存为 `index.json.corrupt-<时间戳>`。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。
+
+## DSH 原生适配补充（对齐 Claude 版 0.2.128–0.2.132）
+
+- 写盘失败在面板、飞书和通知里显示为可清除的「写盘失败」待办（`writeFaults` / `dismissWriteFault`），审计、收尾缓存、费用、评审状态、失败输出文件写入失败都会登记。
+- 收尾复验先跑上一轮失败命令，再失败即停（`finishStopEarly`）；失败输出存 `.relay/<链>/verify-output/`；偶发失败单独重跑记 `verify.flaky` 并在验收卡片提示；跨轮只复用文件改动不涉及的命令（`carriedPasses`）；收尾前检查磁盘余量（`finishMinFreeGiB`）；工作树组验证可独立排队并行（`verifyLanePerWorktree`）。
+- 集群组 worktree 清理：结束链、链头空闲、插件启动和每小时检查已合并组；占用的 worktree 不再派给链头，委派排队等待；`.worktreeinclude` 把被忽略文件复制进新组 worktree；`worktreeSymlinkDirectories` / `worktreeSparsePaths` 控制主检出目录链接（Windows junction）与稀疏检出，删除前安全解除链接。
+- 链头可用 `relay_control action=approve|deny` 回答本链工作会话的 DSH `approval/request`（`headApprovesWorkers`，默认关）；与人工的飞书卡片、DSH 原生审批界面同时等待，先回答者生效。
+- 费用/Token 上限到顶时除暂停与阻塞外，用 DSH 原生 `agent.cancel({ kind: 'hook' })` 取消该链活跃会话；DSH 没有 SDK 的 `maxBudgetUsd` 和 Claude 订阅额度窗口，这部分以 DSH 原生取消等价实现。
+- 面板新增验证命令编辑（根命令与每个功能）、清空远端门禁、工作会话「继续」按钮、命令提示、验收汇总（CI 漏检与已接受部分覆盖去向）；统计用 `scripts/relay-metrics.mjs` 从 Host 审计日志读取。

@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.9.3'
+const PLUGIN_VERSION = '1.10.0'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -339,6 +339,7 @@ const PLUGIN_VERSION = '1.9.3'
       rejectReason: '驳回理由（会发给链头会话）',
       attnAccept: '待你验收',
       attnReview: '评审会话未能启动',
+      attnWriteFault: '写盘失败',
       verdict_match: '一致',
       verdict_mismatch: '不一致',
       verdict_missing: '缺失',
@@ -514,8 +515,36 @@ const PLUGIN_VERSION = '1.9.3'
       originGapsDismiss: '不纳入本链',
       originGapsReason: '不纳入的理由（必填）',
       remoteGateLabel: '完成前远程门禁',
+      verifyCardTitle: '验证命令',
+      verifyCardNote: '你在这里改的命令直接视为已批准；改已通过功能的命令会重开该功能。',
+      verifyFullLabel: '整体验证 verifyFull',
+      verifyFastLabel: '快速验证 verifyFast',
+      verifyStatusLabel: '状态检查 statusCheck',
+      verifyRemoteLabel: '远端门禁 remoteGate',
+      verifySave: '保存命令',
+      verifyClearRemote: '去掉远端门禁',
+      verifyFeatureSummary: '改验证命令',
+      verifyFeatureNote: '改这里直接视为已批准；已通过的功能会重开。',
+      hint_inTruthDir: '脚本在真理源目录里，是会话自己写的',
+      hint_shared: '所有功能共用这一个脚本',
+      hint_noChecks: '没看到测试或构建调用',
+      hint_textOnly: '只读文件文本找关键字，没执行它（证明文件这么写，不证明它能跑）',
+      hint_scriptChanged: '命令没变，引用的脚本改过，要重新批准',
+      continueWorker: '继续这个工作会话',
+      continueWorkerTitle: '让空闲的工作会话立刻继续做它手上的功能',
+      acceptedRestsTitle: '已接受的部分覆盖，没验到的部分去向：',
+      restMissing: '（没写没验到部分的去向）',
       ciGapsTitle: '只在 CI 跑的检查',
       ciGapsNote: '这些 CI 步骤没有对应的本地验证命令，结束时请人工核对。',
+      flakyTitle: '收尾复验时第一次失败、单独重跑通过的命令（按偶发算通过，没重开功能）：',
+      writeFaultTitle: '写盘失败',
+      writeFaultUnknown: '未保存的记录',
+      writeFaultWhat_audit: '审计记录',
+      writeFaultWhat_finalPasses: '收尾已通过命令的缓存',
+      writeFaultWhat_cost: '会话花费（会话下次上报时补上）',
+      writeFaultWhat_reviewState: '评审失败的状态',
+      writeFaultWhat_verifyOutput: '复验失败命令的输出文件',
+      writeFaultHint: '先查磁盘空间和文件权限；没写进去的记录补不回来',
       storageTitle: '工作树空间',
       storageInfo: '可用并发 {available}，磁盘余量 {free} GiB，每组预算 {budget} GiB，保留 {reserve} GiB',
       storageShareable: '可改为共享目录的组：{groups}',
@@ -837,6 +866,7 @@ const PLUGIN_VERSION = '1.9.3'
       rejectReason: 'Why (sent to the chain head)',
       attnAccept: 'Waiting for your acceptance',
       attnReview: 'Review session failed to start',
+      attnWriteFault: 'Write failed',
       verdict_match: 'Match',
       verdict_mismatch: 'Mismatch',
       verdict_missing: 'Missing',
@@ -1012,8 +1042,36 @@ const PLUGIN_VERSION = '1.9.3'
       originGapsDismiss: 'Leave out of this chain',
       originGapsReason: 'Reason for leaving them out (required)',
       remoteGateLabel: 'Remote gate before finish',
+      verifyCardTitle: 'Verify commands',
+      verifyCardNote: 'A command you change here counts as approved; changing a passing feature\'s command reopens it.',
+      verifyFullLabel: 'Whole-project verifyFull',
+      verifyFastLabel: 'Quick verifyFast',
+      verifyStatusLabel: 'Status check statusCheck',
+      verifyRemoteLabel: 'Remote gate remoteGate',
+      verifySave: 'Save command',
+      verifyClearRemote: 'Remove remote gate',
+      verifyFeatureSummary: 'Change verify command',
+      verifyFeatureNote: 'Changing it here counts as approved; a passing feature reopens.',
+      hint_inTruthDir: 'the script is inside the truth directory, written by the session itself',
+      hint_shared: 'every feature shares this one script',
+      hint_noChecks: 'no test or build call seen',
+      hint_textOnly: 'only reads file text for words; it does not run anything (proves what the file says, not that it works)',
+      hint_scriptChanged: 'the command is unchanged but a script it runs has changed; approve it again',
+      continueWorker: 'Continue this worker',
+      continueWorkerTitle: 'Wake an idle worker to go on with the features it holds right now',
+      acceptedRestsTitle: 'Accepted reduced coverage, and where each unverified part goes:',
+      restMissing: '(no rest written for the unverified part)',
       ciGapsTitle: 'Checks that only run in CI',
       ciGapsNote: 'These CI steps have no local verify command; review them by hand at delivery.',
+      flakyTitle: 'Commands that failed once in the final run and passed when run again alone (counted as passed, not reopened):',
+      writeFaultTitle: 'Write failed',
+      writeFaultUnknown: 'record not saved',
+      writeFaultWhat_audit: 'audit records',
+      writeFaultWhat_finalPasses: 'cached final-run passes',
+      writeFaultWhat_cost: 'session cost (reported again next time)',
+      writeFaultWhat_reviewState: 'failed review state',
+      writeFaultWhat_verifyOutput: 'output file of a failed verify command',
+      writeFaultHint: 'Check disk space and file permissions first; records that were not saved cannot be recovered',
       storageTitle: 'Worktree storage',
       storageInfo: 'Available places {available}, free disk {free} GiB, budget {budget} GiB each, reserve {reserve} GiB',
       storageShareable: 'Groups that could share the workspace: {groups}',
@@ -1097,6 +1155,9 @@ const PLUGIN_VERSION = '1.9.3'
           { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
           { key: 'requireCommandApproval', label: '验证命令需人工批准', kind: 'boolean', hint: '每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令）' },
           { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 1, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
+          { key: 'finishMinFreeGiB', label: '收尾前最少空闲空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '结束链时工作区所在盘剩余少于这个数就不跑复验、直接说明，免得跑到一半写满磁盘、看着像功能回退；0 不检查' },
+          { key: 'finishStopEarly', label: '复验先跑上次失败的命令', kind: 'boolean', hint: '结束链复验时先跑上一轮失败的命令；仍失败就停在这里、不跑其余命令（反正要先修），省下整轮复验的时间' },
+          { key: 'verifyLanePerWorktree', label: '工作树分组的验证并行跑', kind: 'boolean', hint: '开启后 worktree 分组的验证不再排在整条链的验证队列后面，和其他验证同时跑；项目测试用固定端口或同一个数据库时两边会互相打架，默认关' },
           { key: 'independentReview', label: '独立评审', kind: 'boolean', hint: 'finish 后开只读评审会话对照 SPEC / PLAN 核验交付' },
           { key: 'featureReview', label: '功能级评审', kind: 'boolean', hint: '每个功能通过后开只读会话单独审它，不符即重开（需独立评审）' },
           { key: 'requireAcceptance', label: '要求验收条目', kind: 'boolean', hint: '冻结和追加功能时每个功能至少一条 acceptance（可观察的结果）' },
@@ -1108,6 +1169,7 @@ const PLUGIN_VERSION = '1.9.3'
           { key: 'pauseOnExternalBlocker', label: '等待人工时暂停', kind: 'boolean', hint: '遇到只有人能解决的阻塞时暂停这条链，不再消耗交接次数' },
           { key: 'inheritPermission', label: '新会话继承权限预设', kind: 'boolean', hint: '接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略）；关掉后新会话用 DSH 设置里的默认预设' },
           { key: 'workerApproval', label: '自建会话的审批', kind: 'select', options: ['inherit', 'ask', 'never'], hint: '在继承预设之后再覆盖审批策略：inherit 不覆盖；ask 每次询问，无人值守时会一直等；never 不询问，需要升级权限的操作直接失败并记为阻塞' },
+          { key: 'headApprovesWorkers', label: '链头可批准工作会话的越权请求', kind: 'boolean', hint: '开启后，工作会话等待批准的工具调用也会告诉链头，链头可用 relay_control 批准或拒绝；只限本链的工作会话，不含提问，不记成长期规则。生产数据、凭证、主分支、部署发版仍应留给人。面板和飞书照旧可批，先到先算。默认关闭。' },
           { key: 'maxConcurrentSessions', label: '后台会话并发上限', kind: 'int', min: 1, max: 16, hint: '插件自行开的接力/工作/评审会话最多同时几个；用户自己的初始会话不算。满了会排队并自动重试' },
           { key: 'workerMcp', label: '工作会话加载 MCP', kind: 'select', options: ['all', 'relay'], hint: 'relay：工作会话不加载用户 MCP 工具（更小上下文、更快启动），仍保留 DSH 内置工具；all：全部加载' },
         ],
@@ -1119,6 +1181,8 @@ const PLUGIN_VERSION = '1.9.3'
           { key: 'commitTruth', label: '要求提交真理源', kind: 'boolean', hint: '收尾 / 初始化提示里是否要求提交真理源' },
           { key: 'agentPreset', label: '新会话的 preset', kind: 'text', hint: '留空继承当前会话' },
           { key: 'worktreeRoot', label: '工作树存放目录', kind: 'text', hint: '留空放在仓库旁边；也可以填仓库外的绝对路径' },
+          { key: 'worktreeSymlinkDirectories', label: '链接进组工作树的目录', kind: 'text', hint: '相对仓库根的目录，逗号或空格分隔（如 node_modules dist）；新建组 worktree 时从主检出链接进去，Windows 用 junction，删除前先解除' },
+          { key: 'worktreeSparsePaths', label: '组工作树稀疏检出目录', kind: 'text', hint: '相对仓库根的目录，逗号或空格分隔；填了就用 cone 模式只检出这些目录，留空检出全部' },
           { key: 'worktreeReserveGiB', label: '磁盘保留空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '工作树所在卷至少保留这么多空闲空间' },
           { key: 'worktreeBudgetGiB', label: '每个工作树预算（GiB）', kind: 'number', min: 0.1, step: 0.5, hint: '按每组占用估算并发工作树数量' },
           { key: 'worktreeConcurrency', label: '工作树并发上限', kind: 'int', min: 1, max: 12, hint: '每条链同时活跃的独立工作树组数量；空间或名额不足时自动排队重试' },
@@ -1827,6 +1891,14 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           return chain.lastError
         }
 
+        /** A chain's failed writes, worded for the human who has to dismiss them. */
+        const writeFaultText = (fault) => {
+          const names = { audit: 'audit', 'final-passes': 'finalPasses', cost: 'cost', 'review-state': 'reviewState', 'verify-output': 'verifyOutput' }
+          const whats = (Array.isArray(fault?.whats) ? fault.whats : []).map(what => t(`writeFaultWhat_${names[what] ?? 'audit'}`)).join(t('sep'))
+          const count = fault?.count ?? 1
+          return `${t('writeFaultTitle')} ${count} · ${whats || t('writeFaultUnknown')}\n${fault?.reason ?? ''}\n${t('writeFaultHint')}`
+        }
+
         /** The step between working and handed off that an active chain is in. */
         const phaseOf = (chain) => {
           if (chain.status !== 'active') return null
@@ -2001,6 +2073,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             if ((chain.commandsPending ?? 0) > 0) count += 1
             if (chain.sourcesView?.needsConfirm != null) count += 1
             if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) count += 1
+            if (chain.writeFault !== null && chain.writeFault !== undefined) count += 1
             for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
               if ((chain[field] ?? 0) > 0) count += 1
             }
@@ -2431,7 +2504,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
          * The chain as a relay: main-line sessions in handoff order, each with
          * the child sessions it delegated to hanging below it.
          */
-        function RelayTrack({ sessions, features, currentSessionId, waiting, onReclaim, busy }) {
+        function RelayTrack({ sessions, features, currentSessionId, waiting, onReclaim, onContinue, busy }) {
           // Reviewer sessions belong to a feature/final review, not to the handoff line:
           // their parentSessionId is null, so leaving them in would number every review as
           // another mainline leg and inflate the handoff line shown on the track.
@@ -2517,6 +2590,15 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                         onConfirm: () => onReclaim(kid.sessionId),
                       }, t('reclaim'))
                       : null,
+                    pending && stateOf(kid) === 'idle' && onContinue !== undefined
+                      ? h('button', {
+                        type: 'button',
+                        className: 'relay-btn is-small',
+                        disabled: busy,
+                        title: t('continueWorkerTitle'),
+                        onClick: () => onContinue(kid.sessionId),
+                      }, t('continueWorker'))
+                      : null,
                   )
                 })),
               )
@@ -2530,8 +2612,43 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
         const coverageAccepted = feature => (feature.acceptedBy === 'human' || feature.acceptedBy === 'review')
           && typeof feature.acceptedAt === 'string'
 
+        /** Inline editor for one verify command; the Host approves a command a human typed here. */
+        function VerifyEdit({ chainId, featureId, label, value, busy, onAct, submitLabel, clearLabel, allowEmpty = false }) {
+          const [text, setText] = useState(typeof value === 'string' ? value : '')
+          useEffect(() => { setText(typeof value === 'string' ? value : '') }, [value])
+          const trimmed = text.trim()
+          return h('form', {
+            className: 'relay-finish',
+            onSubmit: (event) => {
+              event.preventDefault()
+              if (busy || (!allowEmpty && trimmed.length === 0)) return
+              void onAct('relay/setVerify', { chainId, featureId, command: trimmed })
+            },
+          },
+            label === undefined ? null : h('span', { className: 'relay-text' }, label),
+            h('textarea', {
+              className: 'relay-input',
+              rows: 1,
+              value: text,
+              'aria-label': label ?? featureId,
+              onChange: event => setText(event.target.value),
+            }),
+            h('div', { className: 'relay-actions' },
+              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || (!allowEmpty && trimmed.length === 0) }, submitLabel ?? t('verifySave')),
+              clearLabel === undefined
+                ? null
+                : h('button', {
+                  type: 'button',
+                  className: 'relay-btn is-small',
+                  disabled: busy,
+                  onClick: () => { void onAct('relay/setVerify', { chainId, featureId, command: '' }) },
+                }, clearLabel),
+            ),
+          )
+        }
+
         /** One feature: what it is, how far it is proven, and who holds it. */
-        function FeatureRow({ feature, onAccept }) {
+        function FeatureRow({ feature, onAccept, chainId, onAct, busy }) {
           const coverage = typeof feature.coverage === 'string' ? feature.coverage : null
           const showsCoverage = feature.passes && coverage !== null && coverage !== 'full'
           const humanAccepted = feature.acceptedBy === 'human' && typeof feature.acceptedAt === 'string'
@@ -2595,12 +2712,26 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   ].join(' · ')),
                 )
                 : null,
+              chainId !== undefined && onAct !== undefined
+                ? h('details', { className: 'relay-feature-line' },
+                  h('summary', {}, t('verifyFeatureSummary')),
+                  h('div', { className: 'relay-text' }, t('verifyFeatureNote')),
+                  h(VerifyEdit, {
+                    chainId,
+                    featureId: feature.id,
+                    label: `${feature.id} ${feature.title ?? ''}`,
+                    value: typeof feature.verify === 'string' ? feature.verify : '',
+                    busy,
+                    onAct,
+                  }),
+                )
+                : null,
             ),
           )
         }
 
         /** The chain's feature list with a pass-state filter. */
-        function FeatureCard({ chainId, features, onAccept, onAcceptAll, planMode = false }) {
+        function FeatureCard({ chainId, features, onAccept, onAcceptAll, planMode = false, onAct, busy }) {
           const [filter, setFilter] = useState('all')
           const done = features.filter(feature => feature.passes).length
           const partial = features.filter(feature => feature.passes
@@ -2637,7 +2768,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               ? h('div', { className: 'relay-text' }, planMode ? t('planModeNote') : t('noFeatures'))
               : shown.length === 0
                 ? h('div', { className: 'relay-text' }, t('filterEmpty'))
-                : h('ul', { className: 'relay-list' }, shown.map(feature => h(FeatureRow, { key: feature.id, feature, onAccept }))),
+                : h('ul', { className: 'relay-list' }, shown.map(feature => h(FeatureRow, { key: feature.id, feature, onAccept, chainId, onAct, busy }))),
           )
         }
 
@@ -2944,6 +3075,13 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 h('div', { className: 'relay-feature-line' },
                   h('span', {}, [...(entry.features ?? []), ...(entry.full ? ['verifyFull'] : []), ...(entry.remote ? [t('remoteGateLabel')] : [])].join(', ')),
                 ),
+                (() => {
+                  const notes = [
+                    ...(entry.scriptChanged === true ? [`${t('hint_scriptChanged')}${Array.isArray(entry.changedScripts) && entry.changedScripts.length > 0 ? `：${entry.changedScripts.join(t('sep'))}` : ''}`] : []),
+                    ...((Array.isArray(entry.hints) ? entry.hints : []).map(code => t(`hint_${code}`))),
+                  ]
+                  return notes.length === 0 ? null : h('div', { className: 'relay-feature-line is-warn' }, notes.join('；'))
+                })(),
               ),
             ))),
             missing.length > 0
@@ -2970,6 +3108,36 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
         }
 
         /**
+         * K38 / K45: the project-level verify commands a human edits here (the command typed here counts as approved),
+         * and the optional remote gate with its clear action.
+         */
+        function VerifyCard({ chain, detail, onAct, busy }) {
+          const editable = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)
+          const fields = [
+            ['@full', 'verifyFullLabel', detail.verifyFull],
+            ['@fast', 'verifyFastLabel', detail.verifyFast],
+            ['@status', 'verifyStatusLabel', detail.statusCheck],
+            ['@remote', 'verifyRemoteLabel', detail.remoteGate],
+          ]
+          return h('section', { className: 'relay-card' },
+            h(CardTitle, {}, t('verifyCardTitle')),
+            h('div', { className: 'relay-text' }, t('verifyCardNote')),
+            fields.map(([slot, key, value]) => h('div', { key: slot, className: 'relay-launch-group' },
+              h(VerifyEdit, {
+                chainId: chain.chainId,
+                featureId: slot,
+                label: t(key),
+                value: typeof value === 'string' ? value : '',
+                busy: busy || !editable,
+                onAct,
+                allowEmpty: slot === '@remote',
+                ...(slot === '@remote' && typeof value === 'string' && value.trim().length > 0 ? { clearLabel: t('verifyClearRemote') } : {}),
+              }),
+            )),
+          )
+        }
+
+        /**
          * The independent review of a finished chain and the human's final word on it.
          */
         function ReviewCard({ chain, detail, onAct, busy }) {
@@ -2987,12 +3155,25 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           if (review?.skipped === 'unavailable') notes.push(t('reviewSkippedUnavailable'))
           if (review?.skipped === 'disabled') notes.push(t('reviewSkippedDisabled'))
           if (review?.limitReached === true) notes.push(t('reviewLimit').replace('{n}', round))
+          const flaky = Array.isArray(detail.finishFlaky) ? detail.finishFlaky : []
+          const ciGaps = Array.isArray(detail.ciGaps) ? detail.ciGaps : []
+          const acceptedRests = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true
+            && typeof feature.coverage === 'string' && feature.coverage !== 'full' && coverageAccepted(feature))
           return h('section', { className: `relay-card relay-gate${awaiting ? ' is-success' : reviewing ? '' : ' is-warn'}` },
             h(CardTitle, { sub: t('reviewRound').replace('{n}', round) }, awaiting ? t('acceptTitle') : t('reviewTitle')),
             reviewing ? h('div', { className: 'relay-text' }, t('reviewRunning')) : null,
             awaiting && review?.outcome === 'passed' ? h('div', { className: 'relay-text' }, t('reviewPassed')) : null,
             !reviewing && !awaiting && review?.outcome === 'failed' ? h('div', { className: 'relay-text' }, t('reviewFailedNote')) : null,
             notes.map(note => h('div', { key: note, className: 'relay-text is-warn' }, note)),
+            flaky.length === 0
+              ? null
+              : h('div', { className: 'relay-text is-warn' }, `${t('flakyTitle')} ${flaky.map(item => `${item.command}（${item.exitCode ?? '?'}${typeof item.outputFile === 'string' ? ` → ${item.outputFile}` : ''}）`).join('；')}`),
+            ciGaps.length === 0
+              ? null
+              : h('div', { className: 'relay-text is-warn' }, `${t('ciGapsTitle')}：${t('ciGapsNote')} ${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`),
+            acceptedRests.length === 0
+              ? null
+              : h('div', { className: 'relay-text is-warn' }, `${t('acceptedRestsTitle')} ${acceptedRests.map(feature => `${feature.id} ${feature.title ?? ''}（${feature.coverage}，${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('acceptedByHuman')}）${feature.rest && typeof feature.rest === 'object' ? `${feature.rest.what} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}` : t('restMissing')}`).join('；')}`),
             typeof review?.summary === 'string' && review.summary.length > 0
               ? h('div', { className: 'relay-feature-line' }, h('span', {}, review.summary))
               : null,
@@ -3892,6 +4073,12 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               errorOf(chain) !== null
                 ? h('div', { className: 'relay-error' }, errorOf(chain))
                 : null,
+              detail.writeFault === null || detail.writeFault === undefined
+                ? null
+                : h('div', { className: 'relay-error', role: 'alert' },
+                  h('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' } }, writeFaultText(detail.writeFault)),
+                  h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/dismissWriteFault', { chainId: chain.chainId }) } }, t('dismiss')),
+                ),
               blocker === null
                 ? null
                 : h('div', { className: `relay-blocker is-${blocker.kind}` },
@@ -3951,6 +4138,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               : h(TamperCard, { chain, detail, onAct, busy }),
             h(ReviewCard, { chain, detail, onAct, busy }),
             h(CommandsCard, { chain, detail, onAct, busy }),
+            h(VerifyCard, { chain, detail, onAct, busy }),
             h(SourcesCard, { chain, detail, onAct, busy }),
             h(OriginCard, { chain, detail, onAct, busy }),
             h(ContinuityCard, { detail }),
@@ -3971,6 +4159,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   waiting,
                   busy,
                   onReclaim: (sessionId) => { void onAct('relay/reclaimWorker', { chainId: chain.chainId, sessionId }) },
+                  onContinue: (sessionId) => { void onAct('relay/continueWorker', { chainId: chain.chainId, sessionId }) },
                 }),
             ),
             h('div', { className: 'relay-detail-sections' }, h(Seg, { options: sections, value: section, onChange: setSection })),
@@ -3979,6 +4168,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 chainId: chain.chainId,
                 features,
                 planMode: head.planMode === true,
+                onAct,
+                busy,
                 onAccept: (target, accepted) => {
                   void onAct('relay/acceptCoverage', { chainId: chain.chainId, featureId: target.id, accepted })
                 },
@@ -5184,6 +5375,16 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 tone: 'warn',
                 kind: t('attnCommands'),
                 text: t('attnCommandsCount').replace('{count}', String(chain.commandsPending)),
+                meta: chain.title ?? '',
+                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
+              })
+            }
+            if (chain.writeFault !== null && chain.writeFault !== undefined) {
+              attention.push({
+                key: `write-fault:${chain.chainId}`,
+                tone: 'error',
+                kind: t('attnWriteFault'),
+                text: writeFaultText(chain.writeFault).split('\n')[0],
                 meta: chain.title ?? '',
                 action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
               })
