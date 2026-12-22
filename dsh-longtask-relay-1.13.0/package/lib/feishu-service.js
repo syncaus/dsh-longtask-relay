@@ -153,7 +153,7 @@ export function startFeishuWatch(ctx, engine, remote, home, { loadSdk } = {}) {
     },
     audit,
     warn: message => engine.warn(message),
-    info: () => {},
+    info: message => engine.info(message),
   })
   const finishApproval = (entry, outcome, { text = '' } = {}) => {
     if (entry.done) return
@@ -257,7 +257,7 @@ export function startFeishuWatch(ctx, engine, remote, home, { loadSdk } = {}) {
     onGone: (key, kept) => { void feishu.settle(kept, '已处理（不再等待）') },
     onReplace: async (item, kept) => (await feishu.replace(kept, item, `${item.title}（列表已更新）`)) ?? {},
     warn: message => engine.warn(message),
-    info: () => {},
+    info: message => engine.info(message),
   })
   const tick = () => {
     if (disposed) return

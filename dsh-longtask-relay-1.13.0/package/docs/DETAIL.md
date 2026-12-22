@@ -140,3 +140,8 @@
 - `lib/prompts.js` 委派提示要求 worker 不要自行从主检出链接目录，缺的在 worktree 内安装或建议项目配 `worktreeSymlinkDirectories` / `.worktreeinclude`；`renderFeatureReviewPrompt` 通过 `featureRulingLines` 带上点名本功能或 `splitFrom` 的裁定（含被推翻项与人的做法），并要求评审逐条说明是否落实。
 - `lib/engine-cluster.js` 手工合并/收编组分支（`adoptMergedBranches`，非 finish 的 `recheck`）后在工作区重跑组验证并调用 `runUpkeep`（带 `after` 文案）；面板 `mergeGroup` 合并后运行 `runUpkeep`，收尾时的合并传 `upkeep: false`；`runUpkeep` 审计/进度/通知带上 `after`。
 - `lib/engine-views.js::humanWaits`：功能的覆盖率为 partial 且功能评审正在运行/排队时，不再计入等待人工接受。
+
+## DSH 原生适配补充（对齐 Claude 版 0.2.136–0.2.137）
+
+- 0.2.136 面板标题：DSH 面板是浏览器界面，标题固定为「长任务接力」，不带链短 id；`.relay-head` 与 `.relay-head-main` 已用原生 `flex-wrap`，窄列宽下状态和版本整块换行，`.relay-version` 用 `text-overflow: ellipsis` 截断，不会和标题重叠。这一项由现有原生 CSS 布局覆盖，不改 `client.js`；Claude 的 Ink 终端标题布局在 DSH 没有对应物。
+- 0.2.137 飞书卡片：`lib/feishu.js::createFeishu` 处理中的按键按 key 互斥（`acting`），连按只执行一次；成功结果除随回执返回外由 `finishCard` 单独写回卡片，写失败从 15 秒起翻倍重试最多 5 次，只重写卡片不重做操作；同一张卡片再次按到已处理过的快照返回「已经处理过了」和原结果卡；SDK 放弃长连接后 `onError` 清掉连接并按 15 秒起翻倍、最长 30 分钟等待后重建，`onReady` 重置退避；按到已不在等待或已处理过的项写 info 日志（`lib/engine.js::info`、`lib/feishu-service.js::startFeishuWatch`）。DSH 原有的过期卡片刷新、单个替代项就地重写、`approval/request` 原生回退保留；原生飞书连接器是账号工具（文档、消息），不处理自建应用卡片回调，卡片链路仍由侧挂的 Lark SDK 长连接承担。真实飞书未验。

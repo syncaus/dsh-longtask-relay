@@ -1108,6 +1108,15 @@ export class RelayEngine {
     }
   }
 
+  /** Log through the host logger without throwing. */
+  info(message) {
+    try {
+      this.ctx.logger?.info?.(`longtask-relay: ${message}`)
+    } catch {
+      /* the logger itself is optional during teardown */
+    }
+  }
+
   /**
    * A write that failed and is only logged (a full disk refused the audit, say) is shown in the panel and the bot too,
    * until a human dismisses it: what it lost is not written anywhere else.
