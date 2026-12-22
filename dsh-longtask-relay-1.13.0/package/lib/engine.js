@@ -15,7 +15,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { ChainIndex, ChainStore, ChainTrashIndex, HANDOFF_AUTO_RE, RELAY_CODES, RelayError, acceptedRests, coverageAccepted, featureProgress, isChainId, restProblem, skeletonTruth, validateChain as validateChainRecord } from './chain-store.js'
 import { ChainFingerprints } from './fingerprints.js'
 import { evidenceIssue } from './evidence.js'
-import { SealStore, TruthGuard } from './seals.js'
+import { SealStore, TruthGuard, canonicalJson } from './seals.js'
 import { RelayLocks } from './locks.js'
 import { ciGaps, contentFingerprint, filesChangedSince, gitHead, lineBreakOf, resolveVerify, ROOT_COMMANDS, ROOT_SLOTS, runVerifyCommand, SLOT_OF, stopVerifyRuns, textOnlyVerify, verifyScripts } from './verify.js'
 // codex-relay: worktree groups (spec §7.4); upstream never implemented them.
@@ -932,8 +932,21 @@ export class RelayEngine {
       for (const entry of detail?.files ?? []) {
         if (!files.includes(entry.file)) continue
         const sha = text => typeof text === 'string' ? createHash('sha256').update(text).digest('hex') : null
-        const a = typeof entry.sealed === 'string' ? entry.sealed.split(/\r?\n/) : []
-        const b = typeof entry.disk === 'string' ? entry.disk.split(/\r?\n/) : []
+        // The guard compares JSON by sorted keys, not by layout or key order. Give the line summary the
+        // same view on both sides, or a small edit reads as a whole-file rewrite whose first diff is key order.
+        const diffLines = (file, text) => {
+          if (typeof text !== 'string') return []
+          if (file === 'relay.json' || file === 'features.json') {
+            try {
+              return JSON.stringify(JSON.parse(canonicalJson(JSON.parse(text))), null, 2).split('\n')
+            } catch {
+              /* unreadable JSON stays evidence as its raw lines */
+            }
+          }
+          return text.split(/\r?\n/)
+        }
+        const a = diffLines(entry.file, entry.sealed)
+        const b = diffLines(entry.file, entry.disk)
         let head = 0
         while (head < a.length && head < b.length && a[head] === b[head]) head += 1
         let tail = 0

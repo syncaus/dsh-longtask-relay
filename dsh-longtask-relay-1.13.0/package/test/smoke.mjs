@@ -10678,6 +10678,27 @@ check('truth tamper audit records before/after hashes and a compact diff summary
   assert.equal(evidence.state, 'changed')
 })
 
+check('truth tamper audit diffs JSON by content, not by key order or layout', () => {
+  const world = sealedWorld()
+  const chainId = world.chain.chainId
+  const chainPath = world.local.paths(chainId).chain
+  const record = JSON.parse(readFileSync(chainPath, 'utf8'))
+  // The incident: a worktree move rewrote relay.json outside the plugin with only the location fields changed.
+  const moved = join(workspace, 'moved-worktree')
+  record.cwd = moved
+  record.truthDir = join(moved, '.relay')
+  writeFileSync(chainPath, `${JSON.stringify(record, null, 2)}\n`)
+  world.local.readChain(chainId)
+  const audit = world.local.readAudit(chainId, 100).find(entry => entry.kind === 'truth.tampered')
+  const evidence = audit?.detail?.evidence?.find(entry => entry.file === 'relay.json')
+  assert.ok(evidence !== undefined, JSON.stringify(audit))
+  assert.equal(evidence.state, 'changed')
+  assert.match(evidence.firstDiff?.removed ?? '', /"cwd":/, 'the first diff names a field that really changed, not key order')
+  assert.match(evidence.firstDiff?.added ?? '', new RegExp(`"cwd":.*moved-worktree`))
+  assert.ok(evidence.lines.removed < evidence.lines.sealed - 1, `not a whole-file rewrite: ${JSON.stringify(evidence.lines)}`)
+  assert.ok(evidence.lines.added < evidence.lines.disk - 1, `not a whole-file rewrite: ${JSON.stringify(evidence.lines)}`)
+})
+
 await checkAsync('verify result cache reuses a passing run on identical worktree content and invalidates on any file change', async () => {
   const world = gitGateWorld()
   const chainId = world.chain.chainId

@@ -126,7 +126,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 模型和人都不能再靠改文件或一句「做完了」结束一条链。从功能清单冻结到链完成，要过四道关：
 
 1. **真理源封存**。清单第一次被 `relay_checkpoint` 接受时（集群模式是启动那一刻），插件把 `features.json`、`PLAN.md`、`SPEC.md` 连同一直在维护的 `relay.json` 的规范化全文存一份到 `~/.dsh/longtask-relay/seals/`。同时插件用 DSH 原生 `agent.ctx.tools.guard()` 给链头、worker 和评审会话装上写前守卫：`write` / `edit` / `apply_patch` 直接改 `.relay/<chainId>/features.json` 或 `relay.json` 会被拒绝（`truth_source_protected`），必须走 `relay_checkpoint` / `relay_propose` / `relay_review`；shell 命令仍由封存兜底。之后插件每次读取都和这份封存比对（JSON 按键排序比，文本统一换行后比，git 换行转换不算改动）。发现不一致：
-   - 记一条 `truth.tampered` 审计（附每个变更文件的封存/磁盘 sha256、行数变化和首处差异摘要），面板「需要你处理」里出现这条链；
+   - 记一条 `truth.tampered` 审计（附每个变更文件的封存/磁盘 sha256、行数变化和首处差异摘要；JSON 行数按两侧键排序后的文本统计，键序或缩进差异不会被算成整文件改写），面板「需要你处理」里出现这条链；
    - 引擎按封存版本判断（例如手写的 `status: "done"`、`passes: true`、`acceptedBy: "human"` 都不生效），磁盘上的改动原样保留作证据；
    - 这条链的所有工作区写入都被拒（`truth_tampered`），不监督、不交接，链头 goal 暂停；
    - 人在面板的篡改卡里对照两份内容，选「恢复封存版本」或「采纳磁盘改动」（必填理由，写进审计），链才继续。
