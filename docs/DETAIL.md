@@ -120,3 +120,8 @@
 - 链头可用 `relay_control action=approve|deny` 回答本链工作会话的 DSH `approval/request`（`headApprovesWorkers`，默认关）；与人工的飞书卡片、DSH 原生审批界面同时等待，先回答者生效。
 - 费用/Token 上限到顶时除暂停与阻塞外，用 DSH 原生 `agent.cancel({ kind: 'hook' })` 取消该链活跃会话；DSH 没有 SDK 的 `maxBudgetUsd` 和 Claude 订阅额度窗口，这部分以 DSH 原生取消等价实现。
 - 面板新增验证命令编辑（根命令与每个功能）、清空远端门禁、工作会话「继续」按钮、命令提示、验收汇总（CI 漏检与已接受部分覆盖去向）；统计用 `scripts/relay-metrics.mjs` 从 Host 审计日志读取。
+
+## DSH 原生适配补充（对齐 Claude 版 0.2.133–0.2.134）
+
+- 组分支提示按工作区 HEAD 之外的提交数判断：`branchCommitCount` 支持 `outside`，`settleMergedGroupsOnce` 传 `outside: 'HEAD'`；手工把分支合进工作区后 `ahead` 归零，清掉 `branchAhead` 与 `group <id>'s branch <branch> has …` 的 `lastError`；已清理但曾报告超前的组会在 `lookAfterGroups` / `lookAfterFinishedChains` 再次被检查以撤回提示。
+- `autoPickRecommended`（默认开）：会话处于 DSH 完全访问权限预设（沙箱 `danger-full-access` + 审批 `never`）时，`relay_checkpoint` 里带 `options` 与 `recommend` 的阻塞直接采用推荐项，不向人提问；采用结果写 `blocker.auto-picked` 审计、转成 `userVisible` 裁定可在待确认裁定里推翻，checkpoint 结果带 `autoPicked`。判定走 DSH 原生 `permissionPresets.current/resolve`，不可用时回退 `sessionProjections` 的 `sandboxMode` / `approvalState` 投影（或 `sandboxPolicy.overrideOf` / `shell.sandboxMode` 与 `approval.config.policy`）。带 `does`（接受覆盖/豁免整体验证）的选项、需要 `userWords` 的阻塞仍等人。
