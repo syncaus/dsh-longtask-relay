@@ -11,7 +11,7 @@ import { tmpdir as osTmpdir } from 'node:os'
 import { tmpdir } from './tmp.mjs'
 import { join, relative } from 'node:path'
 import { ChainIndex, ChainStore, ChainTrashIndex, RELAY_CODES, RelayError, normalizeFeatures, skeletonTruth } from '../lib/chain-store.js'
-import { resolveConfig } from '../lib/config.js'
+import { parseWorktreePathList, resolveConfig } from '../lib/config.js'
 import { RelayEngine, clusterConflicts, displayRole } from '../lib/engine.js'
 import { ChainFingerprints } from '../lib/fingerprints.js'
 import { SealStore } from '../lib/seals.js'
@@ -33,6 +33,9 @@ import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
+import { cleanupGroupWorktree, createGroupWorktree, removeFolder } from '../lib/worktree.js'
+import { handleApprovalRequest } from '../lib/head-approval.js'
+import { chainMetrics } from '../scripts/relay-metrics.mjs'
 import { ANSWER_MS, createFeishu, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
@@ -2631,7 +2634,7 @@ await checkAsync('K51 review: a wrap-up that ended while the chain was paused re
   world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
 })
 
-await checkAsync('K51 review: a worktree group whose worker still works takes no second worker', async () => {
+await checkAsync('K51 review / GitHub #114: a worktree group whose worker still works takes no second worker: the delegation waits in line and opens there once that worker is done', async () => {
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.local.update(world.chain.chainId, record => {
@@ -2640,10 +2643,20 @@ await checkAsync('K51 review: a worktree group whose worker still works takes no
       results: [{ id: 'G1', launched: true, sessionId: 'session-child', worktree: { path: '/wt/G1', branch: 'relay/G1', sessionCwd: '/wt/G1' } }],
     }
   })
-  await assert.rejects(world.engine.spawn({ agent: world.parent, features: ['F003'] }), /already has a working worker \(session-child\)/)
+  const opened = world.created.length
+  const queued = await world.engine.spawn({ agent: world.parent, features: ['F003'] })
+  assert.equal(queued.queued, true, JSON.stringify(queued))
+  assert.equal(queued.position, 1)
+  assert.match(queued.message, /worktree of group G1 is in use by worker session-child/)
+  assert.equal(world.engine.slotWaiters.size, 0, 'it waits for no session place')
+  assert.equal(world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'delegation.queued').at(-1).detail.worktree, 'G1')
+  await world.engine.drainDelegations(world.chain.chainId)
+  assert.equal(world.created.length, opened, 'not while the worker is at work')
   world.engine.checkpoint({ agent: world.child, features: [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3 checks' }] })
-  await world.engine.spawn({ agent: world.parent, features: ['F003'] })
+  await world.engine.drainDelegations(world.chain.chainId)
   assert.equal(world.created.at(-1).cwd, '/wt/G1')
+  for (const handle of world.engine.delegationTimers.values()) clearTimeout(handle)
+  world.engine.delegationTimers.clear()
 })
 
 await checkAsync('K51 review: a finish result that cannot be delivered after the reply time is logged, not thrown', async () => {
@@ -2758,7 +2771,11 @@ await checkAsync('UI11: a worker that stopped with open features is nudged once 
   assert.equal(workerNudges(world).length, 1)
   assert.match(workerNudges(world)[0].text, /F002/)
   const continued = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued')
-  assert.deepEqual(continued.map(record => record.detail), [{ feature: 'F002', count: 1, sessionId: 'session-child' }])
+  assert.equal(continued.length, 1)
+  assert.equal(continued[0].detail.feature, 'F002')
+  assert.equal(continued[0].detail.count, 1)
+  assert.equal(continued[0].detail.sessionId, 'session-child')
+  assert.ok(Number.isFinite(continued[0].detail.idleMs) && continued[0].detail.idleMs >= 15 * 60_000, 'idleMs records how long it sat idle')
   await world.engine.evaluate(world.child)
   assert.equal(workerNudges(world).length, 1, 'the idle clock starts again after a nudge')
 })
@@ -6383,10 +6400,8 @@ await checkAsync('EFF1: a finish asked again on the same code re-runs only what 
   world.ran.length = 0
   const refused = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(refused.code, 'verify_failed', JSON.stringify(refused))
-  assert.deepEqual(world.ran, [world.full], 'FLAG_CMD is reused from the passing run on the same content; only full runs')
-  const firstFinal = world.local.readAudit(world.chain.chainId, 100).filter(record => record.kind === 'verify.final').at(-1)
-  assert.equal(firstFinal.detail.runs.find(run => run.command === FLAG_CMD).reused, true)
-  assert.equal(firstFinal.detail.runs.find(run => run.command === world.full).reused, undefined)
+  // GitHub #112: the failed verifyFull runs once more, alone, before it counts.
+  assert.deepEqual(world.ran, [world.full, world.full], 'FLAG_CMD is reused from its passing run on this content; the failed verifyFull runs once more alone')
   rmSync(world.flag)
   world.ran.length = 0
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
@@ -10541,6 +10556,134 @@ check('truth guard follows the session current working directory and trimmed pat
   assert.match(guard({ name: 'write', arguments: { file_path: `${chainId}/features.json` } }), /truth_source_protected/, 'a relative path resolves against the current working directory, not the original header cwd')
   world.engine.ctx.get = originalGet
   world.engine.dispose()
+})
+
+check('worktree settings: validate relative paths and parse comma/space separated lists', () => {
+  const config = resolveConfig({ worktreeSymlinkDirectories: 'node_modules, dist', worktreeSparsePaths: 'src\\app packages\\web' })
+  assert.deepEqual(parseWorktreePathList(config.worktreeSymlinkDirectories), ['node_modules', 'dist'])
+  assert.deepEqual(parseWorktreePathList(config.worktreeSparsePaths), ['src/app', 'packages/web'])
+  assert.throws(() => resolveConfig({ worktreeSymlinkDirectories: '../secret' }), /relative paths inside the repository/)
+  assert.throws(() => resolveConfig({ worktreeSparsePaths: 'C:/absolute' }), /relative paths inside the repository/)
+})
+
+await checkAsync('DSH #111: group worktree links directories, honors sparse paths, copies .worktreeinclude, and unlinks before cleanup', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'relay-wt-repo-'))
+  const wtRoot = mkdtempSync(join(tmpdir(), 'relay-wt-root-'))
+  try {
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    mkdirSync(join(repo, 'docs'), { recursive: true })
+    mkdirSync(join(repo, 'node_modules', 'pkg'), { recursive: true })
+    writeFileSync(join(repo, 'src', 'a.txt'), 'a\n')
+    writeFileSync(join(repo, 'docs', 'b.txt'), 'b\n')
+    writeFileSync(join(repo, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1\n')
+    writeFileSync(join(repo, '.env.local'), 'SECRET=1\n')
+    writeFileSync(join(repo, '.gitignore'), 'node_modules/\n.env.local\n')
+    writeFileSync(join(repo, '.worktreeinclude'), '.env.local\n')
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', windowsHide: true })
+    git('init', '-q')
+    git('add', 'src/a.txt', 'docs/b.txt', '.gitignore')
+    git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'one')
+    const tree = await createGroupWorktree({ cwd: repo, chainId: 'chain-abc12345', groupId: 'G1', worktreeRoot: wtRoot, symlinkDirectories: ['node_modules'], sparsePaths: ['src'] })
+    assert.deepEqual(tree.linked, ['node_modules'])
+    assert.equal(tree.included.copied, 1)
+    assert.equal(readFileSync(join(tree.path, '.env.local'), 'utf8'), 'SECRET=1\n')
+    assert.equal(existsSync(join(tree.path, 'src', 'a.txt')), true)
+    assert.equal(existsSync(join(tree.path, 'docs', 'b.txt')), false, 'sparse checkout leaves out docs')
+    assert.equal(readFileSync(join(tree.path, 'node_modules', 'pkg', 'index.js'), 'utf8'), 'module.exports = 1\n')
+    const { leftover } = await cleanupGroupWorktree({ cwd: repo, path: tree.path, branch: tree.branch })
+    assert.equal(existsSync(tree.path), false)
+    if (leftover !== null) await removeFolder(leftover)
+    assert.equal(existsSync(join(repo, 'node_modules', 'pkg', 'index.js')), true, 'cleanup unlinks before remove: the main checkout stays intact')
+    assert.equal(existsSync(join(repo, 'src', 'a.txt')), true)
+  } finally {
+    await removeFolder(repo).catch(() => {})
+    await removeFolder(wtRoot).catch(() => {})
+  }
+})
+
+check('budget hard stop: reaching maxChainTokens cancels a live chain session with a hook cause and records it', () => {
+  const world = fakeWorld({ maxChainTokens: 100, cooldownMs: 0 })
+  const chainId = world.chain.chainId
+  const canceled = []
+  world.oldAgent.status = 'running'
+  world.oldAgent.cancel = cause => { canceled.push(cause) }
+  world.engine.noteUsage('session-old', {
+    breakdown: { uncachedInputTokens: 1_000_000, outputTokens: 100_000, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    billing: { full: { uncached: 1_000_000, cached: 0, cacheWrite: 0, output: 100_000 }, offPeak: { ...zeroUsage } },
+  })
+  assert.equal(canceled.length, 1)
+  assert.equal(canceled[0].kind, 'hook')
+  assert.match(canceled[0].reason, /maxChainTokens/)
+  const stopped = world.local.readAudit(chainId, 200).filter(record => record.kind === 'chain.budget-stopped')
+  assert.equal(stopped.length, 1)
+  assert.deepEqual(stopped[0].detail.sessions, ['session-old'])
+  assert.match(world.local.readChain(chainId).blocker?.action ?? '', /maxChainTokens/)
+})
+
+await checkAsync('GitHub #116 6.5: head approves a worker tool call through DSH approval/request; a human answer wins when it comes first', async () => {
+  const world = spawnWorld({ headApprovesWorkers: true })
+  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
+  const request = { agent: world.child, toolName: 'bash', callId: 'call-1', reason: 'run the tests', signal: new AbortController().signal }
+  let answerHuman
+  const outcome = handleApprovalRequest(world.engine.ctx, world.engine, request, () => new Promise(resolve => { answerHuman = resolve }))
+  await new Promise(resolve => setTimeout(resolve, 0))
+  const told = world.calls.filter(call => call.kind === 'followup' && call.sessionId === 'session-parent' && call.text.includes('<relay_worker_approval>')).at(-1)
+  assert.ok(told !== undefined, 'the head is told about the waiting worker approval')
+  const approvalId = /approvalId=(ap-[0-9a-f]+)/.exec(told.text)?.[1]
+  assert.ok(approvalId)
+  assert.equal(world.engine.decideWorkerApproval({ agent: world.parent, approvalId, allow: true }).decided, true)
+  assert.equal(await outcome, 'allowed-once')
+  assert.equal(world.engine.audit(world.chain.chainId).filter(record => record.kind === 'approval.decided-by-head').length, 1)
+  // A human answering first settles the approval and the head can no longer answer the same id.
+  const second = { agent: world.child, toolName: 'bash', callId: 'call-2', reason: 'another call', signal: new AbortController().signal }
+  const secondOutcome = handleApprovalRequest(world.engine.ctx, world.engine, second, () => Promise.resolve('rejected'))
+  assert.equal(await secondOutcome, 'rejected')
+  const lastTold = world.calls.filter(call => call.kind === 'followup' && call.sessionId === 'session-parent' && call.text.includes('<relay_worker_approval>')).at(-1)
+  const secondId = /approvalId=(ap-[0-9a-f]+)/.exec(lastTold.text)?.[1]
+  assert.throws(() => world.engine.decideWorkerApproval({ agent: world.parent, approvalId: secondId, allow: true }), /no tool call waits/)
+  world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
+})
+
+await checkAsync('write faults: logged failures surface on the chain detail, inbox and dismiss through the remote', async () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  world.engine.noteWriteFault(chainId, 'audit', new Error('ENOSPC: no space left'))
+  const status = world.engine.status().find(chain => chain.chainId === chainId)
+  assert.equal(status.writeFault.count, 1)
+  assert.deepEqual(status.writeFault.whats, ['audit'])
+  assert.equal(world.engine.detail(chainId).writeFault.reason, 'ENOSPC: no space left')
+  const items = waitingItems(world.engine.status(), { detail: id => world.engine.detail(id), headGone: () => false })
+  const item = items.find(entry => entry.kind === 'write-fault')
+  assert.ok(item !== undefined)
+  assert.match(item.text, /写盘失败 1 次/)
+  assert.equal(item.action.type, 'dismiss-write-fault')
+  const remote = new RelayRemote(world.engine)
+  assert.equal(remote.dismissWriteFault(chainId).dismissed, true)
+  assert.equal(world.engine.detail(chainId).writeFault, null)
+  world.engine.dispose()
+})
+
+check('relay-metrics: DSH audit records produce wait, flaky, stopped-early and wait-cost metrics', () => {
+  const audit = [
+    { at: '2026-12-21T00:00:00.000Z', kind: 'chain.started' },
+    { at: '2026-12-21T00:01:00.000Z', kind: 'session.continued', detail: { idleMs: 120_000 } },
+    { at: '2026-12-21T00:02:00.000Z', kind: 'verify.waited', detail: { waitedMs: 180_000 } },
+    { at: '2026-12-21T00:03:00.000Z', kind: 'handoff.first-edit', detail: { ms: 5000 } },
+    { at: '2026-12-21T00:04:00.000Z', kind: 'verify.flaky', detail: { command: 'npm test', exitCode: 1 } },
+    { at: '2026-12-21T00:05:00.000Z', kind: 'verify.final', detail: { runs: [{ command: 'a', exitCode: 0, durationMs: 1000 }, { command: 'b', exitCode: null, stoppedEarly: true }] } },
+    { at: '2026-12-21T00:06:00.000Z', kind: 'cluster.cleanup-reclaimed', detail: { freedMiB: 42 } },
+    { at: '2026-12-21T00:07:00.000Z', kind: 'chain.budget-stopped', detail: { sessions: ['session-old'] } },
+    { at: '2026-12-21T00:10:00.000Z', kind: 'chain.finished', detail: { evidence: 'done' } },
+  ]
+  const metrics = chainMetrics({ audit })
+  assert.equal(metrics.waits.continueIdleMinutes, 2)
+  assert.equal(metrics.waits.verifyQueueMinutes, 3)
+  assert.deepEqual(metrics.waits.handoffFirstEdit, { count: 1, medianSeconds: 5 })
+  assert.equal(metrics.flaky, 1)
+  assert.equal(metrics.stoppedEarly, 1)
+  assert.equal(metrics.cleanupReclaimedMiB, 42)
+  assert.equal(metrics.budgetStops, 1)
+  assert.equal(metrics.verify.runs, 1, 'a command stopped before running is not counted as a run')
 })
 
 rmSync(workspace, { recursive: true, force: true })

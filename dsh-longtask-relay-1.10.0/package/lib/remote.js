@@ -42,7 +42,7 @@ const masked = config => Object.fromEntries(Object.entries(config).map(([key, va
 
 export const METHODS = [
   'listChains', 'listDeleted', 'chainDetail', 'chainAudit', 'chainDoc', 'sessionView', 'setPaused', 'handoffNow', 'launchCluster', 'mergeGroup', 'groupCandidate', 'relaunchGroup', 'previewCluster', 'finishChain', 'deleteChain', 'restoreChain', 'purgeChain', 'acceptCoverage', 'acceptCoverageMany', 'raiseHandoffLimit', 'clearBlocker', 'answerBlocker', 'reclaimWorker', 'continueWorker', 'recall', 'getConfig', 'saveConfig',
-  'resolveTamper', 'confirmSources', 'confirmNoBaseline', 'approveCommands', 'decideVerifyProposal', 'decideVerifyProposals', 'decideSourceRelease', 'sayToSession', 'decideReviewDispute', 'decideRulings', 'decideProjectDefaults', 'decideOriginGaps', 'setVerify', 'waiveVerifyFull', 'setStandingRulings', 'acceptChain', 'rejectChain', 'restartReview', 'checkUpdate', 'applyUpdate',
+  'resolveTamper', 'confirmSources', 'confirmNoBaseline', 'approveCommands', 'decideVerifyProposal', 'decideVerifyProposals', 'decideSourceRelease', 'sayToSession', 'decideReviewDispute', 'decideRulings', 'decideProjectDefaults', 'decideOriginGaps', 'setVerify', 'waiveVerifyFull', 'setStandingRulings', 'acceptChain', 'rejectChain', 'restartReview', 'checkUpdate', 'applyUpdate', 'dismissWriteFault',
 ]
 
 /** Relay Remote over the engine. */
@@ -498,6 +498,18 @@ export class RelayRemote {
       throw new RelayError('invalid', 'chainId is required')
     }
     return this.engine.confirmNoBaseline({ chainId, seen })
+  }
+
+  /**
+   * A human saw the writes of a chain that failed and were only logged: the notice goes.
+   * @param {string} chainId - chain identity.
+   * @returns {{ ok: true, dismissed: boolean }}
+   */
+  dismissWriteFault(chainId) {
+    if (typeof chainId !== 'string' || chainId.length === 0) {
+      throw new RelayError('invalid', 'chainId is required')
+    }
+    return this.engine.dismissWriteFault({ chainId })
   }
 
   /**

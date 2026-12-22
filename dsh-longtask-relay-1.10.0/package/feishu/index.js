@@ -11,6 +11,7 @@
  */
 import { relayHome } from '../lib/home.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
+import { handleApprovalRequest } from '../lib/head-approval.js'
 
 export const name = 'longtask-relay-feishu'
 
@@ -23,11 +24,10 @@ export function apply(ctx) {
   if (engine === undefined) return
   ctx.effect(() => {
     const service = startFeishuWatch(ctx, engine, relay, relayHome())
-    const offApproval = ctx.on('approval/request', async (request, next) => {
+    const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, async () => {
       const outcome = await service.authorize(request)
-      if (outcome === undefined) return next()
-      return outcome
-    }, { prepend: true })
+      return outcome === undefined ? next() : outcome
+    }), { prepend: true })
     return () => {
       try { offApproval() } catch { /* already disposed */ }
       service.dispose()

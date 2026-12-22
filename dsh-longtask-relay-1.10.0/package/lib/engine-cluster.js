@@ -7,11 +7,16 @@ import { deliverCandidate,replayCandidate,checkNewCheckout } from './delivery.js
 import { diskGuard,clusterDisks,storagePlan } from './cluster-storage.js'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
+import { parseWorktreePathList } from './config.js'
+
+/** #116 6.5: a worker's question goes to the human, never to the head. */
+// #116 6.5: what only a human answers: a worker's questions (DSH routes these through user-questions, not approval/request).
+const HUMAN_ONLY_TOOLS = ['AskUserQuestion', 'CodexQuestion', 'CodexLaunch', 'CodexPlan']
 import { exclusionIssues, mappingIssues, SOURCE_CODES } from './sources.js'
 import { contentFingerprint, resolveVerify, underPrefixes } from './verify.js'
-import { branchCommitCount, branchContentIn, branchInHead, branchTip, cleanupGroupWorktree, committedBetween, headCommit, mergeTreeConflicts, remoteHoldingBranch, createGroupWorktree, dirtyMessage, mergeGroupBranch, removeGroupWorktree, workspaceChangesInTheWay, worktreeBranch, worktreeIsDirty, worktreeSetup, trackedChanges } from './worktree.js'
+import { branchCommitCount, branchContentIn, branchInHead, branchTip, cleanupGroupWorktree, committedBetween, headCommit, mergeTreeConflicts, remoteHoldingBranch, createGroupWorktree, dirtyMessage, mergeGroupBranch, removeGroupWorktree, workspaceChangesInTheWay, worktreeBranch, worktreeIsDirty, worktreeSetup, trackedChanges, freeBytes } from './worktree.js'
 import { renderQueuedDelegationNotice, renderClusterGroupFailedNotice, renderClusterGroupOpenedNotice, renderGroupWaitsCleanNotice, renderClusterLaunchedNotice, renderDelegationPrompt, renderEarlyConflictNotice, renderWorkerContinuePrompt, renderWorkerReportNotice } from './prompts.js'
 import { clipTail, runSummary, relayMessage, clusterConflicts, MERGE_CONFLICT_PREFIX, GOAL_BLOCKER_PREFIX, CONTINUE_LIMIT_BLOCKER_PREFIX, MERGE_WAIT_MS, releaseIfOwnerGone, isSlotRefusal, CONTINUE_BACKOFF_MINUTES } from './engine.js'
 import { sessionTitle } from './labels.js'
@@ -178,10 +183,7 @@ export const clusterMethods = {
     if (this.busyChains.has(chain.chainId)) {
       throw new RelayError(RELAY_CODES.busy, `chain ${chain.chainId} is busy; retry in a moment${this.busyChains.heldNote(chain.chainId)}`)
     }
-    const holder = group === undefined ? undefined : chain.sessions.find(session => session.sessionId === group.sessionId)
-    if (holder !== undefined && (holder.retiredAt === null || holder.retiredAt === undefined) && document.features.some(feature => feature.assignedSessionId === holder.sessionId && !feature.passes)) {
-      throw new RelayError(RELAY_CODES.invalid, `the worktree of group ${group.id} already has a working worker (${holder.sessionId}): one worker at a time works in it. Delegate this group's parts together in one relay_spawn call once that worker is done, or reclaim it first.`)
-    }
+    const holder = group === undefined ? undefined : this.worktreeHolder(chain, document, group)
 
     const controller = this.ctx.get('sessionController')
     if (controller === undefined) throw new RelayError(RELAY_CODES.invalid, 'this Host cannot create sessions')
@@ -192,8 +194,16 @@ export const clusterMethods = {
     const size = this.delegationSize(chain, store)
     const sized = result => (selected.length > size.limit ? { ...result, warning: `${size.basis}; this delegation has ${selected.length}. Consider giving one worker at most ${size.limit} at a time and the rest to another, so fewer come back to be split.` } : result)
     // GitHub #95: every place taken, or earlier delegations still waiting for one: this one waits in line behind them.
+    // GitHub #114: a worktree takes one worker at a time: with another at work in it, the delegation waits in line and
+    // opens by itself once that worker is done (drainDelegations skips it until then).
+    if (holder !== undefined) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, worktree: { group: group.id, holder: holder.sessionId } }))
     const full = this.capacityRefusal?.() ?? controller.capacityRefusal?.() ?? null
-    if (full !== null || queue.length > 0) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: full ?? 'earlier delegations are still waiting in the queue (for a session place or their worktree); this one goes behind them' }))
+    // #116 7.1: behind the delegations that wait for a place, not those that wait only for their own group's worktree.
+    const waitingForPlace = queue.filter((entry) => {
+      const { result: waitsIn } = this.worktreeGroupOf(chain, entry.features)
+      return waitsIn === undefined || this.worktreeHolder(chain, document, waitsIn) === undefined
+    })
+    if (full !== null || waitingForPlace.length > 0) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: full ?? 'earlier delegations are still waiting in the queue (for a session place or their worktree); this one goes behind them' }))
     this.busyChains.add(chain.chainId)
     try {
       return sized(await this.openDelegatedWorker(chain, store, agent, selected, group, { note, agentPreset, actor: agent.session.id }))
@@ -235,12 +245,14 @@ export const clusterMethods = {
    * features reserved, and opens by itself once a place frees (drainDelegations, each slotRetryMs); the head hears then.
    * @returns {object} what relay_spawn answers.
    */
-  queueDelegation(chain, store, selected, { note, agentPreset, actor, reason }) {
+  queueDelegation(chain, store, selected, { note, agentPreset, actor, reason, worktree }) {
     const entry = { id: randomUUID().slice(0, 8), features: selected.map(feature => feature.id), note: typeof note === 'string' ? note : '', ...(typeof agentPreset === 'string' ? { agentPreset } : {}), by: actor, at: new Date().toISOString() }
     store.update(chain.chainId, (record) => { record.delegationQueue = [...(record.delegationQueue ?? []), entry] })
     const position = store.readChain(chain.chainId)?.delegationQueue?.length ?? 1
-    this.noteSlotWait(`${chain.chainId}\nspawn\n${entry.id}`)
-    this.record(store, chain.chainId, { kind: 'delegation.queued', actor, detail: { features: entry.features, position, reason: String(reason).slice(0, 300) } })
+    // GitHub #114: one that waits for its worktree waits for no session place (GitHub #85: those go first).
+    if (worktree === undefined) this.noteSlotWait(`${chain.chainId}\nspawn\n${entry.id}`)
+    const why = worktree === undefined ? String(reason) : `the worktree of group ${worktree.group} is in use by worker ${worktree.holder}`
+    this.record(store, chain.chainId, { kind: 'delegation.queued', actor, detail: { features: entry.features, position, reason: why.slice(0, 300), ...(worktree === undefined ? {} : { worktree: worktree.group }) } })
     this.statusCache = null
     this.scheduleDelegationRetry(chain.chainId)
     return {
@@ -248,7 +260,9 @@ export const clusterMethods = {
       queued: true,
       position,
       features: entry.features,
-      message: `Every background session place is taken (${String(reason).slice(0, 200)}). The delegation waits as number ${position} and opens by itself once a place frees; you are told then. Its features stay reserved: do not work on them or delegate them again.`,
+      message: worktree === undefined
+        ? `Every background session place is taken (${String(reason).slice(0, 200)}). The delegation waits as number ${position} and opens by itself once a place frees; you are told then. Its features stay reserved: do not work on them or delegate them again.`
+        : `The worktree of group ${worktree.group} is in use by worker ${worktree.holder}, and one worker at a time works in it. The delegation waits as number ${position} and opens by itself in that worktree once that worker is done; you are told then. Its features stay reserved: do not work on them or delegate them again, and go on with other work.`,
     }
   },
 
@@ -321,8 +335,7 @@ export const clusterMethods = {
         }
         const { result: group, mixed } = this.worktreeGroupOf(current, selected.map(feature => feature.id))
         // A worktree takes one worker at a time: this one waits for the group's worker to be done.
-        const holder = group === undefined ? undefined : current.sessions.find(session => session.sessionId === group.sessionId)
-        if (holder !== undefined && (holder.retiredAt === null || holder.retiredAt === undefined) && [...byId.values()].some(feature => feature.assignedSessionId === holder.sessionId && !feature.passes)) continue
+        if (group !== undefined && this.worktreeHolder(current, { features: [...byId.values()] }, group) !== undefined) continue
         let failure = mixed ? `some of its features belong to worktree group ${group.id} and some do not` : null
         if (failure === null) {
           try {
@@ -354,6 +367,37 @@ export const clusterMethods = {
     } finally {
       this.busyChains.delete(chain.chainId)
     }
+  },
+
+  /**
+   * K51 / GitHub #114: the worker at work in a worktree group's worktree (not retired, with a feature of its own still
+   * open), or undefined when the worktree is free.
+   * @param {object} chain - chain record.
+   * @param {{ features: object[] }} document - features.json.
+   * @param {object} group - the group's launch result.
+   * @returns {object|undefined} the worker's session entry.
+   */
+  worktreeHolder(chain, document, group) {
+    const holder = chain.sessions.find(session => session.sessionId === group.sessionId)
+    if (holder === undefined || (holder.retiredAt !== null && holder.retiredAt !== undefined)) return undefined
+    return (document?.features ?? []).some(feature => feature.assignedSessionId === holder.sessionId && !feature.passes) ? holder : undefined
+  },
+
+  /**
+   * GitHub #114: the features of the unmerged worktree groups whose worktree another worker is at work in: the head
+   * cannot work them (they are built in that worktree) nor delegate them now (they queue), so it is not nudged to.
+   * @param {object} chain - chain record.
+   * @param {{ features: object[] }} document - features.json.
+   * @returns {Set<string>} feature ids.
+   */
+  occupiedWorktreeFeatures(chain, document) {
+    const out = new Set()
+    for (const result of chain.launchPlan?.results ?? []) {
+      if (result?.launched !== true || typeof result.worktree?.path !== 'string' || result.merge?.status === 'merged') continue
+      if (this.worktreeHolder(chain, document, result) === undefined) continue
+      for (const id of chain.launchPlan.groups?.find(group => group.id === result.id)?.features ?? []) out.add(id)
+    }
+    return out
   },
 
   /**
@@ -1118,14 +1162,14 @@ export const clusterMethods = {
       }
       const paths = this.groupPaths(current, group)
       try {
-        tree = await createGroupWorktree({ preflight, worktreeRoot, cwd: chain.cwd, chainId: chain.chainId, groupId: group.id, ignore: store.truthDir, counts: paths === undefined ? undefined : path => underPrefixes(path, paths) })
+        tree = await createGroupWorktree({ preflight, worktreeRoot, cwd: chain.cwd, chainId: chain.chainId, groupId: group.id, ignore: store.truthDir, counts: paths === undefined ? undefined : path => underPrefixes(path, paths), symlinkDirectories: parseWorktreePathList(this.config.worktreeSymlinkDirectories), sparsePaths: parseWorktreePathList(this.config.worktreeSparsePaths) })
       } catch (error) {
         // GitHub #88: a verify command of this chain may be changing files for a while (a mutation check): the
         // group waits for it to finish instead of asking for a commit.
         if (error?.code === 'workspace_dirty' && (this.commandsRunning.get(resolve(chain.cwd)) ?? 0) > 0) error.duringVerify = true
         throw error
       }
-      this.record(store, chain.chainId, { kind: 'cluster.worktree-created', actor: 'host', detail: { id: group.id, path: tree.path, branch: tree.branch, base: tree.base } })
+      this.record(store, chain.chainId, { kind: 'cluster.worktree-created', actor: 'host', detail: { id: group.id, path: tree.path, branch: tree.branch, base: tree.base, ...(tree.linked?.length > 0 ? { linked: tree.linked } : {}), ...(tree.included?.copied > 0 || tree.included?.skipped > 0 ? { included: tree.included } : {}) } })
     }
     let worker
     try {
@@ -1372,6 +1416,49 @@ export const clusterMethods = {
   },
 
   /**
+   * GitHub #113: record the groups merged with git (adoptMergedBranches) and clean up the merged ones
+   * (settleMergedGroups), when the chain has any; nothing while another operation holds the chain.
+   * @param {object} chain - chain record.
+   * @param {import('./chain-store.js').ChainStore} store - its store.
+   * @returns {Promise<void>}
+   */
+  async lookAfterGroups(chain, store) {
+    const open = result => result?.launched === true && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged'
+    const uncleaned = result => result?.merge?.status === 'merged' && result.merge.cleaned !== true
+    if ((chain.launchPlan?.results ?? []).some(open)) await this.adoptMergedBranches(chain, store)
+    const now = store.readChain(chain.chainId) ?? chain
+    if (!(now.launchPlan?.results ?? []).some(uncleaned) || this.busyChains.has(chain.chainId)) return
+    this.busyChains.add(chain.chainId, 'cleaning up merged groups')
+    try {
+      await this.settleMergedGroups(now, store)
+    } finally {
+      this.busyChains.delete(chain.chainId)
+    }
+  },
+
+  /**
+   * GitHub #113: the finished chains whose merged groups still have a worktree (a worker still ran when the chain ended,
+   * or the Host stopped first) are cleaned up: at plugin start and each hour.
+   * @returns {Promise<void>}
+   */
+  async lookAfterFinishedChains() {
+    let entries = []
+    try { entries = this.chainIndex.entries() } catch { return }
+    for (const entry of entries) {
+      if (!existsSync(entry.truthDir)) continue
+      try {
+        const store = this.storeFor(entry.truthDir)
+        const chain = store.readChain(entry.chainId)
+        if (chain?.status !== 'done' || chain.mode !== 'cluster') continue
+        if (!(chain.launchPlan?.results ?? []).some(result => result?.merge?.status === 'merged' && result.merge.cleaned !== true)) continue
+        await this.lookAfterGroups(chain, store)
+      } catch (error) {
+        this.warn(`could not look after the groups of ${entry.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  },
+
+  /**
    * codex-relay (L8): look after the groups that were merged. A group whose branch has commits beyond the
    * merge point (its worker kept working) goes back to "not merged", so the panel offers the merge again and
    * the chain cannot finish without it. A merged group whose worker is no longer running has its worktree and
@@ -1451,7 +1538,14 @@ export const clusterMethods = {
         }
         const worker = typeof result.sessionId === 'string' ? this.ctx.get('agents')?.get(result.sessionId) : undefined
         // `hasWork`: the session runs a prompt or has prompts queued (its status can still say idle while one waits for a slot).
-        if (worker?.status === 'running' || worker?.hasWork === true) continue
+        if (worker?.status === 'running' || worker?.hasWork === true) {
+          // GitHub #113: on a finished chain nothing comes back for it unless the Host looks again: said once, with why.
+          if (settledChain.status === 'done' && result.merge.busyNoted !== true) {
+            setMerge({ ...result.merge, busyNoted: true })
+            this.record(store, chain.chainId, { kind: 'cluster.cleanup-skipped', actor: 'host', detail: { id: result.id, branch, path, reason: `its worker ${result.sessionId} is still running; tried again when the Host next looks after finished chains` } })
+          }
+          continue
+        }
         // K23: a folder without `.git` is no worktree any more (removed by hand, or half-deleted by a remove that
         // failed): nothing to check for uncommitted work, and `cleanupGroupWorktree` clears what is left and the branch.
         if (existsSync(join(path, '.git')) && await worktreeIsDirty(path)) {
@@ -1517,7 +1611,12 @@ export const clusterMethods = {
     const running = this.droppingFolders.get(folder)
     if (running !== undefined) return running
     const work = (async () => {
+      // #116 6.3: what the deletion gave back, from the free space of the volume before and after (other writes
+      // meanwhile make it approximate; never below zero).
+      const before = freeBytes(dirname(folder))
       const gone = await this.removeFolder(folder)
+      const freeAfter = gone && before !== null ? freeBytes(dirname(folder)) : null
+      if (freeAfter !== null) this.record(store, chainId, { kind: 'cluster.cleanup-reclaimed', actor: 'host', detail: { id: groupId, path: folder, freedMiB: Math.max(0, Math.round((freeAfter - before) / 1024 ** 2)) } })
       store.update(chainId, (record) => {
         record.launchPlan = { ...record.launchPlan, results: (record.launchPlan?.results ?? []).map((item) => {
           if (item.id !== groupId || item.merge?.leftover !== folder) return item
@@ -2168,9 +2267,11 @@ export const clusterMethods = {
     }
     stats.afterReply = false
     stats.retryAt=0
+    // #116 8.6: how long it sat idle before this nudge, so the cost of the backoff can be read from the audit.
+    const idleMs = now - stats.idleSince
     stats.autoContinues += 1
     stats.idleSince = 0
-    this.record(store, chain.chainId, { kind: 'session.continued', actor: 'system', detail: { feature: owned[0].id, count: stats.autoContinues, sessionId: entry.sessionId, promptChars: continueText.length } })
+    this.record(store, chain.chainId, { kind: 'session.continued', actor: 'system', detail: { feature: owned[0].id, count: stats.autoContinues, sessionId: entry.sessionId, promptChars: continueText.length, idleMs } })
   },
 
   readyWorkerFeatures(chain,features,sessionId) {
@@ -2241,6 +2342,61 @@ export const clusterMethods = {
     stats.idleSince = 0
     this.record(store, chain.chainId, { kind: 'session.continued', actor: actor ?? agent?.session?.id ?? 'human', detail: { feature: owned[0].id, sessionId, manual: true, promptChars: continueText.length } })
     return { chainId: chain.chainId, sessionId, sent: true, features: owned.map(feature => feature.id), ...(answer.length > 0 ? { answered } : {}) }
+  },
+
+  /**
+   * #116 6.5 (as Orca lets a coordinator answer its workers' permission prompts): with `headApprovesWorkers` on, a
+   * worker's tool call waiting for approval is told to the head of its chain, which may answer it with relay_control
+   * action=approve|deny. Off, nothing changes. The panel and Feishu answer it as before, whichever comes first; a
+   * question the worker asks goes to the human only.
+   * @param {{ id: string, relayId: string, tool: string, title?: string, description?: string, input?: unknown }} approval - the waiting call, as the DSH approval bridge queued it.
+   * @returns {boolean} whether the head was told.
+   */
+  tellHeadOfApproval(approval) {
+    if (this.config.headApprovesWorkers !== true || approval?.purpose !== 'worker' || HUMAN_ONLY_TOOLS.includes(approval.tool)) return false
+    const member = this.membershipForSession(approval.relayId)
+    if (member === undefined || member === null) return false
+    const { chain, store } = member
+    const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
+    if (head === undefined) return false
+    let input = ''
+    try { input = JSON.stringify(approval.input ?? null) } catch { input = String(approval.input) }
+    head.followup(relayMessage([
+      '<relay_worker_approval>',
+      `Worker ${approval.relayId} of chain ${chain.chainId} waits for approval of ${approval.tool}${approval.title ? `: ${String(approval.title).slice(0, 300)}` : ''}.`,
+      ...(approval.description ? [`Why: ${String(approval.description).slice(0, 500)}`] : []),
+      // Review of 6.5: an approval runs the whole input, so a cut one says so and is left to a human.
+      input.length > 1500 ? `Input (cut at 1500 of ${input.length} characters; the rest runs too: deny it and leave it to a human): ${input.slice(0, 1500)}` : `Input: ${input}`,
+      `Answer it with relay_control action=approve or action=deny, approvalId=${approval.id} (with deny, note says why, for the worker).`,
+      'Approve only what the worker\'s own features need and the chain\'s rules allow. Deny anything that touches production data, credentials, the main branch, a deploy or release, or someone\'s real account, and leave that to a human (raise a blocker if the chain cannot go on without it). A human may answer it first in the panel or Feishu.',
+      '</relay_worker_approval>',
+    ].join('\n')))
+    this.record(store, chain.chainId, { kind: 'approval.told-head', actor: 'host', detail: { approvalId: approval.id, sessionId: approval.relayId, tool: approval.tool } })
+    return true
+  },
+
+  /**
+   * #116 6.5: the head's answer to a tool call one of its chain's workers waits on. Only with `headApprovesWorkers` on,
+   * only a worker of the caller's own chain, never a question (that is the human's), and never a remembered rule.
+   * @param {{ agent: object, chainId?: string, approvalId: string, allow: boolean, note?: string }} input - who answers what.
+   * @returns {{ chainId: string, approvalId: string, allow: boolean, decided: true }} outcome.
+   */
+  decideWorkerApproval({ agent, chainId, approvalId, allow, note }) {
+    const { chain, store } = this.resolveChain(agent, chainId)
+    this.assertWriter(chain, agent)
+    if (this.config.headApprovesWorkers !== true) throw new RelayError(RELAY_CODES.invalid, 'headApprovesWorkers is off: a human answers workers\' tool calls in the panel or Feishu')
+    if (typeof approvalId !== 'string' || approvalId.length === 0) throw new RelayError(RELAY_CODES.invalid, 'approvalId is required')
+    const waiting = (this.workerApprovals?.pending() ?? []).find(item => item.id === approvalId)
+    if (waiting === undefined) throw new RelayError(RELAY_CODES.invalid, `no tool call waits as ${approvalId} (answered already, or its session stopped)`)
+    const owner = chain.sessions.find(session => session.sessionId === waiting.relayId)
+    if (owner === undefined || !this.isWorker(owner)) throw new RelayError(RELAY_CODES.invalid, `${approvalId} is not a tool call of a worker of chain ${chain.chainId}`)
+    if (HUMAN_ONLY_TOOLS.includes(waiting.tool)) throw new RelayError(RELAY_CODES.invalid, `${waiting.tool} is answered by a human (a question, a launch or a plan)`)
+    const said = typeof note === 'string' ? note.trim().slice(0, 1000) : ''
+    if (!this.workerApprovals.decide(approvalId, allow === true, allow === true ? undefined : (said || 'the chain\'s head refused it'))) {
+      throw new RelayError(RELAY_CODES.invalid, `${approvalId} was answered meanwhile`)
+    }
+    this.record(store, chain.chainId, { kind: 'approval.decided-by-head', actor: agent.session?.id ?? 'head', detail: { approvalId, sessionId: waiting.relayId, tool: waiting.tool, allow: allow === true, ...(said === '' ? {} : { note: said }) } })
+    return { chainId: chain.chainId, approvalId, allow: allow === true, decided: true }
   },
 
   /**

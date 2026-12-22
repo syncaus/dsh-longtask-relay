@@ -8,6 +8,16 @@
 import { isAbsolute } from 'node:path'
 import { LEGACY_USD_PER_CNY } from './pricing.js'
 
+/**
+ * Parse a comma/space/newline separated list of repository-relative paths.
+ * @param {unknown} value - config value.
+ * @returns {Array<string>} trimmed, slash-normalized paths.
+ */
+export function parseWorktreePathList(value) {
+  if (typeof value !== 'string') return []
+  return value.split(/[\s,，]+/).map(entry => entry.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')).filter(entry => entry.length > 0)
+}
+
 /** Every accepted setting and its default. */
 export const DEFAULT_CONFIG = Object.freeze({
   /** Directory that holds the truth source, relative to the workspace. */
@@ -115,10 +125,16 @@ export const DEFAULT_CONFIG = Object.freeze({
   requireHumanAcceptedCoverage: true,
   /** Most sessions one cluster launch may open; kept low because every session costs memory. */
   maxClusterSessions: 4,
+  /** #116 6.5: the chain's head may answer its workers' tool calls waiting for approval (relay_control approve|deny); off, only a human does. */
+  headApprovesWorkers: false,
   /** Where independent worktrees are created; empty = beside the repository. Must be an absolute path outside it. */
   worktreeRoot: '',
   /** Disk space left free on the worktree volume, in GiB. */
   worktreeReserveGiB: 5,
+  /** Directories (relative to the repository root, comma/space separated) linked from the main checkout into each group worktree. */
+  worktreeSymlinkDirectories: '',
+  /** Sparse-checkout cone paths (relative to the repository root, comma/space separated) checked out in each group worktree; empty checks out everything. */
+  worktreeSparsePaths: '',
   /** Estimated size of each independent worktree, in GiB. */
   worktreeBudgetGiB: 2,
   /** Most active independent worktree groups per chain. */
@@ -138,6 +154,13 @@ export const DEFAULT_CONFIG = Object.freeze({
   requireCommandApproval: true,
   /** Seconds one verify command may run before it is killed and counted as failed. */
   verifyTimeoutSeconds: 900,
+  /** GitHub #112: GiB the workspace's disk must have free for a finish to run its final verify commands (0: no check). */
+  finishMinFreeGiB: 5,
+  // #116 8.1: the final run runs what failed at the last one first, and stops there when it fails again.
+  finishStopEarly: true,
+  // #116 8.3: a worktree group's verify runs beside the rest of the chain's, not after them (off: a shared port or
+  // database between the copies would make both fail).
+  verifyLanePerWorktree: false,
   /** Whether a finished chain is reviewed against its SPEC and PLAN by a fresh read-only session. */
   independentReview: true,
   /**
@@ -232,6 +255,10 @@ function issueFor(name, value) {
     if (!Number.isInteger(value) || value < 5 || value > 86400) return `${name} must be an integer from 5 to 86400`
     return undefined
   }
+  if (name === 'finishMinFreeGiB') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 'finishMinFreeGiB must be a number of GiB, 0 for no check'
+    return undefined
+  }
   if (name === 'maxReviewRounds') {
     if (!Number.isInteger(value) || value < 1 || value > 20) return `${name} must be an integer from 1 to 20`
     return undefined
@@ -250,6 +277,14 @@ function issueFor(name, value) {
   }
   if (name === 'worktreeRoot') {
     if (typeof value !== 'string' || (value && (!isAbsolute(value) || (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|\\\\)/i.test(value)) || /[\x00-\x1f]/.test(value)))) return 'worktreeRoot must be an absolute path, or empty to place worktrees beside the repository'
+    return undefined
+  }
+  if (name === 'worktreeSymlinkDirectories' || name === 'worktreeSparsePaths') {
+    if (typeof value !== 'string') return `${name} must be a comma-separated list of relative paths`
+    const entries = parseWorktreePathList(value)
+    for (const entry of entries) {
+      if (/^([A-Za-z]:|[\\/])/.test(entry) || entry.split(/[\\/]/).includes('..') || /[\x00-\x1f]/.test(entry)) return `${name} must list relative paths inside the repository, without ".."`
+    }
     return undefined
   }
   if (name === 'worktreeReserveGiB' || name === 'worktreeBudgetGiB') {
@@ -334,12 +369,12 @@ function issueFor(name, value) {
     if (!['inherit', 'ask', 'never'].includes(value)) return 'workerApproval must be inherit, ask, or never'
     return undefined
   }
-  if (name === 'autoHandoff' || name === 'pauseGoalOnRetire' || name === 'pauseOnExternalBlocker'
+  if (name === 'autoHandoff' || name === 'pauseGoalOnRetire' || name === 'pauseOnExternalBlocker' || name === 'headApprovesWorkers'
     || name === 'notifyOldSession' || name === 'requireStrongEvidence' || name === 'requireHumanAcceptedCoverage'
     || name === 'seedGoalOnHandoff' || name === 'autoContinue' || name === 'commitTruth' || name === 'autoUpdatePlugin'
     || name === 'inheritPermission' || name === 'inheritGoal' || name === 'inheritPlanMode'
     || name === 'rearmGoalOnReload' || name === 'clusterGoals'
-    || name === 'pluginVerify' || name === 'requireCommandApproval' || name === 'independentReview' || name === 'featureReview' || name === 'requireAcceptance' || name === 'autoMergeOnFinish'
+    || name === 'pluginVerify' || name === 'requireCommandApproval' || name === 'independentReview' || name === 'featureReview' || name === 'requireAcceptance' || name === 'autoMergeOnFinish' || name === 'finishStopEarly' || name === 'verifyLanePerWorktree'
     || name === 'requireHumanFinish' || name === 'notifyEnabled' || name === 'feishuEnabled') {
     if (typeof value !== 'boolean') return `${name} must be a boolean`
     return undefined

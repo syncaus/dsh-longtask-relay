@@ -13,6 +13,7 @@ import { relaySessionProjection, relayUsageProjection } from './lib/projection.j
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
+import { handleApprovalRequest } from './lib/head-approval.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
 import { join } from 'node:path'
 
@@ -65,6 +66,13 @@ export function apply(ctx, config) {
   ctx.effect(() => {
     registerTools(ctx, engine)
     const offJobs = engine.observeJobs?.(ctx.get('jobs'))
+    const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, () => next()), { prepend: true })
+    const lookAfterFinished = () => {
+      void engine.lookAfterFinishedChains().catch(error => engine.warn(`could not look after finished chains: ${error instanceof Error ? error.message : String(error)}`))
+    }
+    lookAfterFinished()
+    const cleanupTimer = setInterval(lookAfterFinished, 60 * 60 * 1000)
+    cleanupTimer.unref?.()
 
     // Re-discovery: a restarted Host has no in-memory membership, so opening a
     // session re-reads the workspace truth index and makes its chain visible.
@@ -102,6 +110,11 @@ export function apply(ctx, config) {
       // A chain head at work is doing this: every message, tool call, and job
       // event counts as progress even when no checkpoint has landed yet.
       engine.noteActivity(session.id)
+      if (event.type === 'tool/call' && typeof event.data?.name === 'string') {
+        try { engine.noteToolUses(session.id, [event.data.name]) } catch (error) {
+          engine.warn(`could not note the tool call of ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       // A head can stay in one turn for hundreds of tool steps; judge the context at step
       // boundaries too, so the wrap-up line is reached mid-turn instead of after the turn ends.
       if ((event.type === 'assistant/message' || event.type === 'tool/result') && engine.members.has(session.id)) {
@@ -172,6 +185,8 @@ export function apply(ctx, config) {
 
     return () => {
       offJobs?.()
+      offApproval?.()
+      clearInterval(cleanupTimer)
       offCreated()
       offStatus()
       offEvent()

@@ -92,6 +92,9 @@ export async function actOnCard(remote, item, act, { reason = '', by = '' } = {}
     case 'raise-handoff-limit':
       await run(remote.raiseHandoffLimit(chainId, action.to))
       return `交接上限改为 ${action.to}`
+    case 'dismiss-write-fault':
+      await run(remote.dismissWriteFault(chainId))
+      return '已清除写盘失败的提示'
     default:
       throw new Error(`unknown action ${action?.type}`)
   }

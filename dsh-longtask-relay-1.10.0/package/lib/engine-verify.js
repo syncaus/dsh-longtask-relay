@@ -29,6 +29,9 @@ function verifyEnv(chain) {
   return typeof chain.baseCommit === 'string' && chain.baseCommit.length > 0 ? { RELAY_BASE: chain.baseCommit } : {}
 }
 
+/** #116 8.6: a wait for the chain's verify lane this long or longer is noted on the audit (verify.waited). */
+export const VERIFY_WAIT_NOTED_MS = 5000
+
 export const verifyMethods = {
   /**
    * K38: a human sets a feature's verify command (or the chain's verifyFull, featureId '@full') in the panel.
@@ -900,16 +903,22 @@ export const verifyMethods = {
         this.warn(`could not tell ${chain.currentSessionId} about verify commands that already pass: ${error instanceof Error ? error.message : String(error)}`)
       }
     }
+    // #116 8.3: the chain's lane, and the lane of each worktree the commands run in.
+    const lanesOf = (byCommand) => {
+      const { chain } = this.findChain(chainId)
+      return [chainId, ...[...byCommand.values()].map(ids => this.worktreeLane(chain, this.verifyCwdOf(chain, ids[0]))).filter(lane => lane !== null)]
+    }
     const work = trial
       // GitHub #82 V4: a trial the plugin started itself gives way: one command per turn of the chain's verify queue, each
       // queued once the one before is done, so a session's own verify run waits for one command at most.
       ? (async () => {
         const commandsNow = [...planOf().byCommand.keys()]
         for (const command of commandsNow) {
+          const now = planOf().byCommand
           await this.runSerialized(chainId, async () => {
             const { chain, store, document, byCommand } = planOf()
             if (byCommand.has(command)) await runOne(chain, store, document, command, byCommand.get(command))
-          })
+          }, now.has(command) ? lanesOf(new Map([[command, now.get(command)]])) : chainId)
         }
         await this.verifyIdle(chainId)
         await this.runSerialized(chainId, settle)
@@ -918,7 +927,7 @@ export const verifyMethods = {
         const { chain, store, document, byCommand } = planOf()
         for (const [command, ids] of byCommand) await runOne(chain, store, document, command, ids)
         await settle()
-      })
+      }, lanesOf(planOf().byCommand))
     return work.catch((error) => {
       this.warn(`could not run the baseline of the approved commands of ${chainId}: ${error instanceof Error ? error.message : String(error)}`)
     })
@@ -1061,13 +1070,26 @@ export const verifyMethods = {
    * @param {() => Promise<T>} task - work to run.
    * @returns {Promise<T>} its result.
    */
-  runSerialized(chainId, task) {
-    const previous = this.verifyQueues.get(chainId) ?? Promise.resolve()
-    const next = previous.catch(() => {}).then(task)
+  runSerialized(chainId, task, lane = chainId) {
+    // #116 8.3: a task may hold more than one lane (the chain's and a worktree's): it waits for each.
+    const lanes = [...new Set(Array.isArray(lane) ? lane : [lane])]
+    const previous = Promise.all(lanes.map(name => (this.verifyQueues.get(name) ?? Promise.resolve()).catch(() => {})))
+    // #116 8.6: a wait for the lane of a few seconds or more goes on the audit (verify.waited), so its cost can be read.
+    const askedAt = Date.now()
+    const next = previous.catch(() => {}).then(() => {
+      const waitedMs = Date.now() - askedAt
+      if (waitedMs >= VERIFY_WAIT_NOTED_MS) {
+        try {
+          const { store } = this.findChain(chainId)
+          this.record(store, chainId, { kind: 'verify.waited', actor: 'system', detail: { waitedMs, ...(lanes.some(name => name !== chainId) ? { worktree: true } : {}) } })
+        } catch { /* the chain is gone: nothing to note */ }
+      }
+      return task()
+    })
     const settled = next.catch(() => {})
-    this.verifyQueues.set(chainId, settled)
+    for (const name of lanes) this.verifyQueues.set(name, settled)
     void settled.then(() => {
-      if (this.verifyQueues.get(chainId) === settled) this.verifyQueues.delete(chainId)
+      for (const name of lanes) if (this.verifyQueues.get(name) === settled) this.verifyQueues.delete(name)
     })
     return next
   },
@@ -1234,6 +1256,17 @@ export const verifyMethods = {
    * @param {string} featureId - feature id.
    * @returns {string} directory.
    */
+  /**
+   * #116 8.3: the verify lane of a worktree group's directory when verifyLanePerWorktree is on, else null. A run there in
+   * the chain's lane (a baseline) holds it too, so it never runs beside the group's own verify.
+   * @param {object} chain - chain record.
+   * @param {string} cwd - where the command runs.
+   * @returns {string|null} the lane.
+   */
+  worktreeLane(chain, cwd) {
+    return this.config.verifyLanePerWorktree === true && cwd !== chain.cwd ? `${chain.chainId}\0${cwd}` : null
+  },
+
   verifyCwdOf(chain, featureId) {
     const plan = chain.launchPlan
     const group = Array.isArray(plan?.groups) ? plan.groups.find(candidate => candidate.isolation === 'worktree' && candidate.features.includes(featureId)) : undefined
@@ -1365,6 +1398,10 @@ export const verifyMethods = {
       }
       return { ok: false, code: refusals[0].code, message: refusals.map(item => item.message).join(' '), items: refusals }
     }
+    // #116 8.3: a report whose commands all run in one worktree group's worktree may run beside the rest of the chain's
+    // (verifyLanePerWorktree): its own directory, so they do not touch each other's files.
+    const ranIn = new Set([...plan.values()].map(entry => entry.cwd))
+    const lane = (ranIn.size === 1 ? this.worktreeLane(chain, [...ranIn][0]) : null) ?? chain.chainId
     const runs = await this.runSerialized(chain.chainId, async () => {
       const done = new Map()
       // Review of #99: the commands of one report in one directory share their parts (a typecheck in each runs once).
@@ -1374,7 +1411,7 @@ export const verifyMethods = {
         done.set(key, (await this.runCommands(chain, [entry.command], entry.cwd, undefined, reuses.get(entry.cwd))).get(entry.command))
       }
       return done
-    })
+    }, lane)
     const verified = new Map()
     const failed = []
     // A human may have set another command for a feature while this one ran (the panel does not wait for the queue):

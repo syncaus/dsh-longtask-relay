@@ -73,6 +73,10 @@ export function attentionItems(engine) {
     if (chain.reviewFault) {
       add(chain, 'review-fault', `链 ${title}（${shortId(chain.chainId)}）的独立评审未能运行：${chain.reviewFault.reason ?? ''}。修正后可在接力面板「重新审查」。`, '评审没有运行')
     }
+    if (chain.writeFault) {
+      const fault = chain.writeFault
+      add(chain, 'write-fault', `链 ${title}（${shortId(chain.chainId)}）写盘失败 ${fault.count ?? 1} 次，没保存下来的有：${(fault.whats ?? []).join('、')}。最近一次：${fault.reason ?? ''}。看过后在接力面板点「知道了」清除提示。`, '写盘失败')
+    }
     if (chain.status === 'paused' && chain.pausedBy === 'session') {
       add(chain, 'resume', `链 ${title}（${shortId(chain.chainId)}）被会话暂停：${chain.pauseReason ?? ''}。在接力面板确认「继续」后才会恢复自动交接。`, '会话已暂停，等待恢复')
     }
