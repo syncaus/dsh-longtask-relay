@@ -131,3 +131,12 @@
 - `lib/engine-origin.js::namedDocuments` 通过 `notDesignDocument` 排除 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（含 `docs/backlog/` 目录），这些普通工作文档被 objective 或 SPEC 点名时不再触发 `noBaselineHold`；真正的设计文档（design/spec/PRD 等）仍触发并等人在面板确认。
 - `noBaselineHold` 的提示明确警告会话：不要直接编辑 `relay.json`、真理源文件或 Host 封印绕过等待，否则会被检测为篡改；普通工作文档应请人在面板确认「不带基线」。
 - 完全访问权限下 shell 能改 Host 封印（`~/.dsh/longtask-relay/seals/`），插件无法阻止，只能靠权限预设/规则禁止；不要把完全访问预设给需要强防篡改保证的链。
+- 链完成时停止链头活跃 turn：`lib/engine.js::completeChain` 在 `chain.finished` 之后，如果链头 agent 不是 idle 且提供 `cancel`，调用 `cancelAgent(head, 'chain finished')` 并记 `chain.head-stopped` 审计；同时对插件未接管的链头 goal 调用 `holdGoal(..., 'finished')` 只 disarm 不完成（保留「用户/模型自建 goal 不代完成」的规则）。`prompts.js` 的起始/集群启动/交接提示要求链头把提交推送、issue 回填/关闭、释放认领等交付动作在 `relay_finish` 前完成。
+
+## DSH 原生适配补充（对齐 Claude 版 0.2.135）
+
+- `lib/worktree.js::unlinkOutsideLinks` 在清理组 worktree 前遍历目录（不穿过链接），解除会话自己创建的指向 worktree 外部的符号链接/junction，避免 `git worktree remove` 或递归删除穿透到主检出；`cleanupGroupWorktree` 返回 `{ leftover, unlinked }`，`removeGroupWorktree` 同样先解除。
+- `lib/engine-cluster.js::sessionsIn` / `tellCleanupFailed`：评审会话仍在组 worktree 中工作（`reviewCwd`）时暂缓清理并记 `cluster.cleanup-skipped`，评审空闲后的 `evaluate` 再调用 `lookAfterGroups`；清理失败记 `cluster.cleanup-failed` 并通知链头；成功清理的审计带 `unlinked` 列表。
+- `lib/prompts.js` 委派提示要求 worker 不要自行从主检出链接目录，缺的在 worktree 内安装或建议项目配 `worktreeSymlinkDirectories` / `.worktreeinclude`；`renderFeatureReviewPrompt` 通过 `featureRulingLines` 带上点名本功能或 `splitFrom` 的裁定（含被推翻项与人的做法），并要求评审逐条说明是否落实。
+- `lib/engine-cluster.js` 手工合并/收编组分支（`adoptMergedBranches`，非 finish 的 `recheck`）后在工作区重跑组验证并调用 `runUpkeep`（带 `after` 文案）；面板 `mergeGroup` 合并后运行 `runUpkeep`，收尾时的合并传 `upkeep: false`；`runUpkeep` 审计/进度/通知带上 `after`。
+- `lib/engine-views.js::humanWaits`：功能的覆盖率为 partial 且功能评审正在运行/排队时，不再计入等待人工接受。
