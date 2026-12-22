@@ -267,9 +267,11 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **0.2.133–0.2.134 移植补充**：组分支被合并（含手工 `git merge`）后，只统计工作区 `HEAD` 还没有的提交（`git rev-list base..branch ^HEAD`）；工作区已手工合入全部提交时撤回「合并后又多了 N 个提交」的提示并清掉对应的 `lastError`。跳过权限模式（DSH 完全访问权限预设：`permissionPresets.current/resolve`，回退 `sandboxMode` / `approvalState` 原生投影）下，`checkpoint` 中带推荐项且无副作用的阻塞按推荐项自动采用，记 `blocker.auto-picked` 审计与用户可见裁定；选项带接受覆盖/豁免整体验证动作或需要用户原话的仍等人。
 
+**跳过权限与 no-baseline 提示（1.11.1）**：路径或文件名属于 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档的，不再被 `namedDocuments` 当作设计文档，不触发 `noBaselineHold`；真正的设计文档（如 `docs/design.md`、`PRD.md`）仍照常要求人在面板确认不带基线。`noBaselineHold` 的消息明确要求会话不要直接改 `relay.json`、真理源文件或 Host 封印来绕过等待，确实只是普通工作文档时请人在面板确认。
+
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
-- 封存只防工作区里的改动。会话拿到完全访问权限时，它也能改 `~/.dsh` 下的封存和审计；防这种情况只能靠沙箱权限。
+- 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
 - 验证命令在 Host 进程里执行，不受会话沙箱约束：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
 - 插件验证只证明 verify 命令退出码为 0，命令本身测得够不够由人在批准命令时把关；评审会话的结论仍是模型判断，最后由人工终验兜底。
 - 评审会话通过 DSH 原生 `tools.restrict` 只保留只读工具与评审工具，并叠加计划模式；没有工具服务时仍会降级到只读提示词约束。

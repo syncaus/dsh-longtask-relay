@@ -125,3 +125,9 @@
 
 - 组分支提示按工作区 HEAD 之外的提交数判断：`branchCommitCount` 支持 `outside`，`settleMergedGroupsOnce` 传 `outside: 'HEAD'`；手工把分支合进工作区后 `ahead` 归零，清掉 `branchAhead` 与 `group <id>'s branch <branch> has …` 的 `lastError`；已清理但曾报告超前的组会在 `lookAfterGroups` / `lookAfterFinishedChains` 再次被检查以撤回提示。
 - `autoPickRecommended`（默认开）：会话处于 DSH 完全访问权限预设（沙箱 `danger-full-access` + 审批 `never`）时，`relay_checkpoint` 里带 `options` 与 `recommend` 的阻塞直接采用推荐项，不向人提问；采用结果写 `blocker.auto-picked` 审计、转成 `userVisible` 裁定可在待确认裁定里推翻，checkpoint 结果带 `autoPicked`。判定走 DSH 原生 `permissionPresets.current/resolve`，不可用时回退 `sessionProjections` 的 `sandboxMode` / `approvalState` 投影（或 `sandboxPolicy.overrideOf` / `shell.sandboxMode` 与 `approval.config.policy`）。带 `does`（接受覆盖/豁免整体验证）的选项、需要 `userWords` 的阻塞仍等人。
+
+## 1.11.1 修正：非设计文档与权限边界
+
+- `lib/engine-origin.js::namedDocuments` 通过 `notDesignDocument` 排除 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（含 `docs/backlog/` 目录），这些普通工作文档被 objective 或 SPEC 点名时不再触发 `noBaselineHold`；真正的设计文档（design/spec/PRD 等）仍触发并等人在面板确认。
+- `noBaselineHold` 的提示明确警告会话：不要直接编辑 `relay.json`、真理源文件或 Host 封印绕过等待，否则会被检测为篡改；普通工作文档应请人在面板确认「不带基线」。
+- 完全访问权限下 shell 能改 Host 封印（`~/.dsh/longtask-relay/seals/`），插件无法阻止，只能靠权限预设/规则禁止；不要把完全访问预设给需要强防篡改保证的链。
