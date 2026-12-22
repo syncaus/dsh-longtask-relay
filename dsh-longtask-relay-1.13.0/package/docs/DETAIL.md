@@ -145,3 +145,7 @@
 
 - 0.2.136 面板标题：DSH 面板是浏览器界面，标题固定为「长任务接力」，不带链短 id；`.relay-head` 与 `.relay-head-main` 已用原生 `flex-wrap`，窄列宽下状态和版本整块换行，`.relay-version` 用 `text-overflow: ellipsis` 截断，不会和标题重叠。这一项由现有原生 CSS 布局覆盖，不改 `client.js`；Claude 的 Ink 终端标题布局在 DSH 没有对应物。
 - 0.2.137 飞书卡片：`lib/feishu.js::createFeishu` 处理中的按键按 key 互斥（`acting`），连按只执行一次；成功结果除随回执返回外由 `finishCard` 单独写回卡片，写失败从 15 秒起翻倍重试最多 5 次，只重写卡片不重做操作；同一张卡片再次按到已处理过的快照返回「已经处理过了」和原结果卡；SDK 放弃长连接后 `onError` 清掉连接并按 15 秒起翻倍、最长 30 分钟等待后重建，`onReady` 重置退避；按到已不在等待或已处理过的项写 info 日志（`lib/engine.js::info`、`lib/feishu-service.js::startFeishuWatch`）。DSH 原有的过期卡片刷新、单个替代项就地重写、`approval/request` 原生回退保留；原生飞书连接器是账号工具（文档、消息），不处理自建应用卡片回调，卡片链路仍由侧挂的 Lark SDK 长连接承担。真实飞书未验。
+
+## 面板操作不再由会话弹窗二次确认
+
+- 人在接力面板批准验证命令/验证提案/项目默认值、确认启动或验收时，插件会自行通知并唤醒相关会话；会话不应再用 `ask_user_question` / `AskUserQuestion` 弹窗请人「点完再确认」，否则人必须在面板点一次、再回会话点一次。`lib/prompts.js::PANEL_ACTION_RULE` 写入初始化、交接、委派、集群规划四类提示；`lib/engine-verify.js` 的 `verify_proposed` / `verify_unapproved` 拒绝消息与 `lib/engine.js` 的 `verifyProposedNote` / `sourcesReleaseNote` 也提醒会话等待面板操作时不要扣住提问弹窗，应结束回合或做不依赖该项的工作。

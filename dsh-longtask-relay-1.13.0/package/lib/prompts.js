@@ -40,6 +40,11 @@ const CODE_GROUNDING_LINES = [
 ]
 
 /**
+ * A human's relay panel action wakes the session by itself; holding a user-question popup for it makes the human click twice.
+ */
+export const PANEL_ACTION_RULE = '- A human action in the relay panel (verify proposals, verify commands or defaults, launch, coverage, finish) wakes you by itself: never call ask_user_question / AskUserQuestion to ask them to click it or to confirm; end your turn or do independent work while you wait.'
+
+/**
  * The two lines that describe the features.json schema, shared by the initializer and cluster planning prompts.
  * @param {string} featuresPath - absolute path of features.json.
  * @returns {[string, string]} document line and per-feature line.
@@ -240,6 +245,7 @@ export function renderInitializerPrompt(input) {
     '  A recorded command that is wrong is not edited: send the new one in features[].verify (without passes);',
     '  it waits as a proposal for a human to approve in the pane, and you are told when they decide (one that keeps the old',
     '  command whole and only adds checks after it with && is approved at once).',
+    PANEL_ACTION_RULE,
     '- Never write a count into the truth source by hand. Quote the command that produced it.',
     '- The first time relay_checkpoint accepts the list, features.json, PLAN.md, and SPEC.md are sealed. After',
     '  that, every change goes through relay_checkpoint (passes, notes, coverage, a missing verify, addFeatures',
@@ -551,6 +557,7 @@ export function renderHandoffPrompt(input) {
     '- features.json, PLAN.md, SPEC.md are sealed; never hand-edit them.',
     '- Set `coverage` honestly (full / partial / smoke); only a human can accept partial coverage, from the pane.',
     '- Append discovered work with relay_checkpoint `addFeatures` plus a `reason`; never rewrite the list.',
+    PANEL_ACTION_RULE,
     `- Update ${paths.progress} before you stop.`,
     '- relay_finish once all pass (re-verify, review, human sign-off follow); finish delivery work first; on a blocker pass blocker={kind:external|code|decision, who, action}',
     '  (kind=external pauses the chain until a human unblocks it; a worker\'s pauses only that worker).',
@@ -623,6 +630,7 @@ export function renderDelegationPrompt(input) {
     '- Never add, remove, rename, or reassign features; that belongs to the parent.',
     '- relay_checkpoint passes=true makes the plugin run the feature\'s verify command; it passes only on exit 0.',
     '  Never edit features.json, PLAN.md, or SPEC.md by hand: they are sealed.',
+    PANEL_ACTION_RULE,
     `- Update ${paths.progress} before you stop for any reason.`,
     '- When all your features pass, call relay_checkpoint with a one-line note saying so.',
     `- Record every trap that cost you real time in ${paths.traps} and any judgement the whole chain must keep in ${paths.decisions}; the parent and the next session only see the files.`,
@@ -660,7 +668,7 @@ export function renderClusterPlanningPrompt(input) {
     '   Prefer shared for independent files, tests and outputs. Use worktree for conflicts, uncertain scope or incompatible environments.',
     ...clusterGroupRules().map(rule => `   - ${rule.replace(/\n {2}/g, '\n     ')}`),
     '   Pass workerMcp: "relay" unless a feature needs user MCP servers, then "all".',
-    '6. Wait for automatic launch or human confirmation in Relay. Do not call relay_spawn.',
+    '6. Wait for automatic launch or human confirmation in Relay. Do not call relay_spawn or hold an ask_user_question popup for a panel click: the panel wakes you.',
     '</relay_cluster_planning>',
   ].join('\n')
 }

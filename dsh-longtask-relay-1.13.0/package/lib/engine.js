@@ -3021,13 +3021,13 @@ export class RelayEngine {
         ? { rulingsRecorded: ruled, rulingsNote: 'recorded in decisions.md; the userVisible ones are also listed for a human in the relay panel (待确认裁定). Go on with the work: nobody waits for them. If a human overturns one, you are told with what they want instead' }
         : {}),
       ...(released.length > 0
-        ? { sourcesReleaseProposed: released, sourcesReleaseNote: 'nothing changed yet: a human approves or turns down each in the relay panel (待办) or the Feishu card, and you are told when they decide; until then the feature still delivers the item' }
+        ? { sourcesReleaseProposed: released, sourcesReleaseNote: 'nothing changed yet: a human approves or turns down each in the relay panel (待办) or the Feishu card, and you are told when they decide, so do not hold an ask_user_question popup for it; until then the feature still delivers the item' }
         : {}),
       ...(autoApproved.length > 0
         ? { verifyApproved: autoApproved, verifyApprovedNote: 'each new command keeps the old one whole and only adds checks after it, so the plugin approved it at once: it is the feature\'s verify from now on (a feature that was passing under the old command is open again: pass it with passes=true)' }
         : {}),
       ...(waiting.length > 0
-        ? { verifyProposed: waiting.map(entry => entry.id), verifyProposedNote: 'a feature that has a verify command keeps it, and a project-level command (commands: @full verifyFull, @fast verifyFast, @status statusCheck) is never written by a session; the new command waits for a human to approve it in the panel, and you are told when they decide' }
+        ? { verifyProposed: waiting.map(entry => entry.id), verifyProposedNote: 'a feature that has a verify command keeps it, and a project-level command (commands: @full verifyFull, @fast verifyFast, @status statusCheck) is never written by a session; the new command waits for a human to approve it in the panel, and you are told when they decide, so do not hold an ask_user_question popup for it' }
         : {}),
       ...(cappedNow.length > 0
         ? { coverageCapped: cappedNow, coverageCappedNote: COVERAGE_CAP_NOTE }
