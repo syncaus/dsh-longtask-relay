@@ -33,7 +33,7 @@ import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
-import { cleanupGroupWorktree, createGroupWorktree, removeFolder } from '../lib/worktree.js'
+import { branchCommitCount, cleanupGroupWorktree, createGroupWorktree, removeFolder } from '../lib/worktree.js'
 import { handleApprovalRequest } from '../lib/head-approval.js'
 import { chainMetrics } from '../scripts/relay-metrics.mjs'
 import { ANSWER_MS, createFeishu, snapshotOf } from '../lib/feishu.js'
@@ -10684,6 +10684,74 @@ check('relay-metrics: DSH audit records produce wait, flaky, stopped-early and w
   assert.equal(metrics.cleanupReclaimedMiB, 42)
   assert.equal(metrics.budgetStops, 1)
   assert.equal(metrics.verify.runs, 1, 'a command stopped before running is not counted as a run')
+})
+
+await checkAsync('GitHub #116 8.8: branchCommitCount outside HEAD ignores commits the workspace already holds', async () => {
+  const repo = mkdtempSync(join(tmpdir(), 'relay-count-'))
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', windowsHide: true })
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.email', 't@t')
+    git('config', 'user.name', 't')
+    writeFileSync(join(repo, 'a.txt'), 'a\n')
+    git('add', 'a.txt')
+    git('commit', '-q', '-m', 'base')
+    const base = git('rev-parse', 'HEAD').toString().trim()
+    git('checkout', '-q', '-b', 'group')
+    writeFileSync(join(repo, 'b.txt'), 'b\n')
+    git('add', 'b.txt')
+    git('commit', '-q', '-m', 'group work')
+    assert.equal(await branchCommitCount({ cwd: repo, base, branch: 'group' }), 1)
+    git('checkout', '-q', 'main')
+    git('merge', '-q', '--no-ff', 'group', '-m', 'merge group')
+    assert.equal(await branchCommitCount({ cwd: repo, base, branch: 'group', outside: 'HEAD' }), 0, 'the workspace already holds the group commit')
+  } finally {
+    await removeFolder(repo).catch(() => {})
+  }
+})
+
+check('GitHub #116 8.9: autoPickRecommended is a boolean config with default true', () => {
+  assert.equal(resolveConfig({}).autoPickRecommended, true)
+  assert.equal(resolveConfig({ autoPickRecommended: false }).autoPickRecommended, false)
+  assert.throws(() => resolveConfig({ autoPickRecommended: 'yes' }), /autoPickRecommended must be a boolean/)
+})
+
+check('GitHub #116 8.9: a full-access session auto-picks the recommended blocker option as a user-visible ruling; options with does still wait', () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  const originalGet = world.engine.ctx.get
+  let preset = { name: 'danger-full-access', sandbox: 'danger-full-access', approval: 'never' }
+  world.engine.ctx.get = name => name === 'permissionPresets' ? { current: () => preset.name, resolve: () => preset } : originalGet(name)
+  assert.equal(world.engine.runsWithoutPermissionPrompts(world.oldAgent), true)
+  const picked = world.engine.checkpoint({
+    agent: world.oldAgent,
+    blocker: { kind: 'decision', action: 'which queue', options: ['redis', 'sqs'], recommend: { option: 1, why: 'already running' } },
+  })
+  assert.equal(picked.blocker, null, 'the blocker is not raised')
+  assert.equal(picked.autoPicked.option, 1)
+  assert.match(picked.autoPicked.note, /DSH full-access preset/)
+  assert.ok(world.engine.audit(chainId).some(record => record.kind === 'blocker.auto-picked' && record.detail.choice === 0))
+  const chain = world.local.readChain(chainId)
+  const ruling = Object.values(chain.rulings ?? {}).find(entry => entry.userVisible === true && entry.summary.includes('自动采用推荐'))
+  assert.ok(ruling !== undefined, 'the pick is recorded as a userVisible ruling')
+  assert.equal(chain.status, 'active', 'the chain is not paused by an auto-picked blocker')
+  // An option that accepts coverage or waives verifyFull stays with a human.
+  const held = world.engine.checkpoint({
+    agent: world.oldAgent,
+    blocker: { kind: 'decision', action: 'waive suite', options: [{ label: 'waive', does: { waiveVerifyFull: 'CI outage' } }, { label: 'wait' }], recommend: { option: 1, why: 'faster' } },
+  })
+  assert.ok(held.blocker !== null && held.blocker !== undefined, 'an option with does still raises the blocker')
+  // Another permission preset (with prompts) keeps waiting for a human.
+  preset = { name: 'workspace-write', sandbox: 'workspace-write', approval: 'ask' }
+  world.engine.recordBlocker(world.local, chainId, null)
+  assert.equal(world.engine.runsWithoutPermissionPrompts(world.oldAgent), false)
+  const waiting = world.engine.checkpoint({
+    agent: world.oldAgent,
+    blocker: { kind: 'decision', action: 'which queue', options: ['redis', 'sqs'], recommend: { option: 2, why: 'simpler' } },
+  })
+  assert.ok(waiting.blocker !== null && waiting.blocker !== undefined, 'a session with permission prompts still waits')
+  world.engine.ctx.get = originalGet
+  world.engine.dispose()
 })
 
 rmSync(workspace, { recursive: true, force: true })

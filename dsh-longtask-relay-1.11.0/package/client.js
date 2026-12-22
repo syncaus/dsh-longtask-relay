@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.10.0'
+const PLUGIN_VERSION = '1.11.0'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -1155,6 +1155,7 @@ const PLUGIN_VERSION = '1.10.0'
           { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
           { key: 'requireCommandApproval', label: '验证命令需人工批准', kind: 'boolean', hint: '每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令）' },
           { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 1, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
+          { key: 'autoPickRecommended', label: '跳过权限时自动采用推荐项', kind: 'boolean', hint: '会话以完全访问权限（不再询问审批）预设运行时，要人选的阻塞直接按会话推荐的选项走，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带接受部分覆盖或豁免整体验证的选项仍等人' },
           { key: 'finishMinFreeGiB', label: '收尾前最少空闲空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '结束链时工作区所在盘剩余少于这个数就不跑复验、直接说明，免得跑到一半写满磁盘、看着像功能回退；0 不检查' },
           { key: 'finishStopEarly', label: '复验先跑上次失败的命令', kind: 'boolean', hint: '结束链复验时先跑上一轮失败的命令；仍失败就停在这里、不跑其余命令（反正要先修），省下整轮复验的时间' },
           { key: 'verifyLanePerWorktree', label: '工作树分组的验证并行跑', kind: 'boolean', hint: '开启后 worktree 分组的验证不再排在整条链的验证队列后面，和其他验证同时跑；项目测试用固定端口或同一个数据库时两边会互相打架，默认关' },

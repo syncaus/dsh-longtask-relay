@@ -2531,6 +2531,60 @@ export class RelayEngine {
   }
 
   /**
+   * #116 8.9 (DSH native): whether a session runs without permission prompts, i.e. DSH's full-access
+   * preset (sandbox danger-full-access + approval never). Reads the native permission-preset service,
+   * then falls back to the native sandboxMode / approvalState session projections for a custom preset.
+   * @param {object|undefined} agent - the session checking in.
+   * @returns {boolean}
+   */
+  runsWithoutPermissionPrompts(agent) {
+    const session = agent?.session
+    if (session === undefined || session === null) return false
+    try {
+      const presets = this.ctx.get('permissionPresets')
+      if (typeof presets?.current === 'function' && typeof presets?.resolve === 'function') {
+        const name = presets.current(session)
+        if (name !== 'custom') {
+          try {
+            const spec = presets.resolve(name)
+            if (spec?.sandbox === 'danger-full-access' && spec?.approval === 'never') return true
+          } catch { /* a retracted auto preset: fall through to the projections */ }
+        }
+      }
+    } catch { /* the optional preset service is not readable here */ }
+    try {
+      const projections = this.ctx.get('sessionProjections')
+      const values = typeof projections?.getProjections === 'function' ? projections.getProjections(session, ['sandboxMode', 'approvalState'])?.values ?? {} : {}
+      const sandbox = values.sandboxMode ?? this.ctx.get('sandboxPolicy')?.overrideOf?.(session) ?? this.ctx.get('shell')?.sandboxMode
+      const approval = values.approvalState?.policy ?? this.ctx.get('approval')?.config?.policy ?? 'ask'
+      return sandbox === 'danger-full-access' && approval === 'never'
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * #116 8.9: the option a blocker recommends, taken without a human, when the session that raises it runs without
+   * permission prompts (DSH full-access preset) and autoPickRecommended is on. Not for an option that also accepts
+   * coverage or waives verifyFull (those stay a human's check of the session's own work), nor for userWords.
+   * @param {object|undefined} agent - the session checking in.
+   * @param {object|null|undefined} blocker - the blocker it raises.
+   * @returns {{ index: number, option: string, action: string, ruling: object }|null} the pick, or null to raise it.
+   */
+  autoPick(agent, blocker) {
+    if (this.config.autoPickRecommended !== true || blocker === null || blocker === undefined || blockerUserWords(blocker) !== null) return null
+    const options = blockerOptions(blocker)
+    const recommend = blockerRecommend(blocker)
+    if (options === null || recommend === null) return null
+    if (blockerOptionActions(blocker)?.[recommend.index] != null) return null
+    if (!this.runsWithoutPermissionPrompts(agent)) return null
+    const option = options[recommend.index]
+    const action = typeof blocker.action === 'string' ? blocker.action.trim() : ''
+    const summary = `自动采用推荐（跳过权限模式）：${action.slice(0, 300) || '（未写问题）'} → 选项 ${recommend.index + 1}「${option.slice(0, 300)}」。理由：${recommend.why}`
+    return { index: recommend.index, option, action, ruling: { summary: summary.slice(0, 1000), userVisible: true, ifWrong: '改选别的选项时，会话按新选项返工这一步之后的工作' } }
+  }
+
+  /**
    * Record progress for one chain.
    * @param {{
    *   agent?: object, chainId?: string, features?: Array<object>, ready?: boolean,
@@ -2590,6 +2644,15 @@ export class RelayEngine {
     // GitHub #98: checked before anything is written.
     const rulingsProblem = this.rulingsProblem(chain, rulings)
     if (rulingsProblem !== undefined) throw new RelayError(RELAY_CODES.invalid, rulingsProblem)
+    // #116 8.9: a session that runs without permission prompts takes the option it recommends instead of waiting on a
+    // human; the pick becomes a userVisible ruling the human may overturn afterwards.
+    const picked = this.autoPick(agent, blocker)
+    if (picked !== null) {
+      blocker = undefined
+      if (blocked === true) blocked = undefined
+      rulings = [...(Array.isArray(rulings) ? rulings : []), picked.ruling]
+      this.record(store, chain.chainId, { kind: 'blocker.auto-picked', actor: 'host', detail: { sessionId: agent?.id ?? null, choice: picked.index, option: picked.option, action: picked.action } })
+    }
     // The verification record is the plugin's, never the model's.
     if (Array.isArray(features) && features.some(update => update !== null && typeof update === 'object' && 'verification' in update)) {
       throw new RelayError(RELAY_CODES.invalid, 'verification is written by the plugin when it runs the verify command')
@@ -2944,6 +3007,7 @@ export class RelayEngine {
       paused: updated?.status === 'paused',
       blocker: updated?.blocker ?? null,
       appended,
+      ...(picked === null ? {} : { autoPicked: { option: picked.index + 1, label: picked.option, note: 'not raised: this session runs without permission prompts (DSH full-access preset) and autoPickRecommended is on, so the plugin took your recommended option instead of asking a human. Act on it now. It is listed for a human as a userVisible ruling; if they overturn it you are told what they want instead' } }),
       ...(ruled.length > 0
         ? { rulingsRecorded: ruled, rulingsNote: 'recorded in decisions.md; the userVisible ones are also listed for a human in the relay panel (待确认裁定). Go on with the work: nobody waits for them. If a human overturns one, you are told with what they want instead' }
         : {}),

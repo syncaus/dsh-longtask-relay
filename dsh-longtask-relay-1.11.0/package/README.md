@@ -198,6 +198,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
 | `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作直接失败并记为阻塞 |
 | `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；面板和飞书照旧可批，先到先算。DSH 下通过原生 `approval/request` 衔接 |
+| `autoPickRecommended` | `true` | 会话以 DSH 完全访问权限预设（沙箱 `danger-full-access` + 审批 `never`，不再询问审批）运行时，要人选的阻塞（带选项和推荐项）直接采用会话推荐的选项，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带 `acceptCoverage` / `waiveVerifyFull` 动作的选项仍等人 |
 | `pauseGoalOnRetire` | `true` | 交接后暂停旧会话的 goal |
 | `seedGoalOnHandoff` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时每个链头、worker 和交接后的新会话都会自动获得 goal |
 | `goalRoundsPerHandoff` | `16` | 给链头、worker 和交接后的新会话分配的 goal 续轮上限 |
@@ -263,6 +264,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 ## 已知限制
 
 **0.2.128–0.2.132 移植补充**：写盘失败（审计、收尾缓存、费用、评审状态、失败输出文件）会在面板「需要你处理」、飞书卡片和 Webhook 通知里出现，点「知道了」清除；收尾复验先跑上轮失败命令，仍失败即停（`finishStopEarly`），失败输出写到 `.relay/<链>/verify-output/`，偶发失败单独重跑并记 `verify.flaky` / 面板验收提示；`maxChainCostCny` / `maxChainTokens` 到顶时用 DSH 原生 `agent.cancel({ kind: 'hook' })` 立即取消该链活跃会话并记 `chain.budget-stopped` 审计。面板新增验证命令编辑（`verifyFull` / `verifyFast` / `statusCheck` / `remoteGate` 及清空远端门禁、每个功能的验证命令）、工作会话「继续」按钮、验证命令提示、验收卡片的 CI 漏检与已接受部分覆盖汇总。链头批准工作会话通过 DSH 原生 `approval/request` 桥接，人工与链头谁先作答谁生效。统计等待/复验/交接待办可用 `node scripts/relay-metrics.mjs <chainId> [--json] [--home <dir>]`（DSH 从 Host 审计日志统计；Claude 的会话 JSONL/USD 字段在 DSH 不存在）。
+
+**0.2.133–0.2.134 移植补充**：组分支被合并（含手工 `git merge`）后，只统计工作区 `HEAD` 还没有的提交（`git rev-list base..branch ^HEAD`）；工作区已手工合入全部提交时撤回「合并后又多了 N 个提交」的提示并清掉对应的 `lastError`。跳过权限模式（DSH 完全访问权限预设：`permissionPresets.current/resolve`，回退 `sandboxMode` / `approvalState` 原生投影）下，`checkpoint` 中带推荐项且无副作用的阻塞按推荐项自动采用，记 `blocker.auto-picked` 审计与用户可见裁定；选项带接受覆盖/豁免整体验证动作或需要用户原话的仍等人。
 
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。

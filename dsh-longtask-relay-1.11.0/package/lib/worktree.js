@@ -614,11 +614,11 @@ export async function committedBetween({ cwd, from, to }) {
 
 /**
  * How many commits the group's branch has beyond the commit it was cut from.
- * @param {{ cwd: string, base: string, branch: string }} input - workspace, the base commit, the branch.
+ * @param {{ cwd: string, base: string, branch: string, outside?: string }} input - workspace, the base commit, the branch, and a commit-ish whose commits are not counted (#116 8.8).
  * @returns {Promise<number>} commit count.
  */
-export async function branchCommitCount({ cwd, base, branch }) {
-  const run = await git(cwd, ['rev-list', '--count', `${base}..${branch}`])
+export async function branchCommitCount({ cwd, base, branch, outside }) {
+  const run = await git(cwd, ['rev-list', '--count', `${base}..${branch}`, ...(outside === undefined ? [] : [`^${outside}`])])
   if (run.code !== 0) throw new Error(`git rev-list failed: ${reason(run)}`)
   return Number.parseInt(run.stdout.trim(), 10)
 }

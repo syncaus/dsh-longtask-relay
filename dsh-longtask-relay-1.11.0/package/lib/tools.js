@@ -483,7 +483,7 @@ export function registerTools(ctx, engine) {
             recommend: {
               type: 'object',
               additionalProperties: false,
-              description: 'Required with options: the one you would pick and why, in a sentence the human reads beside the buttons (the relay panel and its notifications mark it 推荐). Recommend what you would do with the human\'s goals in mind, not the safest-sounding one.',
+              description: 'Required with options: the one you would pick and why, in a sentence the human reads beside the buttons (the relay panel and its notifications mark it 推荐). Recommend what you would do with the human\'s goals in mind, not the safest-sounding one. A session running without permission prompts (DSH full-access permission preset) gets its recommended option at once when autoPickRecommended is on (an option with does still waits for a human): the checkpoint answers autoPicked.',
               properties: {
                 option: { type: 'integer', minimum: 1, maximum: 4, description: 'The option you recommend, counted from 1.' },
                 why: { type: 'string', description: 'Why, in one sentence (at most 300 characters).' },
