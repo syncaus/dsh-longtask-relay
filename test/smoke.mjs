@@ -9498,6 +9498,224 @@ await checkAsync('a Feishu card press still patches its settled card when the ca
   }
 })
 
+await checkAsync('Feishu: presses while an action is in flight run it once, and a late press keeps the card result', async () => {
+  const patches = []
+  const infos = []
+  let trigger
+  const sdk = {
+    Client: class {
+      constructor() {
+        this.im = {
+          message: {
+            create: async () => ({ data: { message_id: 'om_new' } }),
+            patch: async ({ path, data }) => {
+              patches.push({ messageId: path.message_id, card: JSON.parse(data.content) })
+              return { data: {} }
+            },
+          },
+          chat: { list: async () => ({ data: { items: [{ chat_id: 'oc_test', name: 'relay' }] } }) },
+        }
+      }
+    },
+    EventDispatcher: class {
+      register(handlers) {
+        trigger = handlers['card.action.trigger']
+        return this
+      }
+    },
+    WSClient: class {
+      start() { return Promise.resolve() }
+      close() {}
+      getConnectionStatus() { return { state: 'connected' } }
+    },
+  }
+  const item = {
+    key: 'commands:chain-1:hash',
+    kind: 'commands',
+    chainId: 'chain-1',
+    title: 'demo',
+    text: '1 条验证命令等你批准：\nnpm test',
+    action: { type: 'approve-commands', commands: ['npm test'] },
+  }
+  let waiting = item
+  let actions = 0
+  let finish
+  const bridge = createFeishu({
+    config: () => ({ feishuEnabled: true, feishuAppId: 'cli_x', feishuAppSecret: 's', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' }),
+    host: 'host-test',
+    current: () => waiting,
+    scanned: () => true,
+    act: () => {
+      actions += 1
+      return new Promise(resolve => { finish = resolve })
+    },
+    audit: () => {},
+    warn: () => {},
+    info: message => infos.push(message),
+    loadSdk: async () => sdk,
+    answerMs: 30,
+  })
+  const keepAlive = setInterval(() => {}, 1000)
+  try {
+    await bridge.sync()
+    assert.ok(trigger, 'the bridge registered its card callback')
+    const value = { v: 1, host: 'host-test', key: item.key, act: 'approve-commands', snap: snapshotOf(item) }
+    const press = (messageId = 'om_dup', pressed = value) => bridge.onCardAction({
+      operator: { open_id: 'ou_owner' },
+      context: { open_message_id: messageId },
+      action: { value: pressed, form_value: {} },
+    })
+    const answers = await Promise.all([press(), press(), press()])
+    assert.equal(actions, 1, 'pressing again while the action runs must not run it twice')
+    for (const answer of answers) assert.match(answer.toast.content, /已收到，正在处理/)
+    waiting = undefined
+    finish('已批准 1 条命令')
+    for (let i = 0; i < 60 && patches.length === 0; i += 1) await new Promise(resolve => setImmediate(resolve))
+    assert.equal(patches.length, 1, 'a successful press writes its settled card once')
+    const late = await press()
+    assert.equal(actions, 1, 'a late press on the same card must not act again')
+    assert.match(late.toast.content, /已经处理过了/)
+    assert.equal(late.card.type, 'raw')
+    assert.deepEqual(late.card.data, patches[0].card, 'the late press returns the result already written to the card')
+    assert.ok(infos.some(line => /already handled/.test(line)), 'a repeat press on a handled card is logged')
+    const stale = await press('om_stale', { ...value, key: 'commands:chain-1:old' })
+    assert.match(stale.toast.content, /已经不在等待/)
+    assert.ok(infos.some(line => /no longer waiting as shown/.test(line)), 'a press on an item that no longer waits is logged')
+  } finally {
+    clearInterval(keepAlive)
+    bridge.close()
+  }
+})
+
+await checkAsync('Feishu: failed card writes are retried without acting again, also over a rebuilt connection', async () => {
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const world = { patches: [], warnings: [], infos: [], started: 0, failures: 1, wsOptions: null }
+  const lark = {
+    Client: class {
+      constructor(options) {
+        this.im = {
+          message: {
+            patch: async ({ path, data }) => {
+              world.patches.push({ messageId: path.message_id, card: JSON.parse(data.content), appId: options.appId })
+              return world.patches.length <= world.failures ? { code: 123, msg: 'unavailable' } : { code: 0 }
+            },
+          },
+          chat: { list: async () => ({ data: { items: [{ chat_id: 'oc_test', name: 'relay' }] } }) },
+        }
+      }
+    },
+    EventDispatcher: class {
+      register() { return this }
+    },
+    WSClient: class {
+      constructor(options) {
+        this.options = options
+        this.closed = false
+        world.wsOptions = options
+      }
+      start() { world.started += 1; return Promise.resolve() }
+      close() { this.closed = true }
+      getConnectionStatus() { return { state: this.closed ? 'closed' : 'connected' } }
+    },
+  }
+  const item = { key: 'sources:c', chainId: 'c', title: 't', text: 'x', action: { type: 'confirm-sources' } }
+  let settings = { feishuEnabled: true, feishuAppId: 'cli_x', feishuAppSecret: 's', feishuChatId: 'oc_test', feishuApprovers: 'ou_boss' }
+  let actions = 0
+  const bridge = createFeishu({
+    config: () => settings,
+    host: 'h1',
+    current: () => item,
+    act: async () => { actions += 1; return '已确认' },
+    audit: () => {},
+    warn: message => world.warnings.push(message),
+    info: message => world.infos.push(message),
+    loadSdk: async () => lark,
+  })
+  try {
+    await bridge.sync()
+    await tick()
+    assert.equal(world.started, 1)
+    const value = { v: 1, host: 'h1', key: item.key, act: 'confirm-sources', snap: snapshotOf(item) }
+    const press = messageId => bridge.onCardAction({
+      operator: { open_id: 'ou_boss' },
+      context: { open_message_id: messageId },
+      action: { value, form_value: {} },
+    })
+    const first = await press('om_1')
+    assert.equal(first.toast.type, 'success')
+    await tick()
+    assert.equal(actions, 1)
+    assert.equal(world.patches.length, 1, 'the result is written separately from the callback answer')
+    assert.match(world.warnings[0], /om_1 not updated.*unavailable.*tried again/)
+    await bridge.sync()
+    await tick()
+    assert.equal(world.patches.length, 1, 'the write is not retried before it is due')
+
+    // The SDK gives the connection up: the next sync opens another, and the write still goes out.
+    world.wsOptions.onError(new Error('exhausted'))
+    assert.equal(bridge.state().connected, false)
+    now += 15_000
+    await bridge.sync()
+    await tick()
+    assert.equal(world.started, 2)
+    assert.equal(world.patches.length, 2)
+    assert.match(JSON.stringify(world.patches[1].card), /已确认（ou_boss）/)
+    assert.equal(actions, 1, 'retrying the card write never runs the action again')
+    assert.ok(world.infos.some(line => /om_1 updated at try 2/.test(line)), 'a later successful write is logged')
+
+    // Given up again without having been ready: the wait doubles.
+    world.wsOptions.onError(new Error('exhausted'))
+    now += 15_000
+    await bridge.sync()
+    await tick()
+    assert.equal(world.started, 2, 'the rebuild must wait longer than the 15 s tick')
+    now += 10_000_000
+    await bridge.sync()
+    await tick()
+    assert.equal(world.started, 3)
+    assert.equal(world.patches.length, 2, 'the card is written once')
+    assert.equal(actions, 1)
+    // Ready resets the wait: one give-up after it waits 15 s again.
+    world.wsOptions.onReady()
+    world.wsOptions.onError(new Error('exhausted'))
+    now += 15_000
+    await bridge.sync()
+    await tick()
+    assert.equal(world.started, 4, 'after the connection was ready, the first wait is 15 s again')
+
+    // One that never works stops after five more tries.
+    world.failures = Infinity
+    await bridge.settle({ messageId: 'om_2', title: 't', text: 'x' }, 'gone')
+    await tick()
+    for (let round = 0; round < 8; round += 1) {
+      now += 10_000_000
+      await bridge.sync()
+      await tick()
+    }
+    assert.equal(world.patches.length, 2 + 6, 'the first write plus five retries')
+    assert.match(world.warnings.at(-1), /om_2 not updated.*given up/)
+    assert.equal(actions, 1)
+
+    // Another app never gets the first one's cards.
+    await bridge.settle({ messageId: 'om_3', title: 't', text: 'x' }, 'gone')
+    await tick()
+    assert.equal(world.patches.length, 9)
+    settings = { ...settings, feishuAppId: 'cli_y' }
+    now += 10_000_000
+    await bridge.sync()
+    await bridge.sync()
+    await tick()
+    assert.equal(world.patches.length, 9, 'a retry from the old app is dropped after the settings change')
+    assert.equal(world.patches.some(entry => entry.appId === 'cli_y'), false)
+  } finally {
+    bridge.close()
+    Date.now = realNow
+  }
+})
+
 await checkAsync('feature review: a read-only caveat does not turn a match into missing; a reviewer that read nothing still reopens', async () => {
   const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
   const world = gateWorld({ featureReview: true })
