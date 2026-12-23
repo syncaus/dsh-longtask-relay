@@ -223,7 +223,7 @@ function freezeList(world) {
   world.engine.fingerprints.set(world.chain.chainId, world.local.readFeatures(world.chain.chainId).features.map(feature => ({ id: feature.id, title: feature.title })))
 }
 
-function fakeWorld({ goalService = true, ...overrides } = {}) {
+function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}) {
   const config = resolveConfig({
     ...LEGACY_GATES,
     cooldownMs: 0,
@@ -320,6 +320,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
     trashIndex: new ChainTrashIndex(indexHome),
     fingerprints: new ChainFingerprints(indexHome),
     seals,
+    ...engineOptions,
   })
   // The test writes stand in for the plugin's own writes, so they refresh the seal.
   engine.attach(local)
@@ -340,6 +341,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
       trashIndex: new ChainTrashIndex(indexHome),
       fingerprints: new ChainFingerprints(indexHome),
       seals,
+      ...engineOptions,
     })
     next.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
     return next
@@ -6198,14 +6200,14 @@ await checkAsync('a tampered chain is not supervised', async () => {
 const FLAG_CMD = "node -e \"process.exit(require('fs').existsSync('fail.flag') ? 1 : 0)\""
 
 /** A world on the shipped gate defaults, with a frozen two-feature list whose commands really run. */
-function gateWorld(overrides = {}, documentExtra = {}) {
+function gateWorld(overrides = {}, documentExtra = {}, engineOptions = {}) {
   const defaults = resolveConfig({})
   assert.equal(defaults.pluginVerify, true, 'plugin verification is on by default')
   assert.equal(defaults.independentReview, true, 'the independent review is on by default')
   assert.equal(defaults.requireHumanFinish, true, 'human acceptance is on by default')
   assert.equal(defaults.requireCommandApproval, true, 'command approval is on by default')
   // OPT11 feature reviews are off here: these checks are about the final review; the OPT11 checks turn them on.
-  const world = fakeWorld({ pluginVerify: true, independentReview: true, requireHumanFinish: true, requireCommandApproval: true, featureReview: false, requireAcceptance: false, ...overrides })
+  const world = fakeWorld({ pluginVerify: true, independentReview: true, requireHumanFinish: true, requireCommandApproval: true, featureReview: false, requireAcceptance: false, ...overrides }, engineOptions)
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -11141,6 +11143,179 @@ check('GitHub #116 8.9: a full-access session auto-picks the recommended blocker
   assert.ok(waiting.blocker !== null && waiting.blocker !== undefined, 'a session with permission prompts still waits')
   world.engine.ctx.get = originalGet
   world.engine.dispose()
+})
+
+/** Poll a condition driven by real timers in the aftercare checks. */
+async function waitFor(predicate, message, timeoutMs = 1500) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.ok(predicate(), message)
+}
+
+check('aftercare config: off by default; enabling needs a prompt file and an absolute cwd', () => {
+  const defaults = resolveConfig({})
+  assert.equal(defaults.aftercareEnabled, false)
+  assert.equal(defaults.aftercarePromptFile, '')
+  assert.throws(() => resolveConfig({ aftercareEnabled: true }), /aftercarePromptFile is required/)
+  assert.throws(() => resolveConfig({ aftercareCwd: 'relative/path' }), /aftercareCwd must be an absolute path/)
+  assert.throws(() => resolveConfig({ aftercareEnabled: 'yes' }), /aftercareEnabled must be a boolean/)
+  const ok = resolveConfig({ aftercareEnabled: true, aftercarePromptFile: 'prompt.md', aftercareCwd: workspace, aftercareAgentPreset: 'standard' })
+  assert.equal(ok.aftercareEnabled, true)
+  assert.equal(ok.aftercarePromptFile, 'prompt.md')
+})
+
+await checkAsync('aftercare: a reviewed chain waiting for a human triggers nothing; human acceptance opens one fresh session with the prompt and chain facts', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-home-'))
+  const promptFile = join(home, 'prompt.md')
+  writeFileSync(promptFile, '# 复盘提示词\n只复盘这一条链。\n')
+  const aftercareCwd = mkdtempSync(join(tmpdir(), 'relay-aftercare-cwd-'))
+  const world = gateWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile, aftercareCwd, aftercareAgentPreset: 'standard' }, {}, { aftercare: { home, retryMs: 20 } })
+  try {
+    await passAll(world)
+    await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    assert.equal(world.status(), 'reviewing')
+    await world.tool('relay_review').execute({
+      verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
+      summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+    }, { agent: world.newAgent })
+    assert.equal(world.status(), 'awaiting_acceptance')
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(world.calls.filter(call => call.kind === 'create' && call.cwd === aftercareCwd).length, 0, 'no aftercare session before done')
+    assert.equal(world.calls.some(call => typeof call.text === 'string' && call.text.includes('【任务链结束触发】')), false)
+    world.remote.acceptChain(world.chain.chainId)
+    assert.equal(world.status(), 'done')
+    const stateFile = join(home, 'trigger.json')
+    await waitFor(() => existsSync(stateFile) && JSON.parse(readFileSync(stateFile, 'utf8')).triggered?.[world.chain.chainId] !== undefined, 'aftercare should be sent after acceptance')
+    const creates = world.calls.filter(call => call.kind === 'create' && call.cwd === aftercareCwd)
+    assert.equal(creates.length, 1, 'one fresh follow-up session')
+    const prompts = world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('【任务链结束触发】'))
+    assert.equal(prompts.length, 1)
+    assert.ok(prompts[0].text.includes(world.chain.chainId))
+    assert.ok(prompts[0].text.includes(world.chain.cwd))
+    assert.ok(prompts[0].text.includes('完成证据: all done'))
+    assert.ok(prompts[0].text.includes('# 复盘提示词') && prompts[0].text.includes('只复盘这一条链。'))
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'))
+    assert.deepEqual(state.pending, [])
+    assert.equal(state.triggered[world.chain.chainId].sessionId, 'session-new')
+    assert.equal(state.active.chainId, world.chain.chainId)
+    // Finishing the same chain again (a duplicate enqueue) must not open another session.
+    world.engine.aftercare.enqueue(world.local.readChain(world.chain.chainId), world.local, 'again')
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(world.calls.filter(call => call.kind === 'create' && call.cwd === aftercareCwd).length, 1)
+    assert.equal(world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('【任务链结束触发】')).length, 1)
+  } finally {
+    world.engine.dispose()
+  }
+})
+
+await checkAsync('aftercare: two finished chains run one at a time; the queued one starts after the first review turn ends', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-queue-'))
+  const promptFile = join(home, 'prompt.md')
+  writeFileSync(promptFile, '队列复盘提示\n')
+  const world = fakeWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile, aftercareAgentPreset: 'standard' }, { aftercare: { home, retryMs: 5 } })
+  try {
+    const first = world.local.readChain(world.chain.chainId)
+    world.local.update(first.chainId, record => { record.status = 'done' })
+    const second = world.local.create({ objective: 'second chain', cwd: world.chain.cwd, maxHandoffs: 4 })
+    world.local.update(second.chainId, record => { record.status = 'done' })
+    const controller = world.engine.ctx.get('sessionController')
+    const seen = []
+    let created = 0
+    controller.create = async (request) => {
+      const sessionId = `session-aftercare-${++created}`
+      seen.push({ kind: 'create', sessionId, request })
+      return { sessionId }
+    }
+    controller.prompt = async (request) => {
+      seen.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
+      return { accepted: true }
+    }
+    world.engine.aftercare.enqueue(first, world.local, 'evidence-1')
+    world.engine.aftercare.enqueue(second, world.local, 'evidence-2')
+    world.engine.aftercare.enqueue(second, world.local, 'evidence-2 duplicate')
+    await waitFor(() => seen.filter(item => item.kind === 'prompt').length === 1, 'first follow-up should start')
+    assert.equal(seen.filter(item => item.kind === 'create').length, 1, 'the second chain waits')
+    assert.equal(seen[0].request.cwd, world.chain.cwd, 'empty aftercareCwd uses the finished chain workspace')
+    assert.ok(seen[1].text.includes(first.chainId) && !seen[1].text.includes(second.chainId))
+    world.engine.aftercare.noteEvent({ id: 'session-aftercare-1' }, { type: 'turn/end' })
+    await waitFor(() => seen.filter(item => item.kind === 'prompt').length === 2, 'second follow-up should start after turn/end')
+    assert.equal(seen.filter(item => item.kind === 'create').length, 2)
+    assert.ok(seen[3].text.includes(second.chainId) && seen[3].text.includes('evidence-2'))
+    const state = JSON.parse(readFileSync(join(home, 'trigger.json'), 'utf8'))
+    assert.deepEqual(state.pending, [])
+    assert.equal(state.active.chainId, second.chainId)
+    assert.equal(state.triggered[first.chainId].sessionId, 'session-aftercare-1')
+    assert.equal(state.triggered[second.chainId].sessionId, 'session-aftercare-2')
+    // A second turn on the already released first session must not release the active second one.
+    world.engine.aftercare.noteEvent({ id: 'session-aftercare-1' }, { type: 'turn/end' })
+    assert.equal(JSON.parse(readFileSync(join(home, 'trigger.json'), 'utf8')).active.chainId, second.chainId)
+  } finally {
+    world.engine.dispose()
+  }
+})
+
+await checkAsync('aftercare: a failed session create stays pending, retries, and succeeds; state survives an engine rebuild', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-retry-'))
+  const promptFile = join(home, 'prompt.md')
+  writeFileSync(promptFile, '失败重试提示\n')
+  const world = fakeWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile }, { aftercare: { home, retryMs: 10 } })
+  const stateFile = join(home, 'trigger.json')
+  const controller = world.engine.ctx.get('sessionController')
+  let attempts = 0
+  controller.create = async () => {
+    attempts += 1
+    if (attempts < 3) throw new Error('no capacity')
+    return { sessionId: 'session-aftercare-ok' }
+  }
+  const prompts = []
+  controller.prompt = async (request) => { prompts.push(request.content[0].text); return { accepted: true } }
+  world.local.update(world.chain.chainId, record => { record.status = 'done' })
+  world.engine.aftercare.enqueue(world.local.readChain(world.chain.chainId), world.local, 'retry evidence')
+  await waitFor(() => existsSync(stateFile) && JSON.parse(readFileSync(stateFile, 'utf8')).pending[0]?.attempts === 1, 'first failure should be recorded')
+  let state = JSON.parse(readFileSync(stateFile, 'utf8'))
+  assert.equal(state.pending.length, 1)
+  assert.match(state.pending[0].lastError, /no capacity/)
+  assert.equal(state.triggered[world.chain.chainId], undefined)
+  await waitFor(() => {
+    if (!existsSync(stateFile)) return false
+    const current = JSON.parse(readFileSync(stateFile, 'utf8'))
+    return current.triggered?.[world.chain.chainId]?.sessionId === 'session-aftercare-ok'
+  }, 'retry should eventually send the follow-up')
+  assert.equal(attempts, 3)
+  assert.equal(prompts.length, 1)
+  assert.ok(prompts[0].includes('retry evidence'))
+  state = JSON.parse(readFileSync(stateFile, 'utf8'))
+  assert.deepEqual(state.pending, [])
+
+  // A pending entry saved before a reload is picked up by the rebuilt engine's resume().
+  world.engine.aftercare.noteEvent({ id: 'session-aftercare-ok' }, { type: 'turn/end' })
+  world.engine.dispose()
+  const originalCreate = controller.create
+  controller.create = async () => { throw new Error('offline during reload') }
+  const newChain = world.local.create({ objective: 'pending before reload', cwd: world.chain.cwd, maxHandoffs: 4 })
+  world.local.update(newChain.chainId, record => { record.status = 'done' })
+  const failing = world.rebuild()
+  try {
+    failing.aftercare.enqueue(world.local.readChain(newChain.chainId), world.local, 'before reload')
+    await waitFor(() => {
+      const current = JSON.parse(readFileSync(stateFile, 'utf8'))
+      return current.pending.some(item => item.chainId === newChain.chainId && item.attempts === 1)
+    }, 'pending should be persisted with its failure')
+  } finally {
+    failing.dispose()
+  }
+  controller.create = originalCreate
+  const restarted = world.rebuild()
+  try {
+    restarted.aftercare.resume()
+    await waitFor(() => JSON.parse(readFileSync(stateFile, 'utf8')).triggered?.[newChain.chainId] !== undefined, 'resume should deliver the pending follow-up')
+    assert.ok(prompts.some(text => text.includes(newChain.chainId) && text.includes('before reload')))
+  } finally {
+    restarted.dispose()
+  }
 })
 
 rmSync(workspace, { recursive: true, force: true })

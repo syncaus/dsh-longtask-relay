@@ -1190,6 +1190,15 @@ const PLUGIN_VERSION = '1.13.1'
         ],
       },
       {
+        title: '链结束后的跟进会话',
+        fields: [
+          { key: 'aftercareEnabled', label: '链完成后自动触发', kind: 'boolean', hint: '任务链真正变为已完成（done）后，自动开一个全新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话' },
+          { key: 'aftercarePromptFile', label: '提示词文件', kind: 'text', hint: 'UTF-8 文本文件，触发时原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare' },
+          { key: 'aftercareCwd', label: '新会话工作目录', kind: 'text', hint: '绝对路径；留空使用刚结束那条链的工作区' },
+          { key: 'aftercareAgentPreset', label: '新会话 preset', kind: 'text', hint: '留空使用宿主默认 preset' },
+        ],
+      },
+      {
         title: '预算与通知',
         fields: [
           { key: 'maxChainTokens', label: '单链 Token 上限', kind: 'int', min: 0, hint: '累计 DSH 会话上报的输入（含缓存）与输出 token；0 表示不限' },

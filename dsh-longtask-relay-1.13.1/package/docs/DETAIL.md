@@ -149,3 +149,8 @@
 ## 面板操作不再由会话弹窗二次确认
 
 - 人在接力面板批准验证命令/验证提案/项目默认值、确认启动或验收时，插件会自行通知并唤醒相关会话；会话不应再用 `ask_user_question` / `AskUserQuestion` 弹窗请人「点完再确认」，否则人必须在面板点一次、再回会话点一次。`lib/prompts.js::PANEL_ACTION_RULE` 写入初始化、交接、委派、集群规划四类提示；`lib/engine-verify.js` 的 `verify_proposed` / `verify_unapproved` 拒绝消息与 `lib/engine.js` 的 `verifyProposedNote` / `sourcesReleaseNote` 也提醒会话等待面板操作时不要扣住提问弹窗，应结束回合或做不依赖该项的工作。
+
+## 链完成触发跟进会话（aftercare）
+
+- 新增 `lib/aftercare.js::AftercareTrigger`：`lib/engine.js::completeChain` 在链真正变为 `done` 后 `enqueue` 该链，`lib/engine.js::dispose` 释放重试定时器。`aftercareEnabled` 默认关，`aftercarePromptFile` 在开启时必填，`aftercareCwd` 留空用刚结束链的工作区，`aftercareAgentPreset` 留空用宿主默认；设置面板「链结束后的跟进会话」可编辑。
+- 队列与已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（只保留最近 200 个已触发 chainId）。同一个 chainId 只触发一次；多个链串行，当前跟进会话 `turn/end`、`running→idle` 或 disposed 后才开下一个；创建会话或投递提示词失败保留 pending，每 60 秒重试；`index.js` 把 `session/event`、`agent/status`、`session/disposed` 交给触发模块，插件启动时 `resume()` 恢复未完成任务。
