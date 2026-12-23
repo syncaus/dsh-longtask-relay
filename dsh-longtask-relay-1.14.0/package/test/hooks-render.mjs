@@ -261,6 +261,7 @@ function boot(options = {}) {
             const value = typeof env.recall === 'function' ? env.recall(payload?.args?.query ?? '') : env.recall
             return Promise.resolve({ ok: true, value: value ?? { total: 0, returned: 0, truncated: false, matches: [] } })
           }
+          if (endpoint === 'relay/checkUpdate') return Promise.resolve({ ok: true, value: options.update ?? { available: false, currentVersion: '1.14.0' } })
           if (endpoint === 'relay/setStandingRulings') return Promise.resolve({ ok: true, value: { chainId: payload?.args?.chainId, standingRulings: { text: payload?.args?.text, by: 'human', at: '2026-12-23T00:00:00.000Z' } } })
           if (endpoint === 'relay/getConfig') return Promise.resolve({ ok: true, value: { config: {}, revision: 'r1', editable: false } })
           return Promise.resolve({ ok: true, value: { chainId: 'chain-1', status: 'active', results: [] } })
@@ -708,4 +709,64 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(app.env.opened, 'session-1', 'opening a session calls the workspace opener')
 }
 
-console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, the 「做到哪了」 progress grid, feature drawer, acceptance gates and confirmation, recycle bin, settings and the records directory with separate markdown, rulings, audit and session pages; actions reach the Host with the right arguments')
+/* ───────── new panel: default landing, update placement, feature attention filter and inline accept ───────── */
+{
+  const chain = {
+    chainId: 'chain-idle', status: 'active', title: 'idle task', objective: 'ship it', cwd: 'D:/idle',
+    featuresTotal: 0, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+    sessions: 0, currentSessionId: null, waitingOn: [], commandsPending: 0,
+  }
+  const detail = { chain, features: [], commands: [], sessions: [], handoff: null, truthDir: 'D:/idle/.relay/chain-idle', head: { goal: null } }
+  const app = boot({ chains: { chains: [chain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  const tree = await app.react.settle(panel.component, {})
+  assert.ok(findButtons(tree, 'rpOverview')[0].props.className.includes('rp-active'), 'with nothing to handle the panel lands on the most recent active chain overview')
+  assert.ok(collectText(tree).join('').includes('rpNowTitle'), 'the landed overview shows the current-progress block')
+}
+{
+  const app = boot({ update: { available: true, currentVersion: '1.14.0', latestVersion: '9.9.9' } })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  assert.ok(findButtons(tree, 'rpRailUpdate').length > 0, 'an available update is offered beside the rail version')
+  assert.ok(!nodesOf(tree).some(node => hasClass(node, 'rp-update')), 'the update notice stays out of the inbox page')
+  findButtons(tree, 'rpSettings')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const text = collectText(tree).join('')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-update')), 'the update notice lives at the top of settings')
+  assert.ok(text.includes('updateNow') && text.includes('v1.14.0'), 'settings shows the version and update action')
+}
+{
+  const chain = {
+    chainId: 'chain-f', status: 'active', title: 'feature demo', objective: 'ship it', cwd: 'D:/f',
+    featuresTotal: 4, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+    sessions: 1, currentSessionId: 'session-1', waitingOn: [], commandsPending: 0,
+  }
+  const features = [
+    { id: 'F001', title: 'pending partial', passes: true, coverage: 'partial', acceptedBy: null, rest: 'later', verify: 'npm test', acceptance: ['a'] },
+    { id: 'F002', title: 'text only', passes: false, verifyTextOnly: true, coverage: null, acceptance: [] },
+    { id: 'F003', title: 'reviewing', passes: false, reviewPending: true, coverage: null, acceptance: [] },
+    { id: 'F004', title: 'verifies failed', passes: false, attempts: { reviews: 0, verifies: 2, replans: 0 }, coverage: null, acceptance: [] },
+  ]
+  const detail = { chain, features, commands: [], sessions: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true }], handoff: null, truthDir: 'D:/f/.relay/chain-f', head: { goal: null } }
+  const app = boot({ chains: { chains: [chain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpFeatures')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const inline = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-finline-accept'))
+  assert.ok(inline, 'a pending partial feature offers inline acceptance in its row')
+  inline.props.onClick()
+  await flush()
+  const accept = app.requests.find(request => request.endpoint === 'relay/acceptCoverage')
+  assert.ok(accept && accept.args.featureId === 'F001' && accept.args.accepted === true, 'inline accept calls acceptCoverage for the row feature')
+  findButtons(tree, 'rpFilterWatch')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const rows = nodesOf(tree).filter(node => hasClass(node, 'rp-frow'))
+  assert.equal(rows.length, 3, 'the watch filter includes verify-failed, reviewing and text-only features')
+  const rowText = collectText(tree).join('')
+  assert.ok(rowText.includes('F002') && rowText.includes('F003') && rowText.includes('F004') && !rowText.includes('pending partial'), 'watch filtering keeps the attention features only')
+}
+
+console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, default landing, update placement, the 「做到哪了」 progress grid, feature attention filter and inline acceptance, feature drawer, acceptance gates and confirmation, recycle bin, settings and the records directory with separate markdown, rulings, audit and session pages; actions reach the Host with the right arguments')

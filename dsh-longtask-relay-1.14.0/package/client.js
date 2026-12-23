@@ -1937,6 +1937,14 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpUpdatedNow": "刚刚更新",
           "rpUpdated": "更新于",
           "rpInboxSub": "有些事只有你能定，处理完会话会自动继续。",
+          "rpRailUpdate": "更新到 v{version}",
+          "rpBlocksProgress": "挡住进展",
+          "rpActionDone": "已处理",
+          "rpOffline": "连接中断，数据可能不是最新",
+          "rpGenericItemHint": "这条待办需要打开链查看完整信息后再处理。",
+          "rpGroup": "并行组",
+          "rpGoFeatures": "去功能页处理",
+          "rpHeaderPendingPartial": "部分验证待接受 {n}",
           "rpInboxCount": "{n} 件需要你处理或验收。",
           "rpTierAct": "要你处理",
           "rpTierAccept": "等你验收",
@@ -2560,6 +2568,14 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpUpdatedNow": "Updated just now",
           "rpUpdated": "Updated",
           "rpInboxSub": "Some things only you can settle; sessions continue once handled.",
+          "rpRailUpdate": "Update to v{version}",
+          "rpBlocksProgress": "Blocking progress",
+          "rpActionDone": "Done",
+          "rpOffline": "Connection lost; data may be stale",
+          "rpGenericItemHint": "Open the chain to see the full context before acting on this item.",
+          "rpGroup": "Group",
+          "rpGoFeatures": "Open features",
+          "rpHeaderPendingPartial": "Partial proof pending {n}",
           "rpInboxCount": "{n} items need your action or acceptance. ",
           "rpTierAct": "Needs you",
           "rpTierAccept": "Awaiting acceptance",
@@ -3761,6 +3777,34 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-hit:hover { background: var(--surface-2); }
 .rp-hit-where { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
 .rp-hit-text { font-size: 12.5px; line-height: 1.65; color: var(--text-2); overflow-wrap: anywhere; }
+.rp-rail-update { border: 1px solid var(--accent-border); background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 1px 6px; font-size: 11px; line-height: 1.6; white-space: nowrap; }
+.rp-ci-live { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rp-inbox-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 12px; padding: 0 2px; font-size: 12px; color: var(--text-3); }
+.rp-inbox-stat { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; }
+.rp-inbox-stat-v { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rp-all-done { margin-top: 20px; padding: 20px 22px; }
+.rp-all-chain-list { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.rp-all-chain { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 4px; border: none; border-top: 1px solid var(--border); background: none; text-align: left; color: var(--text); }
+.rp-all-chain:hover { background: var(--surface-2); }
+.rp-all-chain-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rp-all-chain-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-all-chain-sentence { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-all-chain-go { flex: none; color: var(--text-3); display: inline-flex; }
+.rp-handoff-limit { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; font-size: 12.5px; color: var(--text-2); }
+.rp-frow-wrap { display: flex; align-items: center; gap: 4px; }
+.rp-frow-wrap + .rp-frow-wrap { border-top: 1px solid var(--border); }
+.rp-frow-wrap .rp-frow { flex: 1; min-width: 0; }
+.rp-finline-accept { flex: none; margin-right: 10px; }
+.rp-verify-command { display: flex; align-items: flex-start; gap: 8px; }
+.rp-verify-command .rp-code-block { flex: 1; min-width: 0; }
+.rp-problems-card { margin-top: 12px; padding: 16px 20px 18px; }
+.rp-problem-list { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.rp-problem-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 7px 0; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.rp-problem-row + .rp-problem-row { border-top: 1px solid var(--border); }
+.rp-problem-row .rp-r-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rp-problem-form { display: flex; align-items: center; gap: 8px; }
+.rp-problem-input { flex: 1; min-width: 0; width: auto; }
+.rp-settings-version { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
 
 /* ───────── drawer ───────── */
 .rp-drawer-scrim { position: absolute; inset: 0; z-index: 40; background: rgba(0, 0, 0, .55); }
@@ -7338,7 +7382,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** The plugin page's configuration card, registered in `plugins.bundle.config`. */
-        function PluginConfigCard({ view }) {
+        function PluginConfigCard({ view, showUpdate = true }) {
           const [config, setConfig] = useState(() => configCache.value)
           const [editable, setEditable] = useState(() => configCache.editable)
           const [error, setError] = useState(null)
@@ -7481,23 +7525,25 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('style', { 'data-plugin': 'longtask-relay' }, CSS),
             h('div', { className: 'relay-config-title' }, t('configTitle')),
             h('div', { className: 'relay-config-note' }, t('configNote')),
-            update === null
-              ? h('div', { className: 'relay-config-status' }, t('checkingUpdate'))
-              : update.available
-                ? h('div', { className: 'relay-update' },
-                  h('span', { className: 'relay-update-text' },
-                    t('updateBanner')
-                      .replace('{current}', update.currentVersion ?? '?')
-                      .replace('{latest}', update.latestVersion ?? '?')),
-                  updateNote === null ? null : h('span', { className: 'relay-version' }, updateNote),
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn is-primary',
-                    disabled: updateBusy,
-                    onClick: () => { void runUpdate() },
-                  }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
-                )
-                : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`),
+            showUpdate
+              ? (update === null
+                ? h('div', { className: 'relay-config-status' }, t('checkingUpdate'))
+                : update.available
+                  ? h('div', { className: 'relay-update' },
+                    h('span', { className: 'relay-update-text' },
+                      t('updateBanner')
+                        .replace('{current}', update.currentVersion ?? '?')
+                        .replace('{latest}', update.latestVersion ?? '?')),
+                    updateNote === null ? null : h('span', { className: 'relay-version' }, updateNote),
+                    h('button', {
+                      type: 'button',
+                      className: 'relay-btn is-primary',
+                      disabled: updateBusy,
+                      onClick: () => { void runUpdate() },
+                    }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
+                  )
+                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`))
+              : null,
             body,
           )
         }
@@ -7887,7 +7933,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           for (const chain of chains) {
             const detail = details[chain.chainId] ?? null
             const base = { chainId: chain.chainId, chainTitle: chain.title || chain.chainId, repo: rpRepo(chain) }
-            const push = (tier, kind, extra = {}) => items.push({ tier, kind, id: `${kind}:${chain.chainId}${extra.suffix ?? ''}`, ...base, ...extra })
+            const waitingOn = new Set(Array.isArray(chain.waitingOn) ? chain.waitingOn : [])
+            const blockKeyByKind = { commands: 'commands', proposals: 'verify-proposals', coverage: 'coverage', releases: 'source-releases', disputes: 'review-disputes', defaults: 'project-defaults', noBaseline: 'no-baseline', sources: 'sources', merge: 'merge' }
+            const blockByKind = { tamper: true, reviewFailed: true, handoffLimit: true, blocker: true, worker: true }
+            const push = (tier, kind, extra = {}) => {
+              const blocking = blockByKind[kind] === true || (blockKeyByKind[kind] !== undefined && waitingOn.has(blockKeyByKind[kind]))
+              const blockLabel = extra.blockLabel ?? (blocking ? t('rpBlocksProgress') : undefined)
+              items.push({ tier, kind, id: `${kind}:${chain.chainId}${extra.suffix ?? ''}`, ...base, ...extra, ...(blockLabel !== undefined ? { blockLabel } : {}) })
+            }
             const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
             const features = Array.isArray(detail?.features) ? detail.features : []
             // A done or failed chain is history: its old commands, partial coverage or pending rulings no longer wait for anyone.
@@ -8361,17 +8414,28 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        function rpHandoffLimitCard(item, ctx) {
+        function RpHandoffLimitCard({ item, ctx }) {
           const chain = ctx.chainsById.get(item.chainId)
-          const next = Math.min(1000, (chain?.maxHandoffs ?? 32) + 8)
+          const currentMax = chain?.maxHandoffs ?? item.max ?? 32
+          const suggested = Math.min(1000, currentMax + 8)
+          const [target, setTarget] = useState(String(suggested))
+          useEffect(() => { setTarget(String(suggested)) }, [suggested])
+          const parsed = Number(target)
+          const valid = Number.isInteger(parsed) && parsed > currentMax && parsed <= 1000
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, t('rpTagHandoffLimit'), 'amber'),
             h('h3', { className: 'rp-card-title' }, t('rpHandoffLimitQuestion').replace('{n}', String(item.max || item.count || 32))),
             h('p', { className: 'rp-card-why' }, t('rpHandoffLimitWhy')),
+            h('div', { className: 'rp-handoff-limit' },
+              h('label', {}, t('rpRaiseLimit')),
+              h('input', {
+                type: 'number', className: 'rp-num-input', min: currentMax + 1, max: 1000, value: target, disabled: ctx.busy,
+                'aria-label': t('rpRaiseLimit'), onChange: event => setTarget(event.target.value),
+              })),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpRaiseTo').replace('{n}', String(next)), () => { void ctx.act('relay/raiseHandoffLimit', { chainId: item.chainId, maxHandoffs: next }) }, 'rp-btn-primary', { disabled: ctx.busy || (chain?.maxHandoffs ?? 0) >= 1000 }),
-                rpBtn(t('rpStayPaused'), () => ctx.setModal(null), 'rp-btn-ghost'),
+                rpBtn(t('rpRaiseTo').replace('{n}', String(valid ? parsed : suggested)), () => { if (valid) void ctx.act('relay/raiseHandoffLimit', { chainId: item.chainId, maxHandoffs: parsed }) }, 'rp-btn-primary', { disabled: ctx.busy || !valid || currentMax >= 1000 }),
+                rpBtn(t('rpStayPaused'), () => ctx.openChain(item.chainId), 'rp-btn-ghost'),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpHandoffLimitMeta')),
             ),
@@ -8489,6 +8553,20 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        function rpGenericCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card rp-tight' },
+            rpCardHead(item, t('rpNeedYou'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, item.summary || t('rpNeedYou')),
+            h('p', { className: 'rp-card-why' }, t('rpGenericItemHint')),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                item.chainId !== null && item.chainId !== undefined
+                  ? rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-primary')
+                  : null),
+            ),
+          )
+        }
+
         /** One card for one inbox item. */
         function rpItemCard(item, ctx) {
           item = { ...item, _ctx: ctx }
@@ -8507,13 +8585,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'writeFault': return rpWriteFaultCard(item, ctx)
             case 'tamper': return rpTamperCard(item, ctx)
             case 'reviewFailed': return rpReviewFailedCard(item, ctx)
-            case 'handoffLimit': return rpHandoffLimitCard(item, ctx)
+            case 'handoffLimit': return h(RpHandoffLimitCard, { item, ctx })
             case 'sources': return rpSourcesCard(item, ctx)
             case 'defaults': return rpDefaultsCard(item, ctx)
             case 'noBaseline': return rpNoBaselineCard(item, ctx)
             case 'origin': return rpOriginCard(item, ctx)
             case 'merge': return rpMergeCard(item, ctx)
-            default: return null
+            default: return rpGenericCard(item, ctx)
           }
         }
 
@@ -8702,23 +8780,25 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
 }
+/* Design restraint: only short state/drawer/modal transitions; no decorative loops or hover bounce. */
+.rp-app *, .rp-app *::before, .rp-app *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; }
+.rp-app .rp-drawer, .rp-app .rp-drawer-scrim, .rp-app .rp-modal, .rp-app .rp-modal-scrim, .rp-app .rp-menu-pop { animation-duration: .15s !important; }
+.rp-app .rp-page, .rp-app .rp-tab-body > *, .rp-app .rp-tier > .rp-card, .rp-app .rp-card, .rp-app .rp-notice, .rp-app .rp-receipt, .rp-app .rp-empty-ok, .rp-app .rp-done-strip, .rp-app .rp-fp-cell, .rp-app .rp-fp-bar, .rp-app .rp-ws-bar i, .rp-app .rp-ci-bar i, .rp-app .rp-status-pill::before, .rp-app .rp-nav-count, .rp-app .rp-tab-dot, .rp-app .rp-fp-run .rp-fp-bar, .rp-app .rp-fp-wait .rp-fp-bar, .rp-app .rp-fp-attn .rp-fp-bar, .rp-app .rp-ci-chip, .rp-app .rp-updated .rp-live-dot { animation: none !important; }
+.rp-app .rp-btn:hover:not(:disabled), .rp-app .rp-btn:active:not(:disabled), .rp-app .rp-icon-btn:hover, .rp-app .rp-icon-btn:active, .rp-app .rp-chain-item:hover, .rp-app .rp-chain-item.rp-active:hover, .rp-app .rp-card:hover, .rp-app .rp-fp-cell:hover, .rp-app .rp-fp-cell:active, .rp-app .rp-frow:hover .rp-fchevron, .rp-app .rp-rec-item:hover, .rp-app .rp-rail-foot-btn:hover, .rp-app .rp-brand-mark:hover { transform: none !important; }
+.rp-app .rp-rec-item:hover { padding-left: 9px !important; }
+.rp-app .rp-menu-item:hover:not(:disabled) { padding-left: 9px !important; }
+.rp-app .rp-card, .rp-app .rp-btn, .rp-app .rp-rec-item, .rp-app .rp-frow .rp-fchevron, .rp-app .rp-fp-bar, .rp-app .rp-ended-toggle .rp-ico { transition-duration: .15s !important; }
+@media (prefers-reduced-motion: reduce) {
+  .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
+}
 `
 
         /* ───────── rail, inbox page, overview, features, records, drawer ───────── */
         function rpBanners(ctx) {
           const out = []
-          if (ctx.update !== null && ctx.update !== undefined && ctx.update.available === true) {
-            out.push(h('div', { key: 'update', className: 'rp-notice rp-update' }, rpIcon('refresh'),
-              h('div', { className: 'rp-grow' },
-                h('span', {}, t('updateBanner').replace('{current}', ctx.update.currentVersion ?? '?').replace('{latest}', ctx.update.latestVersion ?? '?')),
-                ctx.updateNote ? h('span', { className: 'rp-muted' }, ` · ${ctx.updateNote}`) : null),
-              rpBtn(ctx.updateBusy ? t('updating') : t('updateNow').replace('{version}', ctx.update.latestVersion ?? ''), () => { void ctx.runUpdate() }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.updateBusy, title: t('updateHint') })))
-          } else if (ctx.updateNote) {
-            out.push(h('div', { key: 'update-note', className: 'rp-notice' }, rpIcon('info'), h('div', { className: 'rp-grow' }, ctx.updateNote)))
-          }
           if (ctx.error !== null && ctx.error !== undefined) {
             out.push(h('div', { key: 'read-error', className: 'rp-notice rp-red' }, rpIcon('alert'),
-              h('div', { className: 'rp-grow' }, `${t('failed')}: ${ctx.error}`),
+              h('div', { className: 'rp-grow' }, `${t('rpOffline')} · ${ctx.error}`),
               rpLink(t('refresh'), () => { void ctx.refreshNow() })))
           }
           if (ctx.actionError !== null && ctx.actionError !== undefined) {
@@ -8750,6 +8830,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             const status = ctx.statusOf(chain)
             const selected = ctx.view === 'chain' && ctx.selectedId === chain.chainId
             const repo = rpRepo(chain)
+            const stepDetail = ctx.details[chain.chainId] ?? null
+            const stepSessions = Array.isArray(stepDetail?.sessions) ? stepDetail.sessions : (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
+            const runningNow = stepSessions.some(session => session.sessionId === chain.currentSessionId && session.running === true)
             const foot = status.planFoot
               ? h('div', { className: 'rp-ci-foot' }, h('span', { className: 'rp-ci-frac rp-quiet' }, t('rpPlanFoot')))
               : h('div', { className: 'rp-ci-foot' },
@@ -8757,6 +8840,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 h('span', { className: 'rp-ci-frac' }, status.frac))
             return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
               h('div', { className: 'rp-ci-top' },
+                runningNow ? h('span', { className: 'rp-ci-live', 'aria-label': t('rpSessionRunning') }) : null,
                 h('span', { className: 'rp-ci-title' }, chain.title || chain.chainId),
                 status.railChip ? h('span', { className: `rp-ci-chip rp-${status.railChipCls}` }, status.railChip) : null,
               ),
@@ -8774,11 +8858,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('span', { className: 'rp-brand-name' }, t('rpBrand')),
               h('span', { className: 'rp-rail-head-actions' },
                 h('span', { className: 'rp-rail-version' }, `v${PLUGIN_VERSION}`),
+                ctx.update !== null && ctx.update !== undefined && ctx.update.available === true
+                  ? h('button', { type: 'button', className: 'rp-rail-update', title: t('updateHint'), onClick: () => ctx.setView('settings') }, t('rpRailUpdate').replace('{version}', ctx.update.latestVersion ?? ''))
+                  : null,
                 h('button', {
                   type: 'button', className: `rp-icon-btn rp-rail-refresh${ctx.refreshing ? ' rp-spinning' : ''}`,
                   title: t('refresh'), 'aria-label': t('refresh'), disabled: ctx.refreshing, onClick: () => { void ctx.refreshNow() },
                 }, rpIcon('refresh')),
               ),
+            ),
+            h('div', { className: 'rp-rail-nav' },
+              h('button', { type: 'button', className: `rp-nav-item${ctx.view === 'inbox' ? ' rp-active' : ''}`, onClick: () => ctx.setView('inbox') },
+                rpIcon('inbox'), h('span', {}, t('rpInbox')),
+                h('span', { key: String(total), className: `rp-nav-count${total === 0 ? ' rp-zero' : ''}` }, String(total))),
             ),
             h('div', { className: 'rp-usage' },
               h('div', { className: 'rp-usage-row', title: t('balanceLabel') },
@@ -8787,11 +8879,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-usage-row', title: t('costHint') },
                 h('span', { className: 'rp-usage-k' }, t('chainCostLabel')),
                 h('span', { className: 'rp-usage-v' }, ctx.selectedChain === null ? '—' : selectedCost > 0 ? formatCny(selectedCost) : (selectedTokens > 0 ? formatCny(0) : t('noUsageRecord')))),
-            ),
-            h('div', { className: 'rp-rail-nav' },
-              h('button', { type: 'button', className: `rp-nav-item${ctx.view === 'inbox' ? ' rp-active' : ''}`, onClick: () => ctx.setView('inbox') },
-                rpIcon('inbox'), h('span', {}, t('rpInbox')),
-                h('span', { key: String(total), className: `rp-nav-count${total === 0 ? ' rp-zero' : ''}` }, String(total))),
             ),
             ctx.chains.length > 0
               ? h('div', { className: 'rp-rail-search' },
@@ -8822,6 +8909,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         function rpInboxPage(ctx) {
           const total = ctx.inbox.filter(item => item.tier !== 'info').length
+          const activeChains = ctx.chains.filter(chain => chain.status !== 'done' && chain.status !== 'failed')
           const sessionsOf = chain => (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
           const featureDone = ctx.chains.reduce((sum, chain) => sum + (chain.featuresDone ?? 0), 0)
           const featureTotal = ctx.chains.reduce((sum, chain) => sum + (chain.featuresTotal ?? 0), 0)
@@ -8856,9 +8944,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('span', { className: 'rp-updated' }, h('span', { className: 'rp-live-dot' }), t('rpUpdatedNow')),
             ),
             ctx.chains.length > 0
-              ? h('div', { className: 'rp-kpis' }, kpiItems.map(item => h('div', { key: item.key, className: 'rp-kpi' },
-                h('span', { className: 'rp-kpi-value' }, item.value),
-                h('span', { className: 'rp-kpi-label' }, item.label))))
+              ? h('div', { className: 'rp-inbox-stats' }, kpiItems.map(item => h('span', { key: item.key, className: 'rp-inbox-stat' },
+                h('span', { className: 'rp-inbox-stat-k' }, item.label),
+                h('b', { className: 'rp-inbox-stat-v' }, item.value))))
               : null,
             ctx.loading && ctx.chains.length === 0 ? h('div', { className: 'rp-empty-ok', style: { marginTop: '20px' } }, t('rpLoading')) : null,
             ctx.inbox.length > 0
@@ -8869,7 +8957,20 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('h2', { style: { margin: '0 0 6px', fontSize: '15px' } }, t('rpNoChains')),
                     h('p', { className: 'rp-card-why', style: { marginBottom: '8px' } }, t('rpNoChainsBody')),
                     h('div', { className: 'rp-code-block' }, h('span', { className: 'rp-muted' }, '$'), h('span', {}, 'relay_start(objective: "…")　/　/relay cluster <需求>')))
-                  : h('div', { className: 'rp-empty-ok', style: { marginTop: '20px' } }, rpIcon('check'), h('span', {}, t('rpAllDone'))))
+                  : h('div', { className: 'rp-card rp-all-done' },
+                    h('div', { className: 'rp-empty-ok', style: { border: 'none', padding: '0 0 8px' } }, rpIcon('check'), h('span', {}, t('rpAllDone'))),
+                    activeChains.length === 0
+                      ? null
+                      : h('div', { className: 'rp-all-chain-list' }, activeChains.map(chain => {
+                        const status = ctx.statusOf(chain)
+                        return h('button', { key: chain.chainId, type: 'button', className: 'rp-all-chain', onClick: () => ctx.openChain(chain.chainId) },
+                          h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
+                          h('span', { className: 'rp-all-chain-main' },
+                            h('span', { className: 'rp-all-chain-title' }, chain.title || chain.chainId),
+                            h('span', { className: 'rp-all-chain-sentence' }, status.sentence)),
+                          h('span', { className: 'rp-all-chain-go' }, rpIcon('chevR', 'sm')),
+                        )
+                      }))))
                 : null),
           )
         }
@@ -8966,7 +9067,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
           const trackText = chain.status === 'planned' ? ''
             : `${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`
-              + (currentSession?.pressureRatio !== undefined && currentSession?.loaded !== false && chain.status !== 'done' ? ` · ${t('rpCurrentContext').replace('{n}', String(pct(currentSession.pressureRatio)))}` : '')
           const notices = []
           const seenConflict = new Set()
           for (const conflict of Array.isArray(chain.conflicts) ? chain.conflicts : []) {
@@ -9058,12 +9158,21 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           { id: 'done', key: 'rpFilterPass' },
         ]
 
+        /** Features that need attention: failures, send-backs, replans, running reviews or text-only proofs. */
+        function rpFeatureNeedsWatch(feature) {
+          if (feature.passes === true) return false
+          const attempts = feature.attempts ?? null
+          if (feature.reviewPending === true || feature.verifyTextOnly === true) return true
+          if (feature.reviewEvidence !== undefined && feature.reviewEvidence !== null) return true
+          return attempts !== null && ((attempts.reviews ?? 0) > 0 || (attempts.verifies ?? 0) > 0 || attempts.hold !== undefined && attempts.hold !== null)
+        }
+
         function rpFeatureMatches(feature, filter, search) {
           const needle = String(search ?? '').trim().toLowerCase()
           if (needle.length > 0 && !`${feature.id} ${feature.title ?? ''}`.toLowerCase().includes(needle)) return false
           if (filter === 'open') return feature.passes !== true
           if (filter === 'partial') return rpPartialPending(feature)
-          if (filter === 'watch') return rpFeatureKey(feature) === 'attn'
+          if (filter === 'watch') return rpFeatureNeedsWatch(feature)
           if (filter === 'done') return feature.passes === true
           return true
         }
@@ -9073,7 +9182,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             all: features.length,
             open: features.filter(feature => feature.passes !== true).length,
             partial: features.filter(rpPartialPending).length,
-            watch: features.filter(feature => rpFeatureKey(feature) === 'attn').length,
+            watch: features.filter(rpFeatureNeedsWatch).length,
             done: features.filter(feature => feature.passes === true).length,
           }
         }
@@ -9128,14 +9237,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   }
                   const cov = !partial ? (feature.coverage === 'full' ? rpPill(label('coverage', 'full'), 'green') : null) : rpPill(label('coverage', feature.coverage), 'amber')
                   const iconName = key === 'pass' || key === 'partial' ? 'check' : key === 'wait' || key === 'run' ? 'clock' : key === 'attn' ? 'alert' : 'circle'
-                  return h('button', { key: feature.id, type: 'button', className: 'rp-frow', onClick: () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }) },
-                    h('span', { className: `rp-fi rp-${key === 'partial' ? 'pass' : key === 'wait' ? 'wait' : key}` }, rpIcon(iconName)),
-                    h('span', { className: 'rp-fid-cell' }, feature.id),
-                    h('span', { className: 'rp-ftitle' }, feature.title ?? ''),
-                    h('span', { className: 'rp-fcoverage' }, cov),
-                    h('span', { className: `rp-fnote${noteCls ? ` rp-${noteCls}` : ''}` }, note),
-                    h('span', { className: 'rp-fowner' }, feature.assignedSessionId ? shortId(feature.assignedSessionId) : ''),
-                    h('span', { className: 'rp-fchevron' }, rpIcon('chevR', 'sm')),
+                  return h('div', { key: feature.id, className: 'rp-frow-wrap' },
+                    h('button', { type: 'button', className: 'rp-frow', onClick: () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }) },
+                      h('span', { className: `rp-fi rp-${key === 'partial' ? 'pass' : key === 'wait' ? 'wait' : key}` }, rpIcon(iconName)),
+                      h('span', { className: 'rp-fid-cell' }, feature.id),
+                      h('span', { className: 'rp-ftitle' }, feature.title ?? ''),
+                      h('span', { className: 'rp-fcoverage' }, cov),
+                      h('span', { className: `rp-fnote${noteCls ? ` rp-${noteCls}` : ''}` }, note),
+                      h('span', { className: 'rp-fowner' }, feature.assignedSessionId ? shortId(feature.assignedSessionId) : ''),
+                      h('span', { className: 'rp-fchevron' }, rpIcon('chevR', 'sm')),
+                    ),
+                    feature.passes === true && partial && !accepted
+                      ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-finline-accept', disabled: ctx.busy, onClick: () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) } }, t('acceptCoverage'))
+                      : null,
                   )
                 }))
               })(),
@@ -9265,7 +9379,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** Copy the truth-source directory without leaving the records page. */
-        function RpCopyPath({ text }) {
+        function RpCopyPath({ text, labelKey = 'rpCopyPath' }) {
           const [copied, setCopied] = useState(false)
           const copy = () => {
             try {
@@ -9275,7 +9389,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             } catch { /* clipboard unavailable */ }
           }
           return h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-copy-path', title: text, onClick: copy },
-            rpIcon(copied ? 'check' : 'doc', 'sm'), copied ? t('rpCopied') : t('rpCopyPath'))
+            rpIcon(copied ? 'check' : 'doc', 'sm'), copied ? t('rpCopied') : t(labelKey))
         }
 
         function rpMarkdownDoc({ docId, chainId, detail, text, truncated, error }) {
@@ -9707,7 +9821,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           sections.push(h('section', { key: 'verify', className: 'rp-d-section' },
             h('div', { className: 'rp-d-label' }, t('rpVerifyWay')),
             verify === '' ? h('div', { className: 'rp-hint' }, t('rpNoVerifyYet'))
-              : h('div', { className: 'rp-code-block' }, h('span', { className: 'rp-muted' }, '$'), h('span', {}, verify)),
+              : h('div', { className: 'rp-verify-command' },
+                h('div', { className: 'rp-code-block' }, h('span', { className: 'rp-muted' }, '$'), h('span', {}, verify)),
+                h(RpCopyPath, { text: verify, labelKey: 'copy' })),
             h('div', { className: 'rp-hint', style: { marginTop: '7px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
               verifyPill,
               h('span', {}, commandWaiting ? t('rpFirstRunNeedsApproval') : (feature.verifyTextOnly === true ? t('rpVerifyTextOnlyHint') : t('rpVerifyHint'))),
@@ -9756,9 +9872,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           ))
           const files = Array.isArray(feature.files) ? feature.files : []
           const deps = Array.isArray(feature.dependsOn) ? feature.dependsOn : []
+          const launchGroups = Array.isArray(detail.launchPlan?.groups) ? detail.launchPlan.groups : []
+          const featureGroup = launchGroups.find(group => Array.isArray(group.features) && group.features.includes(feature.id)) ?? null
           sections.push(h('section', { key: 'scope', className: 'rp-d-section' },
             h('div', { className: 'rp-d-label' }, t('rpDepsScope')),
             h('dl', { className: 'rp-kv' },
+              featureGroup === null ? null : h(React.Fragment, null, h('dt', {}, t('rpGroup')), h('dd', {}, `${featureGroup.id ?? ''} ${featureGroup.title ?? ''}${featureGroup.isolation === 'worktree' ? ` · ${t('launchWorktree')}` : ` · ${t('launchShared')}`}`)),
               h('dt', {}, t('rpFiles')), h('dd', {}, files.length === 0 ? h('span', { className: 'rp-muted' }, t('rpNotDeclared')) : files.map(file => h('code', { key: file, className: 'rp-inline-code' }, file))),
               h('dt', {}, t('rpDependsOn')), h('dd', {}, deps.length === 0 ? h('span', { className: 'rp-muted' }, t('none')) : deps.map(id => h('span', { key: id, className: 'rp-pill rp-gray' }, id))),
             ),
@@ -9782,7 +9901,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             )))
           return h(React.Fragment, null,
             h('div', { className: 'rp-drawer-scrim', onClick: () => ctx.setDrawer(null) }),
-            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-label': t('rpFeatureDetail') },
+            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('rpFeatureDetail') },
               h('div', { className: 'rp-drawer-head' },
                 h('div', { className: 'rp-drawer-title-wrap' },
                   h('div', { className: 'rp-drawer-eyebrow' },
@@ -9823,6 +9942,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const paused = chain.status === 'paused'
           const pauseDisabled = ctx.busy || ['done', 'failed', 'planning', 'awaiting_acceptance'].includes(chain.status) || chain.finishing === true
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
+          const partialPendingCount = features.filter(feature => rpPartialPending(feature)).length
           const runningSessions = sessions.filter(session => session.running === true).length
           const deleteBlocked = ['active', 'initializing', 'reviewing'].includes(chain.status) ? 'deleteBlocked' : (runningSessions > 0 ? 'deleteRunning' : null)
           const currentSession = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
@@ -9872,6 +9992,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if ((chain.estimatedCnyNano ?? 0) > 0 || (chain.tokens ?? 0) > 0) subParts.push(`${t('chainCostLabel')} ${formatCny(chain.estimatedCnyNano ?? 0)}`)
             if ((chain.tokens ?? 0) > 0) subParts.push(`${kilo(chain.tokens)} tokens`)
             subParts.push(`${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)
+            if (partialPendingCount > 0) subParts.push(t('rpHeaderPendingPartial').replace('{n}', String(partialPendingCount)))
             if (currentSession?.pressureRatio !== undefined && currentSession?.loaded !== false && chain.status !== 'done') subParts.push(t('rpCurrentContext').replace('{n}', String(pct(currentSession.pressureRatio))))
             if (chain.finishing === true) subParts.push(t('rpFinishing'))
           }
@@ -9931,6 +10052,60 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpGateIco(state) {
           const icon = state === 'done' ? 'check' : state === 'fail' ? 'alert' : state === 'doing' ? 'clock' : 'info'
           return h('span', { className: `rp-gate-ico rp-${state}` }, rpIcon(icon))
+        }
+
+        /** Reported problems and post-acceptance defects, in the new panel's own styling. */
+        function RpProblemsCard({ ctx, chain, detail }) {
+          const [what, setWhat] = useState('')
+          const problems = Array.isArray(detail.problems) ? detail.problems : []
+          const defects = Array.isArray(detail.defects) ? detail.defects : []
+          const isDone = chain.status === 'done'
+          const canReport = chain.status !== 'failed'
+          const placeholder = isDone ? t('defectPlaceholder') : t('reportProblemPlaceholder')
+          const submitLabel = isDone ? t('defectButton') : t('reportProblemButton')
+          const outcome = problem => problem.status !== 'decided'
+            ? t('problemOpen')
+            : problem.verdict === 'not_real'
+              ? `${t('problemNotReal')}${problem.reason ? `：${problem.reason}` : ''}`
+              : problem.verdict === 'feature'
+                ? `${t('problemFeature')} ${problem.feature ?? ''}`
+                : `${t('problemElsewhere')} ${problem.ref ?? ''}`
+          const submit = async (event) => {
+            event.preventDefault()
+            const text = what.trim()
+            if (text.length === 0) return
+            const result = await ctx.act('relay/reportProblem', { chainId: chain.chainId, what: text })
+            if (result?.ok === true) setWhat('')
+          }
+          return h('div', { className: 'rp-card rp-problems-card' },
+            h('div', { className: 'rp-doc-head' },
+              h('h2', {}, isDone ? `${t('problemsTitle')} · ${t('defectsTitle')}` : t('problemsTitle')),
+              h('span', { className: 'rp-doc-path' }, `${problems.length}${defects.length > 0 ? ` + ${defects.length}` : ''}`),
+            ),
+            h('p', { className: 'rp-card-why' }, t('problemsNote')),
+            problems.length === 0
+              ? h('div', { className: 'rp-hint', style: { marginBottom: '8px' } }, t('problemsEmpty'))
+              : h('div', { className: 'rp-problem-list' }, problems.map(problem => h('div', { key: problem.id, className: 'rp-problem-row' },
+                h('div', { className: 'rp-r-main' },
+                  h('span', { className: 'rp-item-fid' }, problem.id), ' ', problem.what ?? '',
+                  problem.where ? h('span', { className: 'rp-muted' }, ` (${problem.where})`) : null),
+                rpPill(problem.status === 'decided' ? `${t('problemDecided')} · ${outcome(problem)}` : outcome(problem), problem.status === 'decided' ? 'green' : 'amber'),
+              ))),
+            isDone && defects.length > 0
+              ? h('div', { className: 'rp-problem-list' }, defects.slice(-12).map(defect => h('div', { key: `defect:${defect.id}`, className: 'rp-problem-row' },
+                h('div', { className: 'rp-r-main' }, h('span', { className: 'rp-item-fid' }, defect.id), defect.feature ? ` · ${defect.feature}` : '', ` · ${String(defect.what ?? '').slice(0, 200)}`),
+                rpPill(t('defectsTitle'), 'amber'),
+              )))
+              : null,
+            canReport
+              ? h('form', { className: 'rp-problem-form', onSubmit: submit },
+                h('input', {
+                  className: 'rp-text-input rp-problem-input', value: what, placeholder, 'aria-label': placeholder,
+                  onChange: event => setWhat(event.target.value),
+                }),
+                h('button', { type: 'submit', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: ctx.busy || what.trim().length === 0 }, submitLabel))
+              : null,
+          )
         }
 
         function rpAcceptanceTab(ctx, chain, detail) {
@@ -10070,7 +10245,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
 
           const head = h('div', { className: 'rp-acc-head' },
-            h('div', { className: 'rp-acc-head-row' }, h('h2', { className: 'rp-acc-title' }, t('rpAcceptance')), rpPill(t('rpStatusOfAcceptance'), 'ok')),
+            (() => {
+              const status = ctx.statusOf(chain)
+              const tone = status.pill === 'ok' || status.pill === 'done' ? 'green' : status.pill === 'fail' ? 'red' : status.pill === 'act' ? 'amber' : status.pill === 'run' ? 'blue' : 'gray'
+              return h('div', { className: 'rp-acc-head-row' }, h('h2', { className: 'rp-acc-title' }, t('rpAcceptance')), rpPill(status.label, tone))
+            })(),
             h('p', { className: 'rp-acc-sub' }, doneStatus ? t('rpAcceptanceDoneSub') : awaiting ? t('rpAcceptanceAwaitSub') : reviewing ? t('rpAcceptanceReviewSub') : failedStart ? t('rpAcceptanceReviewFailSub') : t('rpAcceptanceSub')),
           )
           const gate = (key, state, name, num, result, desc, extra) => h('div', { key, className: 'rp-gate' },
@@ -10101,7 +10280,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('div', { className: 'rp-card rp-acc-card' },
               head,
               h('div', { className: 'rp-gate-list' },
-                gate('g1', gate1State, t('rpGateDone'), `${done} / ${total}`, gate1Result, gate1Desc),
+                gate('g1', gate1State, t('rpGateDone'), `${done} / ${total}`, gate1Result, gate1Desc,
+                  allPass && pendingCoverage.length === 0 ? null : h('div', { key: 'g1-go', className: 'rp-gate-actions' }, rpLink(`${t('rpGoFeatures')} ▸`, () => ctx.openTab('features')))),
                 gate('g2', gate2State, t('rpGateReview'), review !== null ? t('rpRoundN').replace('{n}', String(review.round ?? 0)) : null, gate2Result, gate2Desc.length > 0 ? gate2Desc : t('rpReviewLater')),
                 gate('g3', gate3State, t('rpGateFinal'), null, gate3Result, gate3Desc.length > 0 ? gate3Desc : t('rpFinalLater')),
                 gate4,
@@ -10120,7 +10300,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 h(StandingCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy }),
               ),
             ),
-            h('div', { className: 'rp-card rp-compat', style: { padding: '6px 18px 10px' } }, h(ProblemsCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy })),
+            h(RpProblemsCard, { ctx, chain, detail }),
             h('div', { className: 'rp-acc-footer' }, h('span', { className: 'rp-note' }, t('rpAcceptFootNote'))),
           )
         }
@@ -10291,15 +10471,26 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /* ───────── settings & trash pages ───────── */
         function rpSettingsPage(ctx) {
+          const update = ctx.update ?? null
           return h('div', { className: 'rp-page' },
             ...rpBanners(ctx),
             h('div', { className: 'rp-page-head' },
               h('div', {}, h('h1', { className: 'rp-page-title' }, t('rpSettings')), h('p', { className: 'rp-page-sub' }, t('rpSettingsSub'))),
               h('div', { className: 'rp-settings-actions' },
+                h('span', { className: 'rp-settings-version' }, `v${update?.currentVersion ?? PLUGIN_VERSION}`),
                 h('span', { className: 'rp-updated' }, t('rpSettingsSide')),
                 h('button', { type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openPluginPage() }, rpIcon('sliders', 'sm'), h('span', {}, t('openPluginPage')))),
             ),
-            h('div', { className: 'rp-compat rp-settings' }, h(PluginConfigCard, { view: 'page' })),
+            update !== null && update.available === true
+              ? h('div', { className: 'rp-notice rp-update', style: { marginTop: '14px' } }, rpIcon('refresh'),
+                h('div', { className: 'rp-grow' },
+                  h('span', {}, t('updateBanner').replace('{current}', update.currentVersion ?? '?').replace('{latest}', update.latestVersion ?? '?')),
+                  ctx.updateNote ? h('span', { className: 'rp-muted' }, ` · ${ctx.updateNote}`) : null),
+                rpBtn(ctx.updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? ''), () => { void ctx.runUpdate() }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.updateBusy, title: t('updateHint') }))
+              : ctx.updateNote
+                ? h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info'), h('div', { className: 'rp-grow' }, ctx.updateNote))
+                : null,
+            h('div', { className: 'rp-compat rp-settings' }, h(PluginConfigCard, { view: 'page', showUpdate: false })),
           )
         }
 
@@ -10399,6 +10590,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           detailsRef.current = details
           const flashRef = useRef(null)
           const endedAutoRef = useRef(false)
+          const landedRef = useRef(initialFocus !== null)
           const decisions = usePendingDecisions()
           const balance = useAccountBalance(true)
           const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
@@ -10466,6 +10658,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
           const openChain = useCallback((chainId, nextTab) => {
             if (typeof chainId !== 'string' || chainId.length === 0) return
+            landedRef.current = true
             selectedRef.current = chainId
             panelCache.selectedId = chainId
             setSelectedId(chainId)
@@ -10541,12 +10734,29 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               else if (endpoint === 'relay/decideRulings') say(t('rpDecidedRulings'))
               else if (endpoint === 'relay/acceptChain') say(t('rpAcceptedChain'))
               else if (endpoint === 'relay/rejectChain') say(t('rpRejectedChain'))
+              else say(t('rpActionDone'))
             }
             await refresh()
             return { ok: failure === null, value, failure }
           }, [refresh, say])
 
           const inbox = rpBuildItems(chains, details, decisions)
+          useEffect(() => {
+            if (loading || landedRef.current) return
+            landedRef.current = true
+            if (inbox.some(item => item.tier === 'act' || item.tier === 'accept')) return
+            const active = chains
+              .filter(chain => chain.status !== 'done' && chain.status !== 'failed')
+              .sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
+            if (active.length === 0) return
+            const target = active[0]
+            selectedRef.current = target.chainId
+            panelCache.selectedId = target.chainId
+            setSelectedId(target.chainId)
+            setView('chain')
+            setTab('overview')
+            void refresh()
+          }, [loading, chains, inbox, refresh])
           const chainsById = new Map(chains.map(chain => [chain.chainId, chain]))
           const selectedChain = selectedId === null || selectedId === undefined ? null : (chainsById.get(selectedId) ?? null)
           const selectedDetail = selectedId === null || selectedId === undefined ? null : (details[selectedId] ?? null)
@@ -10559,9 +10769,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             actRaw: (endpoint, args) => act(endpoint, args),
             openChain,
             openSession,
-            openTab: (next) => { setTab(next); setDrawer(null) },
+            openTab: (next) => { landedRef.current = true; setTab(next); setDrawer(null) },
             openRecords: (sub) => { setRecordsSub(sub); setTab('records') },
-            setView: (next) => { setView(next); setDrawer(null); setModal(null) },
+            setView: (next) => { landedRef.current = true; setView(next); setDrawer(null); setModal(null) },
             setRecordsSub,
             setEndedOpen,
             setDrawer,
