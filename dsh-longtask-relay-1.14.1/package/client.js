@@ -8829,14 +8829,44 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
 }
-/* Design restraint: only short state/drawer/modal transitions; no decorative loops or hover bounce. */
-.rp-app *, .rp-app *::before, .rp-app *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; }
-.rp-app .rp-drawer, .rp-app .rp-drawer-scrim, .rp-app .rp-modal, .rp-app .rp-modal-scrim, .rp-app .rp-menu-pop { animation-duration: .15s !important; }
-.rp-app .rp-page, .rp-app .rp-tab-body > *, .rp-app .rp-tier > .rp-card, .rp-app .rp-card, .rp-app .rp-notice, .rp-app .rp-receipt, .rp-app .rp-empty-ok, .rp-app .rp-done-strip, .rp-app .rp-fp-cell, .rp-app .rp-fp-bar, .rp-app .rp-ws-bar i, .rp-app .rp-ci-bar i, .rp-app .rp-status-pill::before, .rp-app .rp-nav-count, .rp-app .rp-tab-dot, .rp-app .rp-fp-run .rp-fp-bar, .rp-app .rp-fp-wait .rp-fp-bar, .rp-app .rp-fp-attn .rp-fp-bar, .rp-app .rp-ci-chip, .rp-app .rp-updated .rp-live-dot { animation: none !important; }
-.rp-app .rp-btn:hover:not(:disabled), .rp-app .rp-btn:active:not(:disabled), .rp-app .rp-icon-btn:hover, .rp-app .rp-icon-btn:active, .rp-app .rp-chain-item:hover, .rp-app .rp-chain-item.rp-active:hover, .rp-app .rp-card:hover, .rp-app .rp-fp-cell:hover, .rp-app .rp-fp-cell:active, .rp-app .rp-frow:hover .rp-fchevron, .rp-app .rp-rec-item:hover, .rp-app .rp-rail-foot-btn:hover, .rp-app .rp-brand-mark:hover { transform: none !important; }
-.rp-app .rp-rec-item:hover { padding-left: 9px !important; }
-.rp-app .rp-menu-item:hover:not(:disabled) { padding-left: 9px !important; }
-.rp-app .rp-card, .rp-app .rp-btn, .rp-app .rp-rec-item, .rp-app .rp-frow .rp-fchevron, .rp-app .rp-fp-bar, .rp-app .rp-ended-toggle .rp-ico { transition-duration: .15s !important; }
+/* Motion polish: short, purposeful transitions and entrances; live states breathe; reduced-motion turns it all off. */
+.rp-page { animation-duration: .2s; }
+.rp-page > *, .rp-tab-body > * { animation-duration: .22s; }
+.rp-page > *:nth-child(2), .rp-tab-body > *:nth-child(2) { animation-delay: 20ms; }
+.rp-page > *:nth-child(3), .rp-tab-body > *:nth-child(3) { animation-delay: 40ms; }
+.rp-page > *:nth-child(4), .rp-tab-body > *:nth-child(4) { animation-delay: 60ms; }
+.rp-page > *:nth-child(n+5), .rp-tab-body > *:nth-child(n+5) { animation-delay: 80ms; }
+.rp-tier > .rp-card { animation-duration: .22s; }
+.rp-tier > .rp-card:nth-child(2) { animation-delay: 25ms; }
+.rp-tier > .rp-card:nth-child(3) { animation-delay: 50ms; }
+.rp-tier > .rp-card:nth-child(4) { animation-delay: 75ms; }
+.rp-tier > .rp-card:nth-child(n+5) { animation-delay: 95ms; }
+.rp-notice, .rp-receipt, .rp-empty-ok, .rp-done-strip { animation-duration: .18s; }
+.rp-drawer { animation-duration: .22s; }
+.rp-modal { animation-duration: .2s; }
+.rp-drawer .rp-d-section { animation-duration: .2s; }
+.rp-fp-cell { animation-duration: .22s; }
+.rp-nav-count:not(.rp-zero) { animation-duration: .32s; }
+.rp-brand-mark:hover { transform: rotate(-5deg) scale(1.05); }
+.rp-inbox-stats { animation: rp-fade-in .2s ease both; }
+.rp-all-done, .rp-problems-card, .rp-doc-card, .rp-rulings-form, .rp-verify-settings, .rp-settings-form > .rp-sg { animation: rp-rise .2s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-plan-head, .rp-group-grid > .rp-group-card { animation: rp-card-in .2s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-group-grid > .rp-group-card:nth-child(2) { animation-delay: 30ms; }
+.rp-group-grid > .rp-group-card:nth-child(3) { animation-delay: 55ms; }
+.rp-group-grid > .rp-group-card:nth-child(n+4) { animation-delay: 75ms; }
+.rp-set-bar { animation: rp-modal-in .18s cubic-bezier(.2,.7,.2,1) both; }
+.rp-set-row, .rp-verify-settings-row, .rp-frow-wrap, .rp-problem-row { transition: background-color .15s ease; }
+.rp-set-row:hover, .rp-verify-settings-row:hover, .rp-frow-wrap:hover, .rp-problem-row:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.rp-finline-accept { transition: transform .14s ease, box-shadow .14s ease; }
+.rp-finline-accept:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+.rp-audit-line, .rp-session-card, .rp-hit-li { animation: rp-rise .18s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-audit-line:nth-child(2), .rp-hit-li:nth-child(2), .rp-session-card:nth-child(2) { animation-delay: 20ms; }
+.rp-audit-line:nth-child(3), .rp-hit-li:nth-child(3), .rp-session-card:nth-child(3) { animation-delay: 35ms; }
+.rp-hit { transition: background-color .15s ease, transform .15s ease; }
+.rp-hit:hover { transform: translateX(2px); }
+.rp-audit-detail[open] .rp-audit-raw { animation: rp-fade-in .18s ease both; }
+.rp-acc-details[open] .rp-details-body { animation: rp-rise .18s ease both; }
+.rp-audit-detail > summary::before { transition: transform .15s ease; }
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
 }
