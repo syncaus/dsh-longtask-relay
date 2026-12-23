@@ -7450,6 +7450,27 @@ await checkAsync('a verify command gets a temporary directory of its own that is
   assert.equal(existsSync(left), false, `${left} survived the run`)
 })
 
+await checkAsync('verify output keeps non-ASCII text intact across split UTF-8 chunks and Windows console-code-page programs', async () => {
+  const { runVerifyCommand } = await import('../lib/verify.js')
+  const dir = mkdtempSync(join(tmpdir(), 'relay-encoding-'))
+  const text = '中文输出-登录失败'
+  const utf8 = await runVerifyCommand(`node -e "process.stdout.write('${text}')"`, { cwd: dir, timeoutMs: 30000 })
+  assert.equal(utf8.exitCode, 0)
+  assert.equal(utf8.outputTail, text, 'UTF-8 output stays readable')
+  writeFileSync(join(dir, 'split.cjs'), `const b=Buffer.from('${text}'); for (const x of b) process.stdout.write(Buffer.from([x]))\n`)
+  const split = await runVerifyCommand('node split.cjs', { cwd: dir, timeoutMs: 30000 })
+  assert.equal(split.outputTail, text, 'a multi-byte character split across chunks is not replaced')
+  if (process.platform === 'win32') {
+    let codePage = 0
+    try { codePage = Number((execFileSync('chcp.com', [], { encoding: 'buffer', windowsHide: true }).toString('latin1').match(/\d+/) ?? ['0'])[0]) } catch {}
+    if ([936, 54936, 65001].includes(codePage)) {
+      const ps = await runVerifyCommand(`powershell -NoProfile -Command "Write-Output '${text}'"`, { cwd: dir, timeoutMs: 30000 })
+      assert.equal(ps.exitCode, 0)
+      assert.equal(ps.outputTail.trim(), text, 'Windows console-code-page output (GBK) is decoded, not garbled')
+    }
+  }
+})
+
 check('a second seal store over the same home sees what the first one wrote', () => {
   const world = sealedWorld()
   const home = world.engine.seals.dir.replace(/[\\/]seals$/, '')

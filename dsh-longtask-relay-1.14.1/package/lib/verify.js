@@ -13,6 +13,7 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync
 import { readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { TextDecoder } from 'node:util'
 
 /** Characters of combined output kept from the end of a run. */
 const OUTPUT_TAIL = 2000
@@ -1474,6 +1475,52 @@ export function verifyLaunch({ command, bash, temp, extra = {} }) {
  * @param {{ cwd: string, timeoutMs: number }} options - where and how long.
  * @returns {Promise<{ command: string, exitCode: number|null, timedOut: boolean, durationMs: number, outputTail: string, head: string|null, at: string, by: 'plugin' }>} run record.
  */
+let windowsCodePageLabel
+let windowsCodePageResolved = false
+
+/** The console output code page on Windows (GBK on a Simplified Chinese system), decoded with TextDecoder. */
+function windowsOutputDecoder() {
+  if (!windowsCodePageResolved) {
+    windowsCodePageResolved = true
+    let codePage = 0
+    try {
+      const raw = execFileSync('chcp.com', [], { encoding: 'buffer', windowsHide: true, timeout: 5000 }).toString('latin1')
+      const match = raw.match(/\d+/)
+      if (match !== null) codePage = Number(match[0])
+    } catch { /* no console: use the common fallback */ }
+    const labels = { 936: 'gbk', 54936: 'gb18030', 950: 'big5', 932: 'shift_jis', 949: 'euc-kr', 1250: 'windows-1250', 1251: 'windows-1251', 1252: 'windows-1252' }
+    windowsCodePageLabel = codePage === 65001 ? 'utf-8' : (labels[codePage] ?? 'gbk')
+  }
+  return new TextDecoder(windowsCodePageLabel)
+}
+
+/**
+ * Decode one command's bytes. UTF-8 is tried strictly per line so a Windows program that writes in the console
+ * code page (PowerShell/cmd on a Chinese system writes GBK) is still readable, and a multi-byte character split
+ * across stream chunks is decoded only after all bytes are collected.
+ */
+export function decodeVerifyOutput(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) return ''
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) return new TextDecoder('utf-16le').decode(buffer.subarray(2))
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) return new TextDecoder('utf-16be').decode(buffer.subarray(2))
+  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) return new TextDecoder('utf-8').decode(buffer.subarray(3))
+  if (process.platform !== 'win32') return new TextDecoder('utf-8').decode(buffer)
+  const fallback = windowsOutputDecoder()
+  const strict = new TextDecoder('utf-8', { fatal: true })
+  const decodeLine = (line) => {
+    try { return strict.decode(line) } catch { return fallback.decode(line) }
+  }
+  const parts = []
+  let start = 0
+  for (let index = 0; index < buffer.length; index += 1) {
+    if (buffer[index] !== 0x0a) continue
+    parts.push(decodeLine(buffer.subarray(start, index + 1)))
+    start = index + 1
+  }
+  if (start < buffer.length) parts.push(decodeLine(buffer.subarray(start)))
+  return parts.join('')
+}
+
 export function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {} }) {
   const startedAt = Date.now()
   const at = new Date(startedAt).toISOString()
@@ -1484,14 +1531,25 @@ export function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {} }) {
   let temp = null
   try { temp = mkdtempSync(join(tmpdir(), 'relay-verify-')) } catch {}
   return new Promise((resolvePromise) => {
-    let output = ''
+    let chunks = []
+    let bufferedBytes = 0
     let timedOut = false
     let settled = false
     let timer
     let backstop
     const keep = (chunk) => {
-      output += chunk.toString('utf8')
-      if (output.length > OUTPUT_LOG * 2) output = output.slice(-OUTPUT_LOG)
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+      chunks.push(bytes)
+      bufferedBytes += bytes.length
+      // Keep four bytes per output character so a multi-byte character is never cut in half.
+      while (bufferedBytes > OUTPUT_LOG * 4 && chunks.length > 1) {
+        bufferedBytes -= chunks[0].length
+        chunks.shift()
+      }
+      if (chunks.length === 1 && bufferedBytes > OUTPUT_LOG * 4) {
+        chunks[0] = chunks[0].subarray(-OUTPUT_LOG * 4)
+        bufferedBytes = chunks[0].length
+      }
     }
     const finish = (exitCode, extra = '') => {
       if (settled) return
@@ -1501,6 +1559,8 @@ export function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {} }) {
       if (child !== undefined) running.delete(child)
       // The shell can exit successfully even when shutdown interrupted its children.
       const stopped = cancelled.has(child)
+      let output = decodeVerifyOutput(Buffer.concat(chunks))
+      if (output.length > OUTPUT_LOG * 2) output = output.slice(-OUTPUT_LOG)
       const text = `${output}${extra}${stopped ? '\n[relay] verification cancelled during shutdown' : ''}`
       // A process the command left behind may still hold files here; what it holds stays (K9: swept at the next
       // relayd start). Removed without blocking relayd, before the run is reported.
