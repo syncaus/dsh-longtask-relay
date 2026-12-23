@@ -42,6 +42,7 @@ import { ANSWER_MS, createFeishu, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
 import { apply as applyFeishuSidecar, inject as feishuSidecarInject, name as feishuSidecarName } from '../feishu/index.js'
+import { textOnlyVerify, verifyScripts } from '../lib/verify.js'
 
 // Every default host store (index, seals, host audit) lands in a throwaway home, never the real one.
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-smoke-home-'))
@@ -223,7 +224,7 @@ function freezeList(world) {
   world.engine.fingerprints.set(world.chain.chainId, world.local.readFeatures(world.chain.chainId).features.map(feature => ({ id: feature.id, title: feature.title })))
 }
 
-function fakeWorld({ goalService = true, ...overrides } = {}) {
+function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}) {
   const config = resolveConfig({
     ...LEGACY_GATES,
     cooldownMs: 0,
@@ -320,6 +321,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
     trashIndex: new ChainTrashIndex(indexHome),
     fingerprints: new ChainFingerprints(indexHome),
     seals,
+    ...engineOptions,
   })
   // The test writes stand in for the plugin's own writes, so they refresh the seal.
   engine.attach(local)
@@ -340,6 +342,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}) {
       trashIndex: new ChainTrashIndex(indexHome),
       fingerprints: new ChainFingerprints(indexHome),
       seals,
+      ...engineOptions,
     })
     next.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
     return next
@@ -6198,14 +6201,14 @@ await checkAsync('a tampered chain is not supervised', async () => {
 const FLAG_CMD = "node -e \"process.exit(require('fs').existsSync('fail.flag') ? 1 : 0)\""
 
 /** A world on the shipped gate defaults, with a frozen two-feature list whose commands really run. */
-function gateWorld(overrides = {}, documentExtra = {}) {
+function gateWorld(overrides = {}, documentExtra = {}, engineOptions = {}) {
   const defaults = resolveConfig({})
   assert.equal(defaults.pluginVerify, true, 'plugin verification is on by default')
   assert.equal(defaults.independentReview, true, 'the independent review is on by default')
   assert.equal(defaults.requireHumanFinish, true, 'human acceptance is on by default')
   assert.equal(defaults.requireCommandApproval, true, 'command approval is on by default')
   // OPT11 feature reviews are off here: these checks are about the final review; the OPT11 checks turn them on.
-  const world = fakeWorld({ pluginVerify: true, independentReview: true, requireHumanFinish: true, requireCommandApproval: true, featureReview: false, requireAcceptance: false, ...overrides })
+  const world = fakeWorld({ pluginVerify: true, independentReview: true, requireHumanFinish: true, requireCommandApproval: true, featureReview: false, requireAcceptance: false, ...overrides }, engineOptions)
   world.local.writeFeatures(world.chain.chainId, {
     version: 1,
     objective: 'engine objective',
@@ -7787,6 +7790,162 @@ await checkAsync('P6: the approval list marks a script in the truth source share
   // A command that runs the test suite gets no "no checks" hint.
   const { verifyHints } = await import('../lib/verify.js')
   assert.deepEqual(verifyHints({ command: 'npm test -- login', scripts: [], truthDir: store.truthDir, cwd: world.chain.cwd, uses: 1, total: 3 }), [])
+})
+
+await checkAsync('explicit chain trust: a trusted command keeps its approval when its test changes; untrusted still asks again', async () => {
+  const world = gateWorld()
+  const script = join(world.chain.cwd, 'trust-check.mjs')
+  writeFileSync(script, 'process.exit(0)\n')
+  const command = 'node trust-check.mjs'
+  world.local.patchFeatures(world.chain.chainId, [{ id: 'F001', verify: command }], { humanVerify: true })
+  assert.throws(() => world.remote.approveCommands(world.chain.chainId, [command], undefined, 'yes'), /trust must be a boolean/)
+  world.remote.approveCommands(world.chain.chainId, [command], undefined, true)
+  await world.engine.verifyIdle(world.chain.chainId)
+  const listed = () => world.engine.commandsOf(world.chain.chainId, world.local.readFeatures(world.chain.chainId)).commands.find(entry => entry.command === command)
+  assert.equal(listed().approved, true)
+  assert.equal(listed().trusted, true)
+  assert.equal(world.engine.guard.trustedCommands(world.chain.chainId)[command], true)
+  assert.equal(world.engine.audit(world.chain.chainId).find(record => record.kind === 'commands.approved')?.detail?.approvals?.find(item => item.command === command)?.trusted, true)
+  // Editing the test file changes its hash, but the chain trust keeps the approval.
+  writeFileSync(script, 'process.exit(0) // edited by the worker\n')
+  assert.equal(listed().scriptChanged, false)
+  assert.equal(listed().approved, true)
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  assert.equal(world.feature('F001').passes, true)
+  // Without the explicit trust the same edit takes the approval back and the pass is refused.
+  const plain = gateWorld()
+  const plainScript = join(plain.chain.cwd, 'trust-check.mjs')
+  writeFileSync(plainScript, 'process.exit(0)\n')
+  plain.local.patchFeatures(plain.chain.chainId, [{ id: 'F001', verify: command }], { humanVerify: true })
+  plain.remote.approveCommands(plain.chain.chainId, [command])
+  await plain.engine.verifyIdle(plain.chain.chainId)
+  writeFileSync(plainScript, 'process.exit(0) // edited\n')
+  const plainListed = plain.engine.commandsOf(plain.chain.chainId, plain.local.readFeatures(plain.chain.chainId)).commands.find(entry => entry.command === command)
+  assert.equal(plainListed.approved, false)
+  assert.equal(plainListed.scriptChanged, true)
+  assert.equal(plainListed.trusted, undefined)
+  const refused = await plain.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, plain.head)
+  assert.equal(refused.code, 'verify_unapproved', JSON.stringify(refused))
+  // The flag lives in the host-side seal: a rebuilt engine sees it.
+  const rebuilt = world.rebuild()
+  try {
+    assert.equal(rebuilt.guard.trustedCommands(world.chain.chainId)[command], true)
+  } finally {
+    rebuilt.dispose()
+  }
+})
+
+await checkAsync('feature review re-review carries the previous findings and asks to check the fix first', async () => {
+  const world = gateWorld({ featureReview: true })
+  world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
+  const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  const first = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  assert.equal(first.text.includes('previous feature review'), false, 'a first review has no previous findings')
+  const failed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'prior finding: the newline is not rendered' }], summary: 'differs', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  assert.equal(failed.ok, true, JSON.stringify(failed))
+  await world.engine.featureReviewQueues.get(world.chain.chainId)
+  const before = world.calls.length
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await until(() => world.calls.slice(before).some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  const second = world.calls.slice(before).find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  assert.match(second.text, /previous feature review/)
+  assert.ok(second.text.includes('prior finding: the newline is not rendered'))
+  assert.match(second.text, /First check each prior finding/)
+})
+
+await checkAsync('feature review: a match submitted after a feature file changed during review is stale and re-reviewed, not recorded', async () => {
+  const world = gateWorld({ featureReview: true }, { features: [
+    { id: 'F001', title: 'first', verify: FLAG_CMD, files: ['src/a.js'] },
+    { id: 'F002', title: 'second', verify: FLAG_CMD, files: ['src/a.js'] },
+  ] })
+  const chainId = world.chain.chainId
+  const git = (...args) => execFileSync('git', args, { cwd: world.chain.cwd, stdio: 'pipe', windowsHide: true })
+  git('init', '-q')
+  mkdirSync(join(world.chain.cwd, 'src'), { recursive: true })
+  writeFileSync(join(world.chain.cwd, 'src', 'a.js'), 'export const a = 1\n')
+  git('add', 'src/a.js')
+  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'one')
+  const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
+  const started = () => world.engine.audit(chainId).filter(record => record.kind === 'feature-review.started' && record.detail.id === 'F001').length
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  await world.engine.verifyIdle(chainId)
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await until(() => started() === 1)
+  writeFileSync(join(world.chain.cwd, 'src', 'a.js'), 'export const a = 2\n')
+  const stale = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'looks fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  assert.equal(stale.ok, true, JSON.stringify(stale))
+  assert.equal(stale.outcome, 'stale')
+  const audit = world.engine.audit(chainId)
+  assert.ok(audit.some(record => record.kind === 'feature-review.stale' && record.detail.id === 'F001'))
+  assert.equal(audit.some(record => record.kind === 'feature-review.passed' && record.detail.id === 'F001'), false)
+  assert.equal(world.feature('F001').passes, true, 'a stale verdict neither passes nor reopens the feature')
+  assert.equal(audit.some(record => record.kind === 'feature.reopened' && record.detail.id === 'F001'), false)
+  await until(() => started() === 2)
+  assert.equal(started(), 2, 'the stale verdict queues a fresh review of the current files')
+})
+
+await checkAsync('final review carries a feature only while the whole workspace code is unchanged since its feature review', async () => {
+  const world = gateWorld({ featureReview: true }, { features: [
+    { id: 'F001', title: 'first', verify: FLAG_CMD, files: ['src/a.js'] },
+    { id: 'F002', title: 'second', verify: FLAG_CMD, files: ['src/b.js'] },
+  ] })
+  const chainId = world.chain.chainId
+  const git = (...args) => execFileSync('git', args, { cwd: world.chain.cwd, stdio: 'pipe', windowsHide: true })
+  git('init', '-q')
+  mkdirSync(join(world.chain.cwd, 'src'), { recursive: true })
+  writeFileSync(join(world.chain.cwd, 'src', 'a.js'), 'export const a = 1\n')
+  writeFileSync(join(world.chain.cwd, 'src', 'b.js'), 'export const b = 1\n')
+  git('add', 'src/a.js', 'src/b.js')
+  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'one')
+  const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
+  world.remote.approveCommands(chainId, [FLAG_CMD])
+  await world.engine.verifyIdle(chainId)
+  await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  await until(() => world.engine.audit(chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
+  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  assert.equal(reviewed.outcome, 'match', JSON.stringify(reviewed))
+  const carried = async () => world.engine.carriedReviews(world.local.readChain(chainId), world.local, world.local.readFeatures(chainId))
+  assert.equal((await carried()).has('F001'), true, 'unchanged workspace lets the reviewed feature be carried')
+  // Another feature changes a shared helper: F001's own files are untouched, but the code it was reviewed on changed.
+  writeFileSync(join(world.chain.cwd, 'shared-helper.js'), 'export const shared = 2\n')
+  assert.equal((await carried()).has('F001'), false, 'a shared file changed after the feature review: no carry')
+})
+
+await checkAsync('text-only verify: compound read-only checks are detected, a code-running part is not, and the detail exposes the flag', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-textonly-'))
+  try {
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    writeFileSync(join(dir, 'docs', 'a.md'), 'ok\n')
+    writeFileSync(join(dir, 'scripts', 'check.mjs'), "import { readFileSync } from 'node:fs'\nif (!readFileSync('docs/a.md', 'utf8').includes('ok')) process.exit(1)\n")
+    const compound = `node -e "const t=require('fs').readFileSync('docs/a.md','utf8');if(!t.includes('ok'))process.exit(1)" && node scripts/check.mjs`
+    const scripts = verifyScripts(compound, dir)
+    assert.equal(scripts.length, 1)
+    assert.equal(textOnlyVerify(compound, scripts), true, 'a compound of inline read and read-only script is text-only')
+    assert.equal(textOnlyVerify(`${compound} && git diff --check`, scripts), false, 'a part that is not read-only text checking makes it not text-only')
+    writeFileSync(join(dir, 'scripts', 'check.mjs'), "import { readFileSync } from 'node:fs'\nimport { execSync } from 'node:child_process'\nexecSync('true')\nreadFileSync('docs/a.md','utf8')\n")
+    assert.equal(textOnlyVerify(compound, verifyScripts(compound, dir)), false, 'a script that runs something is not text-only')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  const docCmd = `node -e "const t=require('fs').readFileSync('docs/a.md','utf8');if(!t.includes('ok'))process.exit(1)"`
+  const world = gateWorld({ featureReview: false }, { features: [
+    { id: 'F001', title: 'doc check', verify: docCmd, files: ['docs/a.md'] },
+    { id: 'F002', title: 'code', verify: FLAG_CMD },
+  ] })
+  mkdirSync(join(world.chain.cwd, 'docs'), { recursive: true })
+  writeFileSync(join(world.chain.cwd, 'docs', 'a.md'), 'ok\n')
+  world.remote.approveCommands(world.chain.chainId, [docCmd, FLAG_CMD])
+  await world.engine.verifyIdle(world.chain.chainId)
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  const detail = world.remote.chainDetail(world.chain.chainId)
+  assert.equal(detail.features.find(feature => feature.id === 'F001').verifyTextOnly, true)
+  assert.equal(detail.features.find(feature => feature.id === 'F002').verifyTextOnly, false)
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'verify.text-only' && record.detail.ids.includes('F001')))
 })
 
 await checkAsync('GitHub #29: a statusCheck no feature uses asks at once when its script changes: a wrap-up skips it, nothing else would ask', async () => {
@@ -10832,6 +10991,99 @@ await checkAsync('verify cache key includes RELAY_BASE and ignored-file changes 
   assert.equal(runs, 2, 'a gitignored file change invalidates the cached pass')
 })
 
+await checkAsync('verify cache: scoped to feature files, survives truth writes and unrelated feature files, invalidates on shared or ignored changes', async () => {
+  const CMD1 = "node -e \"process.exit(require('fs').existsSync('f1.flag') ? 1 : 0)\""
+  const CMD2 = "node -e \"process.exit(require('fs').existsSync('f2.flag') ? 1 : 0)\""
+  const world = gateWorld({}, { features: [
+    { id: 'F001', title: 'first', verify: CMD1, files: ['a.txt'] },
+    { id: 'F002', title: 'second', verify: CMD2, files: ['b.txt'] },
+  ] })
+  const chainId = world.chain.chainId
+  const git = (...args) => execFileSync('git', args, { cwd: world.chain.cwd, stdio: 'pipe', windowsHide: true })
+  git('init', '-q')
+  writeFileSync(join(world.chain.cwd, 'a.txt'), 'a1\n')
+  writeFileSync(join(world.chain.cwd, 'b.txt'), 'b1\n')
+  writeFileSync(join(world.chain.cwd, 'shared.txt'), 's1\n')
+  writeFileSync(join(world.chain.cwd, '.gitignore'), '.env\n')
+  git('add', 'a.txt', 'b.txt', 'shared.txt', '.gitignore')
+  git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'one')
+  const real = world.engine.runCommand
+  const ran = []
+  world.engine.runCommand = (command, options) => { ran.push(command); return real(command, options) }
+  world.remote.approveCommands(chainId, [CMD1, CMD2])
+  await world.engine.verifyIdle(chainId)
+  assert.equal(ran.filter(command => command === CMD1).length, 1, 'baseline ran CMD1 once')
+  ran.length = 0
+  const chain = world.local.readChain(chainId)
+  await world.engine.runCommands(chain, [CMD1], chain.cwd)
+  assert.equal(ran.length, 0, 'same content reuses the cached pass')
+  // A truth write (every checkpoint) changes features.json but not what the command reads.
+  world.local.patchFeatures(chainId, [{ id: 'F002', notes: 'truth write' }])
+  await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
+  assert.equal(ran.length, 0, 'a features.json write no longer invalidates the verify cache')
+  // Another feature's own file changed: CMD1 does not read it, CMD2 does.
+  writeFileSync(join(world.chain.cwd, 'b.txt'), 'b2\n')
+  await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
+  assert.equal(ran.length, 0, 'an unrelated feature file does not invalidate CMD1')
+  await world.engine.runCommands(world.local.readChain(chainId), [CMD2], chain.cwd)
+  assert.deepEqual(ran, [CMD2], 'the owning feature file change reruns CMD2')
+  // A shared (unowned) file changed: everything runs again.
+  ran.length = 0
+  writeFileSync(join(world.chain.cwd, 'shared.txt'), 's2\n')
+  await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
+  assert.deepEqual(ran, [CMD1], 'a shared file outside every feature files invalidates CMD1')
+  // An ignored file changed: everything runs again.
+  ran.length = 0
+  writeFileSync(join(world.chain.cwd, '.env'), 'SECRET=changed\n')
+  await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
+  assert.deepEqual(ran, [CMD1], 'an ignored file change invalidates CMD1')
+})
+
+await checkAsync('baseline trial skips feature commands whose test is not written yet and uses the short trial timeout', async () => {
+  assert.equal(resolveConfig({}).baselineTrialTimeoutSeconds, 120)
+  assert.throws(() => resolveConfig({ baselineTrialTimeoutSeconds: 3 }), /baselineTrialTimeoutSeconds/)
+  const world = gateWorld({ featureReview: false }, { features: [{ id: 'F001', title: 'first', verify: 'node test/new.test.mjs', files: ['test/new.test.mjs'] }] })
+  const chainId = world.chain.chainId
+  world.engine.config = { ...world.engine.config, baselineTrialTimeoutSeconds: 17 }
+  const real = world.engine.runCommand
+  const calls = []
+  world.engine.runCommand = (command, options) => { calls.push({ command, timeoutMs: options?.timeoutMs }); return real(command, options) }
+  world.remote.approveCommands(chainId, ['node test/new.test.mjs'])
+  await world.engine.verifyIdle(chainId)
+  assert.deepEqual(calls, [], 'the baseline does not run a test file that does not exist yet')
+  const skipped = world.engine.audit(chainId).find(record => record.kind === 'verify.baseline-skipped')
+  assert.equal(skipped?.detail?.reason, 'inputs-not-yet-written')
+  assert.deepEqual(skipped?.detail?.missing, ['test/new.test.mjs'])
+  // Once written, the real checkpoint runs it and records the exit code.
+  mkdirSync(join(world.chain.cwd, 'test'), { recursive: true })
+  writeFileSync(join(world.chain.cwd, 'test', 'new.test.mjs'), 'process.exit(0)\n')
+  world.remote.approveCommands(chainId, ['node test/new.test.mjs'])
+  await world.engine.verifyIdle(chainId)
+  const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  assert.equal(world.feature('F001').passes, true)
+  // An existing-input feature command runs its baseline with the short trial limit.
+  const timed = gateWorld({ featureReview: false }, { features: [{ id: 'F002', title: 'second', verify: 'node test/old.test.mjs', files: ['test/old.test.mjs'] }] })
+  mkdirSync(join(timed.chain.cwd, 'test'), { recursive: true })
+  writeFileSync(join(timed.chain.cwd, 'test', 'old.test.mjs'), 'process.exit(0)\n')
+  timed.engine.config = { ...timed.engine.config, baselineTrialTimeoutSeconds: 17, verifyTimeoutSeconds: 900 }
+  const realTimed = timed.engine.runCommand
+  const seen = []
+  timed.engine.runCommand = (command, options) => { seen.push({ command, timeoutMs: options?.timeoutMs }); return realTimed(command, options) }
+  timed.remote.approveCommands(timed.chain.chainId, ['node test/old.test.mjs'])
+  await timed.engine.verifyIdle(timed.chain.chainId)
+  assert.equal(seen.find(call => call.command === 'node test/old.test.mjs')?.timeoutMs, 17_000, 'a feature trial is capped by baselineTrialTimeoutSeconds')
+  // verifyFull keeps the full verifyTimeoutSeconds for its timing run.
+  const full = gateWorld({ featureReview: false }, { verifyFull: FLAG_CMD })
+  full.engine.config = { ...full.engine.config, baselineTrialTimeoutSeconds: 17, verifyTimeoutSeconds: 900 }
+  const realFull = full.engine.runCommand
+  const fullSeen = []
+  full.engine.runCommand = (command, options) => { fullSeen.push({ command, timeoutMs: options?.timeoutMs }); return realFull(command, options) }
+  full.remote.approveCommands(full.chain.chainId, [FLAG_CMD])
+  await full.engine.verifyIdle(full.chain.chainId)
+  assert.equal(fullSeen.find(call => call.command === FLAG_CMD)?.timeoutMs, 900_000, 'verifyFull timing is not shortened')
+})
+
 check('truth guard follows the session current working directory and trimmed patch headers', () => {
   const world = fakeWorld({ cooldownMs: 0 })
   const chainId = world.chain.chainId
@@ -11093,6 +11345,14 @@ check('GitHub #118: feature review prompt carries rulings that name the feature 
   assert.equal(withSplit.includes('F070'), false, 'a whole feature id only: F070 is not F07')
   assert.ok(withSplit.includes('decisions.md'))
   assert.ok(text.length > 0)
+  const withPrevious = renderFeatureReviewPrompt({
+    chain: { chainId: 'chain-118', objective: 'test objective' },
+    truthDir,
+    feature: { id: 'F07', title: 'feature seven', acceptance: ['observable'], verify: 'true', files: ['src/a.js'] },
+    baseCommit: 'abc1234',
+    previousReview: { verdict: 'mismatch', findings: 'prior finding text', at: '2026-12-23T00:00:00.000Z' },
+  })
+  assert.ok(withPrevious.includes('previous feature review') && withPrevious.includes('prior finding text') && withPrevious.includes('First check each prior finding'))
 })
 
 check('GitHub #119: upkeep notice says what merge happened before it', () => {
@@ -11141,6 +11401,182 @@ check('GitHub #116 8.9: a full-access session auto-picks the recommended blocker
   assert.ok(waiting.blocker !== null && waiting.blocker !== undefined, 'a session with permission prompts still waits')
   world.engine.ctx.get = originalGet
   world.engine.dispose()
+})
+
+/** Poll a condition driven by real timers in the aftercare checks. */
+async function waitFor(predicate, message, timeoutMs = 1500) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    if (predicate()) return
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.ok(predicate(), message)
+}
+
+check('aftercare config: off by default; enabling needs a prompt file and an absolute cwd', () => {
+  const defaults = resolveConfig({})
+  assert.equal(defaults.aftercareEnabled, false)
+  assert.equal(defaults.aftercarePromptFile, '')
+  assert.throws(() => resolveConfig({ aftercareEnabled: true }), /aftercarePromptFile is required/)
+  assert.throws(() => resolveConfig({ aftercareCwd: 'relative/path' }), /aftercareCwd must be an absolute path/)
+  assert.throws(() => resolveConfig({ aftercareEnabled: 'yes' }), /aftercareEnabled must be a boolean/)
+  const ok = resolveConfig({ aftercareEnabled: true, aftercarePromptFile: 'prompt.md', aftercareCwd: workspace, aftercareAgentPreset: 'standard' })
+  assert.equal(ok.aftercareEnabled, true)
+  assert.equal(ok.aftercarePromptFile, 'prompt.md')
+})
+
+await checkAsync('aftercare: a reviewed chain waiting for a human triggers nothing; human acceptance opens one fresh session with the prompt and chain facts', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-home-'))
+  const promptFile = join(home, 'prompt.md')
+  writeFileSync(promptFile, '# 复盘提示词\n只复盘这一条链。\n')
+  const aftercareCwd = mkdtempSync(join(tmpdir(), 'relay-aftercare-cwd-'))
+  const world = gateWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile, aftercareCwd, aftercareAgentPreset: 'standard' }, {}, { aftercare: { home, retryMs: 20 } })
+  try {
+    await passAll(world)
+    await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    assert.equal(world.status(), 'reviewing')
+    await world.tool('relay_review').execute({
+      verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
+      summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+    }, { agent: world.newAgent })
+    assert.equal(world.status(), 'awaiting_acceptance')
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(world.calls.filter(call => call.kind === 'create' && call.cwd === aftercareCwd).length, 0, 'no aftercare session before done')
+    assert.equal(world.calls.some(call => typeof call.text === 'string' && call.text.includes('【任务链结束触发】')), false)
+    world.remote.acceptChain(world.chain.chainId)
+    assert.equal(world.status(), 'done')
+    const stateFile = join(home, 'trigger.json')
+    await waitFor(() => existsSync(stateFile) && JSON.parse(readFileSync(stateFile, 'utf8')).triggered?.[world.chain.chainId] !== undefined, 'aftercare should be sent after acceptance')
+    const creates = world.calls.filter(call => call.kind === 'create' && call.cwd === aftercareCwd)
+    assert.equal(creates.length, 1, 'one fresh follow-up session')
+    const prompts = world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('【任务链结束触发】'))
+    assert.equal(prompts.length, 1)
+    assert.ok(prompts[0].text.includes(world.chain.chainId))
+    assert.ok(prompts[0].text.includes(world.chain.cwd))
+    assert.ok(prompts[0].text.includes('完成证据: all done'))
+    assert.ok(prompts[0].text.includes('# 复盘提示词') && prompts[0].text.includes('只复盘这一条链。'))
+    const state = JSON.parse(readFileSync(stateFile, 'utf8'))
+    assert.deepEqual(state.pending, [])
+    assert.equal(state.triggered[world.chain.chainId].sessionId, 'session-new')
+    assert.equal(state.active.chainId, world.chain.chainId)
+    // Finishing the same chain again (a duplicate enqueue) must not open another session.
+    world.engine.aftercare.enqueue(world.local.readChain(world.chain.chainId), world.local, 'again')
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(world.calls.filter(call => call.kind === 'create' && call.cwd === aftercareCwd).length, 1)
+    assert.equal(world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('【任务链结束触发】')).length, 1)
+  } finally {
+    world.engine.dispose()
+  }
+})
+
+await checkAsync('aftercare: two finished chains run one at a time; the queued one starts after the first review turn ends', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-queue-'))
+  const promptFile = join(home, 'prompt.md')
+  writeFileSync(promptFile, '队列复盘提示\n')
+  const world = fakeWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile, aftercareAgentPreset: 'standard' }, { aftercare: { home, retryMs: 5 } })
+  try {
+    const first = world.local.readChain(world.chain.chainId)
+    world.local.update(first.chainId, record => { record.status = 'done' })
+    const second = world.local.create({ objective: 'second chain', cwd: world.chain.cwd, maxHandoffs: 4 })
+    world.local.update(second.chainId, record => { record.status = 'done' })
+    const controller = world.engine.ctx.get('sessionController')
+    const seen = []
+    let created = 0
+    controller.create = async (request) => {
+      const sessionId = `session-aftercare-${++created}`
+      seen.push({ kind: 'create', sessionId, request })
+      return { sessionId }
+    }
+    controller.prompt = async (request) => {
+      seen.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
+      return { accepted: true }
+    }
+    world.engine.aftercare.enqueue(first, world.local, 'evidence-1')
+    await waitFor(() => seen.filter(item => item.kind === 'prompt').length === 1, 'first follow-up should start')
+    assert.equal(seen[0].request.cwd, world.chain.cwd, 'empty aftercareCwd uses the finished chain workspace')
+    assert.ok(seen[1].text.includes(first.chainId) && !seen[1].text.includes(second.chainId))
+    // The second chain finishes while the first review session is still active.
+    world.engine.aftercare.enqueue(second, world.local, 'evidence-2')
+    world.engine.aftercare.enqueue(second, world.local, 'evidence-2 duplicate')
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(seen.filter(item => item.kind === 'create').length, 1, 'the second chain waits while the first review session is active')
+    assert.equal(seen.filter(item => item.kind === 'prompt').length, 1)
+    world.engine.aftercare.noteEvent({ id: 'session-aftercare-1' }, { type: 'turn/end' })
+    await waitFor(() => seen.filter(item => item.kind === 'prompt').length === 2, 'second follow-up should start after turn/end')
+    assert.equal(seen.filter(item => item.kind === 'create').length, 2)
+    assert.ok(seen[3].text.includes(second.chainId) && seen[3].text.includes('evidence-2'))
+    const state = JSON.parse(readFileSync(join(home, 'trigger.json'), 'utf8'))
+    assert.deepEqual(state.pending, [])
+    assert.equal(state.active.chainId, second.chainId)
+    assert.equal(state.triggered[first.chainId].sessionId, 'session-aftercare-1')
+    assert.equal(state.triggered[second.chainId].sessionId, 'session-aftercare-2')
+    // A second turn on the already released first session must not release the active second one.
+    world.engine.aftercare.noteEvent({ id: 'session-aftercare-1' }, { type: 'turn/end' })
+    assert.equal(JSON.parse(readFileSync(join(home, 'trigger.json'), 'utf8')).active.chainId, second.chainId)
+  } finally {
+    world.engine.dispose()
+  }
+})
+
+await checkAsync('aftercare: a failed session create stays pending, retries, and succeeds; state survives an engine rebuild', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-retry-'))
+  const promptFile = join(home, 'prompt.md')
+  writeFileSync(promptFile, '失败重试提示\n')
+  const world = fakeWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile }, { aftercare: { home, retryMs: 10 } })
+  const stateFile = join(home, 'trigger.json')
+  const controller = world.engine.ctx.get('sessionController')
+  let attempts = 0
+  controller.create = async () => {
+    attempts += 1
+    if (attempts < 3) throw new Error('no capacity')
+    return { sessionId: 'session-aftercare-ok' }
+  }
+  const prompts = []
+  controller.prompt = async (request) => { prompts.push(request.content[0].text); return { accepted: true } }
+  world.local.update(world.chain.chainId, record => { record.status = 'done' })
+  world.engine.aftercare.enqueue(world.local.readChain(world.chain.chainId), world.local, 'retry evidence')
+  await waitFor(() => existsSync(stateFile) && JSON.parse(readFileSync(stateFile, 'utf8')).pending[0]?.attempts === 1, 'first failure should be recorded')
+  let state = JSON.parse(readFileSync(stateFile, 'utf8'))
+  assert.equal(state.pending.length, 1)
+  assert.match(state.pending[0].lastError, /no capacity/)
+  assert.equal(state.triggered[world.chain.chainId], undefined)
+  await waitFor(() => {
+    if (!existsSync(stateFile)) return false
+    const current = JSON.parse(readFileSync(stateFile, 'utf8'))
+    return current.triggered?.[world.chain.chainId]?.sessionId === 'session-aftercare-ok'
+  }, 'retry should eventually send the follow-up')
+  assert.equal(attempts, 3)
+  assert.equal(prompts.length, 1)
+  assert.ok(prompts[0].includes('retry evidence'))
+  state = JSON.parse(readFileSync(stateFile, 'utf8'))
+  assert.deepEqual(state.pending, [])
+
+  // A pending entry saved before a reload is picked up by the rebuilt engine's resume().
+  world.engine.aftercare.noteEvent({ id: 'session-aftercare-ok' }, { type: 'turn/end' })
+  world.engine.dispose()
+  const originalCreate = controller.create
+  controller.create = async () => { throw new Error('offline during reload') }
+  const newChain = world.local.create({ objective: 'pending before reload', cwd: world.chain.cwd, maxHandoffs: 4 })
+  world.local.update(newChain.chainId, record => { record.status = 'done' })
+  const failing = world.rebuild()
+  try {
+    failing.aftercare.enqueue(world.local.readChain(newChain.chainId), world.local, 'before reload')
+    await waitFor(() => {
+      const current = JSON.parse(readFileSync(stateFile, 'utf8'))
+      return current.pending.some(item => item.chainId === newChain.chainId && item.attempts === 1)
+    }, 'pending should be persisted with its failure')
+  } finally {
+    failing.dispose()
+  }
+  controller.create = originalCreate
+  const restarted = world.rebuild()
+  try {
+    restarted.aftercare.resume()
+    await waitFor(() => JSON.parse(readFileSync(stateFile, 'utf8')).triggered?.[newChain.chainId] !== undefined, 'resume should deliver the pending follow-up')
+    assert.ok(prompts.some(text => text.includes(newChain.chainId) && text.includes('before reload')))
+  } finally {
+    restarted.dispose()
+  }
 })
 
 rmSync(workspace, { recursive: true, force: true })

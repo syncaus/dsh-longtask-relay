@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.13.1'
+const PLUGIN_VERSION = '1.13.2'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -268,6 +268,8 @@ const PLUGIN_VERSION = '1.13.1'
       commandsTitle: '验证命令',
       commandsNote: '插件会在会话沙箱之外直接执行这些命令，用退出码判定功能是否通过。批准前逐条看清命令内容。',
       commandsApprove: '批准 {count} 条待批命令',
+      commandsTrust: '信任所选命令到本链结束：本链内测试或脚本改动不再重新批准',
+      commandsTrusted: '已全链信任',
       commandsMissing: '没有验证命令的功能',
       commandApproved: '已批准',
         commandPending: '待批准',
@@ -330,6 +332,7 @@ const PLUGIN_VERSION = '1.13.1'
       reviewRound: '第 {n} 轮',
       reviewPassed: '独立评审认为交付与设计一致。',
       reviewFailedNote: '上一轮评审没有通过，不一致的功能已重开，链头会话会继续修。',
+      textOnlyVerifyTitle: '以下功能的验证只读取文件文本（不执行代码或测试），只能证明文件这么写，不能证明能运行：',
       reviewSkippedUnavailable: '未经独立评审：这个 Host 不能新建会话。',
       reviewSkippedDisabled: '独立评审已在配置里关闭，没有做设计核验。',
       reviewLimit: '评审已连续 {n} 轮未通过，需要你决定确认还是驳回。',
@@ -795,6 +798,8 @@ const PLUGIN_VERSION = '1.13.1'
       commandsTitle: 'Verify commands',
       commandsNote: 'The plugin runs these commands outside the session sandbox and decides a pass by the exit code. Read each one before approving.',
       commandsApprove: 'Approve {count} pending',
+      commandsTrust: 'Trust these commands until this chain ends: test or script changes in this chain will not ask for approval again',
+      commandsTrusted: 'Trusted for this chain',
       commandsMissing: 'Features without a verify command',
       commandApproved: 'Approved',
         commandPending: 'Pending',
@@ -857,6 +862,7 @@ const PLUGIN_VERSION = '1.13.1'
       reviewRound: 'Round {n}',
       reviewPassed: 'The independent review found the delivery matches the design.',
       reviewFailedNote: 'The last review did not pass; mismatched features were reopened and the head keeps working.',
+      textOnlyVerifyTitle: 'These features passed on a verify that only reads file text (it runs no code or tests): it proves what the file says, not that it works:',
       reviewSkippedUnavailable: 'Not independently reviewed: this Host cannot open sessions.',
       reviewSkippedDisabled: 'Independent review is turned off in the settings; the design was not checked.',
       reviewLimit: 'The review failed {n} rounds in a row; confirm or reject it.',
@@ -1154,7 +1160,8 @@ const PLUGIN_VERSION = '1.13.1'
         fields: [
           { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
           { key: 'requireCommandApproval', label: '验证命令需人工批准', kind: 'boolean', hint: '每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令）' },
-          { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 1, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
+      { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 1, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
+      { key: 'baselineTrialTimeoutSeconds', label: '验证试跑超时（秒）', kind: 'int', min: 1, hint: '命令刚批准、功能开工前的试跑时限；测试文件还没写好的命令直接跳过试跑。verifyFull 计时仍用验证命令超时' },
           { key: 'autoPickRecommended', label: '跳过权限时自动采用推荐项', kind: 'boolean', hint: '会话以完全访问权限（不再询问审批）预设运行时，要人选的阻塞直接按会话推荐的选项走，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带接受部分覆盖或豁免整体验证的选项仍等人' },
           { key: 'finishMinFreeGiB', label: '收尾前最少空闲空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '结束链时工作区所在盘剩余少于这个数就不跑复验、直接说明，免得跑到一半写满磁盘、看着像功能回退；0 不检查' },
           { key: 'finishStopEarly', label: '复验先跑上次失败的命令', kind: 'boolean', hint: '结束链复验时先跑上一轮失败的命令；仍失败就停在这里、不跑其余命令（反正要先修），省下整轮复验的时间' },
@@ -1187,6 +1194,15 @@ const PLUGIN_VERSION = '1.13.1'
           { key: 'worktreeReserveGiB', label: '磁盘保留空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '工作树所在卷至少保留这么多空闲空间' },
           { key: 'worktreeBudgetGiB', label: '每个工作树预算（GiB）', kind: 'number', min: 0.1, step: 0.5, hint: '按每组占用估算并发工作树数量' },
           { key: 'worktreeConcurrency', label: '工作树并发上限', kind: 'int', min: 1, max: 12, hint: '每条链同时活跃的独立工作树组数量；空间或名额不足时自动排队重试' },
+        ],
+      },
+      {
+        title: '链结束后的跟进会话',
+        fields: [
+          { key: 'aftercareEnabled', label: '链完成后自动触发', kind: 'boolean', hint: '任务链真正变为已完成（done）后，自动开一个全新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话' },
+          { key: 'aftercarePromptFile', label: '提示词文件', kind: 'text', hint: 'UTF-8 文本文件，触发时原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare' },
+          { key: 'aftercareCwd', label: '新会话工作目录', kind: 'text', hint: '绝对路径；留空使用刚结束那条链的工作区' },
+          { key: 'aftercareAgentPreset', label: '新会话 preset', kind: 'text', hint: '留空使用宿主默认 preset' },
         ],
       },
       {
@@ -3062,6 +3078,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
          * Each needs a human's approval before its first run.
          */
         function CommandsCard({ chain, detail, onAct, busy }) {
+          const [trust, setTrust] = useState(false)
           const commands = Array.isArray(detail.commands) ? detail.commands : []
           const missing = Array.isArray(detail.missingVerify) ? detail.missingVerify : []
           if (commands.length === 0 && missing.length === 0) return null
@@ -3080,6 +3097,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   const notes = [
                     ...(entry.scriptChanged === true ? [`${t('hint_scriptChanged')}${Array.isArray(entry.changedScripts) && entry.changedScripts.length > 0 ? `：${entry.changedScripts.join(t('sep'))}` : ''}`] : []),
                     ...((Array.isArray(entry.hints) ? entry.hints : []).map(code => t(`hint_${code}`))),
+                    ...(entry.trusted === true ? [t('commandsTrusted')] : []),
                   ]
                   return notes.length === 0 ? null : h('div', { className: 'relay-feature-line is-warn' }, notes.join('；'))
                 })(),
@@ -3090,6 +3108,11 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               : null,
             pending.length > 0
               ? h('div', { className: 'relay-actions' },
+                h('label', { className: 'relay-text' },
+                  h('input', { type: 'checkbox', checked: trust, onChange: event => setTrust(Boolean(event.target?.checked)) }),
+                  ' ',
+                  t('commandsTrust'),
+                ),
                 h(ConfirmButton, {
                   primary: true,
                   disabled: busy,
@@ -3100,6 +3123,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                       chainId: chain.chainId,
                       commands: pending.map(entry => entry.command),
                       ...(withRefs ? { refs: pending.map(entry => entry.ref) } : {}),
+                      ...(trust ? { trust: true } : {}),
                     })
                   },
                 }, t('commandsApprove').replace('{count}', String(pending.length))),
@@ -3158,6 +3182,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           if (review?.limitReached === true) notes.push(t('reviewLimit').replace('{n}', round))
           const flaky = Array.isArray(detail.finishFlaky) ? detail.finishFlaky : []
           const ciGaps = Array.isArray(detail.ciGaps) ? detail.ciGaps : []
+          const textOnlyFeatures = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true && feature.verifyTextOnly === true)
           const acceptedRests = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true
             && typeof feature.coverage === 'string' && feature.coverage !== 'full' && coverageAccepted(feature))
           return h('section', { className: `relay-card relay-gate${awaiting ? ' is-success' : reviewing ? '' : ' is-warn'}` },
@@ -3172,6 +3197,9 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             ciGaps.length === 0
               ? null
               : h('div', { className: 'relay-text is-warn' }, `${t('ciGapsTitle')}：${t('ciGapsNote')} ${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`),
+            textOnlyFeatures.length === 0
+              ? null
+              : h('div', { className: 'relay-text is-warn' }, `${t('textOnlyVerifyTitle')} ${textOnlyFeatures.map(feature => feature.id).join(t('sep'))}`),
             acceptedRests.length === 0
               ? null
               : h('div', { className: 'relay-text is-warn' }, `${t('acceptedRestsTitle')} ${acceptedRests.map(feature => `${feature.id} ${feature.title ?? ''}（${feature.coverage}，${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('acceptedByHuman')}）${feature.rest && typeof feature.rest === 'object' ? `${feature.rest.what} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}` : t('restMissing')}`).join('；')}`),

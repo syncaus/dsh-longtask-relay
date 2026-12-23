@@ -84,6 +84,10 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 启动会给主会话和每个子会话各建一个原生 goal（不再受旧开关 `clusterGoals` / `seedGoalOnHandoff` 控制，旧配置键仍被接受但忽略），子会话不会跑一轮就停。子会话的 goal 跟着它的活走：手上没有未完成的功能、或链处于暂停时，它被暂停；链恢复运行且它还有活时恢复（只恢复插件暂停的，你手动暂停的不动）；链结束时标为完成；会话重新加载后恢复一次续行。子会话没加载时不处理，加载后补上。用户自己已经设在会话上的 goal 不会被覆盖。
 - 链头交接后仍然是一条集群链：新链头接手监督。交接总会按 `goalRoundsPerHandoff` 给新链头建一个新 goal（你自己建的 goal 在 `inheritGoal` 开着时沿用剩余轮次），交接提示词会列出仍在跑的 worker 和它们未完成的功能，并要求复跑 verify；新链头的「下游」页签列出整条链的 worker（包括前任链头派出的）。worker 有功能通过时会收到一条 `<relay_worker_report>` 提醒去验收；只写进度、没有功能转通过的 checkpoint 不会打扰链头。worker 会话本身不会消失，也不重新洗牌。
 
+## 链完成后的跟进会话
+
+链真正进入 `done`（人工确认，或 `requireHumanFinish=false` 时评审通过）时，如果 `aftercareEnabled` 打开，插件把这条链排进跟进队列：在 `aftercareCwd`（留空用刚结束链的工作区）以 `aftercareAgentPreset` 开一个全新会话，把 `aftercarePromptFile` 的提示词连同 chainId、结束时间、原任务工作区、真源根目录和完成证据投递过去。等待评审或处于「待验收」的链不算结束，不会触发。多个链先后结束时同一时间只跑一个跟进会话，等当前跟进会话的回合结束（或会话被释放）再开下一个；创建会话或投递失败会留在队列里每 60 秒重试。队列和已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（保留最近 200 个已触发 chainId），插件重载后继续未完成的触发。`aftercarePromptFile` 的相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`。
+
 ## 工具
 
 | 工具 | 作用 |
@@ -238,6 +242,10 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送 |
 | `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，`RELAY_NOTICE_*` 环境变量带内容 |
 | `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | 关闭 / 空 | 自建飞书应用长连接待办卡片；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
+| `aftercareEnabled` | `false` | 链变为 `done` 后自动开一个跟进会话，见「链完成后的跟进会话」 |
+| `aftercarePromptFile` | 空 | 跟进会话的提示词文件（UTF-8）；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`；开启时必填 |
+| `aftercareCwd` | 空 | 跟进会话的工作目录（绝对路径）；留空用刚结束链的工作区 |
+| `aftercareAgentPreset` | 空 | 跟进会话的 agent preset；留空用宿主默认 |
 
 **费用估算口径**：DSH 只上报 token 用量，金额是插件估算，不是账单。`relayUsage` 会话投影按每次模型调用（同一 turn/step 的重试尝试替换一次，`llm/retry-started` 关闭旧尝试）归集用量，并用请求发起时刻（`step/start` 或重试开始）判定高峰/闲时。DeepSeek 官方渠道（`deepseek-account`、`deepseek-official`）适用官方峰谷规则：北京时间周一至周五（不含中国法定节假日）9:00–12:00、14:00–18:00 为高峰；其余时段以及周末、法定节假日全天为闲时，按配置单价的一半计费。其他渠道、拿不到时间或渠道的用量按配置的高峰单价固定计费。国家法定节假日表内置 2026–2027 年（国办发明电〔2025〕7号、〔2026〕10号），其他年份的工作日按高峰计费，每年国务院通知发布后在 `lib/pricing.js` 补表。金额内部是整数纳元（1e-9 元）。旧版本按 USD 单价估算的链保留原估算（按 1 CNY = 0.15 USD 折成人民币），只有升级后的新用量走新算法和当前单价；旧 USD 配置字段（`maxChainCostUsd`、`inputUsdPerMillion`、`cachedUsdPerMillion`、`outputUsdPerMillion`）仍可读，旧单价按“原值视为闲时价”换算成人民币高峰价（`× 2 / 0.15`），旧上限按 `÷ 0.15` 折算成人民币。
 

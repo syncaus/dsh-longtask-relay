@@ -71,6 +71,11 @@ export function apply(ctx, config) {
       void engine.lookAfterFinishedChains().catch(error => engine.warn(`could not look after finished chains: ${error instanceof Error ? error.message : String(error)}`))
     }
     lookAfterFinished()
+    try {
+      engine.aftercare?.resume()
+    } catch (error) {
+      engine.warn(`could not resume aftercare triggers: ${error instanceof Error ? error.message : String(error)}`)
+    }
     const cleanupTimer = setInterval(lookAfterFinished, 60 * 60 * 1000)
     cleanupTimer.unref?.()
 
@@ -97,6 +102,11 @@ export function apply(ctx, config) {
     })
 
     const offStatus = ctx.on('agent/status', ({ agent, status }) => {
+      try {
+        engine.aftercare?.noteStatus(agent, status)
+      } catch (error) {
+        engine.warn(`could not note aftercare status for ${agent?.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
       if (status !== 'idle') return
       noteUsage(agent.session, { immediate: true })
       // Notices that arrived while the session was working are delivered together as one turn.
@@ -107,6 +117,11 @@ export function apply(ctx, config) {
     })
 
     const offEvent = ctx.on('session/event', (session, event) => {
+      try {
+        engine.aftercare?.noteEvent(session, event)
+      } catch (error) {
+        engine.warn(`could not note aftercare event for ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
       // A chain head at work is doing this: every message, tool call, and job
       // event counts as progress even when no checkpoint has landed yet.
       engine.noteActivity(session.id)
@@ -170,6 +185,11 @@ export function apply(ctx, config) {
         engine.forgetSession(session.id)
       } catch (error) {
         engine.warn(`could not forget disposed session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      try {
+        engine.aftercare?.sessionDisposed(session.id)
+      } catch (error) {
+        engine.warn(`could not release aftercare session ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
     })
 
