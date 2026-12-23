@@ -3373,7 +3373,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
   .rp-acc-card { padding: 2px 14px 6px; }
   .rp-gate-result { margin-left: 0; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .rp-app *, .rp-app *::before, .rp-app *::after { transition: none !important; animation: none !important; } }
 
 /* host additions for the new panel */
 .rp-status-pill.rp-fail { background: var(--red-soft); color: var(--red); }
@@ -7869,6 +7869,147 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
         }
 
+        /* Motion layer: short, purposeful micro-animations; scoped to .rp-app and disabled by prefers-reduced-motion. */
+        const RP_MOTION_CSS = `
+@keyframes rp-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rp-page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes rp-rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+@keyframes rp-card-in { from { opacity: 0; transform: translateY(6px) scale(.992); } to { opacity: 1; transform: none; } }
+@keyframes rp-cell-in { from { opacity: 0; transform: translateY(5px) scaleX(.55); } to { opacity: 1; transform: none; } }
+@keyframes rp-bar-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes rp-drawer-in { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: none; } }
+@keyframes rp-scrim-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes rp-modal-in { from { opacity: 0; transform: translateY(10px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes rp-menu-in { from { opacity: 0; transform: translateY(-5px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes rp-badge-pop { 0% { transform: scale(.72); } 60% { transform: scale(1.16); } 100% { transform: scale(1); } }
+@keyframes rp-live { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 50%, transparent); opacity: 1; } 50% { box-shadow: 0 0 0 4px transparent; opacity: .55; } }
+@keyframes rp-dot-breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+@keyframes rp-chip-breathe { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); } }
+@keyframes rp-wait-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
+@keyframes rp-stripes { to { background-position: 16px 0; } }
+@keyframes rp-loading { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@keyframes rp-soft-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
+
+/* page / tab / list entrances: backwards fill so hover transforms still work afterwards */
+.rp-page { animation: rp-page-in .28s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-page > *, .rp-tab-body > * { animation: rp-rise .34s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-page > *:nth-child(2), .rp-tab-body > *:nth-child(2) { animation-delay: 35ms; }
+.rp-page > *:nth-child(3), .rp-tab-body > *:nth-child(3) { animation-delay: 70ms; }
+.rp-page > *:nth-child(4), .rp-tab-body > *:nth-child(4) { animation-delay: 105ms; }
+.rp-page > *:nth-child(5), .rp-tab-body > *:nth-child(5) { animation-delay: 140ms; }
+.rp-page > *:nth-child(6), .rp-tab-body > *:nth-child(6) { animation-delay: 170ms; }
+.rp-page > *:nth-child(n+7), .rp-tab-body > *:nth-child(n+7) { animation-delay: 190ms; }
+.rp-tier { animation: none !important; }
+.rp-tier > .rp-card { animation: rp-card-in .36s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-tier > .rp-card:nth-child(2) { animation-delay: 40ms; }
+.rp-tier > .rp-card:nth-child(3) { animation-delay: 80ms; }
+.rp-tier > .rp-card:nth-child(4) { animation-delay: 115ms; }
+.rp-tier > .rp-card:nth-child(5) { animation-delay: 145ms; }
+.rp-tier > .rp-card:nth-child(n+6) { animation-delay: 170ms; }
+.rp-notice, .rp-receipt, .rp-empty-ok, .rp-done-strip { animation: rp-rise .3s cubic-bezier(.2,.7,.2,1) backwards; }
+
+/* rail */
+.rp-brand-mark { transition: transform .25s cubic-bezier(.34,1.56,.64,1), box-shadow .25s ease; }
+.rp-brand-mark:hover { transform: rotate(-8deg) scale(1.06); }
+.rp-nav-item, .rp-rail-foot-btn, .rp-ended-toggle { transition: background-color .16s ease, color .16s ease, border-color .16s ease, box-shadow .16s ease, transform .16s ease; }
+.rp-rail-foot-btn:hover { transform: translateX(2px); }
+.rp-nav-count { transition: transform .2s ease, background-color .2s ease; }
+.rp-nav-count:not(.rp-zero) { animation: rp-badge-pop .4s cubic-bezier(.34,1.56,.64,1); }
+.rp-chain-item { position: relative; transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease, transform .16s ease; }
+.rp-chain-item::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; background: var(--accent); opacity: 0; transform: scaleY(.4); transition: opacity .2s ease, transform .22s cubic-bezier(.34,1.56,.64,1); }
+.rp-chain-item:hover { transform: translateX(2px); }
+.rp-chain-item.rp-active { box-shadow: 0 2px 10px color-mix(in srgb, var(--accent) 8%, transparent), var(--shadow-sm); }
+.rp-chain-item.rp-active::before { opacity: 1; transform: none; }
+.rp-chain-item.rp-active:hover { transform: none; }
+.rp-ci-chip.rp-act, .rp-ci-chip.rp-paused { animation: rp-chip-breathe 2.8s ease-in-out infinite; }
+.rp-ci-chip.rp-accept { animation: rp-chip-breathe 3.6s ease-in-out infinite; }
+.rp-ci-bar i, .rp-ws-bar i { transform-origin: left center; animation: rp-bar-grow .75s cubic-bezier(.2,.8,.2,1) backwards; transition: width .6s cubic-bezier(.2,.8,.2,1), background-color .35s ease; }
+
+/* interactive surfaces */
+.rp-btn { transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .18s ease, transform .14s ease; }
+.rp-btn:not(.rp-btn-ghost):hover:not(:disabled) { transform: translateY(-1px); }
+.rp-btn:not(.rp-btn-ghost):hover:not(:disabled) { box-shadow: 0 4px 12px color-mix(in srgb, var(--text) 10%, transparent); }
+.rp-btn-primary:hover:not(:disabled) { box-shadow: 0 5px 14px color-mix(in srgb, var(--accent) 32%, transparent); }
+.rp-btn:active:not(:disabled) { transform: translateY(0) scale(.97); }
+.rp-link-btn { transition: color .15s ease, opacity .15s ease; }
+.rp-link-btn:active { opacity: .6; }
+.rp-icon-btn { transition: background-color .16s ease, color .16s ease, border-color .16s ease, transform .16s ease; }
+.rp-icon-btn:hover { transform: translateY(-1px); }
+.rp-icon-btn:active { transform: scale(.94); }
+.rp-ws-menu[open] > summary { background: var(--surface-3); }
+.rp-menu-pop { animation: rp-menu-in .16s ease-out both; transform-origin: top right; }
+.rp-menu-item { transition: background-color .14s ease, color .14s ease, padding-left .14s ease; }
+.rp-menu-item:hover:not(:disabled) { padding-left: 12px; }
+.rp-tab { transition: color .18s ease, border-color .22s ease; }
+.rp-tab:hover { color: var(--text); }
+.rp-tab-dot { animation: rp-dot-breathe 1.9s ease-in-out infinite; }
+.rp-filter-chip { transition: background-color .18s ease, color .18s ease, box-shadow .18s ease; }
+.rp-search-box { transition: border-color .18s ease, box-shadow .18s ease; }
+.rp-frow { transition: background-color .16s ease; }
+.rp-frow .rp-fchevron { transition: transform .18s ease, color .18s ease; }
+.rp-frow:hover .rp-fchevron { transform: translateX(3px); color: var(--accent); }
+.rp-fcard { transition: border-color .2s ease, box-shadow .2s ease; }
+.rp-fcard:hover { border-color: var(--border-2); box-shadow: 0 6px 18px rgba(16, 24, 40, .06); }
+.rp-rec-item { transition: background-color .16s ease, color .16s ease, padding-left .16s ease; }
+.rp-rec-item:hover { padding-left: 12px; }
+.rp-session-row { transition: background-color .16s ease; }
+
+/* cards & notices */
+.rp-card { transition: border-color .2s ease, box-shadow .22s ease, transform .2s ease; }
+.rp-card:hover { border-color: var(--border-2); box-shadow: 0 7px 20px rgba(16, 24, 40, .07); transform: translateY(-1px); }
+.rp-drawer .rp-d-section { animation: rp-rise .3s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-drawer .rp-d-section:nth-child(2) { animation-delay: 30ms; }
+.rp-drawer .rp-d-section:nth-child(3) { animation-delay: 55ms; }
+.rp-drawer .rp-d-section:nth-child(4) { animation-delay: 80ms; }
+.rp-drawer .rp-d-section:nth-child(5) { animation-delay: 100ms; }
+.rp-drawer .rp-d-section:nth-child(n+6) { animation-delay: 115ms; }
+.rp-drawer-scrim { animation: rp-scrim-in .2s ease-out both; }
+.rp-drawer { animation: rp-drawer-in .3s cubic-bezier(.2,.8,.2,1) both; }
+.rp-modal-scrim { animation: rp-scrim-in .18s ease-out both; }
+.rp-modal { animation: rp-modal-in .24s cubic-bezier(.2,.8,.2,1) both; }
+.rp-updated .rp-live-dot { animation: rp-live 2.2s ease-in-out infinite; }
+
+/* status signals */
+.rp-status-pill { transition: background-color .25s ease, color .25s ease; }
+.rp-status-pill.rp-act::before, .rp-status-pill.rp-run::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; animation: rp-dot-breathe 2s ease-in-out infinite; }
+.rp-status-pill.rp-ok::before, .rp-status-pill.rp-done::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.rp-block-chip { transition: background-color .2s ease; }
+.rp-menu-tag { transition: background-color .2s ease; }
+
+/* 做到哪了: cells sweep in with a small stagger; live states breathe */
+.rp-fp-cell { animation: rp-cell-in .34s cubic-bezier(.2,.8,.2,1) backwards; transition: transform .18s ease; }
+.rp-fp-cell:hover { transform: translateY(-2px); }
+.rp-fp-cell:active { transform: translateY(0) scale(.96); }
+.rp-fp-cell:nth-child(2) { animation-delay: 18ms; }
+.rp-fp-cell:nth-child(3) { animation-delay: 36ms; }
+.rp-fp-cell:nth-child(4) { animation-delay: 54ms; }
+.rp-fp-cell:nth-child(5) { animation-delay: 72ms; }
+.rp-fp-cell:nth-child(6) { animation-delay: 90ms; }
+.rp-fp-cell:nth-child(7) { animation-delay: 108ms; }
+.rp-fp-cell:nth-child(8) { animation-delay: 126ms; }
+.rp-fp-cell:nth-child(9) { animation-delay: 144ms; }
+.rp-fp-cell:nth-child(10) { animation-delay: 162ms; }
+.rp-fp-cell:nth-child(11) { animation-delay: 180ms; }
+.rp-fp-cell:nth-child(12) { animation-delay: 198ms; }
+.rp-fp-cell:nth-child(n+13) { animation-delay: 212ms; }
+.rp-fp-bar { transition: transform .18s ease, filter .18s ease, background-color .3s ease; }
+.rp-fp-cell:hover .rp-fp-bar { transform: scaleY(1.35); filter: brightness(1.05); }
+.rp-fp-run .rp-fp-bar { animation: rp-wait-breathe 1.9s ease-in-out infinite; }
+.rp-fp-wait .rp-fp-bar { animation: rp-wait-breathe 2.6s ease-in-out infinite; }
+.rp-fp-attn .rp-fp-bar { animation: rp-wait-breathe 1.5s ease-in-out infinite; }
+.rp-fp-partial:hover .rp-fp-bar { animation: rp-stripes .9s linear infinite; }
+.rp-fp-leg { transition: transform .16s ease; }
+.rp-fp-leg:hover { transform: translateY(-1px); }
+
+/* manual refresh: a slim loading bar at the top of the pane */
+.rp-main { position: relative; }
+.rp-main[data-refreshing="true"]::before { content: ""; position: sticky; top: 0; display: block; height: 2px; margin-bottom: -2px; z-index: 20; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%; background-repeat: no-repeat; animation: rp-loading .9s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
+}
+`
+
         /* ───────── rail, inbox page, overview, features, records, drawer ───────── */
         function rpBanners(ctx) {
           const out = []
@@ -7925,7 +8066,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('div', { className: 'rp-rail-nav' },
               h('button', { type: 'button', className: `rp-nav-item${ctx.view === 'inbox' ? ' rp-active' : ''}`, onClick: () => ctx.setView('inbox') },
                 rpIcon('inbox'), h('span', {}, t('rpInbox')),
-                h('span', { className: `rp-nav-count${total === 0 ? ' rp-zero' : ''}` }, String(total))),
+                h('span', { key: String(total), className: `rp-nav-count${total === 0 ? ' rp-zero' : ''}` }, String(total))),
             ),
             h('div', { className: 'rp-rail-body' },
               h('div', { className: 'rp-rail-label' }, h('span', {}, t('rpInProgress')), h('span', {}, String(active.length))),
@@ -9121,10 +9262,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           } else main = rpInboxPage(ctx)
 
           return h('div', { className: 'rp-app' },
-            h('style', { 'data-plugin': 'longtask-relay' }, `${CSS}\n${RP_CSS}`),
+            h('style', { 'data-plugin': 'longtask-relay' }, `${CSS}\n${RP_CSS}\n${RP_MOTION_CSS}`),
             h('div', { className: 'rp-shell' },
               rpRail(ctx),
-              h('main', { className: 'rp-main', 'data-refreshing': refreshing ? 'true' : undefined }, main),
+              h('main', { key: `${view}:${selectedId ?? ''}:${view === 'chain' ? tab : ''}`, className: 'rp-main', 'data-refreshing': refreshing ? 'true' : undefined }, main),
             ),
             rpDrawer(ctx),
             rpModal(ctx),
