@@ -8867,6 +8867,27 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-audit-detail[open] .rp-audit-raw { animation: rp-fade-in .18s ease both; }
 .rp-acc-details[open] .rp-details-body { animation: rp-rise .18s ease both; }
 .rp-audit-detail > summary::before { transition: transform .15s ease; }
+/* Running-state motion: live work is visibly alive; paused and finished states stay calm. */
+@keyframes rp-run-ring { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); opacity: 1; } 50% { box-shadow: 0 0 0 5px transparent; opacity: .6; } }
+@keyframes rp-run-sweep { 0% { transform: translateX(-110%); opacity: .15; } 45% { opacity: .85; } 100% { transform: translateX(260%); opacity: .15; } }
+@keyframes rp-run-bar { 0% { background-position: 0 -120%; } 100% { background-position: 0 220%; } }
+@keyframes rp-run-glow { 0%, 100% { box-shadow: inset 0 0 0 1px transparent, 0 0 0 0 transparent; } 50% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent); } }
+.rp-app .rp-ci-live { animation: rp-run-ring 1.8s ease-in-out infinite; }
+.rp-chain-item.rp-running::after { content: ""; position: absolute; inset: 0; border-radius: 10px; pointer-events: none; animation: rp-run-glow 2.4s ease-in-out infinite; }
+.rp-app .rp-ci-chip.rp-paused { animation: none; }
+.rp-app .rp-status-pill.rp-run { animation: rp-run-glow 2.2s ease-in-out infinite; }
+.rp-now-card.rp-running { position: relative; overflow: hidden; border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.rp-now-card.rp-running::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: linear-gradient(180deg, transparent, var(--accent), transparent); background-size: 100% 220%; animation: rp-run-bar 2.4s linear infinite; opacity: .9; pointer-events: none; }
+.rp-now-card.rp-running .rp-overline:first-child::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: rp-dot-breathe 1.8s ease-in-out infinite; }
+.rp-ws-bar.rp-live-bar i { position: relative; overflow: hidden; }
+.rp-ws-bar.rp-live-bar i::after { content: ""; position: absolute; inset: 0; width: 42%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.9s ease-in-out infinite; }
+.rp-fi.rp-run { animation: rp-run-ring 1.8s ease-in-out infinite; }
+.rp-fi.rp-wait { animation: rp-wait-breathe 2.4s ease-in-out infinite; }
+.rp-fi.rp-attn { animation: rp-dot-breathe 1.6s ease-in-out infinite; }
+.rp-fp-run .rp-fp-bar { position: relative; overflow: hidden; animation: rp-run-glow 1.8s ease-in-out infinite; }
+.rp-fp-run .rp-fp-bar::after { content: ""; position: absolute; inset: 0; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.7s ease-in-out infinite; }
+.rp-session-card.rp-session-running { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 8px; }
+.rp-session-running .rp-session-head .rp-pill.rp-blue:first-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: rp-dot-breathe 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
 }
@@ -8917,7 +8938,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               : h('div', { className: 'rp-ci-foot' },
                 h('span', { className: `rp-ci-bar${status.barCls ? ` rp-${status.barCls}` : ''}` }, h('i', { style: { width: `${status.barPct}%` } })),
                 h('span', { className: 'rp-ci-frac' }, status.frac))
-            return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
+            return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}${runningNow ? ' rp-running' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
               h('div', { className: 'rp-ci-top' },
                 runningNow ? h('span', { className: 'rp-ci-live', 'aria-label': t('rpSessionRunning') }) : null,
                 h('span', { className: 'rp-ci-title' }, chain.title || chain.chainId),
@@ -9114,7 +9135,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             : current.verification && typeof current.verification === 'object'
               ? rpPill(current.verification.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), current.verification.exitCode === 0 ? 'green' : 'red')
             : current.passes === true ? rpPill(t('rpPassedShort'), 'green') : rpPill(t('rpNotVerified'), 'gray')
-          const nowCard = h('div', { className: 'rp-card rp-now-card' },
+          const nowRunning = overlineKey === 'rpDoing' || overlineKey === 'rpReviewState'
+          const nowCard = h('div', { className: `rp-card rp-now-card${nowRunning ? ' rp-running' : ''}` },
             h('div', { className: 'rp-now-grid' },
               h('div', { className: 'rp-now-main' },
                 h('div', { className: 'rp-overline' }, t(overlineKey)),
@@ -9707,7 +9729,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   [t('rpSessionCompactions'), `${session.compactions ?? 0}${lasted.length > 0 ? ` · ${lasted}` : ''}`],
                   [t('rpSessionRetire'), retireText],
                 ]
-                return h('div', { key: session.sessionId, className: 'rp-session-card' },
+                return h('div', { key: session.sessionId, className: `rp-session-card${state === 'running' ? ' rp-session-running' : state === 'idle' ? ' rp-session-idle' : ''}` },
                   h('div', { className: 'rp-session-head' },
                     h('span', { className: 'rp-session-role' }, label('role', session.role) || t('rpActorSession')),
                     state === null ? null : rpPill(label('state', state), state === 'running' ? 'blue' : state === 'idle' ? 'green' : 'gray'),
@@ -10111,7 +10133,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               status.planFoot
                 ? null
                 : h('div', { className: 'rp-ws-progress' },
-                  h('span', { className: `rp-ws-bar rp-${status.barCls || 'accent'}` }, h('i', { style: { width: `${status.barPct}%` } })),
+                  h('span', { className: `rp-ws-bar rp-${status.barCls || 'accent'}${status.pill === 'run' ? ' rp-live-bar' : ''}` }, h('i', { style: { width: `${status.barPct}%` } })),
                   h('span', { className: 'rp-ws-frac' }, total > 0 ? `${done} / ${total} ${t('rpFeaturesPassed')}` : t('rpNoFeatures')),
                 ),
               subParts.length > 0 ? h('div', { className: 'rp-ws-sub' }, ...subParts.flatMap((part, index) => (index === 0 ? [h('span', { key: `p${index}` }, part)] : [h('span', { key: `s${index}`, className: 'rp-sep' }, '·'), h('span', { key: `p${index}` }, part)]))) : null,
