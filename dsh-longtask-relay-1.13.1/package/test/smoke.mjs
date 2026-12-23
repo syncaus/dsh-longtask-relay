@@ -11234,12 +11234,15 @@ await checkAsync('aftercare: two finished chains run one at a time; the queued o
       return { accepted: true }
     }
     world.engine.aftercare.enqueue(first, world.local, 'evidence-1')
-    world.engine.aftercare.enqueue(second, world.local, 'evidence-2')
-    world.engine.aftercare.enqueue(second, world.local, 'evidence-2 duplicate')
     await waitFor(() => seen.filter(item => item.kind === 'prompt').length === 1, 'first follow-up should start')
-    assert.equal(seen.filter(item => item.kind === 'create').length, 1, 'the second chain waits')
     assert.equal(seen[0].request.cwd, world.chain.cwd, 'empty aftercareCwd uses the finished chain workspace')
     assert.ok(seen[1].text.includes(first.chainId) && !seen[1].text.includes(second.chainId))
+    // The second chain finishes while the first review session is still active.
+    world.engine.aftercare.enqueue(second, world.local, 'evidence-2')
+    world.engine.aftercare.enqueue(second, world.local, 'evidence-2 duplicate')
+    await new Promise(resolve => setTimeout(resolve, 25))
+    assert.equal(seen.filter(item => item.kind === 'create').length, 1, 'the second chain waits while the first review session is active')
+    assert.equal(seen.filter(item => item.kind === 'prompt').length, 1)
     world.engine.aftercare.noteEvent({ id: 'session-aftercare-1' }, { type: 'turn/end' })
     await waitFor(() => seen.filter(item => item.kind === 'prompt').length === 2, 'second follow-up should start after turn/end')
     assert.equal(seen.filter(item => item.kind === 'create').length, 2)
