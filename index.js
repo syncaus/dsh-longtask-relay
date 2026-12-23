@@ -16,6 +16,7 @@ import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
 import { handleApprovalRequest } from './lib/head-approval.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
 import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 
 /** Plugin name registered with the Loader. */
 export const name = 'longtask-relay'
@@ -32,7 +33,13 @@ export { Config }
  */
 export function apply(ctx, config) {
   const resolved = resolveConfig(config)
-  const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json') })
+  // #121 M1: the plugin version goes into each chain's audit (chain.context); read the package's own version, never change it here.
+  let pluginVersion
+  try {
+    const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
+    if (typeof version === 'string' && version.length > 0) pluginVersion = version
+  } catch { /* an installation without a readable manifest notes no version */ }
+  const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
@@ -86,6 +93,15 @@ export function apply(ctx, config) {
         engine.sessionLoaded(agent.id)
         engine.pauseGoalForDeletedSession(agent)
         const located = engine.locate(agent.session)
+        // #121 M1: which model the session runs on, in its chain's audit (what the agent's model choice says).
+        if (located !== undefined) {
+          try {
+            const current = agent.model?.current?.()
+            if (typeof current?.model === 'string') engine.noteModel(agent.id, current.model, { ...(typeof current.provider === 'string' ? { provider: current.provider } : {}), ...(typeof current.reasoningEffort === 'string' ? { effort: current.reasoningEffort } : {}) })
+          } catch (error) {
+            engine.warn(`could not note the model of ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        }
         // A session that is already idle emits no further idle event, so a goal
         // left disarmed by a restart would never be looked at without this. A loaded
         // worker is idle too and would otherwise never be looked at.
@@ -121,6 +137,33 @@ export function apply(ctx, config) {
         engine.aftercare?.noteEvent(session, event)
       } catch (error) {
         engine.warn(`could not note aftercare event for ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      // #121 M1: a model choice can change only its reasoning effort between steps (no new request/context then);
+      // note what the live agent's native model choice says on every event, cheap because noteModel de-duplicates.
+      try {
+        const live = ctx.get('agents')?.get?.(session.id)
+        const current = live?.model?.current?.()
+        if (typeof current?.model === 'string') {
+          engine.noteModel(session.id, current.model, {
+            ...(typeof current.provider === 'string' ? { provider: current.provider } : {}),
+            ...(typeof current.reasoningEffort === 'string' ? { effort: current.reasoningEffort } : {}),
+          })
+        }
+      } catch (error) {
+        engine.warn(`could not note the model of ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      // #121 M1: DSH writes the route a request really used into `request/context`; keep the model noted with the provider.
+      if (event.type === 'request/context' && typeof event.data?.model === 'string') {
+        try {
+          const live = ctx.get('agents')?.get?.(session.id)
+          const current = live?.model?.current?.()
+          engine.noteModel(session.id, event.data.model, {
+            ...(typeof event.data.provider === 'string' && event.data.provider.length > 0 ? { provider: event.data.provider } : {}),
+            ...(typeof current?.reasoningEffort === 'string' ? { effort: current.reasoningEffort } : {}),
+          })
+        } catch (error) {
+          engine.warn(`could not note the model of ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
       }
       // A chain head at work is doing this: every message, tool call, and job
       // event counts as progress even when no checkpoint has landed yet.

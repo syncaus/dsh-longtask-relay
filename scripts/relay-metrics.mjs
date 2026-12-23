@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 const MINUTE = 60_000
 
 /** Lines of a JSONL file that parse; a torn last line is skipped. */
-function readJsonl(file) {
+export function readJsonl(file) {
   const out = []
   for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
     if (line.trim().length === 0) continue
@@ -29,29 +29,39 @@ function readJsonl(file) {
   return out
 }
 
-/** Intervals [start, end] during which the chain waited on a person, from the audit log. */
-function humanWaits(audit, end) {
+/**
+ * When the chain stood still until a person acted, from the audit log.
+ * A partial coverage not yet accepted stops nothing before the finish and does not count.
+ * @param {Array<object>} audit - its records.
+ * @param {number} end - when a wait still open ends.
+ * @returns {Array<{ from: number, to: number, why: string }>} the waits, oldest first; they may overlap.
+ */
+export function humanWaits(audit, end) {
   const spans = []
   const open = new Map()
-  const start = (key, at) => { if (!open.has(key)) open.set(key, at) }
-  const stop = (key, at) => {
-    if (open.has(key)) spans.push([open.get(key), at])
+  const start = (key, from, why) => { if (!open.has(key)) open.set(key, { from, why }) }
+  const stop = (key, to) => {
+    if (open.has(key)) spans.push({ ...open.get(key), to })
     open.delete(key)
   }
   for (const record of audit) {
     const at = Date.parse(record.at)
     const detail = record.detail ?? {}
-    if (record.kind === 'blocker.set') start('blocker', at)
-    else if (record.kind === 'blocker.cleared') stop('blocker', at)
-    else if (record.kind === 'chain.paused') start('paused', at)
+    if (record.kind === 'blocker.set') {
+      // One of its own (kind code) asks nobody. A session has one blocker: a new one takes the place of the last.
+      stop(`blocker:${record.actor}`, at)
+      if (detail.kind !== 'code') start(`blocker:${record.actor}`, at, String(detail.action ?? detail.kind))
+    } else if (record.kind === 'blocker.cleared') {
+      const asked = [...open].filter(([key, wait]) => key.startsWith('blocker:') && wait.why === detail.action).map(([key]) => key)
+      for (const key of asked.length > 0 ? asked : [...open.keys()].filter(key => key.startsWith('blocker:'))) stop(key, at)
+    } else if (record.kind === 'chain.paused') start('paused', at, detail.reason ?? 'paused')
     else if (record.kind === 'chain.resumed') stop('paused', at)
-    else if (record.kind === 'feature.passed' && detail.coverage !== undefined && detail.coverage !== 'full') start(`coverage:${detail.id}`, at)
-    else if (record.kind === 'coverage.accepted' || record.kind === 'feature.reopened') stop(`coverage:${detail.id}`, at)
-    else if (record.kind === 'review.submitted' && (detail.outcome === 'passed' || detail.outcome === 'uncovered')) start('confirm', at)
+    // A passed review waits for a person's sign-off; an uncovered one always does (a person judges the gaps).
+    else if (record.kind === 'review.submitted' && (detail.outcome === 'passed' || detail.outcome === 'uncovered')) start('confirm', at, 'acceptance')
     else if (record.kind === 'chain.finished' || record.kind === 'chain.rejected' || record.kind === 'review.started') stop('confirm', at)
   }
-  for (const at of open.values()) spans.push([at, end])
-  return spans
+  for (const wait of open.values()) spans.push({ ...wait, to: end })
+  return spans.filter(wait => wait.from < end).map(wait => ({ ...wait, to: Math.min(wait.to, end) })).sort((x, y) => x.from - y.from)
 }
 
 /**
@@ -68,7 +78,7 @@ export function chainMetrics({ audit }) {
   const bucket = at => Math.floor(at / MINUTE)
 
   const waiting = new Set()
-  for (const [from, to] of humanWaits(audit, last)) {
+  for (const { from, to } of humanWaits(audit, last)) {
     for (let minute = bucket(from); minute <= bucket(to); minute += 1) waiting.add(minute)
   }
   const total = bucket(last) - bucket(first) + 1

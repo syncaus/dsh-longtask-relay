@@ -855,12 +855,11 @@ const approveAllProposals = nodesOf(gateTree).find(node => node.type === 'button
 assert.ok(approveAllProposals, 'several verify proposals must offer one batch approval button')
 approveAllProposals.props.onClick()
 await new Promise(resolve => setImmediate(resolve))
-const batchCall = gateBoot.requests.find(entry => entry.endpoint === 'relay/decideVerifyProposals')
+const batchCall = gateBoot.requests.find(entry => entry.endpoint === 'relay/approveVerifyProposals')
 assert.ok(batchCall, 'batch approval must reach the Host')
-assert.equal(batchCall.args.approve, true)
 assert.equal(JSON.stringify(batchCall.args.items), JSON.stringify([
-  { featureId: 'F001', command: 'npm run check' },
-  { featureId: 'F002', command: 'npm run check2' },
+  { id: 'F001', seen: 'npm run check' },
+  { id: 'F002', seen: 'npm run check2' },
 ]))
 // A code blocker that merely points at a pending proposal is not counted twice.
 const guidanceCountBoot = boot({
@@ -1090,5 +1089,80 @@ const reviewedOnlyBoot = boot({ gates: { detail: { features: [acceptanceFeatures
 const reviewedOnlyPanel = reviewedOnlyBoot.registrations.find(entry => entry.options.name === 'main')
 const reviewedOnlyTree = await reviewedOnlyBoot.react.settle(reviewedOnlyPanel.component, {})
 assert.ok(!nodesOf(reviewedOnlyTree).some(node => node.type === 'button' && collectText(node).some(text => text.includes('acceptAllPartial'))), 'a review-accepted feature alone must not offer accept-all')
+
+// #120: reported problems on the chain page, the report form, feature failure counts, and the acceptance card.
+const problemsBoot = boot({
+  gates: {
+    chain: { status: 'active' },
+    detail: {
+      problems: [
+        { id: 'P1', what: 'average off by one', where: 'src/util.js average', evidence: 'n=3 returns 1', status: 'open', role: 'worker' },
+        { id: 'P2', what: 'old bug', where: '', evidence: '', status: 'decided', verdict: 'not_real', reason: 'checked' },
+      ],
+      features: [
+        { id: 'F001', title: 'first', passes: false, evidence: null, verify: 'npm test', coverage: 'full', acceptedBy: null,
+          attempts: { reviews: 2, verifies: 1, replans: 1, hold: 'replan' } },
+      ],
+    },
+  },
+})
+const problemsPanel = problemsBoot.registrations.find(entry => entry.options.name === 'main')
+let problemsTree = await problemsBoot.react.settle(problemsPanel.component, {})
+const problemsText = collectText(problemsTree)
+for (const key of ['problemsTitle', 'problemsNote', 'problemOpen', 'problemDecided', 'attemptsReplan']) {
+  assert.ok(problemsText.some(text => text.includes(key)), `the problems card must show ${key}`)
+}
+assert.ok(problemsText.some(text => text.includes('average off by one')), 'the open problem is listed with what is wrong')
+assert.ok(problemsText.some(text => text.includes('reviews 2') || text.includes('attemptsReviews')), 'the feature row shows its review send-backs')
+const reportInput = nodesOf(problemsTree).find(node => node.type === 'input' && node.props?.placeholder === 'reportProblemPlaceholder')
+assert.ok(reportInput, 'the chain page offers a problem report input')
+const reportForm = nodesOf(problemsTree).find(node => node.type === 'form' && collectText(node).includes('reportProblemButton'))
+assert.ok(reportForm, 'the report form renders a submit button')
+const reportButton = nodesOf(problemsTree).find(node => node.type === 'button' && collectText(node).includes('reportProblemButton'))
+assert.equal(reportButton.props.disabled, true, 'an empty problem is not submitted')
+reportForm.props.onSubmit({ preventDefault() {} })
+await new Promise(resolve => setImmediate(resolve))
+assert.equal(problemsBoot.requests.filter(request => request.endpoint === 'relay/reportProblem').length, 0, 'an empty report sends nothing')
+
+const acceptProblemsBoot = boot({
+  gates: {
+    chain: { status: 'awaiting_acceptance', featuresDone: 2, review: { round: 1, outcome: 'passed', summary: 'built as designed', submittedAt: '2026-12-23T00:00:00.000Z' } },
+    detail: { problems: [{ id: 'P9', what: 'still unverified', where: '', evidence: '', status: 'open', role: 'human' }] },
+  },
+})
+const acceptProblemsTree = await acceptProblemsBoot.react.settle(acceptProblemsBoot.registrations.find(entry => entry.options.name === 'main').component, {})
+const acceptProblemsText = collectText(acceptProblemsTree)
+assert.ok(acceptProblemsText.some(text => text.includes('openProblemsTitle')), 'the acceptance page lists unverified problems')
+assert.ok(acceptProblemsText.some(text => text.includes('P9 still unverified')), 'the unverified problem is named at acceptance')
+
+const doneProblemsBoot = boot({
+  gates: {
+    chain: { status: 'done', featuresDone: 2 },
+    detail: {
+      problems: [{ id: 'P1', what: 'old', where: '', evidence: '', status: 'decided', verdict: 'elsewhere', ref: 'issue-1' }],
+      defects: [{ id: 'D1', feature: 'F001', what: 'export loses the last row' }],
+    },
+  },
+})
+const doneProblemsTree = await doneProblemsBoot.react.settle(doneProblemsBoot.registrations.find(entry => entry.options.name === 'main').component, {})
+const doneProblemsText = collectText(doneProblemsTree)
+assert.ok(!nodesOf(doneProblemsTree).some(node => node.type === 'input' && node.props?.placeholder === 'reportProblemPlaceholder'), 'a finished chain has no ordinary problem report input')
+assert.ok(nodesOf(doneProblemsTree).some(node => node.type === 'input' && node.props?.placeholder === 'defectPlaceholder'), 'a finished chain takes defects found after acceptance')
+assert.ok(doneProblemsText.some(text => text.includes('defectsTitle')), 'the pane lists defects found after acceptance')
+assert.ok(doneProblemsText.some(text => text.includes('D1 · F001 · export loses the last row')), 'the defect is shown with its number and feature')
+const failedProblemsBoot = boot({ gates: { chain: { status: 'failed' }, detail: {} } })
+const failedProblemsTree = await failedProblemsBoot.react.settle(failedProblemsBoot.registrations.find(entry => entry.options.name === 'main').component, {})
+assert.ok(!nodesOf(failedProblemsTree).some(node => node.type === 'input' && node.props?.placeholder === 'defectPlaceholder'), 'a failed chain takes no defect')
+
+const verifyingBoot = boot({
+  gates: {
+    chain: { status: 'reviewing', review: { round: 1, outcome: 'passed', summary: 'as designed' } },
+    detail: { finishProgress: { done: 1, total: 3, command: 'npm test', failed: [{ features: ['F001'], exitCode: 1 }] } },
+  },
+})
+const verifyingText = collectText(await verifyingBoot.react.settle(verifyingBoot.registrations.find(entry => entry.options.name === 'main').component, {}))
+assert.ok(verifyingText.some(text => text.includes('finishVerifying')), 'the panel says it is running the final commands after the review')
+assert.ok(verifyingText.some(text => text.includes('1/3')), 'the panel shows how far the final run has got')
+assert.ok(verifyingText.some(text => text.includes('finishFailed')), 'the panel shows what failed so far in the final run')
 
 console.log('session tab render check passed: hook order holds, a read error clears after recovery, the launch dock starts the plan on record, deleted chains keep their tombstone, the panel shows the peak ratio, the account balance and chain cost, the sidebar attention bubble counts pending items, the gate cards render and act, the DSH port cards/status strip render, and partial acceptance follows the Host sign-off rules')

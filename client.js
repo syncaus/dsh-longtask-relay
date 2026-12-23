@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.13.2'
+const PLUGIN_VERSION = '1.14.0'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -339,6 +339,29 @@ const PLUGIN_VERSION = '1.13.2'
       acceptTitle: '待你验收',
       acceptChain: '确认完成',
       rejectChain: '驳回',
+      problemsTitle: '发现的问题',
+      problemsNote: '工作会话或评审查到、但不属于手头这项工作的毛病：记在这里由链头核实去向；不挡验收，没核实的会列在验收页和飞书卡上。',
+      problemsEmpty: '还没有上报的问题。',
+      reportProblemPlaceholder: '报一个问题：哪里不对（只要现象）',
+      reportProblemButton: '报问题',
+      defectsTitle: '验收后发现的缺陷',
+      defectPlaceholder: '记一个验收后发现的缺陷（写现象，知道是哪项功能就把编号写在最前面；只记录，用来看漏了多少）',
+      defectButton: '记缺陷',
+      reportedAs: '已记为 {id}',
+      problemOpen: '没核实',
+      problemDecided: '已核实',
+      problemNotReal: '不成立',
+      problemFeature: '本链功能',
+      problemElsewhere: '范围外',
+      openProblemsTitle: '还有没核实的问题：',
+      attemptsLabel: '失败计数',
+      attemptsReviews: '评审退回 {n} 次',
+      attemptsVerifies: '验证连败 {n} 次',
+      attemptsReplans: '重新规划 {n} 次',
+      attemptsReplan: '要重新规划',
+      attemptsAsk: '等你定',
+      finishVerifying: '收尾复验中',
+      finishFailed: '已有 {n} 项没过：{names}',
       rejectReason: '驳回理由（会发给链头会话）',
       attnAccept: '待你验收',
       attnReview: '评审会话未能启动',
@@ -432,6 +455,33 @@ const PLUGIN_VERSION = '1.13.2'
       modeClusterNote: '集群：先规划，再由你确认并行开多个会话',
       status_done: '已完成',
       status_failed: '失败',
+      execDoing: '正在执行',
+      execDoingHint: '会话正在推进任务',
+      execWaiting: '空闲，等待继续',
+      execWaitingHint: '当前没有会话在生成；可打开会话继续，或在需要时交接',
+      execUnloaded: '当前会话未加载',
+      execUnloadedHint: '打开当前会话后可继续推进',
+      execWorkers: '后台会话执行中',
+      execWorkersHint: '{n} 个后台会话正在并行推进',
+      execReviewing: '独立评审中',
+      execReviewingHint: '评审会话正在对照设计核验交付物',
+      execVerifying: '收尾复验中',
+      execVerifyingHint: '独立评审已通过，插件正在重跑验证命令',
+      execAccept: '等待你验收',
+      execAcceptHint: '评审已完成，确认后这条链才会真正结束',
+      execPlanning: '规划中',
+      execPlanningHint: '规划会话正在拆解需求，提交启动方案后由你确认',
+      execPaused: '已暂停',
+      execPausedHint: '暂停期间不会自动交接或推进',
+      execBlocked: '等待处理',
+      execBlockedHint: '需要先解除阻塞才能继续',
+      execDone: '任务已完成',
+      execDoneHint: '全部功能已通过、复验和验收',
+      execFailed: '任务失败',
+      execFailedHint: '这条链已失败，请查看错误信息',
+      execRunningSessions: '{n} 个会话运行中',
+      settingsFoldTitle: '验证命令与常设裁定（点击展开）',
+      quickActionsLabel: '待你处理',
       role_initializer: '初始化',
       role_worker: '执行',
       role_reviewer: '复核',
@@ -869,6 +919,29 @@ const PLUGIN_VERSION = '1.13.2'
       acceptTitle: 'Waiting for your acceptance',
       acceptChain: 'Confirm done',
       rejectChain: 'Reject',
+      problemsTitle: 'Reported problems',
+      problemsNote: 'Problems a working session or a reviewer saw outside the work at hand: the chain head verifies each; they do not hold acceptance, and the unverified ones are listed at acceptance and on the Feishu card.',
+      problemsEmpty: 'No problems reported yet.',
+      reportProblemPlaceholder: 'Report a problem: what is wrong',
+      reportProblemButton: 'Report',
+      defectsTitle: 'Defects found after acceptance',
+      defectPlaceholder: 'Record a defect found after acceptance (what is wrong; put the feature id first if you know it)',
+      defectButton: 'Record defect',
+      reportedAs: 'Recorded as {id}',
+      problemOpen: 'open',
+      problemDecided: 'decided',
+      problemNotReal: 'not real',
+      problemFeature: 'feature of this chain',
+      problemElsewhere: 'elsewhere',
+      openProblemsTitle: 'Problems not verified yet:',
+      attemptsLabel: 'Failures',
+      attemptsReviews: '{n} review send-back(s)',
+      attemptsVerifies: '{n} failed verify run(s) in a row',
+      attemptsReplans: '{n} replan(s)',
+      attemptsReplan: 'needs a replan',
+      attemptsAsk: 'waits for you',
+      finishVerifying: 'Final run after review',
+      finishFailed: '{n} failed so far: {names}',
       rejectReason: 'Why (sent to the chain head)',
       attnAccept: 'Waiting for your acceptance',
       attnReview: 'Review session failed to start',
@@ -962,6 +1035,33 @@ const PLUGIN_VERSION = '1.13.2'
       modeClusterNote: 'Cluster: plan first, then open several sessions in parallel',
       status_done: 'Done',
       status_failed: 'Failed',
+      execDoing: 'Running',
+      execDoingHint: 'A session is actively working on the task',
+      execWaiting: 'Idle, waiting to continue',
+      execWaitingHint: 'No session is generating right now; open the session to resume, or hand off when needed',
+      execUnloaded: 'Current session is not loaded',
+      execUnloadedHint: 'Open the current session to continue',
+      execWorkers: 'Background sessions running',
+      execWorkersHint: '{n} background sessions are working in parallel',
+      execReviewing: 'In independent review',
+      execReviewingHint: 'The reviewer is checking the delivery against the design',
+      execVerifying: 'Final verification',
+      execVerifyingHint: 'Review passed; the plugin is re-running the verify commands',
+      execAccept: 'Waiting for your acceptance',
+      execAcceptHint: 'Review is done; the chain finishes only after you confirm',
+      execPlanning: 'Planning',
+      execPlanningHint: 'The planning session is breaking down the request; you confirm the launch plan',
+      execPaused: 'Paused',
+      execPausedHint: 'No automatic handoff or progress while paused',
+      execBlocked: 'Needs attention',
+      execBlockedHint: 'Resolve the blocker to continue',
+      execDone: 'Completed',
+      execDoneHint: 'All features passed, re-verified and accepted',
+      execFailed: 'Failed',
+      execFailedHint: 'This chain failed; see the error details',
+      execRunningSessions: '{n} running sessions',
+      settingsFoldTitle: 'Verify commands and standing rulings (click to expand)',
+      quickActionsLabel: 'Needs you',
       role_initializer: 'Initializer',
       role_worker: 'Worker',
       role_reviewer: 'Reviewer',
@@ -1664,6 +1764,164 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
   .relay-audit-row { grid-template-columns: minmax(0, 1fr); row-gap: 1px; }
   .relay-field { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .relay-check-field { justify-content: flex-start; }
+}
+
+/* ==== 1.14 visual refresh: calmer surfaces, stronger hierarchy, clearer actions ==== */
+.relay-page, .relay-tab { background: radial-gradient(1100px 420px at 12% -8%, color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, transparent), transparent 70%), radial-gradient(900px 360px at 100% 0%, color-mix(in srgb, var(--dsw-alias-state-success-primary) 4%, transparent), transparent 68%), var(--dsw-alias-bg-base); }
+.relay-content { padding: 0 clamp(12px, 1.4vw, 20px) 24px; }
+.relay-scroll { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary) 35%, transparent) transparent; }
+.relay-head { position: sticky; top: 0; z-index: 30; margin: 0 calc(-1 * clamp(12px, 1.4vw, 20px)) var(--relay-gap); padding: 10px clamp(12px, 1.4vw, 20px); background: color-mix(in srgb, var(--dsw-alias-bg-base) 86%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2) 55%, transparent); backdrop-filter: blur(14px) saturate(1.15); }
+.relay-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.relay-brand-mark { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; color: var(--dsw-alias-label-primary-foreground); background: linear-gradient(135deg, var(--dsw-alias-brand-primary), color-mix(in srgb, var(--dsw-alias-state-business-primary) 72%, var(--dsw-alias-brand-primary))); box-shadow: 0 3px 10px color-mix(in srgb, var(--dsw-alias-brand-primary) 28%, transparent); }
+.relay-brand-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.relay-title { font-size: 19px; font-weight: 650; line-height: 23px; letter-spacing: -0.01em; }
+.relay-brand-sub { overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
+.relay-panel-tabs .relay-seg, .relay-rail-tools .relay-seg { padding: 2px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 72%, transparent); }
+.relay-panel-tabs .relay-seg-btn, .relay-rail-tools .relay-seg-btn { height: 22px; border-radius: 6px; }
+.relay-panel-tabs .relay-seg-btn.is-on, .relay-rail-tools .relay-seg-btn.is-on { background: var(--dsw-alias-bg-layer-1); box-shadow: 0 1px 3px color-mix(in srgb, #000 10%, transparent); }
+.relay-head-stat { height: 26px; border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 80%, transparent); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 78%, transparent); backdrop-filter: blur(8px); }
+
+.relay-card { padding: 14px; border-radius: 14px; border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 82%, transparent); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 96%, transparent); transition: border-color var(--relay-ease), box-shadow var(--relay-ease); }
+body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 14px rgba(0, 0, 0, 0.025); }
+.relay-card:hover { border-color: color-mix(in srgb, var(--dsw-alias-border-l3) 72%, var(--dsw-alias-border-l2)); }
+.relay-card-title { margin-bottom: 11px; letter-spacing: -0.005em; }
+.relay-card-sub { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 80%, transparent); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 17px; }
+
+.relay-kpis { gap: 10px; }
+.relay-kpi { position: relative; overflow: hidden; padding: 10px 12px 10px 15px; border-radius: 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--dsw-alias-bg-layer-2) 96%, var(--relay-kpi-hue, var(--dsw-alias-brand-primary)) 5%), var(--dsw-alias-bg-layer-2) 62%); transition: transform var(--relay-ease), box-shadow var(--relay-ease); }
+.relay-kpi::before { content: ''; position: absolute; top: 10px; bottom: 10px; left: 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--relay-kpi-hue, var(--dsw-alias-brand-primary)); opacity: 0.9; }
+.relay-kpi.is-success { --relay-kpi-hue: var(--dsw-alias-state-success-primary); }
+.relay-kpi.is-business { --relay-kpi-hue: var(--dsw-alias-state-business-primary); }
+.relay-kpi.is-brand { --relay-kpi-hue: var(--dsw-alias-brand-primary); }
+.relay-kpi.is-warn { --relay-kpi-hue: var(--dsw-alias-state-warn-primary); }
+.relay-kpi.is-error { --relay-kpi-hue: var(--dsw-alias-state-error-primary); }
+.relay-kpi:hover { transform: translateY(-1px); box-shadow: 0 5px 16px color-mix(in srgb, var(--relay-kpi-hue, var(--dsw-alias-brand-primary)) 10%, transparent); }
+.relay-kpi-value { font-size: 21px; font-weight: 650; }
+
+.relay-card.is-attn { padding: 14px 16px; border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 38%, var(--dsw-alias-border-l2)); background: linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, var(--dsw-alias-bg-layer-1)), var(--dsw-alias-bg-layer-1) 58%); }
+.relay-card.is-attn .relay-card-title-text { color: var(--dsw-alias-state-warn-primary); }
+.relay-card.is-attn .relay-card-title-text::before { content: ''; width: 7px; height: 7px; margin-right: 2px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent); }
+.relay-card.is-attn .relay-card-sub { color: var(--dsw-alias-state-warn-primary); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }
+.relay-attn-row { grid-template-columns: 92px minmax(0, 1fr) 16px; padding: 8px 8px; border-radius: 9px; }
+.relay-attn-item .relay-attn-row { padding: 8px 8px; }
+.relay-attn-item .relay-attn-kind { font-weight: 600; }
+.relay-attn-row.is-action:hover { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 9%, transparent); }
+.relay-attn-item.is-error .relay-attn-row.is-action:hover { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent); }
+.relay-attn-text { font-size: 12.5px; }
+
+.relay-split { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 14px; }
+.relay-rail { top: 58px; max-height: calc(100vh - 86px); border-radius: 14px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, transparent); backdrop-filter: blur(10px); }
+.relay-rail-tools { gap: 7px; }
+.relay-row { gap: 6px; padding: 9px 10px 10px 14px; border-radius: 10px; }
+.relay-row::before { left: 4px; width: 3px; border-radius: 3px; opacity: 0.75; }
+.relay-row:hover { background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 80%, transparent); }
+.relay-row.is-selected { border-color: color-mix(in srgb, var(--relay-hue) 32%, var(--dsw-alias-border-l2)); background: linear-gradient(135deg, color-mix(in srgb, var(--relay-hue) 8%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 70%); box-shadow: 0 2px 8px color-mix(in srgb, var(--relay-hue) 8%, transparent); }
+.relay-row.is-selected::before { opacity: 1; }
+.relay-row-title { font-size: 12.8px; font-weight: 600; }
+.relay-row-where { color: var(--dsw-alias-label-tertiary); }
+.relay-row-progress .relay-bar { height: 5px; }
+
+.relay-detail-hero { padding: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--relay-hue) 10%, var(--dsw-alias-bg-layer-1)), var(--dsw-alias-bg-layer-1) 50%); border-color: color-mix(in srgb, var(--relay-hue) 24%, var(--dsw-alias-border-l2)); }
+.relay-detail-title { margin-bottom: 7px; font-size: 18px; font-weight: 650; line-height: 25px; letter-spacing: -0.01em; }
+.relay-objective { margin-top: 8px; color: var(--dsw-alias-label-secondary); font-size: 12.8px; line-height: 19px; }
+.relay-metas { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-top: 12px; }
+.relay-meta { padding: 7px 10px; border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent); transition: transform var(--relay-ease), background-color var(--relay-ease); }
+.relay-meta:hover { transform: translateY(-1px); background: var(--dsw-alias-bg-layer-2); }
+.relay-meta-value { font-size: 15px; font-weight: 650; }
+.relay-facts { margin-top: 12px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--dsw-alias-border-l2) 85%, transparent); gap: 6px 12px; }
+.relay-detail-sections { position: sticky; top: 58px; z-index: 12; width: fit-content; max-width: 100%; padding: 3px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 11px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 88%, transparent); backdrop-filter: blur(10px); }
+.relay-detail-sections .relay-seg { padding: 1px; }
+.relay-detail-sections .relay-seg-btn { height: 28px; padding: 0 12px; }
+.relay-detail-sections .relay-seg-btn.is-on { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-2)); box-shadow: 0 1px 3px color-mix(in srgb, #000 8%, transparent); }
+.relay-detail-sections .relay-seg-count { color: var(--dsw-alias-label-secondary); }
+
+.relay-feature { align-items: start; column-gap: 10px; padding: 10px 10px; border-top: none; border-radius: 10px; transition: background-color var(--relay-ease), box-shadow var(--relay-ease); }
+.relay-feature:first-child { padding-top: 10px; }
+.relay-feature + .relay-feature { margin-top: 3px; }
+.relay-feature:hover { background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 70%, transparent); }
+.relay-feature.is-hold { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 6%, transparent); box-shadow: inset 3px 0 0 var(--dsw-alias-state-warn-primary); }
+.relay-check { font-size: 13px; line-height: 18px; }
+.relay-feature.is-open .relay-check { color: var(--dsw-alias-brand-primary); }
+.relay-feature-title { color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 550; line-height: 18px; }
+.relay-feature.is-done .relay-feature-title { color: var(--dsw-alias-label-secondary); font-weight: 500; }
+.relay-feature-tags { gap: 5px; }
+.relay-problems-card { border-left: 3px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-border-l2)); }
+.relay-problems-card .relay-launch-group { padding: 8px 0; }
+.relay-gate.is-warn, .relay-gate.is-error, .relay-gate.is-success { border-left-width: 3px; }
+
+.relay-btn { border-radius: 8px; transition: border-color var(--relay-ease), background-color var(--relay-ease), color var(--relay-ease), transform var(--relay-ease), box-shadow var(--relay-ease); }
+.relay-btn:hover:not(:disabled) { transform: translateY(-0.5px); }
+.relay-btn.is-cta { background: linear-gradient(135deg, var(--dsw-alias-button-primary-fill), color-mix(in srgb, var(--dsw-alias-button-primary-fill) 82%, var(--dsw-alias-brand-primary))); box-shadow: 0 3px 10px color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent); }
+.relay-btn.is-cta:hover:not(:disabled) { box-shadow: 0 4px 14px color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent); }
+.relay-input { border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 74%, var(--dsw-alias-bg-base)); transition: border-color var(--relay-ease), box-shadow var(--relay-ease); }
+.relay-input:focus { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); outline: none; }
+.relay-danger-zone { margin-top: 4px; border-style: dashed; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 3%, var(--dsw-alias-bg-layer-1)); }
+.relay-chip { border-radius: 6px; }
+
+@container relay (max-width: 900px) {
+  .relay-split { grid-template-columns: minmax(230px, 270px) minmax(0, 1fr); gap: 12px; }
+  .relay-kpi-value { font-size: 19px; }
+}
+@container relay (max-width: 760px) {
+  .relay-head { position: static; padding-top: 12px; }
+  .relay-rail { position: static; max-height: 320px; }
+  .relay-detail-sections { position: static; }
+  .relay-brand-sub { display: none; }
+}
+@container relay (max-width: 520px) {
+  .relay-content { padding-left: 10px; padding-right: 10px; }
+  .relay-card { padding: 12px; border-radius: 12px; }
+  .relay-detail-hero { padding: 13px; }
+  .relay-detail-title { font-size: 16px; }
+  .relay-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .relay-page .relay-kpi:first-child { grid-column: 1 / -1; }
+  .relay-feature { grid-template-columns: 16px 40px minmax(0, 1fr); column-gap: 7px; padding: 9px 6px; }
+  .relay-attn-row { grid-template-columns: minmax(0, 1fr) 14px; }
+  .relay-attn-item .relay-attn-row { padding: 8px 4px; }
+}
+.relay-exec { --relay-exec-tone: var(--dsw-alias-brand-primary); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--relay-exec-tone) 26%, var(--dsw-alias-border-l2)); border-radius: 11px; background: linear-gradient(135deg, color-mix(in srgb, var(--relay-exec-tone) 8%, var(--dsw-alias-bg-layer-2)), color-mix(in srgb, var(--dsw-alias-bg-layer-2) 92%, transparent)); }
+.relay-exec.is-success { --relay-exec-tone: var(--dsw-alias-state-success-primary); }
+.relay-exec.is-warn { --relay-exec-tone: var(--dsw-alias-state-warn-primary); }
+.relay-exec.is-error { --relay-exec-tone: var(--dsw-alias-state-error-primary); }
+.relay-exec.is-muted { --relay-exec-tone: var(--dsw-alias-label-tertiary); }
+.relay-exec-main { flex: 1 1 240px; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.relay-exec-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--relay-exec-tone); box-shadow: 0 0 0 4px color-mix(in srgb, var(--relay-exec-tone) 16%, transparent); }
+.relay-exec.is-success .relay-exec-dot, .relay-exec.is-brand .relay-exec-dot { animation: relay-exec-pulse 2s ease-out infinite; }
+@keyframes relay-exec-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--relay-exec-tone) 34%, transparent); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .relay-exec-dot { animation: none !important; } }
+.relay-exec-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.relay-exec-title { color: var(--relay-exec-tone); font-size: 13px; font-weight: 650; line-height: 18px; }
+.relay-exec-hint { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 16px; overflow-wrap: anywhere; }
+.relay-exec-side { flex: 0 1 230px; min-width: 160px; display: flex; flex-direction: column; gap: 6px; }
+.relay-exec-progress-top { display: flex; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; }
+.relay-exec-side .relay-bar { height: 6px; }
+.relay-exec-side .relay-bar-fill { background: var(--relay-exec-tone); }
+@container relay (max-width: 520px) {
+  .relay-exec { padding: 9px 10px; gap: 8px 12px; }
+  .relay-exec-side { flex: 1 1 100%; }
+}
+[data-relay-card] { scroll-margin-top: 100px; }
+[data-relay-card]:empty { display: none; }
+.relay-quick-bar { position: sticky; top: 58px; z-index: 14; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-border-l2)); border-radius: 11px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent); backdrop-filter: blur(12px); box-shadow: 0 2px 10px color-mix(in srgb, #000 7%, transparent); }
+.relay-quick-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-weight: 650; white-space: nowrap; }
+.relay-quick-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.relay-quick-btn { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, var(--dsw-alias-border-l2)); border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 22px; white-space: nowrap; cursor: pointer; transition: transform var(--relay-ease), background-color var(--relay-ease); }
+.relay-quick-btn.is-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-error-primary); }
+.relay-quick-btn:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, var(--dsw-alias-bg-layer-1)); }
+.relay-quick-btn.is-error:hover { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 13%, var(--dsw-alias-bg-layer-1)); }
+.relay-detail.has-quick .relay-detail-sections { top: 104px; }
+.relay-fold { padding: 0; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, var(--dsw-alias-bg-layer-2)); }
+.relay-fold-summary { display: flex; align-items: center; gap: 8px; padding: 11px 14px; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: 18px; list-style: none; cursor: pointer; user-select: none; }
+.relay-fold-summary::-webkit-details-marker { display: none; }
+.relay-fold-summary::before { content: '▸'; flex: none; color: var(--dsw-alias-label-tertiary); font-size: 11px; transition: transform var(--relay-ease); }
+.relay-fold[open] > .relay-fold-summary::before { transform: rotate(90deg); }
+.relay-fold[open] > .relay-fold-summary { border-bottom: 1px solid var(--dsw-alias-border-l1); }
+.relay-fold > .relay-card { margin: 0; padding: 12px 14px; border: none; border-radius: 0; background: transparent; box-shadow: none; }
+.relay-fold > .relay-card + .relay-card { border-top: 1px dashed var(--dsw-alias-border-l2); }
+@container relay (max-width: 760px) {
+  .relay-quick-bar { position: static; }
+  .relay-detail.has-quick .relay-detail-sections { top: auto; }
+  [data-relay-card] { scroll-margin-top: 12px; }
 }
 `
 
@@ -2678,14 +2936,24 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           // The plugin's own run outranks whatever the session wrote as evidence.
           const run = feature.verification ?? null
           const acceptable = onAccept !== undefined && showsCoverage
-          return h('li', { className: `relay-feature${feature.passes ? ' is-done' : ''}` },
+          const attempts = feature.attempts && typeof feature.attempts === 'object' ? feature.attempts : null
+          const attemptChips = attempts === null
+            ? null
+            : [
+              (attempts.reviews ?? 0) > 0 ? t('attemptsReviews').replace('{n}', String(attempts.reviews)) : null,
+              (attempts.verifies ?? 0) > 0 ? t('attemptsVerifies').replace('{n}', String(attempts.verifies)) : null,
+              (attempts.replans ?? 0) > 0 ? t('attemptsReplans').replace('{n}', String(attempts.replans)) : null,
+              attempts.hold === 'replan' ? t('attemptsReplan') : attempts.hold === 'ask' ? t('attemptsAsk') : null,
+            ].filter(Boolean)
+          return h('li', { className: `relay-feature${feature.passes ? ' is-done' : ' is-open'}${attempts?.hold === 'replan' || attempts?.hold === 'ask' ? ' is-hold' : ''}` },
             h('span', { className: 'relay-check', 'aria-hidden': true }, feature.passes ? '✓' : '○'),
             h('span', { className: 'relay-mono' }, feature.id),
             h('div', { className: 'relay-feature-body' },
               h('span', { className: 'relay-feature-title' }, feature.title),
-              showsCoverage || accepted || owner !== null || acceptable || run !== null
+              showsCoverage || accepted || owner !== null || acceptable || run !== null || (attemptChips !== null && attemptChips.length > 0)
                 ? h('div', { className: 'relay-feature-tags' },
                   showsCoverage ? h('span', { className: 'relay-chip is-warn' }, label('coverage', coverage)) : null,
+                  ...(attemptChips ?? []).map(text => h('span', { key: text, className: `relay-chip${text === t('attemptsReplan') || text === t('attemptsAsk') ? ' is-warn' : ''}` }, text)),
                   run === null
                     ? null
                     : h('span', {
@@ -3171,6 +3439,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           const reviewing = chain.status === 'reviewing'
           const awaiting = chain.status === 'awaiting_acceptance'
           const failedStart = chain.status === 'paused' && chain.pausedBy === 'review-failed'
+          const verifyingAfterReview = reviewing && (review?.outcome === 'passed' || review?.outcome === 'uncovered' || review?.skipped === 'unavailable')
+          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status === 'open')
           if (!reviewing && !awaiting && !failedStart && (review === null || review.outcome !== 'failed')) return null
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
           const reviewer = sessions.find(session => session.sessionId === review?.sessionId) ?? null
@@ -3185,9 +3455,17 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
           const textOnlyFeatures = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true && feature.verifyTextOnly === true)
           const acceptedRests = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true
             && typeof feature.coverage === 'string' && feature.coverage !== 'full' && coverageAccepted(feature))
+          // #121 M1: what failed so far in the final run, as the pane shows it while the rest still runs.
+          const failedNames = [...new Set((Array.isArray(detail.finishProgress?.failed) ? detail.finishProgress.failed : [])
+            .flatMap(item => (Array.isArray(item?.features) && item.features.length > 0 ? item.features : ['整体验证'])))]
+          const failedSoFar = failedNames.length === 0 ? '' : ` · ${t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))}`
           return h('section', { className: `relay-card relay-gate${awaiting ? ' is-success' : reviewing ? '' : ' is-warn'}` },
             h(CardTitle, { sub: t('reviewRound').replace('{n}', round) }, awaiting ? t('acceptTitle') : t('reviewTitle')),
-            reviewing ? h('div', { className: 'relay-text' }, t('reviewRunning')) : null,
+            reviewing
+              ? h('div', { className: 'relay-text' }, verifyingAfterReview
+                ? `${t('finishVerifying')}${detail.finishProgress ? ` ${detail.finishProgress.done}/${detail.finishProgress.total}${failedSoFar}` : ''}`
+                : t('reviewRunning'))
+              : null,
             awaiting && review?.outcome === 'passed' ? h('div', { className: 'relay-text' }, t('reviewPassed')) : null,
             !reviewing && !awaiting && review?.outcome === 'failed' ? h('div', { className: 'relay-text' }, t('reviewFailedNote')) : null,
             notes.map(note => h('div', { key: note, className: 'relay-text is-warn' }, note)),
@@ -3205,6 +3483,9 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
               : h('div', { className: 'relay-text is-warn' }, `${t('acceptedRestsTitle')} ${acceptedRests.map(feature => `${feature.id} ${feature.title ?? ''}（${feature.coverage}，${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('acceptedByHuman')}）${feature.rest && typeof feature.rest === 'object' ? `${feature.rest.what} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}` : t('restMissing')}`).join('；')}`),
             typeof review?.summary === 'string' && review.summary.length > 0
               ? h('div', { className: 'relay-feature-line' }, h('span', {}, review.summary))
+              : null,
+            awaiting && openProblems.length > 0
+              ? h('div', { className: 'relay-text is-warn' }, `${t('openProblemsTitle')} ${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)
               : null,
             counts === null
               ? null
@@ -3716,10 +3997,9 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   className: 'relay-btn is-small is-primary',
                   disabled: busy,
                   onClick: () => {
-                    void onAct('relay/decideVerifyProposals', {
+                    void onAct('relay/approveVerifyProposals', {
                       chainId: chain.chainId,
-                      items: verifyProposals.map(entry => ({ featureId: entry.id, command: entry.command })),
-                      approve: true,
+                      items: verifyProposals.map(entry => ({ id: entry.id, seen: entry.command })),
                     })
                   },
                 }, t('verifyProposalApproveAll').replace('{count}', String(verifyProposals.length))))
@@ -3784,6 +4064,67 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             h('div', { className: 'relay-actions' },
               h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids, confirm: true }) } }, t('rulingsConfirmAll')),
             ),
+          )
+        }
+
+        /** #120 1.2: reported problems of the chain, and the form a human reports one from. */
+        function ProblemsCard({ chain, detail, onAct, busy }) {
+          const [what, setWhat] = useState('')
+          const problems = Array.isArray(detail.problems) ? detail.problems : []
+          const defects = Array.isArray(detail.defects) ? detail.defects : []
+          const isDone = chain.status === 'done'
+          // #121 M3: a finished chain takes defects found after acceptance; a failed one takes none.
+          const canReport = chain.status !== 'failed'
+          const reportPlaceholder = isDone ? t('defectPlaceholder') : t('reportProblemPlaceholder')
+          const reportLabel = isDone ? t('defectButton') : t('reportProblemButton')
+          const outcome = problem => problem.status !== 'decided'
+            ? t('problemOpen')
+            : problem.verdict === 'not_real'
+              ? `${t('problemNotReal')}${problem.reason ? `：${problem.reason}` : ''}`
+              : problem.verdict === 'feature'
+                ? `${t('problemFeature')} ${problem.feature ?? ''}`
+                : `${t('problemElsewhere')} ${problem.ref ?? ''}`
+          return h('section', { className: 'relay-card relay-problems-card' },
+            h(CardTitle, { sub: String(problems.length) }, t('problemsTitle')),
+            h('div', { className: 'relay-text' }, t('problemsNote')),
+            problems.length === 0
+              ? h('div', { className: 'relay-text' }, t('problemsEmpty'))
+              : problems.map(problem => h('div', { key: problem.id, className: 'relay-launch-group' },
+                h('div', { className: 'relay-text' },
+                  h('span', { className: 'relay-mono' }, problem.id),
+                  ` ${problem.what ?? ''}`,
+                  problem.where ? ` (${problem.where})` : '',
+                ),
+                h('span', { className: `relay-chip ${problem.status === 'open' ? 'is-warn' : 'is-success'}` }, problem.status === 'decided' ? `${t('problemDecided')} · ${outcome(problem)}` : outcome(problem)),
+              )),
+            isDone
+              ? h('div', { className: 'relay-launch-group' },
+                h('div', { className: 'relay-text' }, `${t('defectsTitle')} · ${defects.length}`),
+                defects.slice(-12).map(defect => h('div', { key: `defect:${defect.id}`, className: 'relay-text is-warn' },
+                  `${defect.id}${defect.feature ? ` · ${defect.feature}` : ''} · ${String(defect.what ?? '').slice(0, 200)}`)),
+              )
+              : null,
+            canReport
+              ? h('form', {
+                className: 'relay-finish',
+                onSubmit: (event) => {
+                  event.preventDefault()
+                  const text = what.trim()
+                  if (text.length === 0) return
+                  setWhat('')
+                  void onAct('relay/reportProblem', { chainId: chain.chainId, what: text })
+                },
+              },
+                h('input', {
+                  className: 'relay-input',
+                  value: what,
+                  placeholder: reportPlaceholder,
+                  'aria-label': reportPlaceholder,
+                  onChange: event => setWhat(event.target.value),
+                }),
+                h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || what.trim().length === 0 }, reportLabel),
+              )
+              : null,
           )
         }
 
@@ -4035,8 +4376,63 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             { id: 'docs', label: t('docs') },
             { id: 'audit', label: t('audit') },
           ]
-          return h('div', { className: `relay-detail is-${chain.status}` },
-            h('section', { className: 'relay-card' },
+          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status !== 'decided').length
+          const runningSessions = sessions.filter(session => stateOf(session) === 'running').length
+          const finishProgress = detail.finishProgress ?? null
+          let execution
+          if (isDone) execution = { tone: 'success', title: t('execDone'), hint: t('execDoneHint') }
+          else if (chain.status === 'failed') execution = { tone: 'error', title: t('execFailed'), hint: errorOf(chain) ?? t('execFailedHint') }
+          else if (isPaused) execution = { tone: 'warn', title: t('execPaused'), hint: blocker?.action ?? t('execPausedHint') }
+          else if (isPlanning) execution = { tone: 'warn', title: t('execPlanning'), hint: t('execPlanningHint') }
+          else if (underReview && (chain.finishing === true || finishProgress !== null)) execution = { tone: 'brand', title: t('execVerifying'), hint: t('execVerifyingHint') }
+          else if (chain.status === 'reviewing') execution = { tone: 'brand', title: t('execReviewing'), hint: t('execReviewingHint') }
+          else if (chain.status === 'awaiting_acceptance') execution = { tone: 'success', title: t('execAccept'), hint: t('execAcceptHint') }
+          else if (blocker !== null) execution = { tone: 'error', title: t('execBlocked'), hint: blocker.action ?? blocker.kind ?? t('execBlockedHint') }
+          else if (phase !== null) execution = { tone: 'warn', title: t(phase), hint: chain.readyAt || chain.wrapupAt ? stamp(chain.readyAt ?? chain.wrapupAt) : t('execDoingHint') }
+          else if (currentState === 'running') execution = { tone: 'success', title: t('execDoing'), hint: t('execDoingHint') }
+          else if (runningSessions > 0) execution = { tone: 'success', title: t('execWorkers'), hint: t('execWorkersHint').replace('{n}', String(runningSessions)) }
+          else if (currentState === 'idle') execution = { tone: 'muted', title: t('execWaiting'), hint: t('execWaitingHint') }
+          else if (currentState === 'unloaded' || current === null) execution = { tone: 'muted', title: t('execUnloaded'), hint: t('execUnloadedHint') }
+          else execution = { tone: 'brand', title: t('execDoing'), hint: t('execDoingHint') }
+          const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true).length
+          const pendingProposals = (Array.isArray(detail.verifyProposals) ? detail.verifyProposals.length : 0)
+            + (Array.isArray(detail.sourceReleases) ? detail.sourceReleases.length : 0)
+            + (Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes.length : 0)
+          const blockedWorkers = sessions.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
+          const quickActions = []
+          const quick = (key, label, tone = 'warn') => quickActions.push({ key, label, tone })
+          if (detail.tamperDetail !== null && detail.tamperDetail !== undefined) quick('tamper', t('tamperChip'), 'error')
+          if (chain.status === 'awaiting_acceptance' || (isPaused && chain.pausedBy === 'review-failed')) quick('review', chain.status === 'awaiting_acceptance' ? t('acceptTitle') : t('reviewTitle'))
+          if (pendingCommands > 0) quick('commands', `${t('commandsTitle')} ${pendingCommands}`)
+          if (pendingProposals > 0) quick('proposals', `${t('proposalsTitle')} ${pendingProposals}`)
+          if (detail.sourcesView?.needsConfirm != null) quick('sources', t('sourcesTitle'))
+          if (detail.originGapsPending != null) quick('origin', t('originTitle'))
+          if (detail.projectDefaultsPending != null) quick('defaults', t('defaultsTitle'))
+          if ((chain.rulingsPendingUserVisible ?? 0) > 0) quick('rulings', t('rulingsTitle'))
+          if (openProblems > 0) quick('problems', `${t('problemsTitle')} ${openProblems}`)
+          if (blockedWorkers > 0) quick('workers', `${t('workerBlockersTitle')} ${blockedWorkers}`)
+          if (isPlanning) quick('launch', t('launchTitle'))
+          if (finishable) quick('finish', t('finishChain'))
+          const jumpTo = (key) => {
+            try {
+              const page = document.querySelector('.relay-page')
+              const target = (page ?? document).querySelector(`[data-relay-card="${key}"]`)
+              target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+            } catch { /* the shell may not offer scrolling */ }
+          }
+          return h('div', { className: `relay-detail is-${chain.status}${quickActions.length > 0 ? ' has-quick' : ''}` },
+            quickActions.length === 0
+              ? null
+              : h('div', { className: 'relay-quick-bar', role: 'navigation', 'aria-label': t('quickActionsLabel') },
+                h('span', { className: 'relay-quick-label' }, t('quickActionsLabel')),
+                h('div', { className: 'relay-quick-list' }, quickActions.map(item => h('button', {
+                  key: item.key,
+                  type: 'button',
+                  className: `relay-quick-btn is-${item.tone}`,
+                  onClick: () => jumpTo(item.key),
+                }, item.label))),
+              ),
+            h('section', { className: 'relay-card relay-detail-hero' },
               h('div', { className: 'relay-detail-head' },
                 h('div', { className: 'relay-detail-main' },
                   h('h3', { className: 'relay-detail-title' }, chain.title || chain.chainId),
@@ -4052,6 +4448,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                       ? null
                       : h('span', { className: `relay-status is-${blocker.kind === 'external' ? 'failed' : 'paused'}` }, label('blocker', blocker.kind)),
                     head.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
+                    openProblems > 0 ? h('span', { className: 'relay-status is-warn' }, `${t('problemsTitle')} ${openProblems}`) : null,
                   ),
                 ),
                 h('div', { className: 'relay-actions' },
@@ -4092,7 +4489,23 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   }, `${t('raiseHandoffLimit')} +8`),
                 ),
               ),
-              h('p', { className: 'relay-text' }, chain.objective),
+              h('div', { className: `relay-exec is-${execution.tone}` },
+                h('div', { className: 'relay-exec-main' },
+                  h('span', { className: 'relay-exec-dot', 'aria-hidden': true }),
+                  h('div', { className: 'relay-exec-text' },
+                    h('span', { className: 'relay-exec-title' }, execution.title),
+                    h('span', { className: 'relay-exec-hint' }, execution.hint),
+                  ),
+                ),
+                h('div', { className: 'relay-exec-side' },
+                  h('div', { className: 'relay-exec-progress-top' },
+                    h('span', {}, `${t('progress')} ${done}/${total}`),
+                    runningSessions > 0 ? h('span', {}, t('execRunningSessions').replace('{n}', String(runningSessions))) : null,
+                  ),
+                  h(Bar, { done, total }),
+                ),
+              ),
+              h('p', { className: 'relay-text relay-objective' }, chain.objective),
               // An initializing chain is not stuck: the list is editable until the
               // first relay_checkpoint freezes it. Without this line the status
               // chip is the only signal, and it reads as "nothing is happening".
@@ -4110,7 +4523,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 ),
               blocker === null
                 ? null
-                : h('div', { className: `relay-blocker is-${blocker.kind}` },
+                : h('div', { className: `relay-blocker is-${blocker.kind}`, 'data-relay-card': 'blocker' },
                   h('span', { className: 'relay-blocker-kind' }, label('blocker', blocker.kind)),
                   h('span', { className: 'relay-blocker-text' }, blocker.action ?? ''),
                   blocker.who ? h('span', { className: 'relay-tag' }, blocker.who) : null,
@@ -4119,7 +4532,7 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                   : h(BlockerActions, { chainId: chain.chainId, sessionId: null, blocker, busy, onAct, targetSessionId: chain.currentSessionId ?? null }),
                 ),
               finishable
-                ? h(FinishForm, { busy, onFinish: (evidence) => { void onAct('relay/finishChain', { chainId: chain.chainId, evidence }) } })
+                ? h('div', { 'data-relay-card': 'finish' }, h(FinishForm, { busy, onFinish: (evidence) => { void onAct('relay/finishChain', { chainId: chain.chainId, evidence }) } }))
                 : null,
               h('div', { className: 'relay-metas' },
                 metas.map(meta => h('div', { key: meta.label, className: `relay-meta is-${meta.tone}` },
@@ -4162,21 +4575,27 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
                 ),
               ),
             ),
-            detail.tamperDetail === null || detail.tamperDetail === undefined
+            // Everything that waits for the reader (approval, input, a decision) sits directly under the hero and is
+            // reachable from the quick-action bar; settings that are rarely edited fold away here as well.
+            h('div', { 'data-relay-card': 'tamper' }, detail.tamperDetail === null || detail.tamperDetail === undefined
               ? null
-              : h(TamperCard, { chain, detail, onAct, busy }),
-            h(ReviewCard, { chain, detail, onAct, busy }),
-            h(CommandsCard, { chain, detail, onAct, busy }),
-            h(VerifyCard, { chain, detail, onAct, busy }),
-            h(SourcesCard, { chain, detail, onAct, busy }),
-            h(OriginCard, { chain, detail, onAct, busy }),
+              : h(TamperCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'review' }, h(ReviewCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'commands' }, h(CommandsCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'sources' }, h(SourcesCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'origin' }, h(OriginCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'defaults' }, h(DefaultsCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'proposals' }, h(ProposalsCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'rulings' }, h(RulingsCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'problems' }, h(ProblemsCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'workers' }, h(WorkerBlockersCard, { chain, detail, onAct, busy })),
+            h('div', { 'data-relay-card': 'launch' }, isPlanning ? h(LaunchCard, { chain, detail, onAct, busy }) : h(WaitingGroupsCard, { chain, detail, onAct, busy })),
+            h('details', { className: 'relay-card relay-fold', 'data-relay-card': 'settings' },
+              h('summary', { className: 'relay-fold-summary' }, t('settingsFoldTitle')),
+              h(VerifyCard, { chain, detail, onAct, busy }),
+              h(StandingCard, { chain, detail, onAct, busy }),
+            ),
             h(ContinuityCard, { detail }),
-            h(DefaultsCard, { chain, detail, onAct, busy }),
-            h(ProposalsCard, { chain, detail, onAct, busy }),
-            h(RulingsCard, { chain, detail, onAct, busy }),
-            h(WorkerBlockersCard, { chain, detail, onAct, busy }),
-            isPlanning ? h(LaunchCard, { chain, detail, onAct, busy }) : h(WaitingGroupsCard, { chain, detail, onAct, busy }),
-            h(StandingCard, { chain, detail, onAct, busy }),
             h('section', { className: 'relay-card' },
               h(CardTitle, { icon: true, sub: `${chain.handoffCount ?? 0}/${handoffCap} ${t('statHandoffs')}` }, t('track')),
               sessions.length === 0
@@ -5504,8 +5923,11 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
             h('div', { className: 'relay-scroll' },
               h('div', { className: 'relay-content' },
                 h('div', { className: 'relay-head' },
-                  h('div', { className: 'relay-head-main' },
-                    h('h2', { className: 'relay-title' }, t('panel')),
+              h('div', { className: 'relay-head-main' },
+                    h('div', { className: 'relay-brand' },
+                      h('span', { className: 'relay-brand-mark', 'aria-hidden': true }, h(RelayIcon, { size: 18 })),
+                      h('h2', { className: 'relay-title' }, t('panel')),
+                    ),
                     // The chain / trash switch belongs to the title line: it
                     // changes what the whole page lists, so it must not cost a
                     // row of its own above the first card.
