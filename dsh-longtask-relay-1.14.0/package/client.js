@@ -2293,6 +2293,227 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRecAudit": "审计记录",
           "rpRecSessions": "会话轨迹",
           "rpNoSessions": "还没有会话记录。",
+          "role_head": "主线",
+          "rpRecGroupProgress": "进度与交接",
+          "rpRecGroupPlan": "计划与决定",
+          "rpRecGroupAudit": "审计",
+          "rpRecGroupSessions": "会话轨迹",
+          "rpRecProgress": "进度",
+          "rpRecHandoff": "交接说明",
+          "rpRecHistory": "交接历史",
+          "rpRecPlan": "计划",
+          "rpRecSpec": "需求说明",
+          "rpRecDecisions": "决定",
+          "rpRecTraps": "踩坑",
+          "rpRecRulings": "常设裁定",
+          "rpRecEmptyProgress": "还没有进度记录",
+          "rpRecEmptyHandoff": "还没有交接说明",
+          "rpRecEmptyHistory": "还没有交接历史",
+          "rpRecEmptyPlan": "还没有计划",
+          "rpRecEmptySpec": "还没有需求说明",
+          "rpRecEmptyDecisions": "还没有决策记录",
+          "rpRecEmptyTraps": "还没有踩坑记录",
+          "rpRecSearchPlaceholder": "跨文档搜索：进度、交接、计划、决定、踩坑、审计",
+          "rpRecSearch": "搜索",
+          "rpRecSearching": "搜索中…",
+          "rpRecSearchClear": "清除搜索",
+          "rpRecSearchResults": "搜索结果",
+          "rpRecSearchNone": "没有匹配的内容",
+          "rpRecSearchCount": "{n} 处匹配",
+          "rpRecSearchShown": "显示 {returned} / {total} 处",
+          "rpRecSearchTruncated": "匹配较多，只显示前 {n} 处；缩小关键词能看得更准",
+          "rpRecSearchHint": "输入关键词搜索跨文档内容，命中项会标明来源文档，点击即可跳转。",
+          "rpRecSearchFailed": "搜索失败",
+          "rpRecSearchSource": "来源",
+          "rpCopyPath": "复制路径",
+          "rpCopied": "已复制",
+          "rpRecRulingsNote": "整条链有效的长期指令。保存后会通知正在运行的会话并写审计；清空保存可取消。",
+          "rpRecRulingsPlaceholder": "例如：测试全绿可直接推 main",
+          "rpRecRulingsSave": "保存裁定",
+          "rpRecRulingsSaved": "常设裁定已保存",
+          "rpRecRulingsCurrent": "当前文本",
+          "rpRecRulingsNone": "还没有常设裁定，可在下方填写。",
+          "rpRecRulingsUpdatedAt": "最近保存：{time}",
+          "rpRecRulingsCount": "{n} / 4000",
+          "rpActorHuman": "你",
+          "rpActorSystem": "系统",
+          "rpActorHost": "宿主",
+          "rpActorSession": "会话",
+          "rpRecAuditAll": "全部",
+          "rpRecAuditKey": "关键",
+          "rpRecAuditIssues": "异常",
+          "rpRecAuditCount": "共 {n} 条",
+          "rpRecAuditShown": "已显示 {n} 条",
+          "rpRecAuditLoadMore": "加载更多",
+          "rpRecAuditLoading": "正在读取审计记录…",
+          "rpRecAuditLoadingMore": "正在加载…",
+          "rpRecAuditNoMore": "已经到最早的记录（最多读 500 条）",
+          "rpRecAuditRaw": "原始记录与字段",
+          "rpRecAuditRawKind": "原始 kind",
+          "rpRecAuditFields": "字段",
+          "rpRecAuditNoDetail": "没有附加字段",
+          "rpRecAuditFilterEmpty": "这个分类下没有记录",
+          "rpRecAuditFailed": "读取审计记录失败",
+          "rpRecAuditMax": "已显示最新 {n} 条（单次最多 500 条）",
+          "rpRecAuditCommands": "条命令",
+          "rpRecAuditGroups": "组",
+          "rpGoalNone": "无目标",
+          "rpGoalRounds": "{started}/{max} 轮",
+          "rpSessionCurrent": "当前",
+          "rpSessionGoal": "目标阶段",
+          "rpSessionContext": "上下文占用",
+          "rpSessionPeak": "峰值",
+          "rpSessionCompactions": "压缩次数",
+          "rpSessionRetire": "退役原因",
+          "rpSessionNotRetired": "—",
+          "rpAudit_approval_decided_by_head": "链头裁定审批",
+          "rpAudit_approval_remote": "远程审批请求",
+          "rpAudit_approval_told_head": "已告知链头审批",
+          "rpAudit_blocker_answered": "已回复阻塞",
+          "rpAudit_blocker_auto_picked": "自动采用推荐项",
+          "rpAudit_blocker_needs_user_words": "阻塞等你处理",
+          "rpAudit_blocker_user_said": "你回复了阻塞",
+          "rpAudit_chain_awaiting_acceptance": "等待验收",
+          "rpAudit_chain_budget_stopped": "预算到顶停止",
+          "rpAudit_chain_busy_stuck": "忙碌卡住",
+          "rpAudit_chain_context": "上下文快照",
+          "rpAudit_chain_deleted": "删除链",
+          "rpAudit_chain_final_failed": "最终复验失败",
+          "rpAudit_chain_finish_held": "收尾暂缓",
+          "rpAudit_chain_finish_nudged": "提醒收尾",
+          "rpAudit_chain_finish_requested": "发起收尾",
+          "rpAudit_chain_head_gone": "链头会话丢失",
+          "rpAudit_chain_head_stopped": "链头会话停止",
+          "rpAudit_chain_rejected": "验收驳回",
+          "rpAudit_chain_restored": "恢复链",
+          "rpAudit_cluster_auto_launch": "自动启动并行组",
+          "rpAudit_cluster_auto_launch_failed": "自动启动失败",
+          "rpAudit_cluster_branch_ahead": "分支有未合并提交",
+          "rpAudit_cluster_branch_gone": "分支已消失",
+          "rpAudit_cluster_candidate_checked": "检查提交候选",
+          "rpAudit_cluster_candidate_committed": "提交候选改动",
+          "rpAudit_cluster_cleanup_failed": "清理工作树失败",
+          "rpAudit_cluster_cleanup_incomplete": "工作树清理未完成",
+          "rpAudit_cluster_cleanup_reclaimed": "回收工作树清理",
+          "rpAudit_cluster_cleanup_skipped": "跳过工作树清理",
+          "rpAudit_cluster_conflict_early": "发现文件冲突",
+          "rpAudit_cluster_group_failed": "并行组失败",
+          "rpAudit_cluster_group_launched": "并行组已启动",
+          "rpAudit_cluster_group_reopened": "并行组已重开",
+          "rpAudit_cluster_group_waiting": "并行组等待启动",
+          "rpAudit_cluster_launched": "并行组已启动",
+          "rpAudit_cluster_merge_conflict": "合并冲突",
+          "rpAudit_cluster_merge_reopened": "合并后重开",
+          "rpAudit_cluster_merged": "并行组已合并",
+          "rpAudit_cluster_proposed": "提交启动方案",
+          "rpAudit_cluster_worktree_created": "创建工作树",
+          "rpAudit_cluster_worktree_removed": "移除工作树",
+          "rpAudit_commands_approved": "批准验证命令",
+          "rpAudit_continuity_updated": "更新连续性笔记",
+          "rpAudit_coverage_accepted": "接受部分验证",
+          "rpAudit_coverage_capped": "覆盖率封顶",
+          "rpAudit_defaults_applied": "采用项目默认值",
+          "rpAudit_defaults_changed": "项目默认值变更",
+          "rpAudit_defaults_found": "发现项目默认值",
+          "rpAudit_defaults_ignored": "忽略项目默认值",
+          "rpAudit_defaults_invalid": "项目默认值无效",
+          "rpAudit_defect_reported": "登记验收后缺陷",
+          "rpAudit_delegation_dequeued": "子会话出队",
+          "rpAudit_delegation_queued": "子会话排队",
+          "rpAudit_delegation_unqueued": "取消子会话排队",
+          "rpAudit_feature_review_adopted": "采用功能评审结论",
+          "rpAudit_feature_review_deferred": "功能评审延后",
+          "rpAudit_feature_review_disputed": "功能评审有争议",
+          "rpAudit_feature_review_failed": "功能评审未通过",
+          "rpAudit_feature_review_orphaned": "功能评审会话失联",
+          "rpAudit_feature_review_passed": "功能评审通过",
+          "rpAudit_feature_review_reused": "复用功能评审",
+          "rpAudit_feature_review_scope": "功能评审范围",
+          "rpAudit_feature_review_skipped": "跳过功能评审",
+          "rpAudit_feature_review_stale": "功能评审已过期",
+          "rpAudit_feature_review_started": "功能评审开始",
+          "rpAudit_feature_review_superseded": "功能评审被替代",
+          "rpAudit_feature_review_timeout": "功能评审超时",
+          "rpAudit_feature_environment_suspected": "怀疑环境问题",
+          "rpAudit_feature_precondition": "功能前置条件",
+          "rpAudit_feature_regressed": "功能回归失败",
+          "rpAudit_feature_replan_asked": "请求重新规划",
+          "rpAudit_feature_replan_decided": "已决定重新规划",
+          "rpAudit_feature_replan_needed": "需要重新规划",
+          "rpAudit_feature_replanned": "已重新规划",
+          "rpAudit_feature_unverified_reset": "重置未验证的通过状态",
+          "rpAudit_feature_verify_proposed": "提议验证命令",
+          "rpAudit_feature_verify_set": "修改验证命令",
+          "rpAudit_features_fingerprint_restored": "恢复功能清单指纹",
+          "rpAudit_goal_released": "释放目标",
+          "rpAudit_handoff_first_edit": "交接后首次编辑",
+          "rpAudit_handoff_foreground": "前台交接",
+          "rpAudit_handoff_hosted": "托管交接",
+          "rpAudit_handoff_hosted_refused": "托管交接被拒",
+          "rpAudit_handoff_waiting": "等待交接",
+          "rpAudit_mapping_review_restarted": "重启映射评审",
+          "rpAudit_mapping_review_skipped": "跳过映射评审",
+          "rpAudit_mapping_review_started": "映射评审开始",
+          "rpAudit_mapping_review_superseded": "映射评审被替代",
+          "rpAudit_mapping_review_unopened": "映射评审未开启",
+          "rpAudit_plan_checks_ran": "运行计划检查",
+          "rpAudit_problems_decided": "已裁定上报问题",
+          "rpAudit_problems_reported": "上报问题",
+          "rpAudit_review_carry_dropped": "终审沿用结论失效",
+          "rpAudit_review_conclude_failed": "评审结论写入失败",
+          "rpAudit_review_failed": "评审失败",
+          "rpAudit_review_main_submitted": "主评审已提交",
+          "rpAudit_review_part_started": "分项评审开始",
+          "rpAudit_review_part_submitted": "分项评审已提交",
+          "rpAudit_review_part_waiting": "分项评审等待中",
+          "rpAudit_review_parts_resumed": "分项评审已恢复",
+          "rpAudit_review_requested": "请求评审",
+          "rpAudit_review_restarted": "重启评审",
+          "rpAudit_review_resumed": "评审已恢复",
+          "rpAudit_review_skipped": "跳过评审",
+          "rpAudit_review_started": "评审开始",
+          "rpAudit_review_submitted": "评审已提交",
+          "rpAudit_review_superseded": "评审被替代",
+          "rpAudit_review_waiting": "等待评审",
+          "rpAudit_rulings_recorded": "登记裁定",
+          "rpAudit_rulings_set": "设置常设裁定",
+          "rpAudit_session_model": "切换模型",
+          "rpAudit_session_note": "给会话留言",
+          "rpAudit_session_permission_denied": "权限预设被拒",
+          "rpAudit_sources_absent": "来源文档缺失",
+          "rpAudit_sources_absent_confirmed": "确认来源缺失",
+          "rpAudit_sources_confirmed": "确认来源基线",
+          "rpAudit_sources_drops_confirmed": "确认来源排除项",
+          "rpAudit_sources_excluded": "登记来源排除项",
+          "rpAudit_sources_ledger_ignored": "忽略来源台账",
+          "rpAudit_sources_origin_gaps": "来源缺口",
+          "rpAudit_sources_release_proposed": "提议解除来源约束",
+          "rpAudit_truth_committed": "提交真理源",
+          "rpAudit_truth_sealed": "封存真理源",
+          "rpAudit_truth_tampered": "真理源被篡改",
+          "rpAudit_upkeep_ran": "例行维护",
+          "rpAudit_verify_baseline": "验证基线试跑",
+          "rpAudit_verify_baseline_skipped": "跳过基线试跑",
+          "rpAudit_verify_final": "最终复验",
+          "rpAudit_verify_final_moved": "最终复验顺延",
+          "rpAudit_verify_final_skipped": "跳过最终复验",
+          "rpAudit_verify_flaky": "验证偶发失败",
+          "rpAudit_verify_full_timed": "整体校验超时",
+          "rpAudit_verify_full_waived": "豁免整体校验",
+          "rpAudit_verify_full_waiver_set": "记录整体校验豁免",
+          "rpAudit_verify_held": "验证暂缓",
+          "rpAudit_verify_held_dropped": "暂缓验证取消",
+          "rpAudit_verify_held_failed": "暂缓验证失败",
+          "rpAudit_verify_held_passed": "暂缓验证通过",
+          "rpAudit_verify_ran": "运行验证命令",
+          "rpAudit_verify_remote_waived": "豁免远程门禁",
+          "rpAudit_verify_text_only": "仅文本校验",
+          "rpAudit_verify_uncovered": "验证未覆盖项",
+          "rpAudit_verify_waited": "等待验证",
+          "rpAudit_worker_answered": "已回复子会话阻塞",
+          "rpAudit_worker_reply_dispatched": "回复已送达子会话",
+          "rpAudit_worker_retired": "子会话退役",
+          "rpAudit_worker_returned": "子会话交还功能",
           "rpSessionRunning": "运行中",
           "rpSessionIdle": "空闲",
           "rpSessionRetired": "已退役",
@@ -2690,6 +2911,227 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRecAudit": "Audit log",
           "rpRecSessions": "Session track",
           "rpNoSessions": "No sessions recorded yet.",
+          "role_head": "Mainline",
+          "rpRecGroupProgress": "Progress & handoff",
+          "rpRecGroupPlan": "Plan & decisions",
+          "rpRecGroupAudit": "Audit",
+          "rpRecGroupSessions": "Session track",
+          "rpRecProgress": "Progress",
+          "rpRecHandoff": "Handoff brief",
+          "rpRecHistory": "Handoff history",
+          "rpRecPlan": "Plan",
+          "rpRecSpec": "Spec",
+          "rpRecDecisions": "Decisions",
+          "rpRecTraps": "Traps",
+          "rpRecRulings": "Standing rulings",
+          "rpRecEmptyProgress": "No progress notes yet",
+          "rpRecEmptyHandoff": "No handoff brief yet",
+          "rpRecEmptyHistory": "No handoff history yet",
+          "rpRecEmptyPlan": "No plan yet",
+          "rpRecEmptySpec": "No spec yet",
+          "rpRecEmptyDecisions": "No decisions recorded yet",
+          "rpRecEmptyTraps": "No traps recorded yet",
+          "rpRecSearchPlaceholder": "Search progress, handoffs, plan, decisions, traps, audit",
+          "rpRecSearch": "Search",
+          "rpRecSearching": "Searching…",
+          "rpRecSearchClear": "Clear search",
+          "rpRecSearchResults": "Search results",
+          "rpRecSearchNone": "Nothing matches",
+          "rpRecSearchCount": "{n} matches",
+          "rpRecSearchShown": "Showing {returned} / {total}",
+          "rpRecSearchTruncated": "Many matches; only the first {n} are shown. Narrow the keywords for precision.",
+          "rpRecSearchHint": "Search across documents. Each hit names its source document; click it to jump there.",
+          "rpRecSearchFailed": "Search failed",
+          "rpRecSearchSource": "Source",
+          "rpCopyPath": "Copy path",
+          "rpCopied": "Copied",
+          "rpRecRulingsNote": "Long-lived instructions for the whole chain. Saving notifies live sessions and is audited; save an empty text to clear it.",
+          "rpRecRulingsPlaceholder": "e.g. push to main when all tests pass",
+          "rpRecRulingsSave": "Save rulings",
+          "rpRecRulingsSaved": "Standing rulings saved",
+          "rpRecRulingsCurrent": "Current text",
+          "rpRecRulingsNone": "No standing rulings yet; write them below.",
+          "rpRecRulingsUpdatedAt": "Last saved: {time}",
+          "rpRecRulingsCount": "{n} / 4000",
+          "rpActorHuman": "You",
+          "rpActorSystem": "System",
+          "rpActorHost": "Host",
+          "rpActorSession": "Session",
+          "rpRecAuditAll": "All",
+          "rpRecAuditKey": "Key",
+          "rpRecAuditIssues": "Issues",
+          "rpRecAuditCount": "{n} records",
+          "rpRecAuditShown": "{n} shown",
+          "rpRecAuditLoadMore": "Load more",
+          "rpRecAuditLoading": "Reading the audit log…",
+          "rpRecAuditLoadingMore": "Loading…",
+          "rpRecAuditNoMore": "Oldest records reached (up to 500 are read)",
+          "rpRecAuditRaw": "Raw record and fields",
+          "rpRecAuditRawKind": "Raw kind",
+          "rpRecAuditFields": "Fields",
+          "rpRecAuditNoDetail": "No extra fields",
+          "rpRecAuditFilterEmpty": "No records in this category",
+          "rpRecAuditFailed": "Could not read the audit log",
+          "rpRecAuditMax": "Newest {n} records shown (500 at most per read)",
+          "rpRecAuditCommands": "commands",
+          "rpRecAuditGroups": "groups",
+          "rpGoalNone": "No goal",
+          "rpGoalRounds": "{started}/{max} rounds",
+          "rpSessionCurrent": "Current",
+          "rpSessionGoal": "Goal phase",
+          "rpSessionContext": "Context used",
+          "rpSessionPeak": "Peak",
+          "rpSessionCompactions": "Compactions",
+          "rpSessionRetire": "Retire reason",
+          "rpSessionNotRetired": "—",
+          "rpAudit_approval_decided_by_head": "Head decided approval",
+          "rpAudit_approval_remote": "Remote approval requested",
+          "rpAudit_approval_told_head": "Head notified of approval",
+          "rpAudit_blocker_answered": "Blocker answered",
+          "rpAudit_blocker_auto_picked": "Recommended option auto-picked",
+          "rpAudit_blocker_needs_user_words": "Blocker needs your words",
+          "rpAudit_blocker_user_said": "You answered a blocker",
+          "rpAudit_chain_awaiting_acceptance": "Awaiting acceptance",
+          "rpAudit_chain_budget_stopped": "Stopped at budget limit",
+          "rpAudit_chain_busy_stuck": "Stuck while busy",
+          "rpAudit_chain_context": "Context snapshot",
+          "rpAudit_chain_deleted": "Chain deleted",
+          "rpAudit_chain_final_failed": "Final verification failed",
+          "rpAudit_chain_finish_held": "Finish held",
+          "rpAudit_chain_finish_nudged": "Finish nudged",
+          "rpAudit_chain_finish_requested": "Finish requested",
+          "rpAudit_chain_head_gone": "Head session gone",
+          "rpAudit_chain_head_stopped": "Head session stopped",
+          "rpAudit_chain_rejected": "Acceptance rejected",
+          "rpAudit_chain_restored": "Chain restored",
+          "rpAudit_cluster_auto_launch": "Auto-launched groups",
+          "rpAudit_cluster_auto_launch_failed": "Auto-launch failed",
+          "rpAudit_cluster_branch_ahead": "Branch has unmerged commits",
+          "rpAudit_cluster_branch_gone": "Branch gone",
+          "rpAudit_cluster_candidate_checked": "Candidate changes checked",
+          "rpAudit_cluster_candidate_committed": "Candidate changes committed",
+          "rpAudit_cluster_cleanup_failed": "Worktree cleanup failed",
+          "rpAudit_cluster_cleanup_incomplete": "Worktree cleanup incomplete",
+          "rpAudit_cluster_cleanup_reclaimed": "Worktree cleanup reclaimed",
+          "rpAudit_cluster_cleanup_skipped": "Worktree cleanup skipped",
+          "rpAudit_cluster_conflict_early": "File conflict found",
+          "rpAudit_cluster_group_failed": "Group failed",
+          "rpAudit_cluster_group_launched": "Group launched",
+          "rpAudit_cluster_group_reopened": "Group reopened",
+          "rpAudit_cluster_group_waiting": "Group waiting to launch",
+          "rpAudit_cluster_launched": "Groups launched",
+          "rpAudit_cluster_merge_conflict": "Merge conflict",
+          "rpAudit_cluster_merge_reopened": "Reopened after merge",
+          "rpAudit_cluster_merged": "Group merged",
+          "rpAudit_cluster_proposed": "Launch plan proposed",
+          "rpAudit_cluster_worktree_created": "Worktree created",
+          "rpAudit_cluster_worktree_removed": "Worktree removed",
+          "rpAudit_commands_approved": "Verify commands approved",
+          "rpAudit_continuity_updated": "Continuity notes updated",
+          "rpAudit_coverage_accepted": "Partial coverage accepted",
+          "rpAudit_coverage_capped": "Coverage capped",
+          "rpAudit_defaults_applied": "Project defaults applied",
+          "rpAudit_defaults_changed": "Project defaults changed",
+          "rpAudit_defaults_found": "Project defaults found",
+          "rpAudit_defaults_ignored": "Project defaults ignored",
+          "rpAudit_defaults_invalid": "Project defaults invalid",
+          "rpAudit_defect_reported": "Post-acceptance defect reported",
+          "rpAudit_delegation_dequeued": "Worker dequeued",
+          "rpAudit_delegation_queued": "Worker queued",
+          "rpAudit_delegation_unqueued": "Worker removed from queue",
+          "rpAudit_feature_review_adopted": "Feature review adopted",
+          "rpAudit_feature_review_deferred": "Feature review deferred",
+          "rpAudit_feature_review_disputed": "Feature review disputed",
+          "rpAudit_feature_review_failed": "Feature review failed",
+          "rpAudit_feature_review_orphaned": "Feature reviewer orphaned",
+          "rpAudit_feature_review_passed": "Feature review passed",
+          "rpAudit_feature_review_reused": "Feature review reused",
+          "rpAudit_feature_review_scope": "Feature review scope",
+          "rpAudit_feature_review_skipped": "Feature review skipped",
+          "rpAudit_feature_review_stale": "Feature review stale",
+          "rpAudit_feature_review_started": "Feature review started",
+          "rpAudit_feature_review_superseded": "Feature review superseded",
+          "rpAudit_feature_review_timeout": "Feature review timed out",
+          "rpAudit_feature_environment_suspected": "Environment issue suspected",
+          "rpAudit_feature_precondition": "Feature precondition",
+          "rpAudit_feature_regressed": "Feature regressed",
+          "rpAudit_feature_replan_asked": "Replan requested",
+          "rpAudit_feature_replan_decided": "Replan decided",
+          "rpAudit_feature_replan_needed": "Replan needed",
+          "rpAudit_feature_replanned": "Feature replanned",
+          "rpAudit_feature_unverified_reset": "Unverified pass reset",
+          "rpAudit_feature_verify_proposed": "Verify command proposed",
+          "rpAudit_feature_verify_set": "Verify command changed",
+          "rpAudit_features_fingerprint_restored": "Feature fingerprint restored",
+          "rpAudit_goal_released": "Goal released",
+          "rpAudit_handoff_first_edit": "First edit after handoff",
+          "rpAudit_handoff_foreground": "Foreground handoff",
+          "rpAudit_handoff_hosted": "Hosted handoff",
+          "rpAudit_handoff_hosted_refused": "Hosted handoff refused",
+          "rpAudit_handoff_waiting": "Waiting to hand off",
+          "rpAudit_mapping_review_restarted": "Mapping review restarted",
+          "rpAudit_mapping_review_skipped": "Mapping review skipped",
+          "rpAudit_mapping_review_started": "Mapping review started",
+          "rpAudit_mapping_review_superseded": "Mapping review superseded",
+          "rpAudit_mapping_review_unopened": "Mapping review not opened",
+          "rpAudit_plan_checks_ran": "Plan checks ran",
+          "rpAudit_problems_decided": "Reported problem decided",
+          "rpAudit_problems_reported": "Problem reported",
+          "rpAudit_review_carry_dropped": "Final-review carry dropped",
+          "rpAudit_review_conclude_failed": "Review conclusion write failed",
+          "rpAudit_review_failed": "Review failed",
+          "rpAudit_review_main_submitted": "Main review submitted",
+          "rpAudit_review_part_started": "Review part started",
+          "rpAudit_review_part_submitted": "Review part submitted",
+          "rpAudit_review_part_waiting": "Review part waiting",
+          "rpAudit_review_parts_resumed": "Review parts resumed",
+          "rpAudit_review_requested": "Review requested",
+          "rpAudit_review_restarted": "Review restarted",
+          "rpAudit_review_resumed": "Review resumed",
+          "rpAudit_review_skipped": "Review skipped",
+          "rpAudit_review_started": "Review started",
+          "rpAudit_review_submitted": "Review submitted",
+          "rpAudit_review_superseded": "Review superseded",
+          "rpAudit_review_waiting": "Waiting for review",
+          "rpAudit_rulings_recorded": "Rulings recorded",
+          "rpAudit_rulings_set": "Standing rulings set",
+          "rpAudit_session_model": "Model switched",
+          "rpAudit_session_note": "Note left for session",
+          "rpAudit_session_permission_denied": "Permission preset denied",
+          "rpAudit_sources_absent": "Source documents missing",
+          "rpAudit_sources_absent_confirmed": "Missing sources confirmed",
+          "rpAudit_sources_confirmed": "Source baseline confirmed",
+          "rpAudit_sources_drops_confirmed": "Source exclusions confirmed",
+          "rpAudit_sources_excluded": "Source excluded",
+          "rpAudit_sources_ledger_ignored": "Source ledger ignored",
+          "rpAudit_sources_origin_gaps": "Source gaps",
+          "rpAudit_sources_release_proposed": "Source release proposed",
+          "rpAudit_truth_committed": "Truth source committed",
+          "rpAudit_truth_sealed": "Truth source sealed",
+          "rpAudit_truth_tampered": "Truth source tampered",
+          "rpAudit_upkeep_ran": "Upkeep ran",
+          "rpAudit_verify_baseline": "Baseline verification trial",
+          "rpAudit_verify_baseline_skipped": "Baseline trial skipped",
+          "rpAudit_verify_final": "Final verification",
+          "rpAudit_verify_final_moved": "Final verification deferred",
+          "rpAudit_verify_final_skipped": "Final verification skipped",
+          "rpAudit_verify_flaky": "Verification was flaky",
+          "rpAudit_verify_full_timed": "Full verification timed out",
+          "rpAudit_verify_full_waived": "Full verification waived",
+          "rpAudit_verify_full_waiver_set": "Full-check waiver recorded",
+          "rpAudit_verify_held": "Verification held",
+          "rpAudit_verify_held_dropped": "Held verification dropped",
+          "rpAudit_verify_held_failed": "Held verification failed",
+          "rpAudit_verify_held_passed": "Held verification passed",
+          "rpAudit_verify_ran": "Verify commands ran",
+          "rpAudit_verify_remote_waived": "Remote gate waived",
+          "rpAudit_verify_text_only": "Text-only check",
+          "rpAudit_verify_uncovered": "Verification uncovered items",
+          "rpAudit_verify_waited": "Waited for verification",
+          "rpAudit_worker_answered": "Worker blocker answered",
+          "rpAudit_worker_reply_dispatched": "Reply delivered to worker",
+          "rpAudit_worker_retired": "Worker retired",
+          "rpAudit_worker_returned": "Worker returned features",
           "rpSessionRunning": "running",
           "rpSessionIdle": "idle",
           "rpSessionRetired": "retired",
@@ -3265,6 +3707,60 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-session-meta { flex: 1; color: var(--text-2); }
 .rp-session-badge { flex: none; }
 .rp-rec-empty { padding: 22px; text-align: center; color: var(--text-3); font-size: 12.5px; }
+.rp-doc-file { font-family: var(--mono); font-size: 11px; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 6px; }
+.rp-doc-meta { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 65%; }
+.rp-doc-meta .rp-doc-path { margin-left: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-copy-path { flex: none; }
+.rp-md h3 { font-size: 13px; margin: 13px 0 4px; color: var(--text); font-weight: 650; }
+.rp-md h4 { font-size: 12.5px; margin: 12px 0 4px; color: var(--text); font-weight: 650; }
+.rp-md ol { margin: 2px 0 10px; padding-left: 22px; }
+.rp-md blockquote { margin: 6px 0 10px; padding: 6px 12px; border-left: 3px solid var(--border-2); color: var(--text-3); }
+.rp-md hr { border: none; border-top: 1px solid var(--border); margin: 14px 0; }
+.rp-md a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.rp-md strong { color: var(--text); font-weight: 650; }
+.rp-md em { font-style: italic; }
+.rp-rec-tools { flex-wrap: wrap; }
+.rp-rec-tools .rp-search-box { min-width: 220px; }
+.rp-rec-tools .rp-btn { flex: none; }
+.rp-rulings-form { display: flex; flex-direction: column; gap: 8px; }
+.rp-rulings-input { min-height: 150px; line-height: 1.7; resize: vertical; }
+.rp-rulings-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rp-rulings-note { font-size: 12px; line-height: 1.6; }
+.rp-rulings-note.rp-ok { color: var(--green); }
+.rp-rulings-note.rp-err { color: var(--red); }
+.rp-rec-filter-bar { margin: 4px 0 8px; }
+.rp-audit-list, .rp-rec-hits { list-style: none; margin: 0; padding: 0; }
+.rp-audit-line { align-items: flex-start; }
+.rp-audit-summary { color: var(--text-2); overflow-wrap: anywhere; }
+.rp-audit-line.is-error .rp-audit-summary strong { color: var(--red); }
+.rp-audit-line.is-key .rp-audit-summary strong { color: var(--green); }
+.rp-audit-line.is-warn .rp-audit-summary strong { color: var(--amber); }
+.rp-audit-detail { margin-top: 4px; }
+.rp-audit-detail > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-3); user-select: none; }
+.rp-audit-detail > summary::-webkit-details-marker { display: none; }
+.rp-audit-detail > summary::before { content: '▸'; font-size: 10px; transition: transform .15s; }
+.rp-audit-detail[open] > summary::before { transform: rotate(90deg); }
+.rp-audit-detail > summary:hover { color: var(--text-2); }
+.rp-audit-raw { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-family: var(--mono); font-size: 11.5px; line-height: 1.65; color: var(--text-2); overflow-wrap: anywhere; }
+.rp-audit-json { margin: 6px 0 0; padding: 0; border: none; background: none; white-space: pre-wrap; max-height: 240px; overflow: auto; font-family: var(--mono); font-size: 11.5px; line-height: 1.6; color: var(--text-2); }
+.rp-audit-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding-top: 12px; }
+.rp-session-card { padding: 13px 0; }
+.rp-session-card + .rp-session-card { border-top: 1px solid var(--border); }
+.rp-session-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.rp-session-role { font-size: 13px; font-weight: 650; color: var(--text); }
+.rp-session-id { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.rp-session-open { margin-left: auto; }
+.rp-session-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px 14px; margin-top: 10px; }
+.rp-session-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rp-session-stat-k { font-size: 11px; color: var(--text-3); }
+.rp-session-stat-v { font-size: 12.5px; color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.rp-session-extra { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
+.rp-rec-hits { margin-top: 2px; }
+.rp-hit-li + .rp-hit-li { border-top: 1px solid var(--border); }
+.rp-hit { display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 10px 4px; border: none; background: none; text-align: left; color: var(--text-2); border-radius: 7px; }
+.rp-hit:hover { background: var(--surface-2); }
+.rp-hit-where { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.rp-hit-text { font-size: 12.5px; line-height: 1.65; color: var(--text-2); overflow-wrap: anywhere; }
 
 /* ───────── drawer ───────── */
 .rp-drawer-scrim { position: absolute; inset: 0; z-index: 40; background: rgba(0, 0, 0, .55); }
@@ -4695,25 +5191,67 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** Audit kind in plain language; new kinds use the rpAudit_ table. */
+        const rpAuditKind = (kind) => {
+          if (typeof kind !== 'string' || kind.length === 0) return ''
+          const key = `rpAudit_${kind.replace(/[^A-Za-z0-9]/g, '_')}`
+          return ALL_STRINGS[key] === undefined ? label('audit', kind) : t(key)
+        }
+
         /** One readable line for an audit record. */
         function auditDetail(record) {
           const detail = record.detail ?? {}
           const joined = parts => parts.filter(part => typeof part === 'string' && part.length > 0).join(' ')
+          const text = (value, max = 180) => {
+            if (typeof value !== 'string') return ''
+            const clean = value.replace(/\s+/g, ' ').trim()
+            return clean.length > max ? `${clean.slice(0, max)}…` : clean
+          }
+          const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').join(', ') : ''
+          const count = (value, unit) => Array.isArray(value) ? `${value.length} ${unit}` : ''
+          const roundOutcome = [detail.round !== undefined ? `${t('reviewRound').replace('{n}', String(detail.round))}` : '', detail.outcome !== undefined ? label('verdict', detail.outcome) || String(detail.outcome) : '', detail.counts ? Object.entries(detail.counts).filter(([, value]) => typeof value === 'number' && value > 0).map(([key, value]) => `${key} ${value}`).join(' · ') : '']
           switch (record.kind) {
-            case 'chain.started': return `${t('auditMaxHandoffs')} ${detail.maxHandoffs ?? '?'}`
-            case 'chain.finished': return detail.evidence ?? ''
-            case 'feature.passed': return joined([detail.id, label('coverage', detail.coverage)])
-            case 'feature.reopened': return detail.id ?? ''
+            case 'chain.started': return joined([`${t('auditMaxHandoffs')} ${detail.maxHandoffs ?? '?'}`, detail.mode === 'cluster' ? 'cluster' : ''])
+            case 'chain.finished': return text(detail.evidence)
+            case 'chain.finish-requested': return joined([detail.featuresTotal !== undefined ? `${detail.featuresTotal} ${t('rpFeatures')}` : '', text(detail.evidence)])
+            case 'chain.finish-nudged': return text(detail.why ?? detail.reason)
+            case 'chain.paused':
+            case 'chain.resumed': return text(detail.reason ?? detail.why)
+            case 'feature.passed': return joined([detail.id, label('coverage', detail.coverage), text(detail.evidence)])
+            case 'feature.reopened': return joined([detail.id, detail.by ? `← ${detail.by}` : '', text(detail.verdict)])
+            case 'feature.regressed': return joined([detail.id, detail.command ? text(detail.command, 120) : '', detail.exitCode !== undefined ? `exit ${detail.exitCode}` : ''])
             case 'feature.assigned': return `${detail.id} → ${typeof detail.to === 'string' ? shortId(detail.to) : t('unassigned')}`
             case 'feature.added': return joined([detail.id, detail.reason])
+            case 'feature.verify-set': return joined([ids(detail.ids), text(detail.command, 120)])
+            case 'feature.verify-proposed': return joined([count(detail.proposals, t('rpFeatures')), text(detail.command, 120)])
+            case 'feature-review.started': return joined([detail.id, typeof detail.sessionId === 'string' ? shortId(detail.sessionId) : ''])
+            case 'feature-review.passed': return joined([detail.id, text(detail.summary)])
+            case 'feature-review.failed': return joined([detail.id, text(detail.verdict), Array.isArray(detail.findings) ? text(detail.findings.join('；')) : ''])
+            case 'feature-review.scope': return joined([detail.id, text(detail.readScope ?? '')])
+            case 'feature-review.reused': return joined([detail.id, text(detail.why)])
+            case 'feature-review.deferred': return joined([detail.id, text(detail.waitingFor)])
+            case 'feature-review.stale': return joined([detail.id, t('rpAudit_feature_review_stale')])
+            case 'feature-review.disputed': return joined([detail.id, text(detail.reason)])
             case 'delegation.created': return `${shortId(detail.childSessionId)}: ${(detail.features ?? []).join(', ')}`
+            case 'delegation.queued': return joined([(detail.features ?? []).join(', '), detail.position !== undefined ? `#${detail.position}` : ''])
             case 'delegation.failed': return detail.error ?? ''
-            case 'blocker.set': return joined([label('blocker', detail.kind), detail.action])
+            case 'delegation.reclaimed': return `${shortId(detail.sessionId)}: ${(detail.features ?? []).join(', ')}`
+            case 'blocker.set': return joined([label('blocker', detail.kind), text(detail.action)])
+            case 'blocker.cleared': return joined([label('blocker', detail.kind), text(detail.note ?? detail.why)])
+            case 'blocker.answered': return joined([detail.choice !== undefined ? String(detail.choice) : '', text(detail.action)])
+            case 'blocker.auto-picked': return joined([text(detail.action), text(detail.why)])
             case 'goal.seeded': return `${detail.rounds ?? '?'} ${t('rounds')}`
-            case 'goal.inherited': return `${detail.rounds ?? '?'} ${t('rounds')}`
-            case 'goal.held':
+            case 'goal.inherited': return joined([`${detail.rounds ?? '?'} ${t('rounds')}`, typeof detail.from === 'string' ? shortId(detail.from) : ''])
+            case 'goal.paused':
+            case 'goal.held': return joined([shortId(detail.sessionId), text(detail.why)])
+            case 'goal.resumed':
+            case 'goal.completed':
+            case 'goal.released': return shortId(detail.sessionId)
             case 'plan.inherited': return shortId(detail.sessionId)
             case 'session.permission': return `${shortId(detail.sessionId)}: ${detail.preset ?? ''}`
+            case 'session.continued': return joined([shortId(detail.sessionId), detail.feature ?? '', detail.manual === true ? 'manual' : ''])
+            case 'session.model': return joined([shortId(detail.sessionId), text(detail.model ?? detail.to ?? '')])
+            case 'session.note': return joined([shortId(detail.to), detail.chars !== undefined ? `${detail.chars}` : ''])
             case 'supervisor.decision': return joined([
               label('act', detail.action),
               label('reason', detail.reason ?? detail.by),
@@ -4722,6 +5260,64 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'handoff.started': return joined([`${shortId(detail.from)} →`, label('reason', detail.reason)])
             case 'handoff.completed': return `${shortId(detail.from)} → ${shortId(detail.to)}`
             case 'handoff.failed': return detail.error ?? ''
+            case 'verify.ran': return joined([count(detail.features, t('rpFeatures')), count(detail.runs, 'runs')])
+            case 'verify.baseline': return joined([text(detail.command, 110), detail.exitCode !== undefined ? `exit ${detail.exitCode}` : '', typeof detail.durationMs === 'number' ? `${Math.round(detail.durationMs / 100) / 10}s` : ''])
+            case 'verify.final': return count(detail.runs, 'runs')
+            case 'verify.full-timed': return joined([text(detail.command, 110), detail.exitCode !== undefined ? `exit ${detail.exitCode}` : '', detail.timedOut === true ? 'timeout' : ''])
+            case 'verify.flaky': return joined([detail.id, text(detail.command, 100)])
+            case 'verify.text-only': return ids(detail.ids)
+            case 'verify.uncovered': return joined([detail.id, count(detail.files, 'files')])
+            case 'verify.waited': return typeof detail.waitedMs === 'number' ? `${Math.round(detail.waitedMs / 1000)}s` : ''
+            case 'commands.approved': return count(detail.approvals, t('rpRecAuditCommands'))
+            case 'coverage.accepted': return joined([ids(detail.ids), detail.coverage ? label('coverage', detail.coverage) : '', detail.by === 'human' ? t('rpActorHuman') : text(detail.by)])
+            case 'coverage.capped': return joined([detail.id, label('coverage', detail.coverage)])
+            case 'rulings.recorded': return ids(detail.ids)
+            case 'rulings.set': return text(detail.text)
+            case 'review.submitted': return joined(roundOutcome)
+            case 'review.requested': return detail.round !== undefined ? t('reviewRound').replace('{n}', String(detail.round)) : ''
+            case 'review.started': return joined([detail.round !== undefined ? t('reviewRound').replace('{n}', String(detail.round)) : '', typeof detail.sessionId === 'string' ? shortId(detail.sessionId) : ''])
+            case 'review.failed':
+            case 'review.skipped':
+            case 'review.restarted':
+            case 'review.resumed':
+            case 'review.waiting': return joined([detail.round !== undefined ? t('reviewRound').replace('{n}', String(detail.round)) : '', text(detail.reason ?? detail.error ?? '')])
+            case 'review.part-started':
+            case 'review.part-submitted': return joined([detail.round !== undefined ? t('reviewRound').replace('{n}', String(detail.round)) : '', detail.part !== undefined ? `#${detail.part}` : '', count(detail.features, t('rpFeatures'))])
+            case 'cluster.proposed': return joined([detail.groups !== undefined ? `${detail.groups} ${t('rpRecAuditGroups')}` : '', detail.conflicts ? `${detail.conflicts} conflicts` : ''])
+            case 'cluster.auto-launch':
+            case 'cluster.launched': return detail.results ? count(detail.results, t('rpRecAuditGroups')) : detail.groups !== undefined ? `${detail.groups} ${t('rpRecAuditGroups')}` : ''
+            case 'cluster.group-launched':
+            case 'cluster.group-failed':
+            case 'cluster.group-reopened':
+            case 'cluster.group-waiting': return joined([detail.id, typeof detail.sessionId === 'string' ? shortId(detail.sessionId) : '', text(detail.error ?? detail.reason ?? '')])
+            case 'cluster.merged':
+            case 'cluster.merge-conflict':
+            case 'cluster.merge-reopened': return joined([detail.id, text(detail.error ?? detail.reason ?? '')])
+            case 'cluster.worktree-created':
+            case 'cluster.worktree-removed': return joined([detail.id, text(detail.path ?? '', 120)])
+            case 'cluster.candidate-committed':
+            case 'cluster.candidate-checked': return joined([detail.id, text(detail.sha ?? detail.head ?? '', 40)])
+            case 'worker.retired': return joined([shortId(detail.sessionId), label('reason', detail.reason)])
+            case 'worker.answered': return joined([shortId(detail.sessionId), detail.choice !== undefined ? String(detail.choice) : ''])
+            case 'worker.returned': return joined([shortId(detail.sessionId), (detail.features ?? []).join(', ')])
+            case 'truth.tampered': return count(detail.files, 'files')
+            case 'truth.sealed': return detail.features !== undefined ? `${detail.features} ${t('rpFeatures')}` : ''
+            case 'truth.restored': return count(detail.files, 'files')
+            case 'continuity.updated': return joined([detail.revision !== undefined ? `r${detail.revision}` : '', Array.isArray(detail.fields) ? detail.fields.join(', ') : ''])
+            case 'defect.reported': return joined([detail.id, text(detail.what)])
+            case 'problems.reported': return joined([detail.id, text(detail.what)])
+            case 'problems.decided': return joined([detail.id, text(detail.verdict)])
+            case 'sources.absent': return joined([count(detail.documents, 'docs')])
+            case 'sources.confirmed': return joined([detail.documents !== undefined ? count(detail.documents, 'docs') : '', detail.id ?? ''])
+            case 'sources.excluded': return joined([detail.id, text(detail.reason)])
+            case 'sources.release-proposed': return joined([detail.id, text(detail.reason)])
+            case 'defaults.applied':
+            case 'defaults.changed':
+            case 'defaults.found':
+            case 'defaults.ignored':
+            case 'defaults.invalid': return joined([text(detail.file ?? '', 100), text(detail.issue ?? '')])
+            case 'session.ready':
+            case 'session.continue-limit': return joined([typeof detail.sessionId === 'string' ? shortId(detail.sessionId) : '', text(detail.reason ?? '')])
             default: return ''
           }
         }
@@ -4729,9 +5325,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Colour class for one audit kind. */
         function auditTone(kind) {
           if (typeof kind !== 'string') return ''
-          if (kind.endsWith('.failed') || kind === 'blocker.set') return 'is-error'
-          if (kind === 'feature.passed' || kind === 'chain.finished' || kind === 'handoff.completed' || kind === 'delegation.created') return 'is-key'
-          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened') return 'is-warn'
+          if (kind.endsWith('.failed') || kind.endsWith('.timed') || kind.endsWith('-timed') || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-gone' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
+          if (kind === 'feature.passed' || kind === 'chain.finished' || kind === 'handoff.completed' || kind === 'delegation.created' || kind === 'chain.awaiting-acceptance' || kind === 'commands.approved' || kind === 'rulings.set' || kind === 'coverage.accepted' || kind === 'verify.final' || kind === 'review.submitted' || kind === 'review.passed' || kind === 'cluster.merged' || kind === 'cluster.launched' || kind === 'chain.started' || kind === 'chain.restored') return 'is-key'
+          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
           return ''
         }
 
@@ -8550,42 +9146,529 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /* ───────── records tab ───────── */
-        function rpRecordsTab(ctx, chain, detail) {
-          const sub = ctx.recordsSub
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const waiting = new Set(ctx.decisions.map(decision => decision.sessionId).filter(id => typeof id === 'string'))
-          const nav = [
-            { id: 'docs', icon: 'doc', label: t('rpRecDocs') },
-            { id: 'audit', icon: 'clock', label: t('rpRecAudit') },
-            { id: 'sessions', icon: 'chat', label: t('rpRecSessions') },
-          ]
-          return h('div', { className: 'rp-records-layout' },
-            h('nav', { className: 'rp-records-nav' },
-              h('div', { className: 'rp-rec-group' }, t('rpRecords')),
-              nav.map(entry => h('button', { key: entry.id, type: 'button', className: `rp-rec-item${sub === entry.id ? ' rp-active' : ''}`, onClick: () => ctx.setRecordsSub(entry.id) },
-                rpIcon(entry.icon, 'sm'), h('span', {}, entry.label))),
+        const RP_RECORD_DOCS = {
+          progress: { name: 'progress', file: 'PROGRESS.md', label: 'rpRecProgress', empty: 'rpRecEmptyProgress' },
+          handoff: { name: 'handoff', file: 'HANDOFF.md', label: 'rpRecHandoff', empty: 'rpRecEmptyHandoff' },
+          history: { name: 'history', file: 'history.md', label: 'rpRecHistory', empty: 'rpRecEmptyHistory' },
+          plan: { name: 'plan', file: 'PLAN.md', label: 'rpRecPlan', empty: 'rpRecEmptyPlan' },
+          spec: { name: 'spec', file: 'SPEC.md', label: 'rpRecSpec', empty: 'rpRecEmptySpec' },
+          decisions: { name: 'decisions', file: 'decisions.md', label: 'rpRecDecisions', empty: 'rpRecEmptyDecisions' },
+          traps: { name: 'traps', file: 'traps.md', label: 'rpRecTraps', empty: 'rpRecEmptyTraps' },
+        }
+
+        const RP_RECORD_HITS = {
+          'PROGRESS.md': { page: 'progress', label: 'rpRecProgress' },
+          'HANDOFF.md': { page: 'handoff', label: 'rpRecHandoff' },
+          'history.md': { page: 'history', label: 'rpRecHistory' },
+          'PLAN.md': { page: 'plan', label: 'rpRecPlan' },
+          'SPEC.md': { page: 'spec', label: 'rpRecSpec' },
+          'decisions.md': { page: 'decisions', label: 'rpRecDecisions' },
+          'traps.md': { page: 'traps', label: 'rpRecTraps' },
+          'features.json': { tab: 'features', label: 'rpFeatures' },
+          'audit.jsonl': { page: 'audit', label: 'rpRecAudit' },
+        }
+
+        /** Inline markdown (code spans, bold, emphasis, http links) rendered as React nodes, never HTML. */
+        function rpInline(text) {
+          const nodes = []
+          let rest = String(text ?? '')
+          let index = 0
+          while (rest.length > 0) {
+            const match = rest.match(/(`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__|\[[^\]\n]+\]\([^)\s]+\)|\*[^*\s\n][^*\n]*\*)/)
+            if (match === null) {
+              nodes.push(rest)
+              break
+            }
+            if (match.index > 0) {
+              nodes.push(rest.slice(0, match.index))
+              rest = rest.slice(match.index)
+              continue
+            }
+            const token = match[0]
+            if (token.startsWith('`')) nodes.push(h('code', { key: `c${index++}` }, token.slice(1, -1)))
+            else if (token.startsWith('**') || token.startsWith('__')) nodes.push(h('strong', { key: `b${index++}` }, token.slice(2, -2)))
+            else if (token.startsWith('[')) {
+              const link = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
+              if (link !== null && /^https?:\/\//i.test(link[2])) nodes.push(h('a', { key: `a${index++}`, href: link[2], target: '_blank', rel: 'noreferrer' }, link[1]))
+              else nodes.push(token)
+            } else nodes.push(h('em', { key: `i${index++}` }, token.slice(1, -1)))
+            rest = rest.slice(token.length)
+          }
+          return nodes
+        }
+
+        /** A compact read-only markdown reader for the truth-source documents. */
+        function rpMarkdown(source) {
+          const lines = String(source ?? '').replace(/\r\n?/g, '\n').split('\n')
+          const blocks = []
+          let i = 0
+          let key = 0
+          const startsBlock = line => /^\s*(```|#{1,6}\s|[-*+]\s+|\d+[.)]\s+|>)/.test(line)
+          while (i < lines.length) {
+            const line = lines[i]
+            if (/^\s*$/.test(line)) { i += 1; continue }
+            if (/^\s*```/.test(line)) {
+              const lang = line.trim().slice(3).trim()
+              const body = []
+              i += 1
+              while (i < lines.length && !/^\s*```/.test(lines[i])) { body.push(lines[i]); i += 1 }
+              if (i < lines.length) i += 1
+              blocks.push(h('pre', { key: `pre${key++}` }, h('code', lang.length > 0 ? { className: `language-${lang}` } : null, body.join('\n'))))
+              continue
+            }
+            const heading = line.match(/^(#{1,6})\s+(.*)$/)
+            if (heading !== null) {
+              const Tag = `h${Math.min(heading[1].length, 4)}`
+              blocks.push(h(Tag, { key: `h${key++}` }, ...rpInline(heading[2])))
+              i += 1
+              continue
+            }
+            if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(line)) {
+              blocks.push(h('hr', { key: `hr${key++}` }))
+              i += 1
+              continue
+            }
+            if (/^\s*>/.test(line)) {
+              const quote = []
+              while (i < lines.length && /^\s*>/.test(lines[i])) { quote.push(lines[i].replace(/^\s*>\s?/, '')); i += 1 }
+              blocks.push(h('blockquote', { key: `q${key++}` }, ...rpMarkdown(quote.join('\n'))))
+              continue
+            }
+            if (/^\s*[-*+]\s+/.test(line)) {
+              const items = []
+              while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+                let item = lines[i].replace(/^\s*[-*+]\s+/, '')
+                i += 1
+                while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*[-*+]\s+/.test(lines[i])) { item += ` ${lines[i].trim()}`; i += 1 }
+                items.push(h('li', { key: `li${key++}` }, ...rpInline(item)))
+              }
+              blocks.push(h('ul', { key: `ul${key++}` }, ...items))
+              continue
+            }
+            if (/^\s*\d+[.)]\s+/.test(line)) {
+              const items = []
+              while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+                let item = lines[i].replace(/^\s*\d+[.)]\s+/, '')
+                i += 1
+                while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i])) { item += ` ${lines[i].trim()}`; i += 1 }
+                items.push(h('li', { key: `li${key++}` }, ...rpInline(item)))
+              }
+              blocks.push(h('ol', { key: `ol${key++}` }, ...items))
+              continue
+            }
+            const paragraph = [line]
+            i += 1
+            while (i < lines.length && !/^\s*$/.test(lines[i]) && !startsBlock(lines[i])) { paragraph.push(lines[i].trim()); i += 1 }
+            blocks.push(h('p', { key: `p${key++}` }, ...rpInline(paragraph.join(' '))))
+          }
+          return blocks
+        }
+
+        /** Copy the truth-source directory without leaving the records page. */
+        function RpCopyPath({ text }) {
+          const [copied, setCopied] = useState(false)
+          const copy = () => {
+            try {
+              void Promise.resolve(navigator.clipboard?.writeText(text))
+                .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600) })
+                .catch(() => undefined)
+            } catch { /* clipboard unavailable */ }
+          }
+          return h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-copy-path', title: text, onClick: copy },
+            rpIcon(copied ? 'check' : 'doc', 'sm'), copied ? t('rpCopied') : t('rpCopyPath'))
+        }
+
+        function rpMarkdownDoc({ docId, chainId, detail, text, truncated, error }) {
+          const def = RP_RECORD_DOCS[docId] ?? RP_RECORD_DOCS.progress
+          const freshness = def.name === 'handoff' ? detail.handoffFreshness ?? null : null
+          const body = error !== null
+            ? h('div', { className: 'rp-notice rp-red' }, rpIcon('alert', 'sm'), h('span', {}, `${t('failed')}: ${error}`))
+            : text === undefined
+              ? h('div', { className: 'rp-rec-empty' }, t('loading'))
+              : text.trim().length === 0
+                ? h('div', { className: 'rp-rec-empty' }, t(def.empty))
+                : h('div', { className: 'rp-md' }, ...rpMarkdown(text))
+          return h('div', { className: 'rp-doc-card' },
+            h('div', { className: 'rp-doc-head' },
+              h('h2', {}, t(def.label)),
+              h('span', { className: 'rp-doc-file' }, def.file),
+              typeof detail.truthDir === 'string' && detail.truthDir.length > 0
+                ? h('div', { className: 'rp-doc-meta' },
+                  h('span', { className: 'rp-doc-path', title: detail.truthDir }, detail.truthDir),
+                  h(RpCopyPath, { text: detail.truthDir }))
+                : null,
             ),
-            h('div', { className: 'rp-records-content' },
-              sub === 'docs'
-                ? h('div', { className: 'rp-compat rp-records-compat' }, h(DocsCard, { chainId: chain.chainId, detail, onSection: () => undefined }))
-                : sub === 'audit'
-                  ? h('div', { className: 'rp-compat rp-records-compat' }, h(AuditCard, { chainId: chain.chainId }))
-                  : h('div', { className: 'rp-card rp-doc-card' },
-                    h('div', { className: 'rp-doc-head' }, h('h2', {}, t('rpRecSessions')), h('span', { className: 'rp-doc-path' }, `${t('rpLegsCount').replace('{n}', String(sessions.length))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)),
-                    sessions.length === 0
-                      ? h('div', { className: 'rp-rec-empty' }, t('rpNoSessions'))
-                      : h('div', { className: 'rp-compat rp-track-wrap' }, h(RelayTrack, {
-                        sessions,
-                        features: Array.isArray(detail.features) ? detail.features : [],
-                        currentSessionId: chain.currentSessionId,
-                        waiting,
-                        busy: ctx.busy,
-                        onReclaim: (sessionId) => { void ctx.act('relay/reclaimWorker', { chainId: chain.chainId, sessionId }) },
-                        onContinue: (sessionId) => { void ctx.act('relay/continueWorker', { chainId: chain.chainId, sessionId }) },
-                      }))
-                  ),
+            freshness !== null && freshness.fresh === false
+              ? h('div', { className: 'rp-notice rp-amber', style: { marginBottom: '10px' } }, rpIcon('alert', 'sm'), h('span', {}, freshness.reason === 'missing' ? t('handoffMissing') : t('handoffStale')))
+              : null,
+            truncated === true ? h('div', { className: 'rp-notice rp-amber', style: { marginBottom: '10px' } }, rpIcon('info', 'sm'), h('span', {}, t('docTruncated'))) : null,
+            body,
+          )
+        }
+
+        /** One truth-source document as its own read-only page. */
+        function RpRecordDocPage({ chainId, detail, docId }) {
+          const def = RP_RECORD_DOCS[docId] ?? RP_RECORD_DOCS.progress
+          const updatedAt = detail.chain?.updatedAt ?? ''
+          const [fetched, setFetched] = useState(() => docCache.get(`${chainId}:${def.name}`) ?? null)
+          const [error, setError] = useState(null)
+          useEffect(() => {
+            let live = true
+            setError(null)
+            setFetched(docCache.get(`${chainId}:${def.name}`) ?? null)
+            call('relay/chainDoc', { chainId, name: def.name })
+              .then((value) => {
+                if (!live) return
+                const next = { text: typeof value?.text === 'string' ? value.text : '', truncated: value?.truncated === true }
+                docCache.set(`${chainId}:${def.name}`, next)
+                setFetched(next)
+              })
+              .catch((failure) => { if (live) setError(messageOf(failure)) })
+            return () => { live = false }
+          }, [chainId, def.name, updatedAt])
+          return rpMarkdownDoc({ docId, chainId, detail, text: fetched?.text, truncated: fetched?.truncated === true, error })
+        }
+
+        /** Standing rulings: the one editable entry under Plan & decisions. */
+        function RpRecordRulingsPage({ ctx, chain, detail }) {
+          const current = typeof detail.standingRulings?.text === 'string' ? detail.standingRulings.text : ''
+          const [text, setText] = useState(current)
+          const [note, setNote] = useState(null)
+          useEffect(() => { setText(current) }, [current])
+          const trimmed = text.trim()
+          const dirty = trimmed !== current.trim()
+          const submit = async (event) => {
+            event.preventDefault()
+            if (ctx.busy || !dirty) return
+            setNote(null)
+            const result = await ctx.act('relay/setStandingRulings', { chainId: chain.chainId, text: trimmed, seen: JSON.stringify(detail.standingRulings ?? null) })
+            setNote(result?.ok ? { tone: 'ok', text: t('rpRecRulingsSaved') } : { tone: 'err', text: result?.failure ?? t('failed') })
+          }
+          return h('div', { className: 'rp-doc-card' },
+            h('div', { className: 'rp-doc-head' }, h('h2', {}, t('rpRecRulings')), h('span', { className: 'rp-doc-file' }, t('rpRecRulingsCurrent'))),
+            h('p', { className: 'rp-hint', style: { marginBottom: '10px' } }, t('rpRecRulingsNote')),
+            typeof detail.standingRulings?.at === 'string' && detail.standingRulings.at.length > 0
+              ? h('div', { className: 'rp-hint', style: { marginBottom: '6px' } }, t('rpRecRulingsUpdatedAt').replace('{time}', stamp(detail.standingRulings.at)))
+              : null,
+            current.trim().length === 0 ? h('div', { className: 'rp-rec-empty', style: { padding: '8px 0 14px', textAlign: 'left' } }, t('rpRecRulingsNone')) : null,
+            h('form', { className: 'rp-rulings-form', onSubmit: submit },
+              h('textarea', {
+                className: 'rp-textarea rp-rulings-input',
+                value: text,
+                maxLength: 4000,
+                placeholder: t('rpRecRulingsPlaceholder'),
+                'aria-label': t('rpRecRulingsPlaceholder'),
+                onChange: (event) => { setText(event.target.value); setNote(null) },
+              }),
+              h('div', { className: 'rp-rulings-foot' },
+                h('span', { className: 'rp-hint' }, t('rpRecRulingsCount').replace('{n}', String(text.length))),
+                note === null ? null : h('span', { className: `rp-rulings-note rp-${note.tone}` }, note.text),
+                h('span', { className: 'rp-spacer' }),
+                h('button', { type: 'submit', className: 'rp-btn rp-btn-primary', disabled: ctx.busy || !dirty }, t('rpRecRulingsSave')),
+              ),
             ),
           )
+        }
+
+        /** Who did it, in the reader's words; session actors resolve to their role when known. */
+        function rpAuditActor(actor, sessions) {
+          if (typeof actor !== 'string' || actor.length === 0) return ''
+          if (actor === 'human') return t('rpActorHuman')
+          if (actor === 'system') return t('rpActorSystem')
+          if (actor === 'host') return t('rpActorHost')
+          if (/^session-/.test(actor)) {
+            const found = (Array.isArray(sessions) ? sessions : []).find(session => session.sessionId === actor)
+            const role = found ? label('role', found.role) : ''
+            return role.length > 0 ? `${role} ${shortId(actor)}` : `${t('rpActorSession')} ${shortId(actor)}`
+          }
+          return actor
+        }
+
+        const rpAuditRecordsCache = new Map()
+
+        /** The audit log as a timeline: plain-language event, expandable raw record, type filter and paging. */
+        function RpRecordAuditPage({ chainId, detail }) {
+          const cached = rpAuditRecordsCache.get(chainId) ?? null
+          const [limit, setLimit] = useState(cached?.limit ?? 100)
+          const [records, setRecords] = useState(cached?.records ?? null)
+          const [error, setError] = useState(null)
+          const [filter, setFilter] = useState('all')
+          const [loadingMore, setLoadingMore] = useState(false)
+          useEffect(() => {
+            let live = true
+            setError(null)
+            const load = () => call('relay/chainAudit', { chainId, limit })
+              .then((value) => {
+                if (!live) return
+                const next = Array.isArray(value) ? value : []
+                rpAuditRecordsCache.set(chainId, { records: next, limit })
+                setRecords(next)
+                setError(null)
+                setLoadingMore(false)
+              })
+              .catch((failure) => { if (live) { setError(messageOf(failure)); setLoadingMore(false) } })
+            load()
+            const timer = setInterval(load, 15_000)
+            return () => { live = false; clearInterval(timer) }
+          }, [chainId, limit])
+          const all = records === null ? [] : records.slice().reverse()
+          const isKey = record => auditTone(record.kind) === 'is-key'
+          const isIssue = record => auditTone(record.kind) === 'is-error' || auditTone(record.kind) === 'is-warn'
+          const rows = all.filter(record => (filter === 'all' ? true : filter === 'key' ? isKey(record) : isIssue(record)))
+          const options = [
+            { id: 'all', label: t('rpRecAuditAll'), count: all.length },
+            { id: 'key', label: t('rpRecAuditKey'), count: all.filter(isKey).length },
+            { id: 'issues', label: t('rpRecAuditIssues'), count: all.filter(isIssue).length },
+          ]
+          const hasMore = records !== null && records.length >= limit && limit < 500
+          const body = error !== null
+            ? h('div', { className: 'rp-notice rp-red' }, rpIcon('alert', 'sm'), h('span', {}, `${t('rpRecAuditFailed')}: ${error}`))
+            : records === null
+              ? h('div', { className: 'rp-rec-empty' }, t('rpRecAuditLoading'))
+              : all.length === 0
+                ? h('div', { className: 'rp-rec-empty' }, t('noAudit'))
+                : rows.length === 0
+                  ? h('div', { className: 'rp-rec-empty' }, t('rpRecAuditFilterEmpty'))
+                  : h('ul', { className: 'rp-audit-list' }, rows.map((record, index) => h('li', {
+                    key: `${record.at ?? ''}-${index}`,
+                    className: `rp-audit-line ${auditTone(record.kind)}`,
+                  },
+                    h('span', { className: 'rp-audit-time', title: stamp(record.at) }, clock(record.at)),
+                    h('div', { className: 'rp-audit-text' },
+                      h('div', { className: 'rp-audit-summary' },
+                        h('strong', {}, rpAuditKind(record.kind)),
+                        auditDetail(record).length > 0 ? h('span', {}, ` · ${auditDetail(record)}`) : null,
+                      ),
+                      h('details', { className: 'rp-audit-detail' },
+                        h('summary', {}, t('rpRecAuditRaw')),
+                        h('div', { className: 'rp-audit-raw' },
+                          h('div', {}, `${t('rpRecAuditRawKind')}: ${String(record.kind ?? '')}`),
+                          typeof record.actor === 'string' && record.actor.length > 0 ? h('div', {}, `actor: ${record.actor}`) : null,
+                          record.detail === undefined || record.detail === null
+                            ? h('div', {}, t('rpRecAuditNoDetail'))
+                            : h('pre', { className: 'rp-audit-json' }, JSON.stringify(record.detail, null, 2)),
+                        ),
+                      ),
+                    ),
+                    h('span', { className: 'rp-audit-actor', title: typeof record.actor === 'string' ? record.actor : '' }, rpAuditActor(record.actor, detail.sessions)),
+                  )))
+          return h('div', { className: 'rp-doc-card' },
+            h('div', { className: 'rp-doc-head' },
+              h('h2', {}, t('rpRecAudit')),
+              records === null ? null : h('span', { className: 'rp-doc-path' }, t('rpRecAuditCount').replace('{n}', String(records.length))),
+            ),
+            h('div', { className: 'rp-filter-bar rp-rec-filter-bar' },
+              h('div', { className: 'rp-filters', role: 'group', 'aria-label': t('rpRecAudit') },
+                options.map(option => h('button', {
+                  key: option.id, type: 'button', className: `rp-filter-chip${filter === option.id ? ' rp-active' : ''}`,
+                  'aria-pressed': filter === option.id, onClick: () => setFilter(option.id),
+                }, option.label, h('span', { className: 'rp-n' }, String(option.count))))),
+            ),
+            body,
+            records !== null && records.length > 0
+              ? h('div', { className: 'rp-audit-foot' },
+                h('span', { className: 'rp-hint' }, t('rpRecAuditShown').replace('{n}', String(records.length))),
+                h('span', { className: 'rp-spacer' }),
+                limit >= 500
+                  ? h('span', { className: 'rp-hint' }, t('rpRecAuditMax').replace('{n}', String(records.length)))
+                  : hasMore
+                    ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: loadingMore, onClick: () => { setLoadingMore(true); setLimit(value => Math.min(500, value + 100)) } }, loadingMore ? t('rpRecAuditLoadingMore') : t('rpRecAuditLoadMore'))
+                    : h('span', { className: 'rp-hint' }, t('rpRecAuditNoMore')),
+              )
+              : null,
+          )
+        }
+
+        /** Every session of the chain, reviewers included, with the process numbers kept out of the main pages. */
+        function RpRecordSessionsPage({ ctx, chain, detail }) {
+          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+          return h('div', { className: 'rp-doc-card' },
+            h('div', { className: 'rp-doc-head' },
+              h('h2', {}, t('rpRecSessions')),
+              h('span', { className: 'rp-doc-path' }, `${t('rpLegsCount').replace('{n}', String(sessions.length))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`),
+            ),
+            sessions.length === 0
+              ? h('div', { className: 'rp-rec-empty' }, t('rpNoSessions'))
+              : h('div', { className: 'rp-session-list' }, sessions.map((session) => {
+                const state = stateOf(session)
+                const loaded = session.loaded !== false
+                const goal = session.goal ?? (session.sessionId === chain.currentSessionId ? detail.head?.goal ?? null : null)
+                const goalText = goal === null || goal === undefined
+                  ? t('rpGoalNone')
+                  : [label('goal', goal.phase) || String(goal.phase ?? ''), goal.roundsStarted !== undefined && goal.maxGoalRounds !== undefined ? t('rpGoalRounds').replace('{started}', String(goal.roundsStarted)).replace('{max}', String(goal.maxGoalRounds)) : ''].filter(part => part.length > 0).join(' · ')
+                const retireText = state === 'retired' ? (label('reason', session.retireReason) || label('state', 'retired')) : t('rpSessionNotRetired')
+                const tokens = kilo(session.pressureTokens)
+                const windowSize = kilo(session.contextWindow)
+                const usage = loaded && tokens !== '' && windowSize !== '' ? ` (${tokens}/${windowSize})` : ''
+                const lasted = span(session.joinedAt, state === 'retired' ? session.retiredAt : undefined)
+                const mix = session.contextBreakdown
+                const mixText = value => (typeof value === 'number' && value > 0 ? kilo(value) || String(Math.round(value)) : '0')
+                const mixLine = mix === null || mix === undefined
+                  ? null
+                  : t('contextMix').replace('{system}', mixText(mix.systemTokens)).replace('{tools}', mixText(mix.toolsTokens)).replace('{messages}', mixText(mix.messageTokens))
+                const pruneLine = session.pruneSavedChars ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars)) : null
+                const stats = [
+                  [t('rpSessionGoal'), goalText],
+                  [t('rpSessionContext'), loaded ? `${pct(session.pressureRatio)}%${usage}` : label('state', 'unloaded')],
+                  [t('rpSessionPeak'), `${pct(session.peakRatio)}%`],
+                  [t('rpSessionCompactions'), `${session.compactions ?? 0}${lasted.length > 0 ? ` · ${lasted}` : ''}`],
+                  [t('rpSessionRetire'), retireText],
+                ]
+                return h('div', { key: session.sessionId, className: 'rp-session-card' },
+                  h('div', { className: 'rp-session-head' },
+                    h('span', { className: 'rp-session-role' }, label('role', session.role) || t('rpActorSession')),
+                    state === null ? null : rpPill(label('state', state), state === 'running' ? 'blue' : state === 'idle' ? 'green' : 'gray'),
+                    session.sessionId === chain.currentSessionId ? rpPill(t('rpSessionCurrent'), 'blue') : null,
+                    h('span', { className: 'rp-session-id', title: session.sessionId }, shortId(session.sessionId)),
+                    h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-session-open', title: session.sessionId, onClick: () => ctx.openSession(session.sessionId) }, t('rpOpenSession')),
+                  ),
+                  h('div', { className: 'rp-session-stats' }, stats.map(([name, value]) => h('div', { key: name, className: 'rp-session-stat' },
+                    h('span', { className: 'rp-session-stat-k' }, name),
+                    h('span', { className: 'rp-session-stat-v' }, value),
+                  ))),
+                  mixLine === null && pruneLine === null
+                    ? null
+                    : h('div', { className: 'rp-session-extra' }, mixLine === null ? null : h('span', {}, mixLine), pruneLine === null ? null : h('span', {}, pruneLine)),
+                )
+              })),
+          )
+        }
+
+        /** Records tab shell: grouped directory on the left, global search and one page per entry on the right. */
+        function RpRecordsView({ ctx, chain, detail }) {
+          const known = ['progress', 'handoff', 'history', 'plan', 'spec', 'decisions', 'traps', 'rulings', 'audit', 'sessions']
+          const active = known.includes(ctx.recordsSub) ? ctx.recordsSub : 'progress'
+          const [query, setQuery] = useState('')
+          const [hits, setHits] = useState(null)
+          const [searchError, setSearchError] = useState(null)
+          const [searching, setSearching] = useState(false)
+          const ticket = useRef(0)
+          useEffect(() => {
+            ticket.current += 1
+            setQuery('')
+            setHits(null)
+            setSearchError(null)
+            setSearching(false)
+          }, [chain.chainId])
+          const runSearch = () => {
+            const words = query.trim()
+            setSearchError(null)
+            if (words.length === 0) { setHits(null); return }
+            const mine = ++ticket.current
+            setSearching(true)
+            call('relay/recall', { chainId: chain.chainId, query: words })
+              .then((value) => {
+                if (mine !== ticket.current) return
+                const matches = Array.isArray(value?.matches) ? value.matches : []
+                setHits({
+                  total: typeof value?.total === 'number' ? value.total : matches.length,
+                  returned: typeof value?.returned === 'number' ? value.returned : matches.length,
+                  truncated: value?.truncated === true,
+                  matches,
+                })
+                setSearching(false)
+              })
+              .catch((failure) => {
+                if (mine !== ticket.current) return
+                setSearchError(messageOf(failure))
+                setSearching(false)
+              })
+          }
+          const clearSearch = () => {
+            ticket.current += 1
+            setQuery('')
+            setHits(null)
+            setSearchError(null)
+            setSearching(false)
+          }
+          const jumpToHit = (hit) => {
+            const target = RP_RECORD_HITS[String(hit?.file ?? '')] ?? null
+            setHits(null)
+            if (target === null) return
+            if (target.tab !== undefined) { ctx.openTab(target.tab); return }
+            ctx.setRecordsSub(target.page)
+          }
+          const groups = [
+            { id: 'progress', label: t('rpRecGroupProgress'), entries: [
+              { id: 'progress', icon: 'doc', label: t('rpRecProgress') },
+              { id: 'handoff', icon: 'doc', label: t('rpRecHandoff') },
+              { id: 'history', icon: 'doc', label: t('rpRecHistory') },
+            ] },
+            { id: 'plan', label: t('rpRecGroupPlan'), entries: [
+              { id: 'plan', icon: 'doc', label: t('rpRecPlan') },
+              ...(detail.mode === 'cluster' ? [{ id: 'spec', icon: 'doc', label: t('rpRecSpec') }] : []),
+              { id: 'decisions', icon: 'doc', label: t('rpRecDecisions') },
+              { id: 'traps', icon: 'doc', label: t('rpRecTraps') },
+              { id: 'rulings', icon: 'sliders', label: t('rpRecRulings') },
+            ] },
+            { id: 'audit', label: t('rpRecGroupAudit'), entries: [{ id: 'audit', icon: 'clock', label: t('rpRecAudit') }] },
+            { id: 'sessions', label: t('rpRecGroupSessions'), entries: [{ id: 'sessions', icon: 'chat', label: t('rpRecSessions') }] },
+          ]
+          let content = null
+          if (searchError !== null) {
+            content = h('div', { className: 'rp-doc-card' }, h('div', { className: 'rp-notice rp-red' }, rpIcon('alert', 'sm'), h('span', {}, `${t('rpRecSearchFailed')}: ${searchError}`)))
+          } else if (hits !== null) {
+            content = h('div', { className: 'rp-doc-card rp-search-results' },
+              h('div', { className: 'rp-doc-head' },
+                h('h2', {}, t('rpRecSearchResults')),
+                h('span', { className: 'rp-doc-path' }, t('rpRecSearchCount').replace('{n}', String(hits.total))),
+              ),
+              hits.truncated ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('info', 'sm'), h('span', {}, t('rpRecSearchTruncated').replace('{n}', String(hits.matches.length)))) : null,
+              h('p', { className: 'rp-hint', style: { margin: '4px 0 10px' } }, `${t('rpRecSearchShown').replace('{returned}', String(hits.returned)).replace('{total}', String(hits.total))} · ${t('rpRecSearchHint')}`),
+              hits.matches.length === 0
+                ? h('div', { className: 'rp-rec-empty' }, t('rpRecSearchNone'))
+                : h('ul', { className: 'rp-rec-hits' }, hits.matches.map((hit, index) => {
+                  const file = String(hit?.file ?? '')
+                  const target = RP_RECORD_HITS[file] ?? null
+                  const source = target === null ? file : t(target.label)
+                  return h('li', { key: `${file}:${hit?.line ?? ''}:${index}`, className: 'rp-hit-li' },
+                    h('button', { type: 'button', className: 'rp-hit', onClick: () => jumpToHit(hit) },
+                      h('span', { className: 'rp-hit-where' },
+                        h('span', { className: 'rp-pill rp-blue' }, source),
+                        h('span', {}, typeof hit?.line === 'number' ? `${file}:${hit.line}` : file)),
+                      h('span', { className: 'rp-hit-text' }, String(hit?.text ?? '')),
+                    ))
+                })),
+            )
+          } else if (RP_RECORD_DOCS[active] !== undefined) {
+            content = h(RpRecordDocPage, { key: `${chain.chainId}:${active}`, chainId: chain.chainId, detail, docId: active })
+          } else if (active === 'rulings') {
+            content = h(RpRecordRulingsPage, { key: chain.chainId, ctx, chain, detail })
+          } else if (active === 'audit') {
+            content = h(RpRecordAuditPage, { key: `${chain.chainId}:audit`, chainId: chain.chainId, detail })
+          } else {
+            content = h(RpRecordSessionsPage, { key: chain.chainId, ctx, chain, detail })
+          }
+          return h('div', { className: 'rp-records-layout' },
+            h('nav', { className: 'rp-records-nav', 'aria-label': t('rpRecords') },
+              ...groups.flatMap(group => [
+                h('div', { key: `g:${group.id}`, className: 'rp-rec-group' }, group.label),
+                ...group.entries.map(entry => h('button', {
+                  key: entry.id, type: 'button', className: `rp-rec-item${active === entry.id ? ' rp-active' : ''}`,
+                  'aria-current': active === entry.id ? 'page' : undefined,
+                  onClick: () => { setHits(null); setSearchError(null); ctx.setRecordsSub(entry.id) },
+                }, rpIcon(entry.icon, 'sm'), h('span', {}, entry.label))),
+              ]),
+            ),
+            h('div', { className: 'rp-records-content' },
+              h('form', { className: 'rp-rec-tools', role: 'search', onSubmit: (event) => { event.preventDefault(); runSearch() } },
+                h('label', { className: 'rp-search-box' },
+                  rpIcon('search', 'sm'),
+                  h('input', {
+                    type: 'search', value: query, 'aria-label': t('rpRecSearchPlaceholder'), placeholder: t('rpRecSearchPlaceholder'),
+                    onChange: (event) => setQuery(event.target.value),
+                  }),
+                ),
+                h('button', { type: 'submit', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: searching || query.trim().length === 0 }, searching ? t('rpRecSearching') : t('rpRecSearch')),
+                query.length > 0 || hits !== null ? h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm', onClick: clearSearch }, t('rpRecSearchClear')) : null,
+              ),
+              content,
+            ),
+          )
+        }
+
+        function rpRecordsTab(ctx, chain, detail) {
+          return h(RpRecordsView, { ctx, chain, detail })
         }
 
         /* ───────── feature drawer ───────── */
@@ -9294,7 +10377,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [selectedId, setSelectedId] = useState(() => initialFocus ?? panelCache.selectedId ?? null)
           const [view, setView] = useState(() => (initialFocus !== null ? 'chain' : 'inbox'))
           const [tab, setTab] = useState('overview')
-          const [recordsSub, setRecordsSub] = useState('docs')
+          const [recordsSub, setRecordsSub] = useState('progress')
           const [drawer, setDrawer] = useState(null)
           const [modal, setModal] = useState(null)
           const [endedOpen, setEndedOpen] = useState(false)

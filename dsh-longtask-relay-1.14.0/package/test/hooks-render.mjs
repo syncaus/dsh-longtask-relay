@@ -27,16 +27,16 @@ function createFakeReact() {
   let store
   let cursor = 0
   let effectQueue = []
-  const schedule = () => { store.pending = true }
-  const write = (index, next) => {
-    const cell = store.cells[index]
+  const write = (ownStore, index, next) => {
+    const cell = ownStore.cells[index]
     cell.value = typeof next === 'function' ? next(cell.value) : next
-    schedule()
+    ownStore.pending = true
   }
   function useState(initial) {
     const index = cursor++
-    if (store.cells[index] === undefined) store.cells[index] = { value: typeof initial === 'function' ? initial() : initial }
-    return [store.cells[index].value, (next) => write(index, next)]
+    const ownStore = store
+    if (ownStore.cells[index] === undefined) ownStore.cells[index] = { value: typeof initial === 'function' ? initial() : initial }
+    return [ownStore.cells[index].value, (next) => write(ownStore, index, next)]
   }
   function useRef(initial) {
     const index = cursor++
@@ -92,8 +92,33 @@ function createFakeReact() {
     storeFor(component).cleanups = []
     return tree
   }
-  return { createElement, useState, useRef, useCallback, useEffect, settle }
+  /** Render one child component during a read-only traversal, with its own hook store. */
+  function renderChild(component, props) {
+    const outer = { store, cursor, effectQueue }
+    store = storeFor(component)
+    cursor = 0
+    effectQueue = []
+    try {
+      const tree = component(props)
+      if (store.previousCount >= 0 && cursor !== store.previousCount) {
+        throw new Error(`hook count changed between renders (${store.previousCount} → ${cursor})`)
+      }
+      store.previousCount = cursor
+      for (const effect of effectQueue) {
+        const cleanup = effect()
+        if (typeof cleanup === 'function') store.cleanups.push(cleanup)
+      }
+      return tree
+    } finally {
+      store = outer.store
+      cursor = outer.cursor
+      effectQueue = outer.effectQueue
+    }
+  }
+  return { createElement, useState, useRef, useCallback, useEffect, settle, renderChild }
 }
+
+let currentReact = null
 
 function collectText(node, parts = []) {
   if (node === null || node === undefined || node === false) return parts
@@ -101,7 +126,7 @@ function collectText(node, parts = []) {
   if (Array.isArray(node)) { for (const child of node) collectText(child, parts); return parts }
   if (typeof node === 'object') {
     if (typeof node.type === 'function') {
-      try { collectText(node.type(node.props), parts) } catch { /* child owns hooks */ }
+      try { collectText(currentReact.renderChild(node.type, node.props), parts) } catch { /* child owns hooks */ }
     }
     for (const [key, value] of Object.entries(node.props ?? {})) {
       if (key === 'children') continue
@@ -118,7 +143,7 @@ function nodesOf(node, out = []) {
   if (typeof node === 'object') {
     out.push(node)
     if (typeof node.type === 'function') {
-      try { nodesOf(node.type(node.props), out) } catch { /* child owns hooks */ }
+      try { nodesOf(currentReact.renderChild(node.type, node.props), out) } catch { /* child owns hooks */ }
     }
     nodesOf(node.children, out)
   }
@@ -130,6 +155,7 @@ const hasClass = (node, cls) => typeof node.props?.className === 'string' && nod
 
 function boot(options = {}) {
   const react = createFakeReact()
+  currentReact = react
   const registrations = []
   const requests = []
   const calls = []
@@ -145,6 +171,9 @@ function boot(options = {}) {
     },
     deleted: options.deleted ?? { chains: [] },
     detail: options.detail ?? null,
+    docs: options.docs ?? null,
+    audit: options.audit ?? [],
+    recall: options.recall ?? null,
   }
 
   const activeChainView = {
@@ -218,8 +247,21 @@ function boot(options = {}) {
             return Promise.resolve({ ok: true, value: env.detail ?? defaultDetail })
           }
           if (endpoint === 'relay/previewCluster') return Promise.resolve({ ok: true, value: { issues: [], conflicts: [], waiting: [] } })
-          if (endpoint === 'relay/chainAudit') return Promise.resolve({ ok: true, value: [] })
-          if (endpoint === 'relay/chainDoc') return Promise.resolve({ ok: true, value: { text: 'doc text' } })
+          if (endpoint === 'relay/chainAudit') {
+            const all = typeof env.audit === 'function' ? env.audit() : env.audit
+            const limit = Number.isInteger(payload?.args?.limit) ? payload.args.limit : 100
+            return Promise.resolve({ ok: true, value: Array.isArray(all) ? all.slice(-limit) : [] })
+          }
+          if (endpoint === 'relay/chainDoc') {
+            const name = payload?.args?.name
+            if (env.docs !== null && env.docs !== undefined) return Promise.resolve({ ok: true, value: { name, text: env.docs[name] ?? '', truncated: false } })
+            return Promise.resolve({ ok: true, value: { name, text: 'doc text', truncated: false } })
+          }
+          if (endpoint === 'relay/recall') {
+            const value = typeof env.recall === 'function' ? env.recall(payload?.args?.query ?? '') : env.recall
+            return Promise.resolve({ ok: true, value: value ?? { total: 0, returned: 0, truncated: false, matches: [] } })
+          }
+          if (endpoint === 'relay/setStandingRulings') return Promise.resolve({ ok: true, value: { chainId: payload?.args?.chainId, standingRulings: { text: payload?.args?.text, by: 'human', at: '2026-12-23T00:00:00.000Z' } } })
           if (endpoint === 'relay/getConfig') return Promise.resolve({ ok: true, value: { config: {}, revision: 'r1', editable: false } })
           return Promise.resolve({ ok: true, value: { chainId: 'chain-1', status: 'active', results: [] } })
         },
@@ -460,27 +502,210 @@ function boot(options = {}) {
   assert.ok(nodesOf(settingsTree).some(node => typeof node.type === 'function' && node.type.name === 'PluginConfigCard'), 'the settings page embeds the configuration editor')
 }
 
-/* ───────── new panel: records tab categories ───────── */
-{
-  const app = boot()
-  const panel = app.registrations.find(entry => entry.options.name === 'main')
+const flush = async (rounds = 5) => { for (let i = 0; i < rounds; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+const openRecordsTab = async (app, panel) => {
   let tree = await app.react.settle(panel.component, {})
   nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
   tree = await app.react.settle(panel.component, {})
   findButtons(tree, 'rpRecords')[0].props.onClick()
   tree = await app.react.settle(panel.component, {})
-  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-records-layout')), 'the records tab renders its category layout')
-  assert.ok(nodesOf(tree).some(node => hasClass(node, 'relay-search')), 'the records tab opens on the docs category')
-  findButtons(tree, 'rpRecAudit')[0].props.onClick()
-  tree = await app.react.settle(panel.component, {})
-  assert.ok(findButtons(tree, 'rpRecAudit')[0].props.className.includes('rp-active'), 'the audit category becomes the active records category')
-  findButtons(tree, 'rpRecSessions')[0].props.onClick()
-  let sessionsTree = null
-  await assert.doesNotReject(async () => { sessionsTree = await app.react.settle(panel.component, {}) }, 'the session-track category must render without throwing')
-  tree = sessionsTree
-  assert.ok(findButtons(tree, 'rpRecSessions')[0].props.className.includes('rp-active'), 'the session-track category becomes the active records category')
-  assert.ok(nodesOf(tree).some(node => hasClass(node, 'relay-track')), 'the session-track category lists the relay track')
-  assert.ok(collectText(tree).includes('session-1'), 'the session-track category shows the chain sessions')
+  return tree
 }
 
-console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, the 「做到哪了」 progress grid, feature drawer, acceptance gates and confirmation, recycle bin, settings and all records categories; actions reach the Host with the right arguments')
+/* ───────── new panel: records pages are separate, rendered markdown, search and rulings ───────── */
+{
+  const docs = {
+    progress: '# 当前进度\n\n- 完成了 **登录** 修复\n- 下一步：`实现导出`\n\n> 注意回归\n\n```\nconst a = 1\n```\n',
+    handoff: '## 交接说明\n\n1. 继续做导出\n2. 然后验收\n',
+    history: '## 交接历史\n\n- 第一棒交接\n',
+    plan: '## 计划\n\n计划内容',
+    decisions: '### 决定\n\n- 决定内容',
+    traps: '## 踩坑\n\n- 坑内容',
+  }
+  const recall = (query) => (query.includes('导出')
+    ? { total: 2, returned: 2, truncated: false, matches: [{ file: 'PLAN.md', line: 3, text: '计划里提到导出' }, { file: 'audit.jsonl', line: null, text: '审计里提到导出' }] }
+    : { total: 0, returned: 0, truncated: false, matches: [] })
+  const app = boot({ docs, recall })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await openRecordsTab(app, panel)
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  let text = collectText(tree).join('')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-rec-group')).length, 4, 'the records directory has four groups')
+  assert.equal(nodesOf(tree).filter(node => node.type === 'button' && hasClass(node, 'rp-rec-item')).length, 9, 'the records directory has one item per category page')
+  for (const key of ['rpRecGroupProgress', 'rpRecGroupPlan', 'rpRecGroupAudit', 'rpRecGroupSessions', 'rpRecProgress', 'rpRecHandoff', 'rpRecHistory', 'rpRecPlan', 'rpRecDecisions', 'rpRecTraps', 'rpRecRulings', 'rpRecAudit', 'rpRecSessions']) {
+    assert.ok(text.includes(key), `records directory shows ${key}`)
+  }
+  assert.ok(findButtons(tree, 'rpRecProgress')[0].props.className.includes('rp-active'), 'records opens on the progress page')
+  assert.ok(app.requests.some(request => request.endpoint === 'relay/chainDoc' && request.args?.name === 'progress'), 'the progress page loads PROGRESS.md from chainDoc')
+  assert.ok(text.includes('当前进度') && text.includes('完成') && text.includes('登录') && text.includes('实现导出') && text.includes('const a = 1'), 'progress markdown content is rendered')
+  const tagNames = nodesOf(tree).map(node => node.type)
+  for (const tag of ['h1', 'strong', 'code', 'blockquote', 'pre', 'ul', 'li']) assert.ok(tagNames.includes(tag), `the markdown reader renders <${tag}>`)
+  assert.ok(text.includes('D:/demo/.relay/chain-1') && findButtons(tree, 'rpCopyPath').length > 0, 'the truth-source directory is shown with a copy control')
+
+  findButtons(tree, 'rpRecHandoff')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  text = collectText(tree).join('')
+  assert.ok(findButtons(tree, 'rpRecHandoff')[0].props.className.includes('rp-active'), 'handoff is its own active page')
+  assert.ok(app.requests.some(request => request.endpoint === 'relay/chainDoc' && request.args?.name === 'handoff'), 'the handoff page loads HANDOFF.md')
+  assert.ok(text.includes('交接说明') && text.includes('继续做导出') && text.includes('然后验收'), 'handoff markdown content is rendered')
+  assert.ok(nodesOf(tree).some(node => node.type === 'ol'), 'ordered markdown lists render as <ol>')
+  assert.ok(!text.includes('当前进度'), 'the previous category page is not left mounted underneath')
+
+  for (const [entry, name, needle] of [['rpRecHistory', 'history', '第一棒交接'], ['rpRecPlan', 'plan', '计划内容'], ['rpRecDecisions', 'decisions', '决定内容'], ['rpRecTraps', 'traps', '坑内容']]) {
+    findButtons(tree, entry)[0].props.onClick()
+    tree = await app.react.settle(panel.component, {})
+    collectText(tree)
+    await flush()
+    tree = await app.react.settle(panel.component, {})
+    text = collectText(tree).join('')
+    assert.ok(findButtons(tree, entry)[0].props.className.includes('rp-active'), `${entry} is its own active page`)
+    assert.ok(app.requests.some(request => request.endpoint === 'relay/chainDoc' && request.args?.name === name), `${entry} loads ${name} from chainDoc`)
+    assert.ok(text.includes(needle), `${entry} renders its own document content`)
+  }
+
+  findButtons(tree, 'rpRecRulings')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  text = collectText(tree).join('')
+  assert.ok(findButtons(tree, 'rpRecRulings')[0].props.className.includes('rp-active'), 'standing rulings is its own active page')
+  assert.ok(text.includes('rpRecRulingsNote') && text.includes('rpRecRulingsNone'), 'standing rulings shows its note and empty state')
+  const textarea = nodesOf(tree).find(node => node.type === 'textarea')
+  assert.ok(textarea, 'standing rulings has an editable textarea')
+  textarea.props.onChange({ target: { value: '测试全绿可直接推 main' } })
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  const rulingsForm = nodesOf(tree).find(node => node.type === 'form' && node.props?.className === 'rp-rulings-form')
+  assert.ok(rulingsForm, 'standing rulings has a save form')
+  rulingsForm.props.onSubmit({ preventDefault: () => undefined })
+  await flush(8)
+  tree = await app.react.settle(panel.component, {})
+  text = collectText(tree).join('')
+  const save = app.requests.find(request => request.endpoint === 'relay/setStandingRulings')
+  assert.ok(save, 'saving standing rulings reaches the Host')
+  assert.equal(save.args.text, '测试全绿可直接推 main')
+  assert.equal(save.args.seen, 'null', 'saving sends the seen snapshot for optimistic concurrency')
+  assert.ok(text.includes('rpRecRulingsSaved'), 'a successful save is confirmed on the page')
+
+  const searchInput = nodesOf(tree).find(node => node.type === 'input' && node.props?.['aria-label'] === 'rpRecSearchPlaceholder')
+  assert.ok(searchInput, 'the records content top has a cross-document search box')
+  searchInput.props.onChange({ target: { value: '导出' } })
+  tree = await app.react.settle(panel.component, {})
+  const searchForm = nodesOf(tree).find(node => node.type === 'form' && node.props?.role === 'search')
+  assert.ok(searchForm, 'the search box is a form')
+  searchForm.props.onSubmit({ preventDefault: () => undefined })
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  text = collectText(tree).join('')
+  const recallRequest = app.requests.find(request => request.endpoint === 'relay/recall')
+  assert.ok(recallRequest && recallRequest.args.query === '导出', 'search uses relay/recall with the typed query')
+  assert.ok(text.includes('rpRecSearchResults') && text.includes('rpRecSearchCount'), 'search results replace the page body')
+  assert.ok(text.includes('PLAN.md:3') && text.includes('计划里提到导出') && text.includes('审计里提到导出'), 'hits show their source file, line and text')
+  assert.ok(text.includes('rpRecPlan') && text.includes('rpRecAudit'), 'hits name their source document')
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-hit')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  text = collectText(tree).join('')
+  assert.ok(findButtons(tree, 'rpRecPlan')[0].props.className.includes('rp-active'), 'a search hit jumps to its source document page')
+  assert.ok(text.includes('计划内容'), 'the jumped-to document is rendered')
+}
+
+/* ───────── new panel: audit timeline, filter, raw detail fold and paging ───────── */
+{
+  const baseAudit = [
+    { at: '2026-12-23T10:00:00.000Z', kind: 'chain.started', actor: 'session-s1', detail: { maxHandoffs: 32 } },
+    { at: '2026-12-23T10:01:00.000Z', kind: 'feature.passed', actor: 'session-s1', detail: { id: 'F001', coverage: 'full' } },
+    { at: '2026-12-23T10:02:00.000Z', kind: 'feature-review.failed', actor: 'session-rev', detail: { id: 'F002', verdict: 'mismatch', findings: ['missing tests'] } },
+    { at: '2026-12-23T10:03:00.000Z', kind: 'verify.ran', actor: 'host', detail: { features: ['F001'], runs: [1, 2] } },
+    { at: '2026-12-23T10:04:00.000Z', kind: 'rulings.set', actor: 'human', detail: { text: '全绿可推' } },
+  ]
+  const filler = Array.from({ length: 100 }, (_, index) => ({ at: new Date(Date.UTC(2026, 11, 20, 0, index)).toISOString(), kind: 'verify.ran', actor: 'system', detail: { features: ['F001'], runs: [index] } }))
+  const app = boot({ audit: [...filler, ...baseAudit] })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await openRecordsTab(app, panel)
+  findButtons(tree, 'rpRecAudit')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  let text = collectText(tree).join('')
+  assert.ok(app.requests.some(request => request.endpoint === 'relay/chainAudit' && request.args?.limit === 100), 'audit first loads 100 records')
+  let rows = nodesOf(tree).filter(node => hasClass(node, 'rp-audit-line'))
+  assert.equal(rows.length, 100, 'the audit timeline lists the records returned by chainAudit')
+  assert.ok(text.includes('rpAudit_feature_review_failed') && text.includes('missing tests'), 'audit events are labelled in plain language and include their detail')
+  assert.ok(text.includes('rpAudit_rulings_set') && text.includes('rpAudit_verify_ran'), 'new and common audit kinds are translated')
+  assert.ok(text.includes('feature-review.failed') && text.includes('rpRecAuditRawKind'), 'the raw kind stays available in the expandable detail')
+  assert.ok(text.includes('rpActorHuman') && text.includes('rpActorHost'), 'actor roles are shown in plain language')
+  const expandable = nodesOf(tree).filter(node => node.type === 'details' && hasClass(node, 'rp-audit-detail'))
+  assert.equal(expandable.length, 100, 'every audit row has its raw detail folded')
+
+  findButtons(tree, 'rpRecAuditKey')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  rows = nodesOf(tree).filter(node => hasClass(node, 'rp-audit-line'))
+  assert.equal(rows.length, 3, 'the key filter keeps only key events')
+  assert.ok(rows.every(row => row.props.className.includes('is-key')), 'filtered key rows are marked')
+  findButtons(tree, 'rpRecAuditIssues')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  rows = nodesOf(tree).filter(node => hasClass(node, 'rp-audit-line'))
+  assert.equal(rows.length, 1, 'the issues filter keeps failed events')
+  assert.ok(rows[0].props.className.includes('is-error'), 'failed events are marked as errors')
+  findButtons(tree, 'rpRecAuditAll')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-audit-line')).length, 100, 'the all filter restores every loaded record')
+
+  const more = nodesOf(tree).find(node => node.type === 'button' && collectText(node).some(part => part.includes('rpRecAuditLoadMore')))
+  assert.ok(more, 'more audit records can be loaded')
+  more.props.onClick()
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(app.requests.some(request => request.endpoint === 'relay/chainAudit' && request.args?.limit === 200), 'load more asks chainAudit for a larger window')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-audit-line')).length, 105, 'load more appends the older records')
+  text = collectText(tree).join('')
+  assert.ok(text.includes('rpRecAuditNoMore'), 'the footer says when the oldest record is reached')
+}
+
+/* ───────── new panel: session track includes reviewers, context, compactions, retire reason and goal phase ───────── */
+{
+  const sessions = [
+    { sessionId: 'session-1', role: 'head', loaded: true, running: false, pressureRatio: 0.42, peakRatio: 0.61, compactions: 2, retiredAt: null, joinedAt: '2026-12-23T01:00:00.000Z', goal: { phase: 'active', roundsStarted: 3, maxGoalRounds: 10 } },
+    { sessionId: 'session-worker-2', role: 'worker', parentSessionId: 'session-1', loaded: true, running: true, pressureRatio: 0.55, peakRatio: 0.7, compactions: 0, retiredAt: null, goal: { phase: 'paused', roundsStarted: 1, maxGoalRounds: 5 } },
+    { sessionId: 'session-reviewer-3', role: 'reviewer', loaded: false, running: false, pressureRatio: 0, peakRatio: 0.35, compactions: 1, retiredAt: '2026-12-23T02:00:00.000Z', retireReason: 'manual', goal: null },
+  ]
+  const detail = {
+    chain: { chainId: 'chain-1', status: 'active', title: 'demo', objective: 'ship it', currentSessionId: 'session-1', handoffCount: 1 },
+    features: [], commands: [], sessions, handoff: null, truthDir: 'D:/demo/.relay/chain-1', head: { goal: null },
+  }
+  const app = boot({ detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await openRecordsTab(app, panel)
+  findButtons(tree, 'rpRecSessions')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  tree = await app.react.settle(panel.component, {})
+  const text = collectText(tree).join('')
+  assert.ok(findButtons(tree, 'rpRecSessions')[0].props.className.includes('rp-active'), 'session track is its own active page')
+  const cards = nodesOf(tree).filter(node => hasClass(node, 'rp-session-card'))
+  assert.equal(cards.length, 3, 'the session track lists every leg, worker and reviewer')
+  assert.ok(text.includes('role_head') && text.includes('role_worker') && text.includes('role_reviewer'), 'each session shows its role')
+  assert.ok(text.includes('state_running') && text.includes('state_idle') && text.includes('state_unloaded') && text.includes('state_retired'), 'each session shows its live state')
+  const values = nodesOf(tree).filter(node => hasClass(node, 'rp-session-stat-v')).map(node => collectText(node).join(''))
+  for (const expected of ['42%', '61%', '55%', '70%', '35%', 'goal_active', 'goal_paused', 'rpGoalNone', 'reason_manual', '2', '1', '0']) {
+    assert.ok(values.some(value => value.includes(expected)), `session stat values include ${expected}`)
+  }
+  const openButtons = nodesOf(tree).filter(node => node.type === 'button' && hasClass(node, 'rp-session-open'))
+  assert.equal(openButtons.length, 3, 'every session offers an open action')
+  openButtons[0].props.onClick()
+  assert.equal(app.env.opened, 'session-1', 'opening a session calls the workspace opener')
+}
+
+console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, the 「做到哪了」 progress grid, feature drawer, acceptance gates and confirmation, recycle bin, settings and the records directory with separate markdown, rulings, audit and session pages; actions reach the Host with the right arguments')

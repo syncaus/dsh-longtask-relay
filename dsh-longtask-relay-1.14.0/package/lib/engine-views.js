@@ -805,6 +805,7 @@ export const viewMethods = {
       handoffFreshness: this.handoffFreshness(chain, store, chain.sessions.find(session => session.sessionId === chain.currentSessionId)),
       sessions: chain.sessions.map(session => ({
         ...this.sessionSnapshot(session),
+        goal: this.goalViewOf(this.ctx.get('agents')?.get(session.sessionId)),
         blockerGuidance: isProposalGuidanceBlocker(session, pendingVerifyProposals),
       })),
       head: this.headState(chain),
