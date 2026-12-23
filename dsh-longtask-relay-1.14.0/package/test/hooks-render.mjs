@@ -460,4 +460,27 @@ function boot(options = {}) {
   assert.ok(nodesOf(settingsTree).some(node => typeof node.type === 'function' && node.type.name === 'PluginConfigCard'), 'the settings page embeds the configuration editor')
 }
 
-console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, the 「做到哪了」 progress grid, feature drawer, acceptance gates and confirmation, recycle bin and settings; actions reach the Host with the right arguments')
+/* ───────── new panel: records tab categories ───────── */
+{
+  const app = boot()
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpRecords')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-records-layout')), 'the records tab renders its category layout')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'relay-search')), 'the records tab opens on the docs category')
+  findButtons(tree, 'rpRecAudit')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(findButtons(tree, 'rpRecAudit')[0].props.className.includes('rp-active'), 'the audit category becomes the active records category')
+  findButtons(tree, 'rpRecSessions')[0].props.onClick()
+  let sessionsTree = null
+  await assert.doesNotReject(async () => { sessionsTree = await app.react.settle(panel.component, {}) }, 'the session-track category must render without throwing')
+  tree = sessionsTree
+  assert.ok(findButtons(tree, 'rpRecSessions')[0].props.className.includes('rp-active'), 'the session-track category becomes the active records category')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'relay-track')), 'the session-track category lists the relay track')
+  assert.ok(collectText(tree).includes('session-1'), 'the session-track category shows the chain sessions')
+}
+
+console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, the 「做到哪了」 progress grid, feature drawer, acceptance gates and confirmation, recycle bin, settings and all records categories; actions reach the Host with the right arguments')

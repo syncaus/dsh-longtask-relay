@@ -8553,6 +8553,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpRecordsTab(ctx, chain, detail) {
           const sub = ctx.recordsSub
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+          const waiting = new Set(ctx.decisions.map(decision => decision.sessionId).filter(id => typeof id === 'string'))
           const nav = [
             { id: 'docs', icon: 'doc', label: t('rpRecDocs') },
             { id: 'audit', icon: 'clock', label: t('rpRecAudit') },
