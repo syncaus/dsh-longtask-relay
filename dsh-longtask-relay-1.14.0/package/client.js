@@ -8140,7 +8140,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const ended = ctx.chains.filter(chain => chain.status === 'done' || chain.status === 'failed')
           const shownActive = active.filter(matches)
           const shownEnded = ended.filter(matches)
-          const showEnded = ctx.endedOpen || active.length === 0 || needle !== ''
+          const showEnded = ctx.endedOpen || needle !== ''
           const waitingIds = new Set(ctx.inbox.filter(item => item.tier === 'act').map(item => item.chainId))
           const ordered = [...shownActive].sort((a, b) => (waitingIds.has(b.chainId) ? 1 : 0) - (waitingIds.has(a.chainId) ? 1 : 0))
           const selectedCost = ctx.selectedChain?.estimatedCnyNano ?? 0
@@ -9285,6 +9285,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const detailsRef = useRef(details)
           detailsRef.current = details
           const flashRef = useRef(null)
+          const endedAutoRef = useRef(false)
           const decisions = usePendingDecisions()
           const balance = useAccountBalance(true)
           const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
@@ -9376,6 +9377,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
           }, [openChain, refresh])
+
+          // With no active chain the ended list is opened once on first load; after that the toggle alone decides.
+          useEffect(() => {
+            if (endedAutoRef.current || loading) return
+            endedAutoRef.current = true
+            const hasActive = chains.some(chain => chain.status !== 'done' && chain.status !== 'failed')
+            if (!hasActive && chains.length > 0) setEndedOpen(true)
+          }, [loading, chains])
 
           useEffect(() => {
             if (typeof document === 'undefined') return undefined
