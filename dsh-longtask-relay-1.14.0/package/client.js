@@ -1925,14 +1925,1496 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 }
 `
 
+        const RP_STRINGS = {
+          "rpBrand": "长任务接力",
+          "rpInbox": "待办",
+          "rpInProgress": "进行中",
+          "rpEnded": "已结束",
+          "rpSettings": "设置",
+          "rpTrash": "回收站",
+          "rpSettingsSub": "长任务接力的全局配置。改动会写入 profile，并按新配置重载插件；进行中的链继续运行。",
+          "rpSettingsSide": "配置变更写审计",
+          "rpUpdatedNow": "刚刚更新",
+          "rpUpdated": "更新于",
+          "rpInboxSub": "有些事只有你能定，处理完会话会自动继续。",
+          "rpInboxCount": "{n} 件需要你处理或验收。",
+          "rpTierAct": "要你处理",
+          "rpTierAccept": "等你验收",
+          "rpTierInfo": "只需知悉",
+          "rpTierActHint": "需要你批准、决定或出手；挡住进展的排在前面",
+          "rpTierAcceptHint": "工作已做完，等你确认收尾",
+          "rpTierInfoHint": "不用决定，可以留到有空再看",
+          "rpNoChains": "还没有任务链",
+          "rpNoChainsBody": "在任意会话里让模型调用 relay_start，或输入 /relay cluster <需求> 开始一条链。",
+          "rpAllDone": "都处理完了，点左侧任意一条链去看看，或等下一次需要你。",
+          "rpLoading": "正在读取…",
+          "rpPlanFoot": "规划中 · 方案待确认",
+          "rpChain": "任务链",
+          "rpFeaturesPassed": "功能已通过",
+          "rpWaitLaunch": "等你确认启动",
+          "rpLaunchReady": "启动方案已就绪：{groups} 组、{features} 项功能，等你确认或调整",
+          "rpLaunchReadyGeneric": "启动方案已就绪，等你确认或调整",
+          "rpPlanning": "规划中",
+          "rpPlanningSentence": "正在和你确认需求与计划",
+          "rpPlanningSub": "规划中 · 方案由主会话提交",
+          "rpPlanningEmpty": "主会话还在规划；计划批准后会在这里提交启动方案。",
+          "rpInitializing": "启动中",
+          "rpInitializingSentence": "正在创建链头会话",
+          "rpAwaiting": "待验收",
+          "rpAwaitingSentence": "独立评审与最终复验已通过，等你确认完成",
+          "rpAwaitingSentenceSkipped": "交付已通过验证，等你确认完成",
+          "rpReviewing": "评审中",
+          "rpReviewingSentence": "独立评审第 {n} 轮进行中；通过后会再跑一遍全部验证",
+          "rpReviewingFinal": "独立评审通过，正在最终复验",
+          "rpDone": "已完成",
+          "rpDoneSentence": "{time} 验收通过",
+          "rpFailed": "失败",
+          "rpFailedSentence": "链运行失败",
+          "rpPausedReview": "已暂停 · 评审未完成",
+          "rpPausedReviewSentence": "独立评审没有给出结论：{reason}",
+          "rpPausedLimit": "已暂停 · 等你决定",
+          "rpPausedLimitSentence": "已连续交接 {n} 次，到达上限",
+          "rpPausedBlocker": "已暂停 · 等你处理",
+          "rpPaused": "已暂停",
+          "rpPausedByUser": "你暂停了自动推进",
+          "rpPausedSentence": "已暂停自动推进",
+          "rpWaitYou": "等你处理",
+          "rpDoing": "进行中",
+          "rpDoingSentence": "正在推进「{title}」· 第 {n} 棒",
+          "rpDoingGeneric": "正在推进当前任务",
+          "rpIdleSentence": "本轮完成，等自动继续下一项",
+          "rpJobsSentence": "后台作业运行中：{n} 个",
+          "rpStallSentence": "已 {n} 分钟没有新进展（仍在运行）",
+          "rpUnloadedSentence": "会话未加载",
+          "rpReadyFinish": "全部功能已通过，可以发起收尾",
+          "rpNeedYou": "等你",
+          "rpFinishing": "正在收尾复验",
+          "rpTagApproveCommands": "批准验证命令",
+          "rpCommandsQuestion": "允许这 {n} 条验证命令在这台电脑上运行吗？",
+          "rpCommandsWhy": "插件会在会话之外执行它们，用退出码判定对应功能是否做完。命令能读写你的文件、运行测试。",
+          "rpWorkDir": "工作目录",
+          "rpApproveN": "批准这 {n} 条",
+          "rpViewEach": "逐条看",
+          "rpCommandsRemembered": "批准的命令会被记住，换命令需要重新批准",
+          "rpTrustSummary": "高级：在本任务内信任这组命令",
+          "rpTrustHint": "默认关闭。信任按命令记录，只对当前这条链有效；高风险命令（部署、发布等）不建议勾选。",
+          "rpTagAcceptCoverage": "接受部分验证",
+          "rpCoverageQuestion": "这 {n} 项功能只验证了一部分，可以接受吗？",
+          "rpCoverageWhy": "它们已经通过插件验证，但没有覆盖全部场景。接受后计入完成；之后仍可在功能详情里撤销。",
+          "rpAcceptN": "接受这 {n} 项",
+          "rpCoverageNote": "接受是对验证范围的确认，不是对实现质量的背书",
+          "rpNoRestNote": "未填写未验证部分的去向",
+          "rpView": "查看",
+          "rpTagVerifyProposals": "验证提案待批准",
+          "rpProposalsQuestion": "会话想为这 {n} 项功能新增或更换验证命令，批准吗？",
+          "rpProposalsWhy": "验证命令决定插件怎样判定功能做完。先核对新命令与旧命令的差别，再决定是否批准。",
+          "rpProposalsSummary": "{n} 条验证提案待批准",
+          "rpPreviousCommand": "原命令",
+          "rpBatchAllOrNothing": "任何一项已变化，整批都不生效，需要重新核对",
+          "rpTagSourceRelease": "来源释放",
+          "rpReleasesQuestion": "会话想让这 {n} 项功能不再对照设计文档里的要求，同意吗？",
+          "rpReleasesWhy": "同意后，独立评审不会再按这些来源要求检查对应功能。",
+          "rpReleasesSummary": "{n} 项来源释放待决定",
+          "rpTagDisputes": "功能复查异议",
+          "rpDisputesQuestion": "复查对 {n} 项已接受的功能有异议，要退回重做吗？",
+          "rpDisputesWhy": "这些功能已按部分验证接受，但之后的复查认为它们不合格。",
+          "rpDisputesSummary": "{n} 项功能复查异议待决定",
+          "rpTagRulings": "确认决定",
+          "rpRulingsQuestion": "会话替你做了 {n} 个决定，确认还是推翻？",
+          "rpRulingsWhy": "它在完全访问权限下按推荐项自动做了这些决定，事后需要你过目。推翻会立刻告诉链头怎么做；不确认不会拦住链继续。",
+          "rpRulingsSummary": "{n} 个决定等你确认",
+          "rpRulingsMeta": "只列出需要你过目的决定",
+          "rpOverturn": "推翻",
+          "rpOverturnButton": "推翻并告诉链头",
+          "rpOverturnModalTitle": "推翻这个决定",
+          "rpOverturnModalSub": "告诉链头应该怎么做。它会收到你的新做法，并在后续实现与功能复查里落实。",
+          "rpOverturnNote": "你的做法（必填）",
+          "rpOverturnPlaceholder": "例如：保留 v1 回调兼容层，至少覆盖旧版 iOS 客户端。",
+          "rpOverturnNoteLegacy": "推翻说明",
+          "rpTagLaunch": "确认启动方案",
+          "rpLaunchQuestion": "启动方案已就绪：{n} 组，启动吗？",
+          "rpLaunchWhy": "主会话把需求拆成了可并行的组。打开方案可以调整分组与隔离方式，再确认启动。",
+          "rpLaunchSummary": "启动方案待确认",
+          "rpOpenPlan": "查看方案并启动",
+          "rpLaunchFoot": "可在方案里调整分组与隔离方式",
+          "rpWorktree": "独立 worktree",
+          "rpSharedDir": "共用目录",
+          "rpItems": "项",
+          "rpItemsCount": "{n} 项",
+          "rpTagBlocker": "只有你能做",
+          "rpBlockerQuestion": "这件事只有你能做",
+          "rpBlockerWho": "需要你：{who}",
+          "rpTagWorker": "后台会话等你",
+          "rpWorkerQuestion": "后台会话「{id}」卡住了",
+          "rpWorkerSummary": "后台会话卡住了",
+          "rpGoSession": "去会话",
+          "rpContinueWorker": "让它继续",
+          "rpReclaimWorker": "收回未完成功能",
+          "rpTagAccept": "待验收",
+          "rpAcceptQuestion": "独立评审已通过，验收这条链吗？",
+          "rpAcceptWhy": "共 {n} 项功能。确认前请核对验收证据、部分验证说明与仍然存在的风险。",
+          "rpAcceptSummary": "独立评审已通过，等你验收",
+          "rpAcceptSummarySkipped": "交付已通过验证，等你验收",
+          "rpOpenAcceptance": "查看并验收",
+          "rpAcceptFoot": "确认或驳回都在验收页完成",
+          "rpStatFeatures": "{done} / {total} 功能通过",
+          "rpStatNoReview": "未经独立评审",
+          "rpStatReview": "独立评审 · 第 {n} 轮通过",
+          "rpStatPartial": "{n} 项部分验证",
+          "rpPartialCount": "{n} 项为部分验证",
+          "rpTagWriteFault": "写盘失败",
+          "rpWriteFaultHint": "请检查磁盘空间。",
+          "rpGotIt": "知道了",
+          "rpTagTamper": "任务定义被改动",
+          "rpTamperQuestion": "受保护的任务文件被改动，链已停住。要恢复原版，还是采用磁盘上的改动？",
+          "rpTamperWhy": "这些文件被插件封存过；直接改文件不会生效。磁盘上的改动会原样保留作证据，由你决定恢复还是采用。",
+          "rpTamperSummary": "受保护的任务文件被改动",
+          "rpViewDiffAndResolve": "查看差异并处理",
+          "rpTamperFoot": "采用磁盘改动需要填写理由",
+          "rpTagReviewFailed": "评审未完成",
+          "rpReviewFailedQuestion": "独立评审没有给出结论，要重新评审吗？",
+          "rpReviewFailedSummary": "独立评审没有给出结论",
+          "rpReviewFailedShort": "评审失败",
+          "rpReviewFailedMeta": "被取消或没启动成功的评审不计入评审轮数",
+          "rpTagHandoffLimit": "交接次数到上限",
+          "rpHandoffLimitQuestion": "这条链已交接 {n} 次，到达上限。要提高到多少？",
+          "rpHandoffLimitWhy": "提高上限后链会继续推进；这只是上限，不是目标。",
+          "rpHandoffLimitSummary": "交接次数到达上限",
+          "rpHandoffLimitMeta": "也可以保持暂停，稍后再处理",
+          "rpRaiseTo": "提高到 {n} 并继续",
+          "rpStayPaused": "保持暂停",
+          "rpTagMerge": "合并完成组",
+          "rpMergeQuestion": "第 {id} 组的功能已全部通过，合并到主工作区吗？",
+          "rpMergeWhy": "组「{title}」在独立 worktree 里完成，合并后主工作区才会包含这些改动；冲突会记成阻塞。",
+          "rpMergeSummary": "第 {id} 组已完成，可以合并",
+          "rpMergeNow": "合并到主工作区",
+          "rpMergeMeta": "结束链时若开启自动合并，也会自动合并",
+          "rpSourcesQuestion": "确认这条链对照的来源和排除项吗？",
+          "rpSourcesSummary": "来源基线待确认",
+          "rpSourcesMeta": "确认后独立评审会按这些来源检查交付",
+          "rpDefaultsQuestion": "工作区建议了这些默认验证命令，采用到这条链吗？",
+          "rpDefaultsSummary": "项目默认值待确认",
+          "rpNoBaselineQuestion": "任务提到了设计文档但没有来源基线，要确认不带基线继续吗？",
+          "rpNoBaselineSummary": "是否不带来源基线继续",
+          "rpOriginQuestion": "设计文档里还有 {n} 条需求没有对应功能，怎么处理？",
+          "rpOriginWhy": "交给链头会补进任务清单并留下记录；本轮不做需要写明理由。",
+          "rpOriginSummary": "设计里有需求没有列入任务",
+          "rpOriginModalTitle": "本轮不做这些需求",
+          "rpOriginModalSub": "写明为什么不在本轮处理。理由会记进决策台账，并告诉链头。",
+          "rpOriginReason": "理由（必填）",
+          "rpOriginPlaceholder": "例如：不在本季度范围内，已登记到后续计划。",
+          "rpDecisionApproval": "会话在等你批准",
+          "rpDecisionQuestion": "会话在等你回答",
+          "rpSession": "会话",
+          "rpGoSessionLegacy": "打开会话",
+          "rpNativeApprovalNote": "在会话里完成原生审批或回答；面板只做提醒",
+          "rpNoVerifyYet": "还没有登记验证命令；会话标记通过时可以补一条。",
+          "rpFirstRunNeedsApproval": "第一次运行前需要你在待办里批准；命令在会话沙箱之外执行。",
+          "rpVerifyHint": "退出码为 0 才算通过；模型写的 evidence 只作备注。",
+          "rpVerifyTextOnlyHint": "只读了文件文本，未证明代码能运行。",
+          "rpVerifyWay": "验证方式",
+          "rpVerifyFull": "整体校验",
+          "rpLastRun": "插件最近一次运行结果",
+          "rpExitCode": "退出码",
+          "rpOutputSaved": "完整输出保存在",
+          "rpRunAfterApproval": "批准后，会话下一次标记通过时插件会执行这条命令。",
+          "rpRunAfterPass": "会话实现后标记通过时，插件会在宿主中执行验证命令。",
+          "rpNoRunRecord": "已通过，但没有插件运行记录（旧规则或宿主未提供）。",
+          "rpAcceptanceItems": "验收条目",
+          "rpNoAcceptanceItems": "这条功能没有登记验收条目。",
+          "rpCoverageScope": "覆盖率与验证范围",
+          "rpCoverageFull": "完整：覆盖了全部验收条目或端到端路径。",
+          "rpCoverageNone": "还没有覆盖率记录；通过验证后由插件判定。",
+          "rpGreenBeforeWork": "这条功能在会话动手前就已经通过验证。",
+          "rpNoteAccepted": "你已接受",
+          "rpNotePendingAccept": "待你接受",
+          "rpNoteReviewing": "评审中",
+          "rpPillPendingAccept": "待接受",
+          "rpPillReturned": "评审退回 {n} 次",
+          "rpPillVerifyFailed": "验证失败 {n} 次",
+          "rpTextOnlyVerify": "只读文本校验",
+          "rpEvidenceProcess": "证据与过程",
+          "rpAttemptsReviews": "评审退回 {n} 次",
+          "rpAttemptsVerifies": "验证失败 {n} 次",
+          "rpAttemptsReplans": "重新规划 {n} 次",
+          "rpSelfEvidence": "自报证据",
+          "rpNotes": "备注",
+          "rpDepsScope": "依赖与范围",
+          "rpFiles": "涉及文件",
+          "rpNotDeclared": "未声明",
+          "rpDependsOn": "前置功能",
+          "rpFeatureDetail": "功能详情",
+          "rpEditVerify": "编辑验证命令…",
+          "rpEditVerifyHint": "保存即视为你批准了这条命令（记入审计）。已经通过的功能如果换了命令，会被重新打开，原来的验证记录和人工接受一并清空。",
+          "rpProgressTitle": "做到哪了",
+          "rpClickCellHint": "点击功能格看详情",
+          "rpPassed": "已通过",
+          "rpAllFeatures": "查看全部功能",
+          "rpFpPass": "完整通过",
+          "rpFpPartial": "部分验证已接受",
+          "rpFpRun": "进行中",
+          "rpFpWait": "等你处理",
+          "rpFpAttn": "需关注",
+          "rpFpTodo": "未开始",
+          "rpCellPass": "完整通过",
+          "rpCellPartial": "部分验证，你已接受",
+          "rpCellRun": "进行中",
+          "rpCellWaitCoverage": "待你接受部分验证",
+          "rpCellWaitVerify": "等你批准验证命令",
+          "rpCellAttn": "需关注：评审退回或反复失败",
+          "rpCellTodo": "未开始",
+          "rpNowTitle": "当前进展",
+          "rpNext": "接下来",
+          "rpNoneNext": "没有待推进的功能",
+          "rpGoAcceptance": "去验收页",
+          "rpTrackTitle": "推进概况",
+          "rpViewTrack": "查看轨迹",
+          "rpLegsCount": "共 {n} 棒",
+          "rpHandoffsCount": "已交接 {n} 次",
+          "rpCurrentContext": "当前上下文 {n}%",
+          "rpCurrent": "当前",
+          "rpRisks": "提醒",
+          "rpConflictTitle": "跨链文件冲突",
+          "rpConflictWith": "与「{title}」改了同一批文件",
+          "rpDeliveryState": "交付状态",
+          "rpDoneTitle": "验收通过，链已完成",
+          "rpWaitAccept": "等待验收",
+          "rpAwaitingTitle": "交付已完成，等你确认",
+          "rpReviewState": "评审状态",
+          "rpReviewTitleShort": "独立评审进行中",
+          "rpPausedState": "已暂停",
+          "rpFailedState": "已失败",
+          "rpNeedYouOverline": "等你处理",
+          "rpEstimate": "估算",
+          "rpFeatures": "功能",
+          "rpOverview": "概览",
+          "rpRecords": "记录",
+          "rpAcceptance": "验收",
+          "rpMore": "更多操作",
+          "rpHeadSession": "链头会话",
+          "rpOpenHeadSession": "打开链头会话",
+          "rpHandoffNow": "立即交接一次…",
+          "rpRaiseLimit": "提高交接上限 +8",
+          "rpBudgetNotify": "调整预算与通知",
+          "rpDeleteChain": "删除链…",
+          "rpDeleteNeedPause": "需先暂停",
+          "rpPurgeTitle": "永久删除这条链？",
+          "rpPurgeSub": "删除后无法恢复。",
+          "rpPurgeWarn": "链目录、功能清单、进度、交接说明与审计记录都会被移除；会话与 goal 不删除。此操作不能用「恢复」找回。",
+          "rpPurgeButton": "永久删除",
+          "rpRestoredNotice": "已恢复「{title}」，恢复后保持暂停",
+          "rpPurgedNotice": "已永久删除「{title}」",
+          "rpApprovedCommands": "已批准验证命令",
+          "rpAcceptedCoverage": "已接受部分验证",
+          "rpDecidedRulings": "已记下你的决定",
+          "rpAcceptedChain": "已确认完成，链进入已完成",
+          "rpRejectedChain": "已驳回并退回修改，评审轮数清零",
+          "rpHandoffModalTitle": "立即交接一次？",
+          "rpHandoffModalSub": "当前会话会先收尾，插件会开一个干净的新会话并把交接说明投递过去。",
+          "rpHandoffModalOld": "立即交接",
+          "rpPauseCancelsReview": "暂停评审中的链会取消这轮评审，并回到进行中",
+          "rpAcceptModalTitle": "确认完成「{title}」？",
+          "rpAcceptModalSub": "你将要确认的：",
+          "rpAcceptModalFeatures": "{done} / {total} 项功能通过",
+          "rpAcceptModalReview": "独立评审：",
+          "rpAcceptModalFinal": "最终复验：评审后重跑全部验证命令与整体校验通过",
+          "rpAcceptModalWarn": "确认后链变为已完成，链头会话停止；不能撤回，也不能再驳回。记录会保留在「已结束」里随时复查。",
+          "rpRejectButton": "驳回，退回修改",
+          "rpRejectModalTitle": "驳回「{title}」",
+          "rpRejectModalSub": "写清哪里不符合要求。意见会发给链头会话，链回到进行中，评审轮数清零。",
+          "rpRejectReason": "驳回理由（必填）",
+          "rpRejectPlaceholder": "例如：F09 的日志回填没有验证，不能接受冒烟覆盖；请补测后再提交。",
+          "rpReasonRequired": "这一项必须填写才能继续。",
+          "rpWaiveOnce": "豁免这一次整体校验",
+          "rpWaiveButton": "豁免这一次",
+          "rpWaiveModalTitle": "豁免这一次整体校验",
+          "rpWaiveModalSub": "只对下一次结束生效，理由会写进审计。不豁免就退回修复。",
+          "rpWaiveReason": "豁免理由（必填）",
+          "rpWaivePlaceholder": "例如：CI 外部服务今天不可用，失败与本次改动无关。",
+          "rpWaivedOnce": "整体校验已豁免一次",
+          "rpWaiveOnceLegacy": "豁免整体校验",
+          "rpHumanConfirm": "人工确认",
+          "rpGateDone": "功能完成",
+          "rpGateReview": "独立评审",
+          "rpGateFinal": "最终复验",
+          "rpRoundN": "第 {n} 轮",
+          "rpReviewPassedShort": "通过",
+          "rpReviewUncoveredShort": "有未覆盖需求",
+          "rpReviewRunningShort": "进行中",
+          "rpReviewPassedRound": "第 {n} 轮通过",
+          "rpGateReviewUnknown": "已跳过",
+          "rpNotStarted": "尚未开始",
+          "rpRunningShort": "进行中",
+          "rpFinalPassedShort": "通过",
+          "rpVerifyFailedShort": "未通过",
+          "rpFinalNotSettled": "尚未完成",
+          "rpFinalPassedDesc": "评审通过后重跑全部验证命令与整体校验。",
+          "rpFinalAfterReview": "等独立评审通过后再开始，避免审出来的问题还要多跑一遍复验。",
+          "rpFinalLater": "所有功能通过并进入收尾后才会开始；评审通过后重跑全部验证命令与整体校验。",
+          "rpFinalNotSettledDesc": "评审已通过，最终复验尚未全部通过或仍在进行；失败的功能会被重开，整体校验失败可以申请豁免一次。",
+          "rpFinalUnreviewed": "未经过独立评审，直接进入最终复验。",
+          "rpFinalGateReady": "通过独立评审与最终复验后才会轮到你确认。",
+          "rpFinalGateWait": "前置步骤完成后才轮到你确认。",
+          "rpConfirmWarning": "确认后这条链完成，链头会话停止，不能撤回；驳回会退回给链头会话并清零评审轮数。",
+          "rpAcceptedByHuman": "由你验收确认；确认后链变为已完成，链头会话停止。",
+          "rpAcceptedStrip": "已完成验收 · 链头会话已停止 · 验收档案保留可复查",
+          "rpAcceptanceSub": "功能全部通过后进入独立评审，评审通过后再做最终复验，最后由你确认。",
+          "rpAcceptanceDoneSub": "这条链已经验收完成；交付档案保留可复查。",
+          "rpAcceptanceAwaitSub": "所有功能已通过，独立评审与最终复验已通过。确认后这条链完成，链头会话停止。",
+          "rpAcceptanceReviewSub": "独立评审正在进行；通过后插件会重跑全部验证命令与整体校验。",
+          "rpAcceptanceReviewFailSub": "独立评审没有给出结论，链已暂停；可以重新评审。",
+          "rpStatusOfAcceptance": "当前状态",
+          "rpNeedKnow": "需要你知道的情况",
+          "rpViewLegacy": "查看",
+          "rpNoRisks": "没有需要特别说明的未验证部分或风险。",
+          "rpVerifySettings": "验证设置（高级）",
+          "rpVerifyLocked": "评审中、待验收、已完成或失败时不能修改验证命令。",
+          "rpAcceptFootNote": "验收是最后一道关：确认后链进入已完成，记录不可改写",
+          "rpRemainFeatures": "还有 {n} 项功能未通过，全部通过后才会进入独立评审。",
+          "rpPendingCoverageGate": "有 {n} 项部分验证待你接受，可以在待办里或功能页里确认。",
+          "rpPartialAcceptedGate": "有 {n} 项为部分验证，均已由你接受。",
+          "rpAllPassedGate": "所有功能均已通过插件验证。",
+          "rpReviewLater": "所有功能通过并进入收尾后才会开始；评审不通过会把对应功能重开。",
+          "rpFilterAll": "全部",
+          "rpFilterOpen": "未通过",
+          "rpFilterPending": "待接受",
+          "rpFilterWatch": "需关注",
+          "rpFilterPass": "已通过",
+          "rpSearchFeatures": "搜索功能编号或标题",
+          "rpNoFeatures": "还没有功能清单。",
+          "rpFeaturesFoot": "点任意一行打开功能详情：验收条目、验证命令与插件运行结果、覆盖率和未验证部分的去向。",
+          "rpPassedCount": "已通过 {n}",
+          "rpNotPassed": "未通过",
+          "rpPassedShort": "已通过",
+          "rpRecDocs": "进度与交接文档",
+          "rpRecAudit": "审计记录",
+          "rpRecSessions": "会话轨迹",
+          "rpNoSessions": "还没有会话记录。",
+          "rpSessionRunning": "运行中",
+          "rpSessionIdle": "空闲",
+          "rpSessionRetired": "已退役",
+          "rpContext": "上下文",
+          "rpPeak": "峰值",
+          "rpCompactions": "压缩",
+          "rpOpenSession": "打开会话 ↗",
+          "rpTrashSub": "删除的链会先移入工作区的 .relay/.trash/，可以在这里恢复；恢复后保持暂停。会话与 goal 不由插件删除。",
+          "rpTrashCount": "{n} 条记录",
+          "rpTrashEmpty": "回收站是空的。从链的「⋯ › 删除链」移入的链会出现在这里。",
+          "rpTrashNote": "永久删除会移除链目录与记录，无法找回；正在运行会话的链要先暂停并等会话停下，才能删除。",
+          "rpTrashProgress": "删除时已通过",
+          "rpDeletedAt": "删除",
+          "rpSessionLegacy": "会话",
+          "rpVerifyFullLegacy": "整体校验",
+          "rpWaitApproval": "等你批准 {n} 条验证命令",
+          "rpWaitCoverage": "{n} 项只验证了一部分，等你确认接受",
+          "rpOpenChain": "打开这条链",
+          "rpChainPending": "本链待办",
+          "rpChainPendingAside": "和待办页是同一份卡",
+          "rpAwaitApproveShort": "等你批准",
+          "rpNotVerified": "尚未验证",
+          "rpOpenReviewer": "打开评审会话",
+          "rpFinishTitle": "可以发起收尾",
+          "rpFinishWhy": "先进入独立评审，通过后再做最终复验。插件会校验并重跑全部验证命令。",
+          "rpFinishPlaceholder": "用一段话说明这次交付验证了什么（必填）",
+          "rpStartFinish": "发起独立评审与最终复验",
+          "rpAcceptedAt": "验收于",
+          "rpClose": "关闭",
+          "rpHandoffNote": "会话正在跑时会被拒绝；交接后当前会话退役，新会话接手。",
+          "rpUsedFor": "用于",
+          "rpLaunchQuestionGeneric": "启动方案已就绪，确认启动吗？",
+          "rpParallelGroups": "并行组"
+        }
+        const RP_STRINGS_EN = {
+          "rpBrand": "Longtask Relay",
+          "rpInbox": "Inbox",
+          "rpInProgress": "Active",
+          "rpEnded": "Finished",
+          "rpSettings": "Settings",
+          "rpTrash": "Trash",
+          "rpSettingsSub": "Global settings for Longtask Relay. Changes are saved to the profile and reload the plugin; running chains keep going.",
+          "rpSettingsSide": "Changes are audited",
+          "rpUpdatedNow": "Updated just now",
+          "rpUpdated": "Updated",
+          "rpInboxSub": "Some things only you can settle; sessions continue once handled.",
+          "rpInboxCount": "{n} items need your action or acceptance. ",
+          "rpTierAct": "Needs you",
+          "rpTierAccept": "Awaiting acceptance",
+          "rpTierInfo": "For your information",
+          "rpTierActHint": "Approvals, decisions or actions; blocking items come first",
+          "rpTierAcceptHint": "Work is done, waiting for your sign-off",
+          "rpTierInfoHint": "Nothing to decide; read when convenient",
+          "rpNoChains": "No chains yet",
+          "rpNoChainsBody": "Ask the model to call relay_start in any session, or type /relay cluster <need>.",
+          "rpAllDone": "All caught up. Pick a chain on the left, or wait for the next thing that needs you.",
+          "rpLoading": "Loading…",
+          "rpPlanFoot": "Planning · awaiting your confirmation",
+          "rpChain": "Chain",
+          "rpFeaturesPassed": "features passed",
+          "rpWaitLaunch": "Awaiting launch confirmation",
+          "rpLaunchReady": "Launch plan ready: {groups} groups, {features} features — confirm or adjust",
+          "rpLaunchReadyGeneric": "Launch plan ready — confirm or adjust",
+          "rpPlanning": "Planning",
+          "rpPlanningSentence": "Working out requirements and plan with you",
+          "rpPlanningSub": "Planning · plan is proposed by the head",
+          "rpPlanningEmpty": "The head is still planning; the launch plan will be proposed here once the plan is approved.",
+          "rpInitializing": "Starting",
+          "rpInitializingSentence": "Creating the head session",
+          "rpAwaiting": "Awaiting acceptance",
+          "rpAwaitingSentence": "Independent review and final run passed — confirm to finish",
+          "rpAwaitingSentenceSkipped": "Delivery passed verification — confirm to finish",
+          "rpReviewing": "Reviewing",
+          "rpReviewingSentence": "Independent review round {n} is running; all checks run again afterwards",
+          "rpReviewingFinal": "Review passed — running the final verification",
+          "rpDone": "Done",
+          "rpDoneSentence": "Accepted {time}",
+          "rpFailed": "Failed",
+          "rpFailedSentence": "The chain failed",
+          "rpPausedReview": "Paused · review unfinished",
+          "rpPausedReviewSentence": "Independent review gave no verdict: {reason}",
+          "rpPausedLimit": "Paused · your call",
+          "rpPausedLimitSentence": "Handed off {n} times — the cap is reached",
+          "rpPausedBlocker": "Paused · needs you",
+          "rpPaused": "Paused",
+          "rpPausedByUser": "You paused automatic handoff",
+          "rpPausedSentence": "Automatic handoff is paused",
+          "rpWaitYou": "Needs you",
+          "rpDoing": "Running",
+          "rpDoingSentence": "Working on “{title}” · leg {n}",
+          "rpDoingGeneric": "Making progress",
+          "rpIdleSentence": "This turn finished; waiting to continue automatically",
+          "rpJobsSentence": "Background jobs running: {n}",
+          "rpStallSentence": "No progress for {n} minutes (still running)",
+          "rpUnloadedSentence": "Session not loaded",
+          "rpReadyFinish": "All features pass — ready to finish",
+          "rpNeedYou": "Needs you",
+          "rpFinishing": "Final verification running",
+          "rpTagApproveCommands": "Approve verify commands",
+          "rpCommandsQuestion": "Allow these {n} verify commands to run on this machine?",
+          "rpCommandsWhy": "The plugin runs them outside the session and uses the exit code to decide whether a feature is done. Commands can read and write your files and run tests.",
+          "rpWorkDir": "Working directory",
+          "rpApproveN": "Approve {n}",
+          "rpViewEach": "Inspect each",
+          "rpCommandsRemembered": "Approved commands are remembered; changing a command needs a new approval",
+          "rpTrustSummary": "Advanced: trust this set of commands for this chain",
+          "rpTrustHint": "Off by default. Trust is recorded per command and applies only to this chain; avoid it for risky commands (deploy, release…).",
+          "rpTagAcceptCoverage": "Accept partial coverage",
+          "rpCoverageQuestion": "These {n} features are only partly verified. Accept them?",
+          "rpCoverageWhy": "They passed plugin verification but do not cover every scenario. Accepting counts them as done; you can still revoke it in the feature details.",
+          "rpAcceptN": "Accept {n}",
+          "rpCoverageNote": "Accepting confirms the verification scope, not the quality of the implementation",
+          "rpNoRestNote": "No destination stated for the untested part",
+          "rpView": "View",
+          "rpTagVerifyProposals": "Verify proposal",
+          "rpProposalsQuestion": "The session wants new verify commands for {n} features. Approve them?",
+          "rpProposalsWhy": "Verify commands decide how the plugin judges a feature. Compare the new and previous commands before approving.",
+          "rpProposalsSummary": "{n} verify proposals waiting",
+          "rpPreviousCommand": "Previous command",
+          "rpBatchAllOrNothing": "If any item changed, none are approved; review them again",
+          "rpTagSourceRelease": "Source release",
+          "rpReleasesQuestion": "The session wants {n} features no longer checked against the design documents. Agree?",
+          "rpReleasesWhy": "Once agreed, the independent review stops checking those requirements for the features.",
+          "rpReleasesSummary": "{n} source releases waiting",
+          "rpTagDisputes": "Review dispute",
+          "rpDisputesQuestion": "The review disputes {n} accepted features. Send them back?",
+          "rpDisputesWhy": "These features were accepted with partial coverage, but a later review found them not good enough.",
+          "rpDisputesSummary": "{n} review disputes waiting",
+          "rpTagRulings": "Confirm decisions",
+          "rpRulingsQuestion": "The session made {n} decisions for you. Confirm or overturn them?",
+          "rpRulingsWhy": "It auto-picked these under full-access permissions. Overturning tells the head what to do instead; ignoring does not block the chain.",
+          "rpRulingsSummary": "{n} decisions waiting",
+          "rpRulingsMeta": "Only decisions that need your eyes",
+          "rpOverturn": "Overturn",
+          "rpOverturnButton": "Overturn and tell the head",
+          "rpOverturnModalTitle": "Overturn this decision",
+          "rpOverturnModalSub": "Tell the head what to do instead. It receives your instruction for the remaining work and the feature review.",
+          "rpOverturnNote": "What to do instead (required)",
+          "rpOverturnPlaceholder": "e.g. Keep the v1 callback compatibility layer for old iOS clients.",
+          "rpTagLaunch": "Launch plan",
+          "rpLaunchQuestion": "Launch plan ready: {n} groups. Start?",
+          "rpLaunchWhy": "The head split the work into parallel groups. Open the plan to regroup or change isolation before confirming.",
+          "rpLaunchSummary": "Launch plan needs confirmation",
+          "rpOpenPlan": "Open plan and launch",
+          "rpLaunchFoot": "Regroup or change isolation in the plan",
+          "rpWorktree": "dedicated worktree",
+          "rpSharedDir": "shared directory",
+          "rpItems": "items",
+          "rpItemsCount": "{n} items",
+          "rpTagBlocker": "Only you can do this",
+          "rpBlockerQuestion": "This one needs you",
+          "rpBlockerWho": "You need to: {who}",
+          "rpTagWorker": "Worker waiting",
+          "rpWorkerQuestion": "Background session “{id}” is stuck",
+          "rpWorkerSummary": "A background session is stuck",
+          "rpGoSession": "Open session",
+          "rpContinueWorker": "Continue it",
+          "rpReclaimWorker": "Reclaim open features",
+          "rpTagAccept": "Acceptance",
+          "rpAcceptQuestion": "Independent review passed. Accept this chain?",
+          "rpAcceptWhy": "{n} features in total. Check the evidence, partial-coverage notes and remaining risks before confirming.",
+          "rpAcceptSummary": "Independent review passed — awaiting your acceptance",
+          "rpAcceptSummarySkipped": "Delivery passed verification — awaiting your acceptance",
+          "rpOpenAcceptance": "Review and accept",
+          "rpAcceptFoot": "Accepting or rejecting happens on the acceptance tab",
+          "rpStatFeatures": "{done} / {total} features passed",
+          "rpStatNoReview": "no independent review",
+          "rpStatReview": "review round {n} passed",
+          "rpStatPartial": "{n} partial coverage",
+          "rpPartialCount": "{n} partial coverage",
+          "rpTagWriteFault": "Write failed",
+          "rpWriteFaultHint": "Check the free disk space.",
+          "rpGotIt": "Got it",
+          "rpTagTamper": "Protected files changed",
+          "rpTamperQuestion": "Protected task files were changed and the chain is stopped. Restore the sealed version or adopt the files on disk?",
+          "rpTamperWhy": "These files are sealed by the plugin; editing them directly does not take effect. Disk changes are kept as evidence for your decision.",
+          "rpTamperSummary": "Protected task files were changed",
+          "rpViewDiffAndResolve": "Review diff and resolve",
+          "rpTamperFoot": "Adopting disk changes requires a reason",
+          "rpTagReviewFailed": "Review unfinished",
+          "rpReviewFailedQuestion": "The independent review gave no verdict. Run it again?",
+          "rpReviewFailedSummary": "Independent review gave no verdict",
+          "rpReviewFailedShort": "Review failed",
+          "rpReviewFailedMeta": "Cancelled or unstarted reviews do not count toward the round cap",
+          "rpTagHandoffLimit": "Handoff cap reached",
+          "rpHandoffLimitQuestion": "The chain has handed off {n} times and reached the cap. Raise it to how many?",
+          "rpHandoffLimitWhy": "Raising the cap lets the chain continue; it is a cap, not a target.",
+          "rpHandoffLimitSummary": "Handoff cap reached",
+          "rpHandoffLimitMeta": "Or stay paused and decide later",
+          "rpRaiseTo": "Raise to {n} and continue",
+          "rpStayPaused": "Stay paused",
+          "rpTagMerge": "Merge ready",
+          "rpMergeQuestion": "Group {id} passed every feature. Merge it into the workspace?",
+          "rpMergeWhy": "Group “{title}” finished in a dedicated worktree. Merging brings its changes into the workspace; conflicts become a blocker.",
+          "rpMergeSummary": "Group {id} is done and ready to merge",
+          "rpMergeNow": "Merge into workspace",
+          "rpMergeMeta": "The finish flow auto-merges too when auto-merge is on",
+          "rpSourcesQuestion": "Confirm the sources and exclusions this chain is checked against?",
+          "rpSourcesSummary": "Source baseline needs confirmation",
+          "rpSourcesMeta": "The independent review will check against these sources",
+          "rpDefaultsQuestion": "The workspace suggests these default verify commands. Use them for this chain?",
+          "rpDefaultsSummary": "Project defaults need confirmation",
+          "rpNoBaselineQuestion": "The task names design documents but has no source baseline. Continue without one?",
+          "rpNoBaselineSummary": "Continue without a source baseline?",
+          "rpOriginQuestion": "The design documents have {n} requirements not covered by features. What should happen?",
+          "rpOriginWhy": "Handing them to the head adds them to the feature list with a record; leaving them out needs a reason.",
+          "rpOriginSummary": "Design requirements missing from the features",
+          "rpOriginModalTitle": "Leave these requirements out",
+          "rpOriginModalSub": "State why they are not handled now. The reason is recorded in decisions.md and shown to the head.",
+          "rpOriginReason": "Reason (required)",
+          "rpOriginPlaceholder": "e.g. Out of scope for this quarter; tracked for a later plan.",
+          "rpDecisionApproval": "Session needs your approval",
+          "rpDecisionQuestion": "Session needs your answer",
+          "rpSession": "Session",
+          "rpNativeApprovalNote": "Answer the native approval or question in the session; the panel only reminds you",
+          "rpNoVerifyYet": "No verify command is recorded yet; the session can add one when it marks the feature passed.",
+          "rpFirstRunNeedsApproval": "First run needs your approval in the inbox; commands run outside the session sandbox.",
+          "rpVerifyHint": "Exit code 0 counts as passed; model-written evidence is only a note.",
+          "rpVerifyTextOnlyHint": "Only reads file text; does not prove the code runs.",
+          "rpVerifyWay": "Verification",
+          "rpVerifyFull": "full verification",
+          "rpLastRun": "Last plugin run",
+          "rpExitCode": "exit code",
+          "rpOutputSaved": "Full output is saved under",
+          "rpRunAfterApproval": "The plugin runs it when the session next marks the feature passed.",
+          "rpRunAfterPass": "The plugin runs it in the Host when the session marks the feature passed.",
+          "rpNoRunRecord": "Passed, but no plugin run is recorded (legacy rule or older Host).",
+          "rpAcceptanceItems": "Acceptance items",
+          "rpNoAcceptanceItems": "No acceptance items are recorded for this feature.",
+          "rpCoverageScope": "Coverage and scope",
+          "rpCoverageFull": "Full: covers every acceptance item or the end-to-end path.",
+          "rpCoverageNone": "No coverage recorded yet; decided by the plugin after verification.",
+          "rpGreenBeforeWork": "This feature already passed before the session started on it.",
+          "rpNoteAccepted": "accepted by you",
+          "rpNotePendingAccept": "needs your acceptance",
+          "rpNoteReviewing": " reviewing",
+          "rpPillPendingAccept": "needs acceptance",
+          "rpPillReturned": "sent back {n}×",
+          "rpPillVerifyFailed": "verify failed {n}×",
+          "rpTextOnlyVerify": "text-only verify",
+          "rpEvidenceProcess": "Evidence and history",
+          "rpAttemptsReviews": "review send-backs {n}",
+          "rpAttemptsVerifies": "verify failures {n}",
+          "rpAttemptsReplans": "replans {n}",
+          "rpSelfEvidence": "Self-reported evidence",
+          "rpNotes": "Notes",
+          "rpDepsScope": "Dependencies and scope",
+          "rpFiles": "Files",
+          "rpNotDeclared": "Not declared",
+          "rpDependsOn": "Depends on",
+          "rpFeatureDetail": "Feature details",
+          "rpEditVerify": "Edit verify command…",
+          "rpEditVerifyHint": "Saving counts as your approval (audited). A passing feature gets reopened when its command changes; earlier verification and human acceptance are cleared.",
+          "rpProgressTitle": "Where it stands",
+          "rpClickCellHint": "click a cell for details",
+          "rpPassed": "passed",
+          "rpAllFeatures": "All features",
+          "rpFpPass": "Passed",
+          "rpFpPartial": "Partial accepted",
+          "rpFpRun": "In progress",
+          "rpFpWait": "Needs you",
+          "rpFpAttn": "Needs attention",
+          "rpFpTodo": "Not started",
+          "rpCellPass": "passed",
+          "rpCellPartial": "partial coverage accepted",
+          "rpCellRun": "in progress",
+          "rpCellWaitCoverage": "partial coverage needs acceptance",
+          "rpCellWaitVerify": "verify command needs approval",
+          "rpCellAttn": "needs attention: sent back or failing",
+          "rpCellTodo": "not started",
+          "rpNowTitle": "Current progress",
+          "rpNext": "Up next",
+          "rpNoneNext": "Nothing left to push",
+          "rpGoAcceptance": "Go to acceptance",
+          "rpTrackTitle": "Relay track",
+          "rpViewTrack": "View track",
+          "rpLegsCount": "{n} legs",
+          "rpHandoffsCount": "{n} handoffs",
+          "rpCurrentContext": "context {n}%",
+          "rpCurrent": "current",
+          "rpRisks": "Heads-up",
+          "rpConflictTitle": "Cross-chain file conflict",
+          "rpConflictWith": "touches the same files as “{title}”",
+          "rpDeliveryState": "Delivery",
+          "rpDoneTitle": "Accepted — chain finished",
+          "rpWaitAccept": "Awaiting acceptance",
+          "rpAwaitingTitle": "Delivery done — awaiting your confirmation",
+          "rpReviewState": "Review",
+          "rpReviewTitleShort": "Independent review running",
+          "rpPausedState": "Paused",
+          "rpFailedState": "Failed",
+          "rpNeedYouOverline": "Needs you",
+          "rpEstimate": "Estimate",
+          "rpFeatures": "Features",
+          "rpOverview": "Overview",
+          "rpRecords": "Records",
+          "rpAcceptance": "Acceptance",
+          "rpMore": "More actions",
+          "rpHeadSession": "Head session",
+          "rpOpenHeadSession": "Open head session",
+          "rpHandoffNow": "Hand off now…",
+          "rpRaiseLimit": "Raise handoff cap +8",
+          "rpBudgetNotify": "Budget and notifications",
+          "rpDeleteChain": "Delete chain…",
+          "rpDeleteNeedPause": "pause first",
+          "rpPurgeTitle": "Permanently delete this chain?",
+          "rpPurgeSub": "This cannot be undone.",
+          "rpPurgeWarn": "The chain directory, features, progress, handoff notes and audit are removed; sessions and goals are not deleted. Restore cannot bring it back.",
+          "rpPurgeButton": "Delete permanently",
+          "rpRestoredNotice": "Restored “{title}”; it stays paused",
+          "rpPurgedNotice": "Permanently deleted “{title}”",
+          "rpApprovedCommands": "Verify commands approved",
+          "rpAcceptedCoverage": "Partial coverage accepted",
+          "rpDecidedRulings": "Your decisions were recorded",
+          "rpAcceptedChain": "Confirmed — the chain is done",
+          "rpRejectedChain": "Rejected and sent back; review rounds reset",
+          "rpHandoffModalTitle": "Hand off now?",
+          "rpHandoffModalSub": "The current session wraps up first; the plugin opens a fresh session and delivers the handoff brief to it.",
+          "rpPauseCancelsReview": "Pausing a reviewing chain cancels this review round and resumes it as active work",
+          "rpAcceptModalTitle": "Confirm “{title}” as done?",
+          "rpAcceptModalSub": "What you are confirming:",
+          "rpAcceptModalFeatures": "{done} / {total} features passed",
+          "rpAcceptModalReview": "Independent review: ",
+          "rpAcceptModalFinal": "Final run: all verify commands and full verification passed after the review",
+          "rpAcceptModalWarn": "The chain becomes done and the head session stops. This cannot be undone or rejected later. The record stays under Finished for review.",
+          "rpRejectButton": "Reject and send back",
+          "rpRejectModalTitle": "Reject “{title}”",
+          "rpRejectModalSub": "Say what does not meet the requirement. The head receives it, the chain returns to active and review rounds reset.",
+          "rpRejectReason": "Reason (required)",
+          "rpRejectPlaceholder": "e.g. F09 log backfill is unverified; smoke coverage is not acceptable here.",
+          "rpReasonRequired": "This field is required.",
+          "rpWaiveOnce": "Waive full verification once",
+          "rpWaiveButton": "Waive it once",
+          "rpWaiveModalTitle": "Waive full verification once",
+          "rpWaiveModalSub": "Applies to the next finish only; the reason is audited. Without a waiver the failure has to be fixed.",
+          "rpWaiveReason": "Reason (required)",
+          "rpWaivePlaceholder": "e.g. The external CI is down today and unrelated to this change.",
+          "rpWaivedOnce": "Full verification waived once",
+          "rpHumanConfirm": "Human confirmation",
+          "rpGateDone": "Features done",
+          "rpGateReview": "Independent review",
+          "rpGateFinal": "Final run",
+          "rpRoundN": "round {n}",
+          "rpReviewPassedShort": "passed",
+          "rpReviewUncoveredShort": "uncovered requirements",
+          "rpReviewRunningShort": "running",
+          "rpReviewPassedRound": "round {n} passed",
+          "rpGateReviewUnknown": "skipped",
+          "rpNotStarted": "not started",
+          "rpRunningShort": "running",
+          "rpFinalPassedShort": "passed",
+          "rpVerifyFailedShort": "failed",
+          "rpFinalNotSettled": "not settled",
+          "rpFinalPassedDesc": "All verify commands and full verification were re-run after the review passed.",
+          "rpFinalAfterReview": "Starts after the independent review passes, so findings do not cost an extra run.",
+          "rpFinalLater": "Starts once every feature passes and the chain is finishing: review first, then all verify commands and full verification.",
+          "rpFinalNotSettledDesc": "Review passed but the final run has not fully passed or is still going; failed features reopen and a failing full verification can be waived once.",
+          "rpFinalUnreviewed": "No independent review ran; going straight to the final run.",
+          "rpFinalGateReady": "You confirm only after review and the final run pass.",
+          "rpFinalGateWait": "Your confirmation comes after the earlier steps.",
+          "rpConfirmWarning": "The chain becomes done and the head stops; this cannot be withdrawn. Rejecting sends it back to the head and resets review rounds.",
+          "rpAcceptedByHuman": "Accepted by you; the chain is done and the head session stopped.",
+          "rpAcceptedStrip": "Accepted · head session stopped · delivery record stays reviewable",
+          "rpAcceptanceSub": "When every feature passes, the independent review runs, then the final verification, and finally you confirm.",
+          "rpAcceptanceDoneSub": "This chain was accepted; its delivery record stays available.",
+          "rpAcceptanceAwaitSub": "Every feature passed, the independent review passed and the final run passed. Confirming finishes the chain and stops the head.",
+          "rpAcceptanceReviewSub": "The independent review is running; when it passes, all verify commands and full verification run again.",
+          "rpAcceptanceReviewFailSub": "The independent review gave no verdict and the chain is paused; you can run it again.",
+          "rpStatusOfAcceptance": "current state",
+          "rpNeedKnow": "What you should know",
+          "rpNoRisks": "No extra notes on untested parts or risks.",
+          "rpVerifySettings": "Verify settings (advanced)",
+          "rpVerifyLocked": "Verify commands cannot change while reviewing, awaiting acceptance, done or failed.",
+          "rpAcceptFootNote": "Acceptance is the last gate: confirming finishes the chain and makes the record final",
+          "rpRemainFeatures": "{n} features have not passed yet; the independent review starts once all pass.",
+          "rpPendingCoverageGate": "{n} partial-coverage features need your acceptance, from the inbox or the features tab.",
+          "rpPartialAcceptedGate": "{n} features have partial coverage, all accepted by you.",
+          "rpAllPassedGate": "Every feature passed plugin verification.",
+          "rpReviewLater": "Starts once all features pass and the chain is finishing; findings reopen the affected features.",
+          "rpFilterAll": "All",
+          "rpFilterOpen": "Open",
+          "rpFilterPending": "Needs acceptance",
+          "rpFilterWatch": "Attention",
+          "rpFilterPass": "Passed",
+          "rpSearchFeatures": "Search id or title",
+          "rpNoFeatures": "No features yet.",
+          "rpFeaturesFoot": "Click a row for details: acceptance items, verify command and plugin run, coverage and where untested parts went.",
+          "rpPassedCount": "{n} passed",
+          "rpNotPassed": "Not passed",
+          "rpPassedShort": "Passed",
+          "rpRecDocs": "Progress and handoff",
+          "rpRecAudit": "Audit log",
+          "rpRecSessions": "Session track",
+          "rpNoSessions": "No sessions recorded yet.",
+          "rpSessionRunning": "running",
+          "rpSessionIdle": "idle",
+          "rpSessionRetired": "retired",
+          "rpContext": "context",
+          "rpPeak": "peak",
+          "rpCompactions": "compactions",
+          "rpOpenSession": "Open session ↗",
+          "rpTrashSub": "Deleted chains move to .relay/.trash/ in the workspace and can be restored here; restored chains stay paused. Sessions and goals are not deleted by the plugin.",
+          "rpTrashCount": "{n} records",
+          "rpTrashEmpty": "Trash is empty. Chains deleted via “⋯ › Delete chain” appear here.",
+          "rpTrashNote": "Permanent deletion removes the chain directory and records for good; a chain with a running session must be paused and settled first.",
+          "rpTrashProgress": "passed when deleted",
+          "rpDeletedAt": "deleted",
+          "rpWaitApproval": "Awaiting approval of {n} verify commands",
+          "rpWaitCoverage": "{n} features only partly verified — acceptance needed",
+          "rpOpenChain": "Open this chain",
+          "rpChainPending": "This chain needs you",
+          "rpChainPendingAside": "same cards as the inbox",
+          "rpAwaitApproveShort": "needs approval",
+          "rpNotVerified": "Not verified",
+          "rpOpenReviewer": "Open reviewer",
+          "rpFinishTitle": "Ready to finish",
+          "rpFinishWhy": "The independent review comes first, then the final verification re-runs all verify commands.",
+          "rpFinishPlaceholder": "Describe how the delivery was verified (required)",
+          "rpStartFinish": "Start review and final verification",
+          "rpAcceptedAt": "Accepted at",
+          "rpClose": "Close",
+          "rpHandoffNote": "Refused while the session is running; after the handoff the old session retires and a new one takes over.",
+          "rpUsedFor": "for",
+          "rpLaunchQuestionGeneric": "Launch plan is ready — start it?",
+          "rpParallelGroups": "Parallel groups"
+        }
+        const RP_CSS = `.rp-app, .rp-app * { box-sizing: border-box; }
+.rp-app { font-family: var(--font); font-size: 13.5px; line-height: 1.55; color: var(--text); -webkit-font-smoothing: antialiased; }
+.rp-app button, .rp-app input, .rp-app textarea, .rp-app select { font: inherit; color: inherit; }
+.rp-app button { cursor: pointer; }
+.rp-app ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+.rp-app * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-3) 50%, transparent) transparent; }
+
+/* 长任务接力 · 面板设计预览（独立静态原型，不依赖现有插件前端） */
+
+
+
+.rp-app {
+  --bg: var(--dsw-alias-bg-base);
+  --rail: var(--dsw-alias-bg-layer-1);
+  --surface: var(--dsw-alias-bg-layer-1);
+  --surface-2: var(--dsw-alias-bg-layer-2);
+  --surface-3: color-mix(in srgb, var(--dsw-alias-label-tertiary) 15%, transparent);
+  --border: var(--dsw-alias-border-l2);
+  --border-2: var(--dsw-alias-border-l3);
+  --text: var(--dsw-alias-label-primary);
+  --text-2: var(--dsw-alias-label-secondary);
+  --text-3: var(--dsw-alias-label-tertiary);
+  --accent: var(--dsw-alias-brand-primary);
+  --accent-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 86%, var(--dsw-alias-label-primary));
+  --accent-soft: color-mix(in srgb, var(--dsw-alias-brand-primary) 13%, transparent);
+  --accent-border: color-mix(in srgb, var(--dsw-alias-brand-primary) 36%, var(--dsw-alias-border-l2));
+  --green: var(--dsw-alias-state-success-primary);
+  --green-soft: color-mix(in srgb, var(--dsw-alias-state-success-primary) 13%, transparent);
+  --green-border: color-mix(in srgb, var(--dsw-alias-state-success-primary) 38%, var(--dsw-alias-border-l2));
+  --amber: var(--dsw-alias-state-warn-primary);
+  --amber-soft: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 13%, transparent);
+  --amber-border: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 40%, var(--dsw-alias-border-l2));
+  --red: var(--dsw-alias-state-error-primary);
+  --red-soft: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  --red-border: color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, var(--dsw-alias-border-l2));
+  --violet: var(--dsw-alias-state-business-primary);
+  --violet-soft: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .06);
+  --shadow-md: 0 12px 36px rgba(0, 0, 0, .18);
+  --radius: 12px;
+  --font: var(--dsw-font-family, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif);
+  --mono: var(--dsw-font-family-mono, "Cascadia Code", "JetBrains Mono", Consolas, monospace);
+}
+.rp-app { position: relative; display: flex; height: 100%; min-height: 0; overflow: hidden; container: rp / inline-size; }
+.rp-shell { display: flex; width: 100%; height: 100%; min-height: 0; overflow: hidden; }
+
+/* ───────── rail ───────── */
+.rp-rail {
+  width: 304px; flex: 0 0 304px;
+  background: var(--rail);
+  border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.rp-rail-head { display: flex; align-items: center; gap: 10px; padding: 20px 20px 14px; }
+.rp-brand-mark {
+  width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: #fff;
+  display: grid; place-items: center; flex: none;
+  box-shadow: 0 1px 2px rgba(47, 107, 237, .3);
+}
+.rp-brand-mark svg { width: 17px; height: 17px; }
+.rp-brand-name { font-size: 14.5px; font-weight: 650; letter-spacing: .01em; }
+.rp-rail-version { margin-left: auto; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.rp-rail-nav { padding: 2px 12px 10px; }
+.rp-nav-item {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 10px; border-radius: 9px; border: 1px solid transparent; background: transparent;
+  color: var(--text); font-size: 13.5px; font-weight: 550; text-align: left;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.rp-nav-item:hover { background: var(--surface-3); }
+.rp-nav-item.rp-active { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-sm); font-weight: 650; }
+.rp-nav-item .rp-ico { color: var(--text-2); }
+.rp-nav-item.rp-active .rp-ico { color: var(--accent); }
+.rp-nav-count {
+  margin-left: auto; min-width: 21px; padding: 1px 7px; text-align: center;
+  background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 650;
+  border-radius: 999px; line-height: 1.5; font-variant-numeric: tabular-nums;
+}
+.rp-nav-count.rp-zero { background: var(--surface-3); color: var(--text-3); }
+
+.rp-rail-body { flex: 1; overflow-y: auto; padding: 2px 10px 12px; }
+.rp-rail-label {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 10px 6px; font-size: 11.5px; font-weight: 600; color: var(--text-3); letter-spacing: .02em;
+}
+.rp-rail-label button { background: none; border: none; padding: 0 2px; color: var(--text-3); display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; }
+.rp-rail-label button:hover { color: var(--text-2); }
+.rp-chain-item {
+  display: block; width: 100%; text-align: left; color: var(--text);
+  border: 1px solid transparent; background: transparent; border-radius: 10px;
+  padding: 9px 10px 10px; margin-bottom: 1px;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.rp-chain-item:hover { background: var(--surface-3); }
+.rp-chain-item.rp-active { background: var(--surface); border-color: var(--border); box-shadow: var(--shadow-sm); }
+.rp-ci-top { display: flex; align-items: center; gap: 8px; }
+.rp-ci-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-ci-chip { flex: none; font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
+.rp-ci-chip.rp-act { color: var(--accent); background: var(--accent-soft); }
+.rp-ci-chip.rp-accept { color: var(--green); background: var(--green-soft); }
+.rp-ci-chip.rp-paused { color: var(--amber); background: var(--amber-soft); }
+.rp-ci-sub { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-ci-repo { color: var(--text-3); flex: none; }
+.rp-ci-dot { color: var(--text-3); flex: none; }
+.rp-ci-foot { display: flex; align-items: center; gap: 8px; margin-top: 7px; padding-left: 0; }
+.rp-ci-bar { flex: 1; height: 4px; border-radius: 999px; background: var(--border); overflow: hidden; }
+.rp-ci-bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.rp-ci-bar.rp-done i { background: var(--green); }
+.rp-ci-bar.rp-muted i { background: #b6bec9; }
+.rp-ci-bar.rp-warn i { background: #e3a24a; }
+.rp-ci-bar.rp-plan i { background: #c4cbd6; }
+.rp-ci-frac { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rp-ci-frac.rp-quiet { font-style: normal; }
+.rp-rail-sep { height: 1px; background: var(--border); margin: 10px 6px 2px; }
+.rp-ended-wrap { padding-top: 2px; }
+.rp-ended-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; background: none; border: none; color: var(--text-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
+.rp-ended-toggle:hover { color: var(--text-2); }
+.rp-ended-toggle .rp-ico { transition: transform .15s; }
+.rp-ended-toggle.rp-open .rp-ico { transform: rotate(90deg); }
+.rp-ended-count { margin-left: auto; }
+
+.rp-rail-foot { border-top: 1px solid var(--border); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 1px; }
+.rp-rail-foot-btn { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; background: none; border: none; border-radius: 8px; color: var(--text-2); font-size: 12.5px; text-align: left; }
+.rp-rail-foot-btn:hover { background: var(--surface-3); color: var(--text); }
+.rp-rail-foot-btn .rp-count-quiet { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+
+/* ───────── main / page ───────── */
+.rp-main { flex: 1; min-width: 0; overflow-y: auto; background: var(--bg); }
+.rp-page { max-width: 940px; margin: 0 auto; padding: 32px 44px 80px; }
+.rp-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.rp-page-title { margin: 0; font-size: 22px; font-weight: 680; letter-spacing: -.01em; line-height: 1.35; }
+.rp-page-sub { margin: 6px 0 0; font-size: 13px; color: var(--text-2); line-height: 1.6; }
+.rp-updated { flex: none; padding-top: 7px; font-size: 12px; color: var(--text-3); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.rp-updated .rp-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #57b894; }
+
+.rp-ico { width: 16px; height: 16px; flex: none; stroke-width: 1.7; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.rp-ico.rp-sm { width: 14px; height: 14px; }
+.rp-ico.rp-xs { width: 12px; height: 12px; }
+
+/* ───────── tier / cards ───────── */
+.rp-tier { margin-top: 28px; }
+.rp-tier-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px; margin-bottom: 10px; }
+.rp-tier-title { font-size: 13px; font-weight: 650; color: var(--text); }
+.rp-tier-count { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rp-tier-hint { margin-left: auto; font-size: 12px; color: var(--text-3); }
+
+.rp-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 18px 20px 16px; margin-bottom: 12px; }
+.rp-card.rp-tight { padding-bottom: 14px; }
+.rp-card-eyebrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 10px; font-size: 12px; color: var(--text-3); min-height: 20px; }
+.rp-tag { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11.5px; font-weight: 600; line-height: 1.7; padding: 1px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.rp-tag.rp-amber { background: var(--amber-soft); color: var(--amber); }
+.rp-tag.rp-green { background: var(--green-soft); color: var(--green); }
+.rp-tag.rp-red { background: var(--red-soft); color: var(--red); }
+.rp-tag.rp-violet { background: var(--violet-soft); color: var(--violet); }
+.rp-tag.rp-neutral { background: var(--surface-3); color: var(--text-2); }
+.rp-eyebrow-chain { color: var(--text-2); font-weight: 550; font-size: 12px; }
+.rp-eyebrow-sep { color: var(--text-3); }
+.rp-eyebrow-wait { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.rp-block-chip { color: var(--amber); background: var(--amber-soft); border-radius: 5px; padding: 0 6px; font-size: 11px; font-weight: 600; line-height: 1.7; }
+.rp-card-title { margin: 0 0 5px; font-size: 15.5px; font-weight: 650; line-height: 1.5; color: var(--text); letter-spacing: -.003em; }
+.rp-card-why { margin: 0 0 12px; font-size: 13px; line-height: 1.65; color: var(--text-2); max-width: 74ch; }
+
+.rp-evidence-box { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; margin: 10px 0 14px; }
+.rp-cmd-row { display: flex; align-items: baseline; gap: 14px; padding: 9px 12px; }
+.rp-cmd-row + .rp-cmd-row { border-top: 1px solid var(--border); }
+.rp-cmd-row code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
+.rp-cmd-use { flex: none; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.rp-evidence-note { padding: 7px 12px; font-size: 11.5px; color: var(--text-3); border-top: 1px solid var(--border); background: var(--surface-2); }
+
+.rp-item-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; }
+.rp-item-row + .rp-item-row { border-top: 1px solid var(--border); }
+.rp-item-main { flex: 1; min-width: 0; }
+.rp-item-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 13px; font-weight: 550; line-height: 1.5; color: var(--text); }
+.rp-item-fid { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+.rp-item-desc { margin-top: 3px; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.rp-item-desc .rp-to { color: var(--text-3); }
+.rp-item-side { flex: none; display: flex; align-items: center; gap: 8px; padding-top: 1px; }
+
+.rp-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; line-height: 1.75; padding: 0 8px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); white-space: nowrap; }
+.rp-pill.rp-green { background: var(--green-soft); color: var(--green); }
+.rp-pill.rp-amber { background: var(--amber-soft); color: var(--amber); }
+.rp-pill.rp-blue { background: var(--accent-soft); color: var(--accent); }
+.rp-pill.rp-red { background: var(--red-soft); color: var(--red); }
+.rp-pill.rp-gray { background: var(--surface-3); color: var(--text-2); }
+
+.rp-ruling-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; }
+.rp-ruling-row + .rp-ruling-row { border-top: 1px solid var(--border); }
+.rp-ruling-num { flex: none; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--border); color: var(--text-2); font-size: 11px; font-weight: 650; display: grid; place-items: center; }
+.rp-ruling-main { flex: 1; min-width: 0; }
+.rp-ruling-title { font-size: 13px; font-weight: 550; line-height: 1.5; color: var(--text); }
+.rp-ruling-why { margin-top: 3px; font-size: 12px; line-height: 1.6; color: var(--text-2); }
+.rp-ruling-why .rp-lbl { color: var(--text-3); }
+.rp-ruling-actions { flex: none; display: flex; align-items: center; gap: 4px; padding-top: 0; }
+
+.rp-card-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.rp-card-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rp-wait-meta { margin-left: auto; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+
+.rp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; border-radius: 8px; padding: 7px 13px; font-size: 13px; font-weight: 600; line-height: 1.35; white-space: nowrap; transition: background .15s, border-color .15s, box-shadow .15s, color .15s; }
+.rp-btn:focus-visible, .rp-link-btn:focus-visible, .rp-icon-btn:focus-visible, .rp-chain-item:focus-visible, .rp-nav-item:focus-visible, .rp-tab:focus-visible, .rp-filter-chip:focus-visible, .rp-frow:focus-visible, .rp-rail-foot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-btn-primary { background: var(--accent); color: #fff; box-shadow: 0 1px 2px rgba(47, 107, 237, .25); }
+.rp-btn-primary:hover { background: var(--accent-hover); }
+.rp-btn-secondary { background: var(--surface); border-color: var(--border-2); color: var(--text); }
+.rp-btn-secondary:hover { background: var(--surface-2); border-color: #c3cad5; }
+.rp-btn-ghost { background: transparent; color: var(--text-2); padding: 6px 8px; font-weight: 550; }
+.rp-btn-ghost:hover { background: var(--surface-3); color: var(--text); }
+.rp-btn-success { background: var(--green); color: #fff; }
+.rp-btn-success:hover { background: #0c7751; }
+.rp-btn-danger-outline { background: var(--surface); border-color: var(--red-border); color: var(--red); }
+.rp-btn-danger-outline:hover { background: var(--red-soft); }
+.rp-btn-danger { background: var(--red); color: #fff; }
+.rp-btn-danger:hover { background: #a63131; }
+.rp-btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
+.rp-btn:disabled { opacity: .65; cursor: default; }
+.rp-link-btn { background: none; border: none; padding: 0; margin: 0; font-size: 12.5px; font-weight: 550; color: var(--accent); }
+.rp-link-btn:hover { text-decoration: underline; }
+.rp-link-btn.rp-muted { color: var(--text-2); font-weight: 500; }
+
+details.rp-adv { margin-top: 10px; }
+details.rp-adv > summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-3); user-select: none; }
+details.rp-adv > summary::-webkit-details-marker { display: none; }
+details.rp-adv > summary:hover { color: var(--text-2); }
+details.rp-adv > summary .rp-chev { transition: transform .15s; }
+details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
+.rp-adv-box { margin-top: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); font-size: 12px; color: var(--text-2); line-height: 1.65; }
+.rp-adv-box label { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
+.rp-adv-box input { margin-top: 3px; }
+.rp-adv-box .rp-hint { color: var(--text-3); margin-top: 2px; }
+
+.rp-summary-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 12px; }
+.rp-chip-stat { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; padding: 3px 9px; }
+.rp-chip-stat .rp-ico { color: var(--green); }
+.rp-chip-stat.rp-amber .rp-ico { color: var(--amber); }
+
+.rp-receipt { display: flex; align-items: center; gap: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 12.5px; color: var(--text-2); background: var(--green-soft); border: 1px dashed var(--green-border); border-radius: 10px; }
+.rp-receipt .rp-ico { color: var(--green); }
+
+.rp-section-note { font-size: 12px; color: var(--text-3); }
+.rp-empty-ok { display: flex; align-items: center; gap: 10px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); color: var(--text-2); font-size: 13px; }
+
+/* ───────── workspace header ───────── */
+.rp-ws-head { margin-bottom: 18px; }
+.rp-ws-title-row { display: flex; align-items: flex-start; gap: 12px; }
+.rp-ws-title { flex: 1; min-width: 0; margin: 0; font-size: 21px; font-weight: 680; line-height: 1.38; letter-spacing: -.01em; }
+.rp-ws-controls { flex: none; display: flex; align-items: center; gap: 6px; }
+.rp-icon-btn { width: 31px; height: 31px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); display: inline-grid; place-items: center; padding: 0; }
+.rp-icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.rp-ws-controls .rp-btn { padding: 6px 12px; font-size: 12.5px; }
+.rp-ws-menu { position: relative; }
+.rp-ws-menu > summary { list-style: none; cursor: pointer; }
+.rp-ws-menu > summary::-webkit-details-marker { display: none; }
+.rp-menu-pop { position: absolute; right: 0; top: 36px; z-index: 30; min-width: 188px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-md); padding: 5px; }
+.rp-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 9px; border: none; background: none; border-radius: 7px; font-size: 12.5px; color: var(--text); text-align: left; white-space: nowrap; }
+.rp-menu-item .rp-ico { width: 16px; height: 16px; color: var(--text-2); flex: none; }
+.rp-menu-item:hover { background: var(--surface-2); }
+.rp-menu-item.rp-danger { color: var(--red); }
+.rp-menu-item.rp-danger .rp-ico { color: var(--red); }
+.rp-menu-item.rp-disabled { color: var(--text-3); cursor: default; }
+.rp-menu-item.rp-disabled .rp-ico { color: var(--text-3); }
+.rp-menu-item.rp-disabled:hover { background: var(--surface-2); }
+.rp-menu-tag { margin-left: auto; font-size: 11px; font-weight: 500; line-height: 1.65; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.rp-menu-sep { height: 1px; background: var(--border); margin: 4px 3px; }
+.rp-menu-hint { padding: 4px 9px 6px; font-size: 11px; color: var(--text-3); }
+
+.rp-ws-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 5px; font-size: 12px; color: var(--text-3); }
+.rp-repo-chip { font-family: var(--mono); font-size: 11.5px; color: var(--text-2); background: var(--surface-3); border-radius: 6px; padding: 1px 7px; }
+.rp-ws-status-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
+.rp-status-pill { display: inline-flex; align-items: center; gap: 5px; flex: none; font-size: 12px; font-weight: 650; line-height: 1.7; padding: 1px 9px; border-radius: 6px; }
+.rp-status-pill.rp-act { background: var(--amber-soft); color: var(--amber); }
+.rp-status-pill.rp-run { background: var(--accent-soft); color: var(--accent); }
+.rp-status-pill.rp-ok { background: var(--green-soft); color: var(--green); }
+.rp-status-pill.rp-pause { background: var(--surface-3); color: var(--text-2); }
+.rp-status-pill.rp-done { background: var(--green-soft); color: var(--green); }
+.rp-ws-sentence { font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--text); }
+.rp-ws-progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.rp-ws-bar { flex: none; width: 300px; max-width: 42%; height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.rp-ws-bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); }
+.rp-ws-bar.rp-done i { background: var(--green); }
+.rp-ws-bar.rp-muted i { background: #aeb8c5; }
+.rp-ws-bar.rp-plan i { background: #c4cbd6; }
+.rp-ws-frac { font-size: 12.5px; color: var(--text-2); font-weight: 550; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-ws-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 7px; margin-top: 8px; font-size: 12px; color: var(--text-3); }
+.rp-ws-sub .rp-sep { color: var(--text-3); }
+.rp-tabs { display: flex; gap: 24px; margin-top: 18px; border-bottom: 1px solid var(--border); }
+.rp-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px; padding: 0 1px 10px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-2); font-size: 13.5px; font-weight: 550; }
+.rp-tab:hover { color: var(--text); }
+.rp-tab.rp-active { color: var(--text); font-weight: 650; border-bottom-color: var(--accent); }
+.rp-tab-count { font-size: 11px; font-weight: 600; color: var(--text-3); background: var(--surface-3); border-radius: 999px; padding: 0 6px; line-height: 1.65; }
+.rp-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--amber); display: inline-block; }
+
+/* ───────── overview ───────── */
+.rp-section-title { display: flex; align-items: center; gap: 8px; margin: 24px 2px 10px; font-size: 13px; font-weight: 650; color: var(--text); }
+.rp-section-title .rp-count { font-weight: 550; font-size: 12px; color: var(--text-3); }
+.rp-section-title .rp-aside { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--text-3); }
+.rp-now-card { padding: 16px 20px; }
+.rp-now-grid { display: flex; gap: 28px; align-items: flex-start; }
+.rp-now-main { flex: 1; min-width: 0; }
+.rp-now-side { flex: none; width: 200px; padding-left: 22px; border-left: 1px solid var(--border); }
+.rp-overline { font-size: 11.5px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; margin-bottom: 5px; }
+.rp-now-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 650; line-height: 1.45; }
+.rp-now-title .rp-fid { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--text-3); }
+.rp-now-verify { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--text-3); }
+.rp-now-verify code { font-family: var(--mono); font-size: 12px; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 7px; overflow-wrap: anywhere; }
+.rp-now-report { margin-top: 12px; padding-left: 11px; border-left: 2px solid #dfe4ea; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
+.rp-now-report .rp-time { color: var(--text-3); white-space: nowrap; }
+.rp-next-list { display: flex; flex-direction: column; gap: 7px; }
+.rp-next-item { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 6px; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
+.rp-next-item .rp-fid { font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.rp-next-more { font-size: 12px; color: var(--text-3); padding-top: 1px; }
+
+.rp-track-card { padding: 13px 18px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.rp-track-main { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--text-2); }
+.rp-track-main strong { color: var(--text); font-weight: 650; }
+.rp-track-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); flex: none; }
+.rp-track-dot.rp-pause { background: #aeb8c5; box-shadow: 0 0 0 3px #edf0f4; }
+.rp-track-more { margin-left: auto; }
+.rp-notice { display: flex; align-items: flex-start; gap: 10px; padding: 11px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); margin-bottom: 8px; font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.rp-notice .rp-ico { margin-top: 1px; }
+.rp-notice.rp-amber { background: var(--amber-soft); border-color: var(--amber-border); }
+.rp-notice.rp-amber .rp-ico { color: var(--amber); }
+.rp-notice.rp-red { background: var(--red-soft); border-color: var(--red-border); }
+.rp-notice.rp-red .rp-ico { color: var(--red); }
+.rp-notice.rp-green { background: var(--green-soft); border-color: var(--green-border); }
+.rp-notice.rp-green .rp-ico { color: var(--green); }
+.rp-notice strong { color: var(--text); font-weight: 650; }
+.rp-notice .rp-grow { flex: 1; min-width: 0; }
+
+/* planning workspace */
+.rp-plan-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin: 4px 0 10px; }
+.rp-plan-summary { font-size: 14px; font-weight: 600; line-height: 1.55; color: var(--text); }
+.rp-plan-sub { margin-top: 4px; font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+.rp-plan-actions { flex: none; display: flex; align-items: center; gap: 8px; }
+.rp-plan-preflight { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; margin-bottom: 14px; font-size: 12.5px; line-height: 1.6; color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-border); border-radius: 9px; }
+.rp-plan-preflight .rp-ico { margin-top: 2px; }
+.rp-plan-preflight.rp-ok { color: var(--green); background: var(--green-soft); border-color: var(--green-border); }
+.rp-group-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.rp-group-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); padding: 14px 14px 10px; display: flex; flex-direction: column; min-width: 0; }
+.rp-group-card.rp-waiting { border-color: var(--amber-border); background: var(--amber-soft); }
+.rp-gc-head { display: flex; align-items: center; gap: 7px; }
+.rp-gc-id { font-family: var(--mono); font-size: 11px; font-weight: 650; color: var(--text-2); background: var(--surface-3); border-radius: 5px; padding: 1px 5px; }
+.rp-gc-title { font-size: 13.5px; font-weight: 650; line-height: 1.45; min-width: 0; }
+.rp-gc-state { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; color: var(--amber); background: var(--amber-soft); border-radius: 5px; padding: 0 6px; line-height: 1.7; white-space: nowrap; }
+.rp-gc-iso { margin-top: 10px; }
+.rp-iso-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); padding: 2px; gap: 1px; }
+.rp-iso-toggle button { border: none; background: transparent; font-size: 11.5px; font-weight: 550; color: var(--text-2); padding: 3px 9px; border-radius: 6px; line-height: 1.5; white-space: nowrap; }
+.rp-iso-toggle button.rp-on { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: var(--shadow-sm); }
+.rp-gc-feats { margin-top: 10px; display: flex; flex-direction: column; gap: 1px; }
+.rp-gf-row { display: flex; align-items: center; gap: 7px; padding: 6px 2px; border-top: 1px solid var(--border); font-size: 12.5px; line-height: 1.5; min-width: 0; }
+.rp-gc-feats .rp-gf-row:first-child { border-top: none; }
+.rp-gf-fid { font-family: var(--mono); font-size: 11px; color: var(--text-3); flex: none; }
+.rp-gf-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.rp-gf-more { flex: none; }
+.rp-gf-more > summary { list-style: none; cursor: pointer; color: var(--text-3); width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; }
+.rp-gf-more > summary::-webkit-details-marker { display: none; }
+.rp-gf-more > summary:hover { background: var(--surface-3); color: var(--text-2); }
+.rp-gf-menu { position: absolute; z-index: 20; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; box-shadow: var(--shadow-md); padding: 4px; min-width: 150px; }
+.rp-gf-more { position: relative; }
+.rp-gf-menu button { display: block; width: 100%; text-align: left; border: none; background: none; padding: 6px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
+.rp-gf-menu button:hover { background: var(--surface-2); }
+.rp-gc-dep { margin-top: 8px; font-size: 11.5px; color: var(--amber); line-height: 1.55; display: flex; gap: 5px; }
+.rp-gc-dep .rp-ico { margin-top: 2px; flex: none; }
+.rp-group-main { margin-top: 12px; }
+.rp-group-main .rp-group-card { background: var(--rail); }
+.rp-gc-empty { padding: 10px 2px 4px; font-size: 12px; color: var(--text-3); }
+.rp-launched-row { display: flex; align-items: center; gap: 8px; }
+
+/* ───────── features ───────── */
+.rp-filter-bar { display: flex; align-items: center; gap: 12px; margin: 18px 0 10px; flex-wrap: wrap; }
+.rp-filters { display: inline-flex; flex-wrap: wrap; gap: 2px; background: var(--surface-3); border-radius: 9px; padding: 3px; }
+.rp-filter-chip { border: none; background: transparent; border-radius: 7px; padding: 4px 10px; font-size: 12px; font-weight: 550; color: var(--text-2); line-height: 1.5; white-space: nowrap; }
+.rp-filter-chip:hover { color: var(--text); }
+.rp-filter-chip.rp-active { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: var(--shadow-sm); }
+.rp-filter-chip .rp-n { color: var(--text-3); font-weight: 550; margin-left: 3px; font-variant-numeric: tabular-nums; }
+.rp-search-box { margin-left: auto; display: flex; align-items: center; gap: 6px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; width: 210px; color: var(--text-3); }
+.rp-search-box input { border: none; outline: none; background: transparent; width: 100%; font-size: 12.5px; color: var(--text); }
+.rp-search-box input::placeholder { color: var(--text-3); }
+.rp-fcard { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); overflow: hidden; }
+.rp-frow { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 14px; background: none; border: none; text-align: left; color: var(--text); }
+.rp-frow + .rp-frow { border-top: 1px solid var(--border); }
+.rp-frow:hover { background: var(--surface-2); }
+.rp-frow[hidden] { display: none; }
+.rp-fi { flex: none; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; }
+.rp-fi.rp-pass { background: var(--green-soft); color: var(--green); }
+.rp-fi.rp-run { background: var(--accent-soft); color: var(--accent); }
+.rp-fi.rp-todo { background: var(--surface); border: 1.5px solid var(--border-2); color: transparent; }
+.rp-fi.rp-wait { background: var(--amber-soft); color: var(--amber); }
+.rp-fi.rp-attn { background: var(--amber-soft); color: var(--amber); }
+.rp-fi .rp-ico { width: 11px; height: 11px; stroke-width: 2.2; }
+.rp-fi.rp-todo .rp-ico { display: none; }
+.rp-fid-cell { flex: none; width: 34px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.rp-ftitle { flex: 1; min-width: 0; font-size: 13px; font-weight: 550; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-fcoverage { flex: none; width: 112px; display: flex; justify-content: flex-start; }
+.rp-fnote { flex: none; width: 118px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-fnote.rp-amber { color: var(--amber); font-weight: 550; }
+.rp-fnote.rp-green { color: var(--green); }
+.rp-fnote.rp-blue { color: var(--accent); font-weight: 550; }
+.rp-fowner { flex: none; width: 62px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; text-align: right; }
+.rp-fchevron { flex: none; color: #a8b1bd; display: inline-flex; }
+.rp-feature-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 0 2px; font-size: 12px; color: var(--text-3); }
+
+/* ───────── 做到哪了：功能进度条带 ───────── */
+.rp-fp-card { padding: 16px 20px 13px; }
+.rp-fp-grid { display: grid; grid-template-columns: repeat(var(--fp-cols, 13), minmax(0, 1fr)); gap: 11px 7px; }
+.rp-fp-cell { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-width: 0; padding: 2px 0 0; border: none; background: none; border-radius: 6px; cursor: pointer; text-align: center; }
+.rp-fp-bar { display: block; height: 8px; border-radius: 999px; background: var(--border-2); transition: filter .15s; }
+.rp-fp-id { font-family: var(--mono); font-size: 10.5px; line-height: 1.25; letter-spacing: -.01em; color: var(--text-3); }
+.rp-fp-cell:hover .rp-fp-bar { filter: brightness(.92); }
+.rp-fp-cell:hover .rp-fp-id { color: var(--text); }
+.rp-fp-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.rp-fp-pass .rp-fp-bar, .rp-fp-dot.rp-pass { background: var(--green); }
+.rp-fp-partial .rp-fp-bar, .rp-fp-dot.rp-partial { background: repeating-linear-gradient(135deg, var(--green) 0 4px, color-mix(in srgb, var(--green) 42%, transparent) 4px 8px); }
+.rp-fp-run .rp-fp-bar, .rp-fp-dot.rp-run { background: var(--accent); }
+.rp-fp-wait .rp-fp-bar, .rp-fp-dot.rp-wait { background: var(--amber); }
+.rp-fp-attn .rp-fp-bar, .rp-fp-dot.rp-attn { background: var(--red); }
+.rp-fp-todo .rp-fp-bar, .rp-fp-dot.rp-todo { background: var(--border-2); }
+.rp-fp-dot.rp-todo { box-shadow: inset 0 0 0 1px var(--border-2); }
+.rp-fp-pass .rp-fp-id, .rp-fp-partial .rp-fp-id, .rp-fp-run .rp-fp-id { color: var(--text-2); }
+.rp-fp-wait .rp-fp-id { color: var(--amber); font-weight: 600; }
+.rp-fp-attn .rp-fp-id { color: var(--red); font-weight: 600; }
+.rp-fp-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 13px; font-size: 12px; color: var(--text-2); }
+.rp-fp-leg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.rp-fp-dot { display: inline-block; width: 8px; height: 8px; border-radius: 3px; flex: none; }
+.rp-fp-count { margin-left: 1px; font-weight: 650; color: var(--text); font-variant-numeric: tabular-nums; }
+.rp-fp-all { margin-left: auto; white-space: nowrap; }
+
+/* ───────── acceptance ───────── */
+.rp-acc-card { padding: 4px 22px 8px; margin-top: 18px; }
+.rp-acc-head { padding: 16px 0 13px; border-bottom: 1px solid var(--border); }
+.rp-acc-head-row { display: flex; align-items: center; gap: 8px; }
+.rp-acc-title { font-size: 15px; font-weight: 650; margin: 0; }
+.rp-acc-sub { margin: 5px 0 0; font-size: 12.5px; color: var(--text-2); line-height: 1.6; }
+.rp-gate { display: flex; align-items: flex-start; gap: 11px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.rp-gate:last-child { border-bottom: none; }
+.rp-gate-ico { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px; }
+.rp-gate-ico.rp-done { background: var(--green-soft); color: var(--green); }
+.rp-gate-ico.rp-todo { background: var(--surface-3); color: var(--text-3); }
+.rp-gate-ico.rp-doing { background: var(--accent-soft); color: var(--accent); }
+.rp-gate-ico.rp-fail { background: var(--red-soft); color: var(--red); }
+.rp-gate-ico .rp-ico { width: 13px; height: 13px; stroke-width: 2.1; }
+.rp-gate-body { flex: 1; min-width: 0; }
+.rp-gate-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.rp-gate-name { font-size: 13.5px; font-weight: 650; color: var(--text); min-width: 0; }
+.rp-gate-num { font-size: 12px; color: var(--text-3); font-weight: 500; margin-left: 2px; }
+.rp-gate-result { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; color: var(--green); white-space: nowrap; }
+.rp-gate-result.rp-muted { color: var(--text-3); font-weight: 500; }
+.rp-gate-result.rp-small { font-weight: 550; }
+.rp-gate-desc { margin-top: 4px; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
+.rp-gate-desc .rp-sep { color: var(--text-3); margin: 0 4px; }
+.rp-gate-desc strong { color: var(--text); font-weight: 600; }
+.rp-gate-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.rp-gate-actions .rp-hint { font-size: 12px; color: var(--text-3); }
+.rp-gate-4 { padding-bottom: 16px; }
+.rp-acc-risk-title { margin: 18px 0 8px; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.rp-risk-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 5px 18px; margin-bottom: 12px; }
+.rp-risk-item { display: flex; align-items: flex-start; gap: 9px; padding: 10px 0; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
+.rp-risk-item + .rp-risk-item { border-top: 1px solid var(--border); }
+.rp-risk-item .rp-ico { margin-top: 2px; color: var(--text-3); }
+.rp-risk-item.rp-amber .rp-ico { color: var(--amber); }
+.rp-risk-item .rp-r-main { flex: 1; min-width: 0; }
+.rp-risk-item strong { color: var(--text); font-weight: 600; }
+.rp-risk-item .rp-r-action { flex: none; }
+details.rp-acc-details { margin-bottom: 14px; }
+details.rp-acc-details > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 550; color: var(--text-2); padding: 4px 2px; user-select: none; }
+details.rp-acc-details > summary::-webkit-details-marker { display: none; }
+details.rp-acc-details > summary .rp-chev { transition: transform .15s; color: var(--text-3); }
+details.rp-acc-details[open] > summary .rp-chev { transform: rotate(90deg); }
+details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 18px; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
+.rp-details-body code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; }
+.rp-verify-settings-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.rp-verify-settings-row + .rp-verify-settings-row { border-top: 1px solid var(--border); }
+.rp-vs-name { flex: none; width: 88px; font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.rp-vs-code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; color: var(--text); }
+.rp-acc-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding: 12px 2px 4px; }
+.rp-acc-footer .rp-note { font-size: 12px; color: var(--text-3); }
+.rp-done-strip { display: flex; align-items: center; gap: 8px; margin-top: 2px; padding: 10px 12px; border-radius: 9px; background: var(--green-soft); border: 1px solid var(--green-border); color: var(--green); font-size: 12.5px; font-weight: 600; }
+.rp-evidence-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 22px; }
+.rp-evidence-grid .rp-eg-lbl { font-size: 11.5px; color: var(--text-3); }
+.rp-evidence-grid .rp-eg-val { font-size: 12.5px; color: var(--text); margin-top: 1px; }
+
+/* ───────── records ───────── */
+.rp-records-layout { display: flex; gap: 18px; align-items: flex-start; margin-top: 16px; }
+.rp-records-nav { flex: none; width: 176px; display: flex; flex-direction: column; gap: 1px; position: sticky; top: 16px; }
+.rp-rec-group { font-size: 11px; font-weight: 600; color: var(--text-3); padding: 10px 8px 4px; }
+.rp-rec-item { display: flex; align-items: center; gap: 7px; text-align: left; padding: 6px 9px; border: none; background: none; border-radius: 7px; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
+.rp-rec-item:hover { background: var(--surface-3); color: var(--text); }
+.rp-rec-item.rp-active { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: var(--shadow-sm); }
+.rp-records-content { flex: 1; min-width: 0; }
+.rp-rec-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.rp-rec-tools .rp-search-box { margin-left: 0; flex: 1; width: auto; }
+.rp-doc-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 18px 22px 22px; }
+.rp-doc-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.rp-doc-head h2 { margin: 0; font-size: 14.5px; font-weight: 650; }
+.rp-doc-path { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.rp-md { font-size: 13px; line-height: 1.75; color: var(--text-2); }
+.rp-md h1 { font-size: 16px; margin: 2px 0 10px; color: var(--text); font-weight: 650; }
+.rp-md h2 { font-size: 13.5px; margin: 16px 0 5px; color: var(--text); font-weight: 650; }
+.rp-md p { margin: 0 0 8px; }
+.rp-md ul { margin: 2px 0 10px; padding-left: 19px; }
+.rp-md li { margin: 2px 0; }
+.rp-md code { font-family: var(--mono); font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; color: var(--text); }
+.rp-md pre { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow: auto; margin: 6px 0 10px; }
+.rp-md pre code { border: none; background: none; padding: 0; font-size: 12px; line-height: 1.6; }
+.rp-audit-line { display: flex; gap: 12px; padding: 9px 0; font-size: 12.5px; line-height: 1.6; }
+.rp-audit-line + .rp-audit-line { border-top: 1px solid var(--border); }
+.rp-audit-time { flex: none; width: 86px; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums; padding-top: 1px; }
+.rp-audit-text { flex: 1; color: var(--text-2); }
+.rp-audit-text strong { color: var(--text); font-weight: 600; }
+.rp-audit-actor { flex: none; font-size: 11.5px; color: var(--text-3); }
+.rp-session-row { display: flex; align-items: center; gap: 10px; padding: 11px 0; font-size: 12.5px; }
+.rp-session-row + .rp-session-row { border-top: 1px solid var(--border); }
+.rp-session-role { flex: none; width: 120px; font-weight: 550; color: var(--text); }
+.rp-session-meta { flex: 1; color: var(--text-2); }
+.rp-session-badge { flex: none; }
+.rp-rec-empty { padding: 22px; text-align: center; color: var(--text-3); font-size: 12.5px; }
+
+/* ───────── drawer ───────── */
+.rp-drawer-scrim { position: absolute; inset: 0; z-index: 40; background: rgba(15, 23, 42, .28); }
+.rp-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 41; width: 500px; max-width: 94vw; background: var(--surface); box-shadow: -8px 0 40px rgba(16, 24, 40, .18); display: flex; flex-direction: column; }
+.rp-drawer-head { flex: none; padding: 20px 22px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: flex-start; gap: 10px; }
+.rp-drawer-title-wrap { flex: 1; min-width: 0; }
+.rp-drawer-eyebrow { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11.5px; color: var(--text-3); flex-wrap: wrap; }
+.rp-drawer-title { margin: 0; font-size: 18px; font-weight: 680; line-height: 1.4; letter-spacing: -.005em; }
+.rp-drawer-title .rp-fid { font-family: var(--mono); font-size: 12.5px; font-weight: 500; color: var(--text-3); margin-right: 6px; }
+.rp-drawer-close { flex: none; }
+.rp-drawer-body { flex: 1; overflow-y: auto; padding: 6px 22px 22px; }
+.rp-d-section { padding: 15px 0; border-bottom: 1px solid var(--border); }
+.rp-d-section:last-child { border-bottom: none; }
+.rp-d-label { font-size: 11.5px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; margin-bottom: 7px; }
+.rp-d-text { font-size: 13px; line-height: 1.7; color: var(--text-2); margin: 0; }
+.rp-accept-list { display: flex; flex-direction: column; gap: 6px; }
+.rp-accept-item { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.6; color: var(--text); }
+.rp-accept-item .rp-ico { width: 14px; height: 14px; margin-top: 3px; color: var(--green); stroke-width: 2; }
+.rp-accept-item .rp-ico.rp-pending { color: #c0c8d2; }
+.rp-code-block { display: flex; align-items: flex-start; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-family: var(--mono); font-size: 12px; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
+.rp-code-block + .rp-hint { margin-top: 6px; }
+.rp-hint { font-size: 12px; color: var(--text-3); line-height: 1.6; }
+.rp-verify-result { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.rp-vr-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 9px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--text-2); }
+.rp-vr-head .rp-ok { color: var(--green); font-weight: 650; display: inline-flex; align-items: center; gap: 4px; }
+.rp-vr-head .rp-meta { color: var(--text-3); }
+.rp-vr-head .rp-head-sha { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--text-3); }
+.rp-vr-out { margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rp-pill-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rp-kv { display: grid; grid-template-columns: 72px 1fr; gap: 6px 10px; font-size: 12.5px; line-height: 1.65; }
+.rp-kv dt { color: var(--text-3); }
+.rp-kv dd { margin: 0; color: var(--text); }
+.rp-drawer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 16px; }
+.rp-drawer-actions .rp-spacer { flex: 1; }
+.rp-attempt-note { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border-radius: 8px; background: var(--amber-soft); border: 1px solid var(--amber-border); font-size: 12px; color: var(--amber); line-height: 1.6; }
+.rp-attempt-note .rp-ico { margin-top: 1px; }
+
+/* ───────── settings / trash ───────── */
+.rp-set-top { display: flex; align-items: center; gap: 14px; padding: 14px 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin-top: 18px; }
+.rp-set-top .rp-mark { width: 34px; height: 34px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
+.rp-set-top .rp-st-main { flex: 1; min-width: 0; }
+.rp-set-top .rp-st-title { font-size: 13.5px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+.rp-set-top .rp-st-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; }
+.rp-set-top .rp-btn { flex: none; }
+.rp-sg { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin-top: 12px; overflow: hidden; }
+.rp-sg-head { padding: 14px 18px 10px; }
+.rp-sg-title { font-size: 13.5px; font-weight: 650; margin: 0; }
+.rp-sg-desc { margin: 3px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.55; }
+.rp-set-row { display: flex; align-items: center; gap: 18px; padding: 11px 18px; border-top: 1px solid var(--border); }
+.rp-set-left { flex: 1; min-width: 0; }
+.rp-set-label { font-size: 13px; font-weight: 550; color: var(--text); line-height: 1.5; }
+.rp-set-help { margin-top: 2px; font-size: 12px; color: var(--text-3); line-height: 1.55; }
+.rp-set-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
+.rp-switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: none; }
+.rp-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.rp-switch span { position: absolute; inset: 0; background: var(--border-2); border-radius: 999px; transition: background .15s; cursor: pointer; }
+.rp-switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: var(--surface); border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
+.rp-switch input:checked + span { background: var(--accent); }
+.rp-switch input:checked + span::after { transform: translateX(14px); }
+.rp-num-input { width: 76px; border: 1px solid var(--border-2); border-radius: 7px; padding: 5px 8px; text-align: right; font-size: 13px; background: var(--surface); font-variant-numeric: tabular-nums; }
+.rp-num-input:focus, .rp-text-input:focus, .rp-search-box:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 233, .12); }
+.rp-unit { font-size: 12px; color: var(--text-3); white-space: nowrap; }
+.rp-text-input { width: 210px; border: 1px solid var(--border-2); border-radius: 7px; padding: 5px 9px; font-size: 12.5px; background: var(--surface); }
+.rp-secret-value { font-size: 12px; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
+.rp-compat-note { padding: 10px 18px 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-3); }
+
+.rp-trash-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin-top: 18px; overflow: hidden; }
+.rp-trash-row { display: flex; align-items: center; gap: 14px; padding: 15px 18px; }
+.rp-trash-row + .rp-trash-row { border-top: 1px solid var(--border); }
+.rp-trash-main { flex: 1; min-width: 0; }
+.rp-trash-title { font-size: 13.5px; font-weight: 600; color: var(--text); }
+.rp-trash-sub { margin-top: 3px; font-size: 12px; color: var(--text-3); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.rp-trash-actions { flex: none; display: flex; gap: 6px; }
+
+/* ───────── modal / toast ───────── */
+.rp-modal-scrim { position: absolute; inset: 0; z-index: 60; background: rgba(15, 23, 42, .36); display: grid; place-items: center; padding: 24px; }
+.rp-modal { width: 460px; max-width: 100%; background: var(--surface); border-radius: 14px; box-shadow: 0 24px 64px rgba(16, 24, 40, .28); padding: 22px 22px 18px; }
+.rp-modal-title { margin: 0 0 6px; font-size: 16px; font-weight: 680; line-height: 1.45; }
+.rp-modal-sub { margin: 0 0 12px; font-size: 12.5px; color: var(--text-2); line-height: 1.65; }
+.rp-modal-list { margin: 0 0 14px; padding: 0; list-style: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.rp-modal-list li { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; font-size: 12.5px; line-height: 1.6; color: var(--text); }
+.rp-modal-list li + li { border-top: 1px solid var(--border); }
+.rp-modal-list li .rp-ico { width: 14px; height: 14px; margin-top: 2px; color: var(--green); stroke-width: 2; }
+.rp-modal-list li .rp-ico.rp-amber { color: var(--amber); }
+.rp-modal-warn { display: flex; align-items: flex-start; gap: 7px; padding: 9px 11px; margin-bottom: 14px; border-radius: 8px; background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber); font-size: 12px; line-height: 1.6; }
+.rp-modal-warn .rp-ico { margin-top: 1px; }
+.rp-modal-field { margin-bottom: 14px; }
+.rp-modal-field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 5px; }
+.rp-textarea { width: 100%; min-height: 86px; resize: vertical; border: 1px solid var(--border-2); border-radius: 9px; padding: 9px 11px; font-size: 13px; line-height: 1.6; background: var(--surface); }
+.rp-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 233, .12); }
+.rp-modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.rp-modal-error { margin: -6px 0 10px; font-size: 12px; color: var(--red); }
+.rp-toast { position: absolute; z-index: 80; left: 50%; bottom: 26px; transform: translateX(-50%); background: #1e2938; color: #fff; font-size: 12.5px; line-height: 1.5; padding: 8px 14px; border-radius: 9px; box-shadow: 0 8px 28px rgba(0,0,0,.25); max-width: 80vw; }
+
+/* toast-free helper */
+.rp-spacer { flex: 1; }
+.rp-muted { color: var(--text-3); }
+.rp-mono { font-family: var(--mono); }
+.rp-mt0 { margin-top: 0; }
+.rp-nobreak { white-space: nowrap; }
+
+/* ───────── responsive ───────── */
+@container rp (max-width: 1180px) {
+  .rp-rail { width: 268px; flex-basis: 268px; }
+  .rp-page { padding: 28px 30px 72px; }
+  .rp-fnote { display: none; }
+}
+@container rp (max-width: 900px) {
+  .rp-shell { flex-direction: column; height: auto; min-height: 0; overflow: visible; }
+  .rp-rail { width: 100%; flex: none; border-right: none; border-bottom: 1px solid var(--border); max-height: none; }
+  .rp-rail-nav { padding-bottom: 6px; }
+  .rp-rail-body { overflow: visible; }
+  .rp-rail-foot { flex-direction: row; border-top: 1px solid var(--border); padding: 6px 12px; gap: 4px; }
+  .rp-rail-foot-btn { width: auto; padding: 7px 9px; }
+  .rp-main { overflow: visible; }
+  .rp-page { padding: 22px 18px 56px; }
+  .rp-now-grid { flex-direction: column; gap: 16px; }
+  .rp-now-side { width: 100%; padding-left: 0; padding-top: 14px; border-left: none; border-top: 1px solid var(--border); }
+  .rp-group-grid { grid-template-columns: 1fr; }
+  .rp-plan-head { flex-direction: column; }
+  .rp-fcoverage { width: 96px; }
+  .rp-fowner { display: none; }
+  .rp-records-layout { flex-direction: column; }
+  .rp-records-nav { position: static; width: 100%; flex-direction: row; flex-wrap: wrap; }
+  .rp-rec-group { width: 100%; padding-top: 4px; }
+  .rp-ws-title { font-size: 18px; }
+  .rp-ws-bar { max-width: 34%; }
+}
+@container rp (max-width: 620px) {
+  .rp-frow { padding: 10px 10px; gap: 7px; }
+  .rp-fcoverage { width: auto; }
+  .rp-fnote { display: none; }
+  .rp-fp-grid { grid-template-columns: repeat(6, minmax(0, 1fr)) !important; }
+  .rp-fp-all { margin-left: 0; }
+  .rp-filter-bar { align-items: stretch; }
+  .rp-search-box { width: 100%; margin-left: 0; }
+  .rp-evidence-grid { grid-template-columns: 1fr; }
+  .rp-now-card { padding: 14px 14px; }
+  .rp-card { padding: 15px 14px 13px; }
+  .rp-acc-card { padding: 2px 14px 6px; }
+  .rp-gate-result { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* host additions for the new panel */
+.rp-status-pill.rp-fail { background: var(--red-soft); color: var(--red); }
+.rp-ws-bar.rp-warn i { background: var(--amber); }
+.rp-ico-slot { display: inline-flex; width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--green); }
+.rp-ico-slot.rp-pending { color: var(--text-3); }
+.rp-ico-slot .rp-ico { width: 14px; height: 14px; stroke-width: 2; }
+.rp-inline-code { font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
+.rp-small { font-size: 11.5px; }
+.rp-amber-text { color: var(--amber); }
+.rp-menu-item:disabled { opacity: .55; cursor: default; }
+.rp-menu-item.rp-disabled:hover { background: transparent; }
+.rp-card.rp-compat .relay-card,
+.rp-dialog-compat .relay-card { margin: 0; padding: 0; border: none; border-radius: 0; background: transparent; box-shadow: none; }
+.rp-card.rp-compat .relay-card + .relay-card { margin-top: 12px; }
+.rp-dialog-compat .relay-card-title { margin-bottom: 8px; }
+.rp-settings .relay-config-title, .rp-settings .relay-config-note { display: none; }
+.rp-settings .relay-config { gap: 10px; }
+.rp-compat .relay-input { box-sizing: border-box; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border-2); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 12.5px; }
+.rp-compat .relay-btn { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; }
+.rp-compat .relay-btn.is-small { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.rp-compat .relay-text { color: var(--text-2); }
+.rp-adv-box .relay-finish { display: flex; flex-direction: column; gap: 6px; }
+.rp-adv-box .relay-input { width: 100%; min-height: 36px; }
+.rp-compat .relay-pills { margin: 6px 0; }
+.rp-records-compat .relay-card { margin: 0; }
+.rp-compat .relay-card.relay-config { padding: 0; }
+.rp-drawer .rp-drawer-verify { margin-top: 8px; }
+.rp-drawer .rp-drawer-actions { flex-wrap: wrap; }
+`
+
     return {
       inject: ['connection', 'slots', 'locale', 'layout', 'uiWorkspace', 'remote'],
       apply(ctx) {
+        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS }
+        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN }
         /** Locale lookup when the service accepted the namespace; null otherwise. */
         let lookup = null
         try {
           if (typeof ctx.locale?.register === 'function') {
-            ctx.locale.register('relay', { zh: STRINGS, en: STRINGS_EN })
+            ctx.locale.register('relay', { zh: ALL_STRINGS, en: ALL_STRINGS_EN })
             if (typeof ctx.locale?.bind === 'function') {
               const bound = ctx.locale.bind('relay')
               if (typeof bound === 'function') lookup = bound
@@ -1948,7 +3430,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
             const value = lookup(key)
             if (typeof value === 'string' && value.length > 0) return value
           }
-          return STRINGS[key] ?? key
+          return ALL_STRINGS[key] ?? key
         }
 
         /**
@@ -1958,7 +3440,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
         const label = (prefix, value) => {
           if (typeof value !== 'string' || value.length === 0) return ''
           const key = `${prefix}_${value.replace(/[^A-Za-z0-9]/g, '_')}`
-          return STRINGS[key] === undefined ? value : t(key)
+          return ALL_STRINGS[key] === undefined ? value : t(key)
         }
 
         /**
@@ -2344,16 +3826,19 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
             if (chain.blocker !== null && chain.blocker !== undefined) count += 1
             if (chain.tamper !== null && chain.tamper !== undefined) count += 1
             if (chain.pausedBy === 'review-failed') count += 1
+            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) count += 1
             if (chain.status === 'awaiting_acceptance') count += 1
             if ((chain.commandsPending ?? 0) > 0) count += 1
+            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('coverage')) count += 1
+            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('merge')) count += 1
             if (chain.sourcesView?.needsConfirm != null) count += 1
             if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) count += 1
-            if (chain.writeFault !== null && chain.writeFault !== undefined) count += 1
+            if (chain.noBaselinePending !== null && chain.noBaselinePending !== undefined) count += 1
+            if (chain.originGapsPending !== null && chain.originGapsPending !== undefined) count += 1
             for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
               if ((chain[field] ?? 0) > 0) count += 1
             }
-            if (Array.isArray(chain.sessionsDetail) && chain.sessionsDetail.some(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)) count += 1
-            if (errorOf(chain) !== null) count += 1
+            if (Array.isArray(chain.sessionsDetail)) count += chain.sessionsDetail.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
           }
           return count
         }
@@ -5390,7 +6875,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
          * Last panel payload, so reopening the panel renders before the poll.
          * `chains === null` means nothing has loaded yet.
          */
-        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null }
+        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {} }
 
         /**
          * Shared plugin self-update state: checks once per mount, then applies a
@@ -5560,49 +7045,1919 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
         }
 
         /** The panel: every chain on the left, one chain in full on the right. */
+        /* ─────────────────────────────────────────────────────────────────
+         * New panel (the approved redesign): shared helpers, status model,
+         * inbox items and cards. The old panel components above stay in the
+         * bundle for the session tabs, the docks and the settings card; a few
+         * complex action cards are embedded inside `.rp-compat` containers.
+         * ───────────────────────────────────────────────────────────────── */
+
+        const RP_ICONS = {
+          logo: [['circle', { cx: 4.2, cy: 12, r: 1.9 }], ['circle', { cx: 11.8, cy: 4, r: 1.9 }], ['path', { d: 'M5.4 10.6c1.5-3.2 3.6-5 6.3-5.3' }]],
+          inbox: [['path', { d: 'M2.2 9.2l1.9-4.9h7.8l1.9 4.9v3.1a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z' }], ['path', { d: 'M2.2 9.2h3.2l1 1.5h3.2l1-1.5h3.2' }]],
+          sliders: [['path', { d: 'M2.5 5h11M2.5 11h11' }], ['circle', { cx: 6, cy: 5, r: 1.6, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 10.4, cy: 11, r: 1.6, fill: 'currentColor', stroke: 'none' }]],
+          trash: [['path', { d: 'M2.8 4.7h10.4M6 4.7V3.2h4v1.5M4.3 4.7l.6 8.5h6.2l.6-8.5' }], ['path', { d: 'M6.6 7v3.7M9.4 7v3.7' }]],
+          chevD: [['path', { d: 'M4 6.2l4 4 4-4' }]],
+          chevR: [['path', { d: 'M6 3.6l4.4 4.4L6 12.4' }]],
+          check: [['path', { d: 'M3.2 8.4l3.1 3.1 6.5-7.2' }]],
+          x: [['path', { d: 'M4 4l8 8M12 4l-8 8' }]],
+          alert: [['path', { d: 'M8 2.4l6 10.6H2z' }], ['path', { d: 'M8 6.2v3.3M8 11.6v.3' }]],
+          info: [['circle', { cx: 8, cy: 8, r: 6 }], ['path', { d: 'M8 7.2v4M8 4.8v.3' }]],
+          search: [['circle', { cx: 7, cy: 7, r: 4.4 }], ['path', { d: 'M10.3 10.3L14 14' }]],
+          pause: [['path', { d: 'M5.6 3.6v8.8M10.4 3.6v8.8', 'stroke-width': 2 }]],
+          play: [['path', { d: 'M5 3.4l7 4.6-7 4.6z', fill: 'currentColor', stroke: 'none' }]],
+          more: [['circle', { cx: 3.2, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 8, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 12.8, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }]],
+          chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.6v-2.6h-2z' }]],
+          clock: [['circle', { cx: 8, cy: 8, r: 5.8 }], ['path', { d: 'M8 4.8V8l2.2 1.4' }]],
+          doc: [['path', { d: 'M4 2.5h5.2L12 5.3v8.2H4z' }], ['path', { d: 'M9 2.5v3h3' }]],
+          circle: [['circle', { cx: 8, cy: 8, r: 5.4 }]],
+          handoff: [['path', { d: 'M2.5 5.5h9l-2.3-2.3M13.5 10.5h-9l2.3 2.3' }]],
+          limit: [['path', { d: 'M3.2 10.8l4.8-5.8 4.8 5.8' }], ['path', { d: 'M3 13h10' }]],
+          refresh: [['path', { d: 'M13 8a5 5 0 1 1-1.5-3.5' }], ['path', { d: 'M13 2.8v2.8h-2.8' }]],
+        }
+
+        /** One inline SVG icon (16px box; the logo uses the same box). */
+        function rpIcon(name, extra = '') {
+          const shapes = RP_ICONS[name] ?? RP_ICONS.info
+          return h('svg', {
+            className: `rp-ico${extra ? ` rp-${extra}` : ''}`,
+            viewBox: '0 0 16 16',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.7,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': true,
+          }, shapes.map(([tagName, attrs], index) => h(tagName, { key: String(index), ...attrs })))
+        }
+
+        const rpTag = (text, tone) => h('span', { className: `rp-tag${tone ? ` rp-${tone}` : ''}` }, text)
+        const rpPill = (text, tone) => h('span', { className: `rp-pill${tone ? ` rp-${tone}` : ''}` }, text)
+        const rpBtn = (label, onClick, cls = 'rp-btn-secondary', extra = {}) => h('button', { type: 'button', className: `rp-btn ${cls}`, onClick, ...extra }, label)
+        const rpLink = (label, onClick, cls = '', extra = {}) => h('button', { type: 'button', className: `rp-link-btn${cls ? ` ${cls}` : ''}`, onClick, ...extra }, label)
+        const rpRepo = chain => folderOf(chain?.cwd ?? '') || ''
+        const rpShortTitle = (text, max = 44) => {
+          const value = String(text ?? '')
+          return value.length > max ? `${value.slice(0, max - 1)}…` : value
+        }
+
+        /** Does this chain need its full detail to describe what waits for a human? */
+        function rpNeedsDetail(chain) {
+          if ((Array.isArray(chain.waitingOn) && chain.waitingOn.length > 0)) return true
+          if ((chain.commandsPending ?? 0) > 0 || (chain.verifyProposalsPending ?? 0) > 0 || (chain.sourceReleasesPending ?? 0) > 0) return true
+          if ((chain.reviewDisputesPending ?? 0) > 0 || (chain.rulingsPendingUserVisible ?? 0) > 0) return true
+          if (chain.projectDefaultsPending != null || chain.noBaselinePending != null || chain.originGapsPending != null) return true
+          if (chain.tamper != null || chain.blocker != null || chain.writeFault != null || chain.launchPending === true) return true
+          if (chain.status === 'awaiting_acceptance' || chain.pausedBy === 'review-failed' || chain.pausedBy === 'handoff-limit') return true
+          if ((chain.sessionsDetail ?? []).some(session => session.blocker != null && session.blockerGuidance !== true)) return true
+          return false
+        }
+
+        const rpPartialPending = feature => feature.passes === true
+          && typeof feature.coverage === 'string' && feature.coverage !== 'full'
+          && !coverageAccepted(feature)
+
+        /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
+        function rpChainStatus(chain, detail, chainItems) {
+          const pendingAct = chainItems.filter(item => item.tier === 'act')
+          const pendingAccept = chainItems.filter(item => item.tier === 'accept')
+          const total = chain.featuresTotal ?? 0
+          const done = chain.featuresDone ?? 0
+          const pctDone = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+          const bead = (chain.handoffCount ?? 0) + 1
+          const session = (detail?.sessions ?? chain.sessionsDetail ?? []).find(item => item.sessionId === chain.currentSessionId)
+          const sessionState = stateOf(session ?? null)
+          const base = {
+            barPct: pctDone,
+            frac: total > 0 ? `${done}/${total}` : '—',
+            railChip: null,
+            railChipCls: '',
+            canPause: ['active', 'paused', 'reviewing'].includes(chain.status),
+            pausedByUser: chain.status === 'paused' && (chain.pausedBy === 'human' || chain.pausedBy === 'panel' || chain.pausedBy == null),
+          }
+          if (chain.status === 'planning') {
+            const plan = detail?.launchPlan ?? null
+            const groups = Array.isArray(plan?.groups) ? plan.groups.length : null
+            const features = Array.isArray(detail?.features) ? detail.features.length : null
+            if (chain.launchPending === true) {
+              const sentence = groups !== null && features !== null
+                ? t('rpLaunchReady').replace('{groups}', String(groups)).replace('{features}', String(features))
+                : t('rpLaunchReadyGeneric')
+              return { ...base, label: t('rpWaitLaunch'), pill: 'act', sentence, railChip: t('rpWaitLaunch'), railChipCls: 'act', railSub: t('rpWaitLaunch'), planFoot: true, canPause: false }
+            }
+            return { ...base, label: t('rpPlanning'), pill: 'run', sentence: t('rpPlanningSentence'), railSub: t('rpPlanningSentence'), planFoot: true, canPause: false }
+          }
+          if (chain.status === 'initializing') {
+            return { ...base, label: t('rpInitializing'), pill: 'run', sentence: t('rpInitializingSentence'), railSub: t('rpInitializingSentence'), canPause: false }
+          }
+          if (chain.status === 'awaiting_acceptance') {
+            const skipped = chain.review?.skipped !== undefined || (chain.review?.outcome !== undefined && chain.review?.outcome !== 'passed' && chain.review?.outcome !== 'uncovered')
+            return { ...base, label: t('rpAwaiting'), pill: 'ok', barCls: 'done', sentence: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), canPause: false }
+          }
+          if (chain.status === 'reviewing') {
+            const review = chain.review ?? null
+            const afterReview = review !== null && (review.outcome === 'passed' || review.outcome === 'uncovered' || review.skipped === 'unavailable')
+            const progress = detail?.finishProgress ?? chain.finishProgress ?? null
+            const sentence = afterReview
+              ? `${t('rpReviewingFinal')}${progress ? ` ${progress.done}/${progress.total}` : ''}`
+              : t('rpReviewingSentence').replace('{n}', String(review?.round ?? 0))
+            return { ...base, label: t('rpReviewing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (chain.status === 'done') {
+            const sentence = t('rpDoneSentence').replace('{time}', stamp(chain.updatedAt) || stamp(chain.createdAt) || '')
+            return { ...base, label: t('rpDone'), pill: 'done', barCls: 'done', sentence, railSub: sentence, canPause: false, terminal: true }
+          }
+          if (chain.status === 'failed') {
+            const sentence = errorOf(chain) || chain.pauseReason || chain.lastError || t('rpFailedSentence')
+            return { ...base, label: t('rpFailed'), pill: 'fail', barCls: 'muted', sentence, railSub: sentence, canPause: false, terminal: true }
+          }
+          if (chain.status === 'paused') {
+            if (chain.pausedBy === 'review-failed') {
+              const reason = errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || ''
+              const sentence = t('rpPausedReviewSentence').replace('{reason}', reason).trim()
+              return { ...base, label: t('rpPausedReview'), pill: 'act', barCls: 'muted', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: t('rpPausedReview'), canPause: true }
+            }
+            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
+              const sentence = t('rpPausedLimitSentence').replace('{n}', String(chain.handoffCount ?? chain.maxHandoffs ?? 0))
+              return { ...base, label: t('rpPausedLimit'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: sentence, canPause: true }
+            }
+            if (chain.blocker != null) {
+              const sentence = chain.blocker.action || chain.blocker.kind || chain.pauseReason || t('rpPausedSentence')
+              return { ...base, label: t('rpPausedBlocker'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: sentence, canPause: true }
+            }
+            const manual = chain.pausedBy === 'human' || chain.pausedBy === 'panel' || chain.pausedBy == null
+            const sentence = manual ? t('rpPausedByUser') : (chain.pauseReason || chain.lastError || t('rpPausedSentence'))
+            return { ...base, label: t('rpPaused'), pill: 'pause', barCls: 'muted', sentence, railSub: sentence, canPause: true }
+          }
+          // active / initializing-like: what is the human waiting on first?
+          if (pendingAct.length > 0) {
+            const first = pendingAct[0]
+            const sentence = first.summary || t('rpNeedYou')
+            return { ...base, label: t('rpWaitYou'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'act', railSub: sentence, canPause: true }
+          }
+          if (chain.finishing === true || (chain.status === 'active' && (chain.finishProgress ?? null) !== null && chain.review != null)) {
+            const progress = detail?.finishProgress ?? chain.finishProgress ?? null
+            const sentence = `${t('rpReviewingFinal')}${progress ? ` ${progress.done}/${progress.total}` : ''}`
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          const features = Array.isArray(detail?.features) ? detail.features : []
+          const current = features.find(feature => feature.passes !== true && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
+            ?? features.find(feature => feature.passes !== true) ?? null
+          if (chain.stall != null) {
+            const sentence = t('rpStallSentence').replace('{n}', String(chain.stall.minutes ?? '?'))
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (chain.jobs != null && (chain.jobs.running ?? 0) > 0) {
+            const sentence = t('rpJobsSentence').replace('{n}', String(chain.jobs.running))
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (pendingAccept.length > 0 && chain.status === 'active' && (chain.featuresDone ?? 0) >= (chain.featuresTotal ?? 0) && (chain.featuresTotal ?? 0) > 0) {
+            const sentence = t('rpReadyFinish')
+            return { ...base, label: t('rpDoing'), pill: 'run', barCls: 'done', sentence, railSub: sentence, canPause: true }
+          }
+          if (current !== null && sessionState === 'running') {
+            const sentence = t('rpDoingSentence').replace('{title}', current.title || current.id).replace('{n}', String(bead))
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (sessionState === 'running') {
+            const sentence = t('rpDoingGeneric')
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (sessionState === 'idle') {
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence: t('rpIdleSentence'), railSub: t('rpIdleSentence'), canPause: true }
+          }
+          if (sessionState === 'unloaded' || session === undefined) {
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence: t('rpUnloadedSentence'), railSub: t('rpUnloadedSentence'), canPause: true }
+          }
+          return { ...base, label: t('rpDoing'), pill: 'run', sentence: t('rpDoingGeneric'), railSub: t('rpDoingGeneric'), canPause: true }
+        }
+
+        /**
+         * Everything waiting for a human, across chains, most actionable first.
+         * Each descriptor carries what its card needs; actions call the Remote in `ctx`.
+         */
+        function rpBuildItems(chains, details, decisions) {
+          const items = []
+          for (const decision of decisions) {
+            if (decision?.sessionId === undefined || decision?.sessionId === null) continue
+            const owner = chains.find(chain => (chain.sessionsDetail ?? []).some(session => session.sessionId === decision.sessionId)
+              || (details[chain.chainId]?.sessions ?? []).some(session => session.sessionId === decision.sessionId))
+            const approval = decision.kind === 'approval'
+            items.push({
+              id: `decision:${decision.key}`,
+              tier: 'act', kind: 'decision', priority: 0,
+              chainId: owner?.chainId ?? null, chainTitle: owner?.title ?? '', repo: owner !== undefined ? rpRepo(owner) : '',
+              summary: approval ? t('rpDecisionApproval') : t('rpDecisionQuestion'),
+              decision,
+            })
+          }
+          for (const chain of chains) {
+            const detail = details[chain.chainId] ?? null
+            const base = { chainId: chain.chainId, chainTitle: chain.title || chain.chainId, repo: rpRepo(chain) }
+            const push = (tier, kind, extra = {}) => items.push({ tier, kind, id: `${kind}:${chain.chainId}${extra.suffix ?? ''}`, ...base, ...extra })
+            const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
+            const features = Array.isArray(detail?.features) ? detail.features : []
+            if (chain.tamper != null) {
+              push('act', 'tamper', {
+                priority: 0, summary: t('rpTamperSummary'),
+                files: Array.isArray(chain.tamper.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : []),
+              })
+            }
+            if (chain.status === 'paused' && chain.pausedBy === 'review-failed') {
+              push('act', 'reviewFailed', { priority: 0, summary: t('rpReviewFailedSummary'), reason: errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || '' })
+            } else if (chain.status === 'paused' && chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
+              push('act', 'handoffLimit', { priority: 0, summary: t('rpHandoffLimitSummary'), count: chain.handoffCount ?? 0, max: chain.maxHandoffs ?? 0 })
+            } else if (chain.blocker != null) {
+              const blocker = chain.blocker
+              const goalOwned = typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
+              push('act', 'blocker', { priority: 0, summary: blocker.action || label('blocker', blocker.kind), blocker, goalOwned })
+            }
+            if (chain.launchPending === true) {
+              push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
+            }
+            if (chain.status === 'awaiting_acceptance') {
+              push('accept', 'accept', { summary: chain.review?.skipped !== undefined ? t('rpAcceptSummarySkipped') : t('rpAcceptSummary') })
+            }
+            if (detail !== null) {
+              const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
+              if (pendingCommands.length > 0) {
+                push('act', 'commands', { summary: t('rpWaitApproval').replace('{n}', String(pendingCommands.length)), commands: pendingCommands, all: Array.isArray(detail.commands) ? detail.commands : [], missing: Array.isArray(detail.missingVerify) ? detail.missingVerify : [] })
+              }
+              const proposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
+              if (proposals.length > 0) push('act', 'proposals', { summary: t('rpProposalsSummary').replace('{n}', String(proposals.length)), proposals })
+              const releases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
+              if (releases.length > 0) push('act', 'releases', { summary: t('rpReleasesSummary').replace('{n}', String(releases.length)), releases })
+              const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
+              if (disputes.length > 0) push('act', 'disputes', { summary: t('rpDisputesSummary').replace('{n}', String(disputes.length)), disputes })
+              const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
+              if (coverage.length > 0) {
+                push('act', 'coverage', { summary: t('rpWaitCoverage').replace('{n}', String(coverage.length)), features: coverage })
+              }
+              const rulings = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending' && ruling.userVisible === true)
+              if (rulings.length > 0) {
+                push('act', 'rulings', { summary: t('rpRulingsSummary').replace('{n}', String(rulings.length)), rulings })
+              }
+              const defaults = detail.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
+              if (defaults != null) push('act', 'defaults', { summary: t('rpDefaultsSummary'), pending: defaults })
+              const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending ?? null
+              if (noBaseline != null) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
+              const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
+              if (origin != null) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
+              const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
+              const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
+              for (const result of groups) {
+                if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
+                const group = (detail.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
+                const ids = Array.isArray(group?.features) ? group.features : []
+                if (ids.length > 0 && ids.every(id => passing.has(id)) && !items.some(item => item.id === `merge:${chain.chainId}:${result.id}`)) {
+                  push('accept', 'merge', { suffix: `:${result.id}`, summary: t('rpMergeSummary').replace('{id}', result.id), result, group })
+                }
+              }
+            }
+            const sourcesView = chain.sourcesView ?? detail?.sourcesView ?? null
+            if (sourcesView !== null && sourcesView !== undefined && sourcesView.needsConfirm !== null && sourcesView.needsConfirm !== undefined) {
+              push('act', 'sources', { summary: t('rpSourcesSummary'), view: sourcesView })
+            }
+            for (const session of sessions) {
+              if (session?.blocker != null && session.blockerGuidance !== true) {
+                push('act', 'worker', {
+                  suffix: `:${session.sessionId}`, priority: 1, summary: session.blocker.action || t('rpWorkerSummary'),
+                  session, blocker: session.blocker,
+                })
+              }
+            }
+            const fault = detail?.writeFault ?? chain.writeFault ?? null
+            if (fault != null) push('info', 'writeFault', { summary: writeFaultText(fault).split('\n')[0], fault })
+          }
+          const order = { act: 0, accept: 1, info: 2 }
+          return items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+        }
+
+        /** Feature progress state key for one feature (same data as the feature tab). */
+        function rpFeatureKey(feature) {
+          const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
+          if (feature.passes === true) return partial && !coverageAccepted(feature) ? 'wait' : (partial ? 'partial' : 'pass')
+          const attempts = feature.attempts ?? null
+          if (attempts !== null && ((attempts.reviews ?? 0) > 0 || attempts.hold != null)) return 'attn'
+          if (feature.reviewPending === true) return 'run'
+          return 'todo'
+        }
+
+        const RP_FP_LABELS = { pass: 'rpFpPass', partial: 'rpFpPartial', run: 'rpFpRun', wait: 'rpFpWait', attn: 'rpFpAttn', todo: 'rpFpTodo' }
+        const RP_FP_ORDER = ['pass', 'partial', 'run', 'wait', 'attn', 'todo']
+
+        /** 「做到哪了」: one cell per feature, driven by the same detail data as the feature tab. */
+        function rpProgressCard(chain, detail, ctx) {
+          const list = Array.isArray(detail?.features) ? detail.features : []
+          if (list.length === 0) return null
+          const pendingCommandIds = new Set((Array.isArray(detail?.commands) ? detail.commands : [])
+            .filter(entry => entry.approved !== true && entry.deferred !== true)
+            .flatMap(entry => Array.isArray(entry.features) ? entry.features : []))
+          const counts = {}
+          let passed = 0
+          const cells = list.map((feature) => {
+            let key = rpFeatureKey(feature)
+            if (key === 'todo' && pendingCommandIds.has(feature.id)) key = 'wait'
+            counts[key] = (counts[key] ?? 0) + 1
+            if (key === 'pass' || key === 'partial') passed += 1
+            const reason = key === 'wait' ? (feature.passes === true ? t('rpCellWaitCoverage') : t('rpCellWaitVerify'))
+              : key === 'attn' ? t('rpCellAttn') : key === 'run' ? t('rpCellRun') : key === 'pass' ? t('rpCellPass') : key === 'partial' ? t('rpCellPartial') : t('rpCellTodo')
+            const label = `${feature.id} ${feature.title ?? ''} · ${reason}`
+            return h('button', {
+              key: feature.id, type: 'button', className: `rp-fp-cell rp-fp-${key}`,
+              title: label, 'aria-label': label,
+              onClick: () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }),
+            }, h('span', { className: 'rp-fp-bar' }), h('span', { className: 'rp-fp-id' }, feature.id))
+          })
+          const cols = Math.min(list.length, 13)
+          return h(React.Fragment, null,
+            h('div', { className: 'rp-section-title' },
+              h('span', {}, t('rpProgressTitle')),
+              h('span', { className: 'rp-count' }, t('rpItemsCount').replace('{n}', String(list.length))),
+              h('span', { className: 'rp-aside' }, `${passed} / ${list.length} ${t('rpPassed')} · ${t('rpClickCellHint')}`),
+            ),
+            h('div', { className: 'rp-card rp-fp-card' },
+              h('div', { className: 'rp-fp-grid', style: { '--rp-fp-cols': String(cols), '--fp-cols': String(cols) } }, cells),
+              h('div', { className: 'rp-fp-legend' },
+                RP_FP_ORDER.filter(key => (counts[key] ?? 0) > 0).map(key => h('span', { key, className: 'rp-fp-leg' },
+                  h('i', { className: `rp-fp-dot rp-${key}` }),
+                  h('span', {}, t(RP_FP_LABELS[key])),
+                  h('b', { className: 'rp-fp-count' }, String(counts[key])),
+                )),
+                rpLink(`${t('rpAllFeatures')} ▸`, () => ctx.openTab('features'), 'rp-fp-all'),
+              ),
+            ),
+          )
+        }
+
+        /* ───────── inbox cards ───────── */
+        function rpCardHead(item, text, tone) {
+          const ctx = item._ctx
+          const repo = item.repo ? `（${item.repo}）` : ''
+          return h('div', { className: 'rp-card-eyebrow' },
+            rpTag(text, tone),
+            h('span', { className: 'rp-eyebrow-sep' }, '·'),
+            item.chainId !== null && item.chainId !== undefined
+              ? h('button', { type: 'button', className: 'rp-link-btn rp-eyebrow-chain', onClick: () => ctx.openChain(item.chainId) }, item.chainTitle)
+              : h('span', { className: 'rp-eyebrow-chain' }, item.chainTitle || t('rpSession')),
+            repo ? h('span', { className: 'rp-muted' }, repo) : null,
+            h('span', { className: 'rp-eyebrow-wait' }, item.blockLabel ? h('span', { className: 'rp-block-chip' }, item.blockLabel) : null),
+          )
+        }
+
+        function rpCommandsCard(item, ctx) {
+          const pending = item.commands
+          const withRefs = pending.every(entry => typeof entry.ref === 'string' && entry.ref.length > 0)
+          const [trusted, setTrusted] = [ctx.trust, ctx.setTrust]
+          const chainDetail = ctx.details[item.chainId] ?? null
+          const useLabel = (entry) => [
+            ...(Array.isArray(entry.features) ? entry.features : []).map((id) => {
+              const feature = (chainDetail?.features ?? []).find(candidate => candidate.id === id)
+              return feature ? `${t('rpUsedFor')} ${id} ${feature.title ?? ''}`.trim() : `${t('rpUsedFor')} ${id}`
+            }),
+            ...(entry.full === true ? [t('verifyFullLabel')] : []),
+            ...(entry.remote === true ? [t('remoteGateLabel')] : []),
+          ].join('、')
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagApproveCommands'), ''),
+            h('h3', { className: 'rp-card-title' }, t('rpCommandsQuestion').replace('{n}', String(pending.length))),
+            h('p', { className: 'rp-card-why' }, t('rpCommandsWhy')),
+            h('div', { className: 'rp-evidence-box' },
+              pending.map(entry => h('div', { key: entry.command, className: 'rp-cmd-row' },
+                h('code', {}, `$ ${entry.command}`),
+                h('span', { className: 'rp-cmd-use' }, useLabel(entry)),
+              )),
+              item.missing.length > 0 ? h('div', { className: 'rp-evidence-note' }, `${t('commandsMissing')}: ${item.missing.join(', ')}`) : null,
+              h('div', { className: 'rp-evidence-note' }, `${t('rpWorkDir')}：${item.repo || '—'}`),
+            ),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpApproveN').replace('{n}', String(pending.length)), () => {
+                  void ctx.act('relay/approveCommands', {
+                    chainId: item.chainId,
+                    commands: pending.map(entry => entry.command),
+                    ...(withRefs ? { refs: pending.map(entry => entry.ref) } : {}),
+                    ...(trusted ? { trust: true } : {}),
+                  })
+                }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpLink(t('rpViewEach'), () => ctx.openChain(item.chainId, 'features')),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpCommandsRemembered')),
+            ),
+            h('details', { className: 'rp-adv' },
+              h('summary', {}, rpIcon('chevR', 'sm'), h('span', {}, t('rpTrustSummary'))),
+              h('div', { className: 'rp-adv-box' },
+                h('label', {}, h('input', { type: 'checkbox', checked: trusted, disabled: ctx.busy, onChange: event => setTrusted(Boolean(event.target?.checked)) }), ' ', h('span', {}, t('commandsTrust'))),
+                h('div', { className: 'rp-hint' }, t('rpTrustHint')),
+              ),
+            ),
+          )
+        }
+
+        function rpCoverageCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagAcceptCoverage'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpCoverageQuestion').replace('{n}', String(item.features.length))),
+            h('p', { className: 'rp-card-why' }, t('rpCoverageWhy')),
+            h('div', { className: 'rp-evidence-box' },
+              item.features.map(feature => {
+                const rest = feature.rest && typeof feature.rest === 'object'
+                  ? `${feature.rest.what ?? ''} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}`
+                  : (typeof feature.rest === 'string' ? feature.rest : '')
+                return h('div', { key: feature.id, className: 'rp-item-row' },
+                  h('div', { className: 'rp-item-main' },
+                    h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, feature.id), feature.title, rpPill(label('coverage', feature.coverage), 'amber')),
+                    h('div', { className: 'rp-item-desc' }, rest ? `${t('restLabel')}：${rest}` : t('rpNoRestNote')),
+                  ),
+                  h('div', { className: 'rp-item-side' }, rpLink(t('rpView'), () => ctx.setDrawer({ chainId: item.chainId, featureId: feature.id }))),
+                )
+              }),
+            ),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpAcceptN').replace('{n}', String(item.features.length)), () => {
+                  void ctx.act('relay/acceptCoverageMany', { chainId: item.chainId, featureIds: item.features.map(feature => feature.id) })
+                }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpCoverageNote')),
+            ),
+          )
+        }
+
+        function rpProposalsCard(item, ctx) {
+          const list = item.proposals
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagVerifyProposals'), ''),
+            h('h3', { className: 'rp-card-title' }, t('rpProposalsQuestion').replace('{n}', String(list.length))),
+            h('p', { className: 'rp-card-why' }, t('rpProposalsWhy')),
+            h('div', { className: 'rp-evidence-box' },
+              list.map(entry => h('div', { key: entry.id, className: 'rp-item-row' },
+                h('div', { className: 'rp-item-main' },
+                  h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, entry.id), entry.label ?? entry.id),
+                  h('div', { className: 'rp-item-desc' }, h('code', { className: 'rp-inline-code' }, entry.command)),
+                  typeof entry.previous === 'string' && entry.previous.length > 0 && entry.previous !== entry.command
+                    ? h('div', { className: 'rp-item-desc rp-muted' }, `${t('rpPreviousCommand')}：${entry.previous}`)
+                    : null,
+                  Array.isArray(entry.drops) && entry.drops.length > 0 ? h('div', { className: 'rp-item-desc rp-amber-text' }, entry.drops.join('; ')) : null,
+                ),
+                h('div', { className: 'rp-item-side' },
+                  rpBtn(t('verifyProposalApprove'), () => { void ctx.act('relay/decideVerifyProposal', { chainId: item.chainId, featureId: entry.id, approve: true, seen: entry.command }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                  rpBtn(t('verifyProposalDeny'), () => { void ctx.act('relay/decideVerifyProposal', { chainId: item.chainId, featureId: entry.id, approve: false, seen: entry.command }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                ),
+              )),
+            ),
+            list.length > 1
+              ? h('div', { className: 'rp-card-foot' },
+                h('div', { className: 'rp-card-actions' },
+                  rpBtn(t('verifyProposalApproveAll').replace('{count}', String(list.length)), () => {
+                    void ctx.act('relay/approveVerifyProposals', { chainId: item.chainId, items: list.map(entry => ({ id: entry.id, seen: entry.command })) })
+                  }, 'rp-btn-primary', { disabled: ctx.busy }),
+                ),
+                h('span', { className: 'rp-wait-meta' }, t('rpBatchAllOrNothing')),
+              )
+              : null,
+          )
+        }
+
+        function rpSimpleProposalsCard(item, ctx) {
+          if (item.kind === 'releases') {
+            return h('article', { key: item.id, className: 'rp-card' },
+              rpCardHead(item, t('rpTagSourceRelease'), 'amber'),
+              h('h3', { className: 'rp-card-title' }, t('rpReleasesQuestion').replace('{n}', String(item.releases.length))),
+              h('p', { className: 'rp-card-why' }, t('rpReleasesWhy')),
+              h('div', { className: 'rp-evidence-box' }, item.releases.map(entry => h('div', { key: entry.key, className: 'rp-item-row' },
+                h('div', { className: 'rp-item-main' },
+                  h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, entry.id ?? ''), entry.feature ?? ''),
+                  h('div', { className: 'rp-item-desc' }, entry.reason ?? ''),
+                ),
+                h('div', { className: 'rp-item-side' },
+                  rpBtn(t('sourceReleaseApprove'), () => { void ctx.act('relay/decideSourceRelease', { chainId: item.chainId, key: entry.key, approve: true }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                  rpBtn(t('sourceReleaseDeny'), () => { void ctx.act('relay/decideSourceRelease', { chainId: item.chainId, key: entry.key, approve: false }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                ),
+              ))),
+            )
+          }
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagDisputes'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpDisputesQuestion').replace('{n}', String(item.disputes.length))),
+            h('p', { className: 'rp-card-why' }, t('rpDisputesWhy')),
+            h('div', { className: 'rp-evidence-box' }, item.disputes.map(entry => h('div', { key: entry.featureId, className: 'rp-item-row' },
+              h('div', { className: 'rp-item-main' },
+                h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, entry.featureId), entry.verdict ?? ''),
+                typeof entry.findings === 'string' && entry.findings.length > 0 ? h('div', { className: 'rp-item-desc' }, entry.findings) : null,
+              ),
+              h('div', { className: 'rp-item-side' },
+                rpBtn(t('disputeReopen'), () => { void ctx.act('relay/decideReviewDispute', { chainId: item.chainId, featureId: entry.featureId, reopen: true }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('disputeKeep'), () => { void ctx.act('relay/decideReviewDispute', { chainId: item.chainId, featureId: entry.featureId, reopen: false }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+              ),
+            ))),
+          )
+        }
+
+        function rpRulingsCard(item, ctx) {
+          const list = item.rulings
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagRulings'), 'violet'),
+            h('h3', { className: 'rp-card-title' }, t('rpRulingsQuestion').replace('{n}', String(list.length))),
+            h('p', { className: 'rp-card-why' }, t('rpRulingsWhy')),
+            h('div', { className: 'rp-evidence-box' }, list.map((ruling, index) => h('div', { key: ruling.id, className: 'rp-ruling-row' },
+              h('span', { className: 'rp-ruling-num' }, String(index + 1)),
+              h('div', { className: 'rp-ruling-main' },
+                h('div', { className: 'rp-ruling-title' }, h('span', { className: 'rp-item-fid' }, ruling.id), ' ', ruling.summary ?? ''),
+                ruling.why ? h('div', { className: 'rp-ruling-why' }, ruling.why) : null,
+              ),
+              h('div', { className: 'rp-ruling-actions' },
+                rpBtn(t('rulingsConfirm'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: [ruling.id], confirm: true }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('rpOverturn'), () => ctx.setModal({ type: 'overturn', chainId: item.chainId, rulingId: ruling.id, text: '', error: null }), 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+              ),
+            ))),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpRulingsMeta')),
+            ),
+          )
+        }
+
+        function rpLaunchItemCard(item, ctx) {
+          const plan = item.plan
+          const groups = Array.isArray(plan?.groups) ? plan.groups : []
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagLaunch'), ''),
+            h('h3', { className: 'rp-card-title' }, groups.length > 0 ? t('rpLaunchQuestion').replace('{n}', String(groups.length)) : t('rpLaunchQuestionGeneric')),
+            h('p', { className: 'rp-card-why' }, t('rpLaunchWhy')),
+            groups.length > 0 ? h('div', { className: 'rp-evidence-box' }, groups.map(group => h('div', { key: group.id, className: 'rp-item-row' },
+              h('div', { className: 'rp-item-main' },
+                h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, group.id), group.title ?? '', h('span', { className: 'rp-muted rp-small' }, `${group.isolation === 'worktree' ? t('rpWorktree') : t('rpSharedDir')} · ${t('rpItemsCount').replace('{n}', String((group.features ?? []).length))}`)),
+                h('div', { className: 'rp-item-desc' }, (group.features ?? []).map(id => { const feature = (item.plan?.features ?? []).find(entry => entry.id === id); return feature ? `${id} ${feature.title ?? ''}` : id }).join('　·　')),
+              ),
+            ))) : null,
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpOpenPlan'), () => ctx.openChain(item.chainId, 'overview'), 'rp-btn-primary'),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpLaunchFoot')),
+            ),
+          )
+        }
+
+        function rpBlockerCard(item, ctx) {
+          const blocker = item.blocker
+          const goalOwned = item.goalOwned === true
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, label('blocker', blocker.kind) || t('rpTagBlocker'), blocker.kind === 'external' ? 'red' : 'amber'),
+            h('h3', { className: 'rp-card-title' }, blocker.action || t('rpBlockerQuestion')),
+            blocker.who ? h('p', { className: 'rp-card-why' }, t('rpBlockerWho').replace('{who}', blocker.who)) : null,
+            goalOwned
+              ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('goalBlockerHint')))
+              : h('div', { className: 'rp-compat' }, h(BlockerActions, {
+                chainId: item.chainId, sessionId: null, blocker, busy: ctx.busy,
+                onAct: (endpoint, args) => ctx.act(endpoint, args), targetSessionId: ctx.chainsById.get(item.chainId)?.currentSessionId ?? null,
+              })),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost rp-btn-sm'),
+              ),
+            ),
+          )
+        }
+
+        function rpWorkerCard(item, ctx) {
+          const session = item.session
+          const blocker = item.blocker
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagWorker'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpWorkerQuestion').replace('{id}', shortId(session.sessionId))),
+            h('p', { className: 'rp-card-why' }, blocker.action || ''),
+            h('div', { className: 'rp-compat' }, h(BlockerActions, {
+              chainId: item.chainId, sessionId: session.sessionId, blocker, busy: ctx.busy,
+              onAct: (endpoint, args) => ctx.act(endpoint, args), targetSessionId: session.sessionId,
+            })),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpGoSession'), () => ctx.openSession(session.sessionId), 'rp-btn-secondary rp-btn-sm'),
+                rpBtn(t('rpContinueWorker'), () => { void ctx.act('relay/continueWorker', { chainId: item.chainId, sessionId: session.sessionId }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('rpReclaimWorker'), () => { void ctx.act('relay/reclaimWorker', { chainId: item.chainId, sessionId: session.sessionId }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+              ),
+            ),
+          )
+        }
+
+        function rpAcceptCard(item, ctx) {
+          const chain = ctx.chainsById.get(item.chainId)
+          const detail = ctx.details[item.chainId] ?? null
+          const features = detail?.features ?? []
+          const partial = features.filter(feature => feature.passes === true && typeof feature.coverage === 'string' && feature.coverage !== 'full')
+          const review = chain?.review ?? null
+          return h('article', { key: item.id, className: 'rp-card rp-tight' },
+            rpCardHead(item, t('rpTagAccept'), 'green'),
+            h('h3', { className: 'rp-card-title' }, t('rpAcceptQuestion')),
+            h('p', { className: 'rp-card-why' }, t('rpAcceptWhy').replace('{n}', String(features.length || chain?.featuresTotal || 0))),
+            h('div', { className: 'rp-summary-chips' },
+              h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), t('rpStatFeatures').replace('{done}', String(chain?.featuresDone ?? 0)).replace('{total}', String(chain?.featuresTotal ?? features.length))),
+              h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), review === null || review.skipped !== undefined ? t('rpStatNoReview') : t('rpStatReview').replace('{n}', String(review.round ?? '?'))),
+              partial.length > 0 ? h('span', { className: 'rp-chip-stat rp-amber' }, rpIcon('info', 'xs'), t('rpStatPartial').replace('{n}', String(partial.length))) : null,
+            ),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpOpenAcceptance'), () => ctx.openChain(item.chainId, 'acceptance'), 'rp-btn-primary'),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpAcceptFoot')),
+            ),
+          )
+        }
+
+        function rpWriteFaultCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card rp-tight' },
+            rpCardHead(item, t('rpTagWriteFault'), 'neutral'),
+            h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
+              h('div', { className: 'rp-item-main' },
+                h('h3', { className: 'rp-card-title', style: { fontSize: '14px', marginBottom: '3px' } }, item.summary),
+                h('p', { className: 'rp-card-why', style: { marginBottom: '0', fontSize: '12.5px' } }, (item.fault?.reason ?? '') + ' ' + t('rpWriteFaultHint')),
+              ),
+              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissWriteFault', { chainId: item.chainId }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+            ),
+          )
+        }
+
+        function rpTamperCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagTamper'), 'red'),
+            h('h3', { className: 'rp-card-title' }, t('rpTamperQuestion')),
+            h('p', { className: 'rp-card-why' }, t('rpTamperWhy')),
+            h('div', { className: 'rp-evidence-box' },
+              (item.files ?? []).map(file => h('div', { key: file, className: 'rp-cmd-row' }, h('code', {}, file))),
+            ),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpViewDiffAndResolve'), () => ctx.setModal({ type: 'dialog', title: t('rpTamperQuestion'), chainId: item.chainId, dialog: 'tamper' }), 'rp-btn-primary'),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpTamperFoot')),
+            ),
+          )
+        }
+
+        function rpReviewFailedCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagReviewFailed'), 'red'),
+            h('h3', { className: 'rp-card-title' }, t('rpReviewFailedQuestion')),
+            h('p', { className: 'rp-card-why' }, item.reason || ''),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('reviewRestart'), () => { void ctx.act('relay/restartReview', { chainId: item.chainId }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost', { disabled: ctx.busy }),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpReviewFailedMeta')),
+            ),
+          )
+        }
+
+        function rpHandoffLimitCard(item, ctx) {
+          const chain = ctx.chainsById.get(item.chainId)
+          const next = Math.min(1000, (chain?.maxHandoffs ?? 32) + 8)
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpTagHandoffLimit'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpHandoffLimitQuestion').replace('{n}', String(item.max || item.count || 32))),
+            h('p', { className: 'rp-card-why' }, t('rpHandoffLimitWhy')),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpRaiseTo').replace('{n}', String(next)), () => { void ctx.act('relay/raiseHandoffLimit', { chainId: item.chainId, maxHandoffs: next }) }, 'rp-btn-primary', { disabled: ctx.busy || (chain?.maxHandoffs ?? 0) >= 1000 }),
+                rpBtn(t('rpStayPaused'), () => ctx.setModal(null), 'rp-btn-ghost'),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpHandoffLimitMeta')),
+            ),
+          )
+        }
+
+        function rpSourcesCard(item, ctx) {
+          const view = item.view ?? {}
+          const items = Array.isArray(view.items) ? view.items : []
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('sourcesTitle'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpSourcesQuestion')),
+            h('p', { className: 'rp-card-why' }, t('sourcesConfirmNote')),
+            h('div', { className: 'rp-evidence-box' },
+              h('div', { className: 'rp-item-row' }, h('div', { className: 'rp-item-main' },
+                h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, view.set ?? ''), `${items.length || view.total || 0} ${t('rpItems')}`),
+                h('div', { className: 'rp-item-desc rp-mono' }, view.file ?? ''),
+                items.slice(0, 8).map(entry => h('div', { key: entry.id, className: 'rp-item-desc' }, `${entry.id} ${entry.title ?? ''}${typeof entry.bar === 'string' && entry.bar.length > 0 ? ` — ${entry.bar}` : ''}`)),
+                Array.isArray(view.excluded) && view.excluded.length > 0 ? h('div', { className: 'rp-item-desc rp-muted' }, `${t('sourcesExcluded')}: ${view.excluded.map(entry => entry?.id ?? String(entry)).join(', ')}`) : null,
+              )),
+            ),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('sourcesConfirm'), () => { void ctx.act('relay/confirmSources', { chainId: item.chainId, seen: view.seen }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpSourcesMeta')),
+            ),
+          )
+        }
+
+        function rpDefaultsCard(item, ctx) {
+          const pending = item.pending ?? {}
+          const defaults = pending.defaults ?? {}
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('defaultsTitle'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpDefaultsQuestion')),
+            h('p', { className: 'rp-card-why' }, t('defaultsNote').replace('{file}', pending.file ?? '.relay/defaults.json')),
+            h('div', { className: 'rp-evidence-box' },
+              typeof defaults.standingRulings === 'string' && defaults.standingRulings.length > 0 ? h('div', { className: 'rp-item-row' }, h('div', { className: 'rp-item-main' }, h('div', { className: 'rp-item-desc' }, defaults.standingRulings))) : null,
+              Array.isArray(defaults.planChecks) && defaults.planChecks.length > 0 ? h('div', { className: 'rp-item-row' }, h('div', { className: 'rp-item-main' }, h('div', { className: 'rp-item-desc rp-mono' }, defaults.planChecks.join('　')))) : null,
+              Number.isFinite(defaults.verifyTimeoutSeconds) ? h('div', { className: 'rp-evidence-note' }, `verifyTimeoutSeconds: ${defaults.verifyTimeoutSeconds}`) : null,
+            ),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('defaultsApprove'), () => { void ctx.act('relay/decideProjectDefaults', { chainId: item.chainId, approve: true }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('defaultsIgnore'), () => { void ctx.act('relay/decideProjectDefaults', { chainId: item.chainId, approve: false }) }, 'rp-btn-secondary', { disabled: ctx.busy }),
+              ),
+            ),
+          )
+        }
+
+        function rpNoBaselineCard(item, ctx) {
+          const pending = item.pending ?? {}
+          const docs = Array.isArray(pending.documents) ? pending.documents : []
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('originTitle'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpNoBaselineQuestion')),
+            h('p', { className: 'rp-card-why' }, t('noBaselineNote').replace('{documents}', docs.join(t('sep')))),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('noBaselineConfirm'), () => { void ctx.act('relay/confirmNoBaseline', { chainId: item.chainId, seen: JSON.stringify(docs) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost'),
+              ),
+            ),
+          )
+        }
+
+        function rpOriginCard(item, ctx) {
+          const pending = item.pending ?? {}
+          const gaps = Array.isArray(pending.items) ? pending.items : []
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('originTitle'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, t('rpOriginQuestion').replace('{n}', String(gaps.length + (pending.more ?? 0)))),
+            h('p', { className: 'rp-card-why' }, t('rpOriginWhy')),
+            h('div', { className: 'rp-evidence-box' }, gaps.slice(0, 8).map((entry, index) => h('div', { key: String(index), className: 'rp-item-row' },
+              h('div', { className: 'rp-item-main' }, h('div', { className: 'rp-item-desc' }, `${entry.section ?? ''}: ${entry.requirement ?? ''}`)),
+            ))),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('originGapsHand'), () => { void ctx.act('relay/decideOriginGaps', { chainId: item.chainId, hand: true, seen: JSON.stringify(gaps) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('originGapsDismiss'), () => ctx.setModal({ type: 'origin', chainId: item.chainId, items: gaps, text: '', error: null }), 'rp-btn-secondary', { disabled: ctx.busy }),
+              ),
+            ),
+          )
+        }
+
+        function rpMergeCard(item, ctx) {
+          const group = item.group ?? {}
+          return h('article', { key: item.id, className: 'rp-card rp-tight' },
+            rpCardHead(item, t('rpTagMerge'), ''),
+            h('h3', { className: 'rp-card-title' }, t('rpMergeQuestion').replace('{id}', item.result.id)),
+            h('p', { className: 'rp-card-why' }, t('rpMergeWhy').replace('{title}', group.title ?? item.result.id)),
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpMergeNow'), () => { void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId: item.result.id }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost'),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpMergeMeta')),
+            ),
+          )
+        }
+
+        function rpDecisionCard(item, ctx) {
+          const decision = item.decision
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, decision.kind === 'approval' ? t('attnApproval') : t('attnQuestion'), 'amber'),
+            h('h3', { className: 'rp-card-title' }, decision.title || decision.detail || t('rpDecisionApproval')),
+            decision.detail ? h('p', { className: 'rp-card-why' }, decision.detail) : null,
+            h('div', { className: 'rp-card-foot' },
+              h('div', { className: 'rp-card-actions' },
+                rpBtn(t('rpGoSession'), () => ctx.openSession(decision.sessionId), 'rp-btn-primary'),
+              ),
+              h('span', { className: 'rp-wait-meta' }, t('rpNativeApprovalNote')),
+            ),
+          )
+        }
+
+        /** One card for one inbox item. */
+        function rpItemCard(item, ctx) {
+          item = { ...item, _ctx: ctx }
+          switch (item.kind) {
+            case 'decision': return rpDecisionCard(item, ctx)
+            case 'commands': return rpCommandsCard(item, ctx)
+            case 'coverage': return rpCoverageCard(item, ctx)
+            case 'proposals': return rpProposalsCard(item, ctx)
+            case 'releases':
+            case 'disputes': return rpSimpleProposalsCard(item, ctx)
+            case 'rulings': return rpRulingsCard(item, ctx)
+            case 'launch': return rpLaunchItemCard(item, ctx)
+            case 'blocker': return rpBlockerCard(item, ctx)
+            case 'worker': return rpWorkerCard(item, ctx)
+            case 'accept': return rpAcceptCard(item, ctx)
+            case 'writeFault': return rpWriteFaultCard(item, ctx)
+            case 'tamper': return rpTamperCard(item, ctx)
+            case 'reviewFailed': return rpReviewFailedCard(item, ctx)
+            case 'handoffLimit': return rpHandoffLimitCard(item, ctx)
+            case 'sources': return rpSourcesCard(item, ctx)
+            case 'defaults': return rpDefaultsCard(item, ctx)
+            case 'noBaseline': return rpNoBaselineCard(item, ctx)
+            case 'origin': return rpOriginCard(item, ctx)
+            case 'merge': return rpMergeCard(item, ctx)
+            default: return null
+          }
+        }
+
+        /* ───────── rail, inbox page, overview, features, records, drawer ───────── */
+        function rpBanners(ctx) {
+          const out = []
+          if (ctx.error !== null && ctx.error !== undefined) {
+            out.push(h('div', { key: 'read-error', className: 'rp-notice rp-red' }, rpIcon('alert'),
+              h('div', { className: 'rp-grow' }, `${t('failed')}: ${ctx.error}`),
+              rpLink(t('refresh'), () => { void ctx.refreshNow() })))
+          }
+          if (ctx.actionError !== null && ctx.actionError !== undefined) {
+            out.push(h('div', { key: 'action-error', className: 'rp-notice rp-red', role: 'alert' }, rpIcon('alert'),
+              h('div', { className: 'rp-grow' }, `${t('actionFailed')}: ${ctx.actionError}`),
+              rpLink(t('dismiss'), () => ctx.setActionError(null))))
+          }
+          if (ctx.flash !== null && ctx.flash !== undefined) {
+            out.push(h('div', { key: 'flash', className: 'rp-receipt' }, rpIcon('check', 'sm'), h('span', {}, ctx.flash)))
+          }
+          return out
+        }
+
+        function rpRail(ctx) {
+          const total = ctx.inbox.filter(item => item.tier !== 'info').length
+          const active = ctx.chains.filter(chain => chain.status !== 'done' && chain.status !== 'failed')
+          const ended = ctx.chains.filter(chain => chain.status === 'done' || chain.status === 'failed')
+          const waitingIds = new Set(ctx.inbox.filter(item => item.tier === 'act').map(item => item.chainId))
+          const ordered = [...active].sort((a, b) => (waitingIds.has(b.chainId) ? 1 : 0) - (waitingIds.has(a.chainId) ? 1 : 0))
+          const itemHtml = (chain) => {
+            const status = ctx.statusOf(chain)
+            const selected = ctx.view === 'chain' && ctx.selectedId === chain.chainId
+            const repo = rpRepo(chain)
+            const foot = status.planFoot
+              ? h('div', { className: 'rp-ci-foot' }, h('span', { className: 'rp-ci-frac rp-quiet' }, t('rpPlanFoot')))
+              : h('div', { className: 'rp-ci-foot' },
+                h('span', { className: `rp-ci-bar${status.barCls ? ` rp-${status.barCls}` : ''}` }, h('i', { style: { width: `${status.barPct}%` } })),
+                h('span', { className: 'rp-ci-frac' }, status.frac))
+            return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
+              h('div', { className: 'rp-ci-top' },
+                h('span', { className: 'rp-ci-title' }, chain.title || chain.chainId),
+                status.railChip ? h('span', { className: `rp-ci-chip rp-${status.railChipCls}` }, status.railChip) : null,
+              ),
+              h('div', { className: 'rp-ci-sub' },
+                repo ? h('span', { className: 'rp-ci-repo' }, repo) : null,
+                repo ? h('span', { className: 'rp-ci-dot' }, '·') : null,
+                h('span', {}, status.railSub || status.sentence),
+              ),
+              foot,
+            )
+          }
+          return h('aside', { className: 'rp-rail' },
+            h('div', { className: 'rp-rail-head' },
+              h('span', { className: 'rp-brand-mark' }, rpIcon('logo')),
+              h('span', { className: 'rp-brand-name' }, t('rpBrand')),
+              h('span', { className: 'rp-rail-version' }, `v${PLUGIN_VERSION}`),
+            ),
+            h('div', { className: 'rp-rail-nav' },
+              h('button', { type: 'button', className: `rp-nav-item${ctx.view === 'inbox' ? ' rp-active' : ''}`, onClick: () => ctx.setView('inbox') },
+                rpIcon('inbox'), h('span', {}, t('rpInbox')),
+                h('span', { className: `rp-nav-count${total === 0 ? ' rp-zero' : ''}` }, String(total))),
+            ),
+            h('div', { className: 'rp-rail-body' },
+              h('div', { className: 'rp-rail-label' }, h('span', {}, t('rpInProgress')), h('span', {}, String(active.length))),
+              ordered.map(itemHtml),
+              h('div', { className: 'rp-rail-sep' }),
+              h('div', { className: 'rp-ended-wrap' },
+                h('button', { type: 'button', className: `rp-ended-toggle${ctx.endedOpen ? ' rp-open' : ''}`, onClick: () => ctx.setEndedOpen(!ctx.endedOpen) },
+                  rpIcon('chevR', 'sm'), h('span', {}, t('rpEnded')), h('span', { className: 'rp-ended-count' }, String(ended.length))),
+                ctx.endedOpen ? ended.map(itemHtml) : null,
+              ),
+            ),
+            h('div', { className: 'rp-rail-foot' },
+              h('button', { type: 'button', className: `rp-rail-foot-btn${ctx.view === 'settings' ? ' rp-active' : ''}`, onClick: () => ctx.setView('settings') }, rpIcon('sliders'), h('span', {}, t('rpSettings'))),
+              h('button', { type: 'button', className: `rp-rail-foot-btn${ctx.view === 'trash' ? ' rp-active' : ''}`, onClick: () => ctx.setView('trash') }, rpIcon('trash'), h('span', {}, t('rpTrash')), ctx.deleted.length > 0 ? h('span', { className: 'rp-count-quiet' }, String(ctx.deleted.length)) : null),
+            ),
+          )
+        }
+
+        function rpInboxPage(ctx) {
+          const total = ctx.inbox.filter(item => item.tier !== 'info').length
+          const tierBlock = (tier, titleKey, hintKey) => {
+            const list = ctx.inbox.filter(item => item.tier === tier)
+            if (list.length === 0) return null
+            return h('section', { key: tier, className: 'rp-tier' },
+              h('div', { className: 'rp-tier-head' },
+                h('span', { className: 'rp-tier-title' }, t(titleKey)),
+                h('span', { className: 'rp-tier-count' }, String(list.length)),
+                h('span', { className: 'rp-tier-hint' }, t(hintKey)),
+              ),
+              list.map(item => rpItemCard(item, ctx)),
+            )
+          }
+          return h('div', { className: 'rp-page' },
+            ...rpBanners(ctx),
+            h('div', { className: 'rp-page-head' },
+              h('div', {},
+                h('h1', { className: 'rp-page-title' }, t('rpInbox')),
+                h('p', { className: 'rp-page-sub' }, `${total > 0 ? t('rpInboxCount').replace('{n}', String(total)) : ''}${t('rpInboxSub')}`),
+              ),
+              h('span', { className: 'rp-updated' }, h('span', { className: 'rp-live-dot' }), t('rpUpdatedNow')),
+            ),
+            ctx.loading && ctx.chains.length === 0 ? h('div', { className: 'rp-empty-ok', style: { marginTop: '20px' } }, t('rpLoading')) : null,
+            ctx.inbox.length > 0
+              ? [tierBlock('act', 'rpTierAct', 'rpTierActHint'), tierBlock('accept', 'rpTierAccept', 'rpTierAcceptHint'), tierBlock('info', 'rpTierInfo', 'rpTierInfoHint')]
+              : (!ctx.loading && ctx.error === null
+                ? (ctx.chains.length === 0
+                  ? h('div', { className: 'rp-card', style: { marginTop: '20px', padding: '22px' } },
+                    h('h2', { style: { margin: '0 0 6px', fontSize: '15px' } }, t('rpNoChains')),
+                    h('p', { className: 'rp-card-why', style: { marginBottom: '8px' } }, t('rpNoChainsBody')),
+                    h('div', { className: 'rp-code-block' }, h('span', { className: 'rp-muted' }, '$'), h('span', {}, 'relay_start(objective: "…")　/　/relay cluster <需求>')))
+                  : h('div', { className: 'rp-empty-ok', style: { marginTop: '20px' } }, rpIcon('check'), h('span', {}, t('rpAllDone'))))
+                : null),
+          )
+        }
+
+        function rpOverviewTab(ctx, chain, detail) {
+          const here = ctx.itemsOfChain(chain.chainId)
+          const cards = here.filter(item => item.tier === 'act' || item.tier === 'accept')
+          if (chain.status === 'planning') {
+            const parts = []
+            if (cards.length > 0) parts.push(h('div', { key: 'pending', className: 'rp-section' },
+              h('div', { className: 'rp-section-title' }, h('span', {}, t('rpChainPending')), h('span', { className: 'rp-count' }, String(cards.length))),
+              cards.map(item => rpItemCard(item, ctx)),
+            ))
+            const hasPlan = detail.launchPlan !== null && detail.launchPlan !== undefined
+            parts.push(h('div', { key: 'plan', className: 'rp-card rp-compat' },
+              hasPlan
+                ? [h(LaunchCard, { key: 'launch', chain, detail, onAct: ctx.actRaw, busy: ctx.busy }), h(WaitingGroupsCard, { key: 'groups', chain, detail, onAct: ctx.actRaw, busy: ctx.busy })]
+                : h('div', { className: 'rp-empty-ok', style: { border: 'none', padding: '8px 0' } }, h('span', {}, t('rpPlanningEmpty'))),
+            ))
+            return h(React.Fragment, null, ...parts)
+          }
+
+          const features = Array.isArray(detail.features) ? detail.features : []
+          const current = features.find(feature => feature.passes !== true && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
+            ?? features.find(feature => feature.passes !== true) ?? null
+          const currentIndex = current === null ? -1 : features.indexOf(current)
+          const next = (currentIndex >= 0 ? features.slice(currentIndex + 1) : features).filter(feature => feature.passes !== true).slice(0, 3)
+          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+          const currentSession = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
+          const pendingCommands = Array.isArray(detail.commands) ? detail.commands.filter(entry => entry.approved !== true && entry.deferred !== true) : []
+          const commandWaiting = current !== null && pendingCommands.some(entry => (entry.features ?? []).includes(current.id))
+          const review = chain.review ?? null
+          const afterReview = review !== null && (review.outcome === 'passed' || review.outcome === 'uncovered' || review.skipped === 'unavailable')
+          let overlineKey = 'rpDoing'
+          let titleText = current !== null ? current.title : t('rpDoingGeneric')
+          let fid = current !== null ? current.id : null
+          let verifyText = current !== null && typeof current.verify === 'string' ? current.verify : ''
+          if (chain.status === 'done') { overlineKey = 'rpDeliveryState'; titleText = t('rpDoneTitle'); fid = null; verifyText = '' }
+          else if (chain.status === 'awaiting_acceptance') { overlineKey = 'rpWaitAccept'; titleText = t('rpAwaitingTitle'); fid = null; verifyText = '' }
+          else if (chain.status === 'reviewing') { overlineKey = 'rpReviewState'; titleText = afterReview ? t('rpReviewingFinal') : t('rpReviewTitleShort'); fid = null; verifyText = '' }
+          else if (chain.status === 'paused') { overlineKey = 'rpPausedState'; titleText = chain.blocker?.action || chain.pauseReason || chain.lastError || t('rpPausedSentence'); fid = null; verifyText = '' }
+          else if (chain.status === 'failed') { overlineKey = 'rpFailedState'; titleText = errorOf(chain) || t('rpFailedSentence'); fid = null; verifyText = '' }
+          else if (chain.status === 'active' && cards.some(item => item.tier === 'act')) {
+            const first = cards.find(item => item.tier === 'act')
+            overlineKey = 'rpNeedYouOverline'; titleText = first?.summary || t('rpNeedYou'); fid = null; verifyText = ''
+          }
+          else if (chain.finishing === true) { overlineKey = 'rpReviewState'; titleText = t('rpReviewingFinal'); fid = null; verifyText = '' }
+          const report = detail.continuity?.next || (current?.notes && typeof current.notes === 'string' ? current.notes : '') || ''
+          const finishProgress = detail.finishProgress ?? chain.finishProgress ?? null
+          const nextPills = (feature) => {
+            if (rpPartialPending(feature)) return rpPill(t('rpPillPendingAccept'), 'amber')
+            const attempts = feature.attempts ?? null
+            if (attempts !== null && (attempts.reviews ?? 0) > 0) return rpPill(t('rpPillReturned').replace('{n}', String(attempts.reviews)), 'amber')
+            if (attempts !== null && attempts.hold === 'replan') return rpPill(t('attemptsReplan'), 'amber')
+            if (attempts !== null && attempts.hold === 'ask') return rpPill(t('attemptsAsk'), 'amber')
+            return null
+          }
+          const verifyState = current === null ? null
+            : commandWaiting ? rpPill(t('rpAwaitApproveShort'), 'amber')
+            : current.verification && typeof current.verification === 'object'
+              ? rpPill(current.verification.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), current.verification.exitCode === 0 ? 'green' : 'red')
+            : current.passes === true ? rpPill(t('rpPassedShort'), 'green') : rpPill(t('rpNotVerified'), 'gray')
+          const nowCard = h('div', { className: 'rp-card rp-now-card' },
+            h('div', { className: 'rp-now-grid' },
+              h('div', { className: 'rp-now-main' },
+                h('div', { className: 'rp-overline' }, t(overlineKey)),
+                h('div', { className: 'rp-now-title' }, fid !== null ? h('span', { className: 'rp-fid' }, fid) : null, titleText),
+                verifyText !== '' || verifyState !== null
+                  ? h('div', { className: 'rp-now-verify' }, h('span', {}, t('rpVerifyWay')), verifyText !== '' ? h('code', {}, verifyText) : null, verifyState)
+                  : null,
+                report !== '' ? h('div', { className: 'rp-now-report' }, report) : null,
+                finishProgress !== null && (chain.status === 'reviewing' || chain.finishing === true)
+                  ? h('div', { className: 'rp-now-report' }, `${finishProgress.done ?? '?'} / ${finishProgress.total ?? '?'}${finishProgress.command ? ` · ${finishProgress.command}` : ''}`)
+                  : null,
+              ),
+              h('div', { className: 'rp-now-side' },
+                h('div', { className: 'rp-overline' }, t('rpNext')),
+                h('div', { className: 'rp-next-list' },
+                  next.length === 0
+                    ? [h('div', { key: 'none', className: 'rp-next-more' }, t('rpNoneNext')),
+                      (chain.status === 'awaiting_acceptance' || (chain.status === 'active' && chain.featuresDone === chain.featuresTotal && (chain.featuresTotal ?? 0) > 0))
+                        ? h('div', { key: 'accept', className: 'rp-next-item' }, rpLink(`${t('rpGoAcceptance')} ▸`, () => ctx.openTab('acceptance')))
+                        : null,
+                      chain.featuresDone === chain.featuresTotal && (chain.featuresTotal ?? 0) > 0 && chain.status === 'active'
+                        ? h('div', { key: 'finish', className: 'rp-next-item' }, rpLink(`${t('rpGoAcceptance')} ▸`, () => ctx.openTab('acceptance')))
+                        : null]
+                    : next.map(feature => h('div', { key: feature.id, className: 'rp-next-item' },
+                      h('span', { className: 'rp-fid' }, feature.id), h('span', {}, feature.title), nextPills(feature))),
+                ),
+              ),
+            ),
+          )
+          const trackText = chain.status === 'planned' ? ''
+            : `${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`
+              + (currentSession?.pressureRatio !== undefined && currentSession?.loaded !== false && chain.status !== 'done' ? ` · ${t('rpCurrentContext').replace('{n}', String(pct(currentSession.pressureRatio)))}` : '')
+          const notices = []
+          const seenConflict = new Set()
+          for (const conflict of Array.isArray(chain.conflicts) ? chain.conflicts : []) {
+            if (seenConflict.has(conflict.chainId)) continue
+            seenConflict.add(conflict.chainId)
+            const paths = Array.isArray(conflict.paths) ? conflict.paths.join(', ') : ''
+            notices.push(h('div', { key: `conflict:${conflict.chainId}`, className: 'rp-notice rp-amber' }, rpIcon('alert'),
+              h('div', { className: 'rp-grow' }, h('strong', {}, t('rpConflictTitle')), `：${t('rpConflictWith').replace('{title}', conflict.title ?? conflict.chainId)}${paths ? ` · ${paths}` : ''}`),
+              conflict.chainId ? rpLink(t('rpView'), () => ctx.openChain(conflict.chainId)) : null))
+          }
+          if (chain.stall != null) notices.push(h('div', { key: 'stall', className: 'rp-notice rp-amber' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')))))
+          if (chain.jobs != null && (chain.jobs.running ?? 0) > 0) {
+            notices.push(h('div', { key: 'jobs', className: 'rp-notice' }, rpIcon('clock'),
+              h('div', { className: 'rp-grow' }, `${t('rpJobsSentence').replace('{n}', String(chain.jobs.running))}${Array.isArray(chain.jobs.labels) && chain.jobs.labels.length > 0 ? `（${chain.jobs.labels.join(' · ')}）` : ''}`)))
+          }
+          if (errorOf(chain) !== null && !['paused', 'failed'].includes(chain.status)) notices.push(h('div', { key: 'error', className: 'rp-notice rp-red' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, errorOf(chain))))
+          if ((Array.isArray(detail.finishFlaky) ? detail.finishFlaky.length : 0) > 0) {
+            notices.push(h('div', { key: 'flaky', className: 'rp-notice rp-amber' }, rpIcon('info'), h('div', { className: 'rp-grow' }, `${t('flakyTitle')}：${detail.finishFlaky.map(item => `${item.command}（${item.exitCode ?? '?'}）`).join('；')}`)))
+          }
+          if ((Array.isArray(detail.defects) ? detail.defects.length : 0) > 0) {
+            notices.push(h('div', { key: 'defects', className: 'rp-notice rp-amber' }, rpIcon('info'), h('div', { className: 'rp-grow' }, `${t('defectsTitle')} · ${detail.defects.length}：${detail.defects.slice(-3).map(defect => `${defect.id}${defect.feature ? ` · ${defect.feature}` : ''} · ${String(defect.what ?? '').slice(0, 120)}`).join('；')}`)))
+          }
+          return h(React.Fragment, null,
+            cards.length > 0 ? h('div', { className: 'rp-section' },
+              h('div', { className: 'rp-section-title' }, h('span', {}, t('rpChainPending')), h('span', { className: 'rp-count' }, String(cards.length)), h('span', { className: 'rp-aside' }, t('rpChainPendingAside'))),
+              cards.map(item => rpItemCard(item, ctx)),
+            ) : null,
+            rpProgressCard(chain, detail, ctx),
+            h('div', { className: 'rp-section-title' }, h('span', {}, t('rpNowTitle'))),
+            nowCard,
+            h('div', { className: 'rp-section-title' }, h('span', {}, t('rpTrackTitle'))),
+            h('div', { className: 'rp-card rp-track-card' },
+              h('div', { className: 'rp-track-main' }, h('span', { className: `rp-track-dot${chain.status === 'paused' ? ' rp-pause' : ''}` }), trackText),
+              rpLink(`${t('rpViewTrack')} ▸`, () => ctx.openRecords('sessions'), 'rp-track-more'),
+            ),
+            (chain.mode === 'cluster' && Array.isArray(detail.launchPlan?.results) && detail.launchPlan.results.length > 0)
+              ? h('div', { className: 'rp-section' },
+                h('div', { className: 'rp-section-title' }, h('span', {}, t('rpParallelGroups'))),
+                h('div', { className: 'rp-card rp-compat' }, h(WaitingGroupsCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy })),
+              )
+              : null,
+            notices.length > 0 ? h('div', { className: 'rp-section' },
+              h('div', { className: 'rp-section-title' }, h('span', {}, t('rpRisks'))),
+              notices,
+            ) : null,
+          )
+        }
+
+        /* ───────── features tab ───────── */
+        const RP_FILTERS = [
+          { id: 'all', key: 'rpFilterAll' },
+          { id: 'open', key: 'rpFilterOpen' },
+          { id: 'partial', key: 'rpFilterPending' },
+          { id: 'watch', key: 'rpFilterWatch' },
+          { id: 'done', key: 'rpFilterPass' },
+        ]
+
+        function rpFeatureMatches(feature, filter, search) {
+          const needle = String(search ?? '').trim().toLowerCase()
+          if (needle.length > 0 && !`${feature.id} ${feature.title ?? ''}`.toLowerCase().includes(needle)) return false
+          if (filter === 'open') return feature.passes !== true
+          if (filter === 'partial') return rpPartialPending(feature)
+          if (filter === 'watch') return rpFeatureKey(feature) === 'attn'
+          if (filter === 'done') return feature.passes === true
+          return true
+        }
+
+        function rpFeatureCounts(features) {
+          return {
+            all: features.length,
+            open: features.filter(feature => feature.passes !== true).length,
+            partial: features.filter(rpPartialPending).length,
+            watch: features.filter(feature => rpFeatureKey(feature) === 'attn').length,
+            done: features.filter(feature => feature.passes === true).length,
+          }
+        }
+
+        function rpFeaturesTab(ctx, chain, detail) {
+          const features = Array.isArray(detail.features) ? detail.features : []
+          const counts = rpFeatureCounts(features)
+          const pendingCommandIds = new Set((Array.isArray(detail.commands) ? detail.commands : [])
+            .filter(entry => entry.approved !== true && entry.deferred !== true)
+            .flatMap(entry => Array.isArray(entry.features) ? entry.features : []))
+          return h(React.Fragment, null,
+            h('div', { className: 'rp-filter-bar' },
+              h('div', { className: 'rp-filters', role: 'tablist' },
+                RP_FILTERS.map(def => h('button', {
+                  key: def.id, type: 'button', role: 'tab',
+                  'aria-selected': ctx.featureFilter === def.id ? 'true' : 'false',
+                  className: `rp-filter-chip${ctx.featureFilter === def.id ? ' rp-active' : ''}`,
+                  onClick: () => ctx.setFilter(def.id),
+                }, t(def.key), h('span', { className: 'rp-n' }, String(counts[def.id])))),
+              ),
+              h('label', { className: 'rp-search-box' }, rpIcon('search', 'sm'),
+                h('input', {
+                  type: 'search', value: ctx.featureSearch, placeholder: t('rpSearchFeatures'), 'aria-label': t('rpSearchFeatures'),
+                  onChange: event => ctx.setSearch(event.target.value),
+                })),
+            ),
+            features.length === 0
+              ? h('div', { className: 'rp-empty-ok', style: { marginTop: '12px' } }, rpIcon('info'), h('span', {}, t('rpNoFeatures')))
+              : (() => {
+                const shown = features.filter(feature => rpFeatureMatches(feature, ctx.featureFilter, ctx.featureSearch))
+                if (shown.length === 0) return h('div', { className: 'rp-empty-ok', style: { marginTop: '12px' } }, h('span', {}, t('filterEmpty')))
+                return h('div', { className: 'rp-fcard' }, shown.map(feature => {
+                  let key = rpFeatureKey(feature)
+                  if (key === 'todo' && pendingCommandIds.has(feature.id)) key = 'wait'
+                  const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
+                  const accepted = coverageAccepted(feature)
+                  const attempts = feature.attempts ?? null
+                  let note = ''
+                  let noteCls = ''
+                  if (feature.passes === true && partial) {
+                    note = !accepted ? t('rpNotePendingAccept') : feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted')
+                    noteCls = accepted ? 'green' : 'amber'
+                  } else if (feature.passes !== true) {
+                    if (attempts !== null && (attempts.reviews ?? 0) > 0) { note = t('rpPillReturned').replace('{n}', String(attempts.reviews)); noteCls = 'amber' }
+                    else if (attempts !== null && (attempts.verifies ?? 0) > 0) { note = t('rpPillVerifyFailed').replace('{n}', String(attempts.verifies)); noteCls = 'amber' }
+                    else if (attempts !== null && attempts.hold === 'replan') { note = t('attemptsReplan'); noteCls = 'amber' }
+                    else if (attempts !== null && attempts.hold === 'ask') { note = t('attemptsAsk'); noteCls = 'amber' }
+                    else if (feature.reviewPending === true) { note = t('rpNoteReviewing'); noteCls = 'blue' }
+                    else if (feature.reviewEvidence !== undefined && feature.reviewEvidence !== null) { note = t('rpNoteReviewing'); noteCls = 'blue' }
+                    else if (feature.verifyTextOnly === true) { note = t('rpTextOnlyVerify'); noteCls = 'amber' }
+                    else if (pendingCommandIds.has(feature.id)) { note = t('rpAwaitApproveShort'); noteCls = 'amber' }
+                  }
+                  const cov = !partial ? (feature.coverage === 'full' ? rpPill(label('coverage', 'full'), 'green') : null) : rpPill(label('coverage', feature.coverage), 'amber')
+                  const iconName = key === 'pass' || key === 'partial' ? 'check' : key === 'wait' || key === 'run' ? 'clock' : key === 'attn' ? 'alert' : 'circle'
+                  return h('button', { key: feature.id, type: 'button', className: 'rp-frow', onClick: () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }) },
+                    h('span', { className: `rp-fi rp-${key === 'partial' ? 'pass' : key === 'wait' ? 'wait' : key}` }, rpIcon(iconName)),
+                    h('span', { className: 'rp-fid-cell' }, feature.id),
+                    h('span', { className: 'rp-ftitle' }, feature.title ?? ''),
+                    h('span', { className: 'rp-fcoverage' }, cov),
+                    h('span', { className: `rp-fnote${noteCls ? ` rp-${noteCls}` : ''}` }, note),
+                    h('span', { className: 'rp-fowner' }, feature.assignedSessionId ? shortId(feature.assignedSessionId) : ''),
+                    h('span', { className: 'rp-fchevron' }, rpIcon('chevR', 'sm')),
+                  )
+                }))
+              })(),
+            h('div', { className: 'rp-feature-foot' },
+              h('span', {}, t('rpFeaturesFoot')),
+              h('span', {}, `${t('rpItemsCount').replace('{n}', String(features.length))} · ${t('rpPassedCount').replace('{n}', String(counts.done))}`)),
+          )
+        }
+
+        /* ───────── records tab ───────── */
+        function rpRecordsTab(ctx, chain, detail) {
+          const sub = ctx.recordsSub
+          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+          const nav = [
+            { id: 'docs', icon: 'doc', label: t('rpRecDocs') },
+            { id: 'audit', icon: 'clock', label: t('rpRecAudit') },
+            { id: 'sessions', icon: 'chat', label: t('rpRecSessions') },
+          ]
+          return h('div', { className: 'rp-records-layout' },
+            h('nav', { className: 'rp-records-nav' },
+              h('div', { className: 'rp-rec-group' }, t('rpRecords')),
+              nav.map(entry => h('button', { key: entry.id, type: 'button', className: `rp-rec-item${sub === entry.id ? ' rp-active' : ''}`, onClick: () => ctx.setRecordsSub(entry.id) },
+                rpIcon(entry.icon, 'sm'), h('span', {}, entry.label))),
+            ),
+            h('div', { className: 'rp-records-content' },
+              sub === 'docs'
+                ? h('div', { className: 'rp-compat rp-records-compat' }, h(DocsCard, { chainId: chain.chainId, detail, onSection: () => undefined }))
+                : sub === 'audit'
+                  ? h('div', { className: 'rp-compat rp-records-compat' }, h(AuditCard, { chainId: chain.chainId }))
+                  : h('div', { className: 'rp-card rp-doc-card' },
+                    h('div', { className: 'rp-doc-head' }, h('h2', {}, t('rpRecSessions')), h('span', { className: 'rp-doc-path' }, `${t('rpLegsCount').replace('{n}', String(sessions.length))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)),
+                    sessions.length === 0
+                      ? h('div', { className: 'rp-rec-empty' }, t('rpNoSessions'))
+                      : sessions.map((session, index) => {
+                        const roleLabel = label('role', session.role) || session.role || ''
+                        const stateLabel = session.retiredAt ? t('rpSessionRetired') : (session.loaded === false ? t('state_unloaded') : (session.running ? t('rpSessionRunning') : t('rpSessionIdle')))
+                        const pressure = typeof session.pressureRatio === 'number' ? `${pct(session.pressureRatio)}%` : '—'
+                        const peak = typeof session.peakRatio === 'number' ? `${pct(session.peakRatio)}%` : '—'
+                        const compactions = typeof session.compactions === 'number' ? String(session.compactions) : '—'
+                        const current = session.sessionId === chain.currentSessionId
+                        return h('div', { key: session.sessionId ?? String(index), className: 'rp-session-row' },
+                          h('span', { className: 'rp-session-role' }, `${roleLabel || t('rpSession')}${current ? ` · ${t('rpCurrent')}` : ''}`),
+                          h('span', { className: 'rp-session-meta' }, `${shortId(session.sessionId)} · ${stateLabel} · ${t('rpContext')} ${pressure} · ${t('rpPeak')} ${peak} · ${t('rpCompactions')} ${compactions}${session.retireReason ? ` · ${label('retire', session.retireReason) || session.retireReason}` : ''}`),
+                          rpLink(t('rpOpenSession'), () => ctx.openSession(session.sessionId), '', { title: session.sessionId }),
+                        )
+                      }),
+                  ),
+            ),
+          )
+        }
+
+        /* ───────── feature drawer ───────── */
+        function rpDrawer(ctx) {
+          const target = ctx.drawer
+          if (target === null || target === undefined) return null
+          const chain = ctx.chainsById.get(target.chainId)
+          const detail = ctx.details[target.chainId] ?? null
+          const feature = detail === null ? null : (detail.features ?? []).find(item => item.id === target.featureId) ?? null
+          if (chain === undefined || detail === null || feature === null) return null
+          const key = rpFeatureKey(feature)
+          const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
+          const accepted = coverageAccepted(feature)
+          const humanAccepted = feature.acceptedBy === 'human' && typeof feature.acceptedAt === 'string'
+          const attempts = feature.attempts ?? {}
+          const run = feature.verification ?? null
+          const pendingCommands = Array.isArray(detail.commands) ? detail.commands.filter(entry => entry.approved !== true && entry.deferred !== true) : []
+          const commandWaiting = pendingCommands.some(entry => (entry.features ?? []).includes(feature.id))
+          const statusPill = feature.passes === true ? rpPill(t('rpPassedShort'), 'green') : key === 'attn' ? rpPill(t('rpFilterWatch'), 'amber') : rpPill(t('rpNotPassed'), 'gray')
+          const verify = typeof feature.verify === 'string' && feature.verify.length > 0 ? feature.verify : ''
+          const verifyPill = feature.passes === true
+            ? (run !== null ? rpPill(run.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), run.exitCode === 0 ? 'green' : 'red') : rpPill(t('rpPassedShort'), 'green'))
+            : commandWaiting ? rpPill(t('commandPending'), 'amber') : rpPill(t('rpNotVerified'), 'gray')
+          const acceptance = Array.isArray(feature.acceptance) ? feature.acceptance : []
+          const restText = feature.rest && typeof feature.rest === 'object'
+            ? `${feature.rest.what ?? ''} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}`
+            : (typeof feature.rest === 'string' ? feature.rest : '')
+          const covTone = partial ? 'amber' : (feature.coverage === 'full' ? 'green' : 'gray')
+          const sections = []
+          sections.push(h('section', { key: 'acceptance', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpAcceptanceItems')),
+            acceptance.length === 0
+              ? h('div', { className: 'rp-hint' }, t('rpNoAcceptanceItems'))
+              : h('div', { className: 'rp-accept-list' }, acceptance.map((item, index) => h('div', { key: String(index), className: 'rp-accept-item' }, h('span', { className: `rp-ico-slot${feature.passes === true ? '' : ' rp-pending'}` }, rpIcon('check')), h('span', {}, String(item))))),
+          ))
+          sections.push(h('section', { key: 'verify', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpVerifyWay')),
+            verify === '' ? h('div', { className: 'rp-hint' }, t('rpNoVerifyYet'))
+              : h('div', { className: 'rp-code-block' }, h('span', { className: 'rp-muted' }, '$'), h('span', {}, verify)),
+            h('div', { className: 'rp-hint', style: { marginTop: '7px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+              verifyPill,
+              h('span', {}, commandWaiting ? t('rpFirstRunNeedsApproval') : (feature.verifyTextOnly === true ? t('rpVerifyTextOnlyHint') : t('rpVerifyHint'))),
+            ),
+          ))
+          sections.push(h('section', { key: 'run', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpLastRun')),
+            run !== null && typeof run === 'object'
+              ? [h('div', { key: 'vr', className: 'rp-verify-result' },
+                h('div', { className: 'rp-vr-head' },
+                  h('span', { className: 'rp-ok' }, rpIcon('check', 'xs'), `${t('rpExitCode')} ${run.exitCode ?? '—'}`),
+                  run.durationMs !== undefined ? h('span', { className: 'rp-meta' }, `${Math.round(Number(run.durationMs) / 100) / 10}s`) : null,
+                  run.at !== undefined ? h('span', { className: 'rp-meta' }, stamp(run.at)) : null,
+                  typeof run.head === 'string' && run.head.length > 0 ? h('span', { className: 'rp-head-sha' }, `HEAD ${run.head.slice(0, 8)}`) : null,
+                ),
+                typeof run.command === 'string' && run.command.length > 0 ? h('div', { className: 'rp-evidence-note' }, run.command) : null,
+                (() => {
+                  const out = [run.output, run.outputTail, run.tail, run.stdout, run.stderr].find(value => typeof value === 'string' && value.length > 0)
+                  return out !== undefined ? h('pre', { className: 'rp-vr-out' }, out.length > 4000 ? `${out.slice(-4000)}` : out) : null
+                })(),
+              ),
+              typeof detail.truthDir === 'string' ? h('div', { key: 'hint', className: 'rp-hint', style: { marginTop: '6px' } }, `${t('rpOutputSaved')} .relay/${chain.chainId}/verify-output/`) : null]
+              : h('div', { className: 'rp-hint' }, commandWaiting ? t('rpRunAfterApproval') : feature.passes === true ? t('rpNoRunRecord') : t('rpRunAfterPass')),
+          ))
+          sections.push(h('section', { key: 'coverage', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpCoverageScope')),
+            partial
+              ? [h('div', { key: 'pills', className: 'rp-pill-row' }, rpPill(label('coverage', feature.coverage), 'amber'), accepted ? rpPill(feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted'), 'green') : rpPill(t('rpNotePendingAccept'), 'amber'), feature.acceptedAt ? h('span', { className: 'rp-hint' }, stamp(feature.acceptedAt)) : null),
+                typeof feature.notes === 'string' && feature.notes.trim().length > 0 ? h('p', { key: 'notes', className: 'rp-d-text', style: { marginTop: '8px' } }, feature.notes) : null,
+                restText !== '' ? h('p', { key: 'rest', className: 'rp-d-text', style: { marginTop: '6px' } }, `${t('restLabel')}：${restText}`) : null,
+                feature.greenBeforeWork !== null && feature.greenBeforeWork !== undefined ? h('p', { key: 'green', className: 'rp-hint', style: { marginTop: '6px' } }, t('rpGreenBeforeWork')) : null]
+              : h('div', { className: 'rp-hint' }, feature.coverage === 'full' ? t('rpCoverageFull') : t('rpCoverageNone')),
+          ))
+          const reviewEvidence = feature.reviewEvidence && typeof feature.reviewEvidence === 'object' ? feature.reviewEvidence : null
+          sections.push(h('section', { key: 'process', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpEvidenceProcess')),
+            reviewEvidence !== null ? h('div', { className: 'rp-hint', style: { marginBottom: '6px' } }, t('reviewEvidenceLabel'), '：', [
+              `readScope=${reviewEvidence.readScope ?? 'unknown'}`,
+              `reran=${reviewEvidence.reran === true ? 'yes' : 'no'}`,
+              ...(Array.isArray(reviewEvidence.unchecked) && reviewEvidence.unchecked.length > 0 ? [`unchecked=${reviewEvidence.unchecked.join(' / ')}`] : []),
+            ].join(' · ')) : null,
+            attemptNote(attempts),
+            h('div', { className: 'rp-hint' }, `${t('rpAttemptsReviews').replace('{n}', String(attempts.reviews ?? 0))} · ${t('rpAttemptsVerifies').replace('{n}', String(attempts.verifies ?? 0))} · ${t('rpAttemptsReplans').replace('{n}', String(attempts.replans ?? 0))}`),
+            typeof feature.evidence === 'string' && feature.evidence.trim().length > 0 ? h('p', { className: 'rp-d-text', style: { marginTop: '8px' } }, `${t('rpSelfEvidence')}：${feature.evidence}`) : null,
+            typeof feature.notes === 'string' && partial === false && feature.notes.trim().length > 0 ? h('p', { className: 'rp-d-text', style: { marginTop: '8px' } }, `${t('rpNotes')}：${feature.notes}`) : null,
+          ))
+          const files = Array.isArray(feature.files) ? feature.files : []
+          const deps = Array.isArray(feature.dependsOn) ? feature.dependsOn : []
+          sections.push(h('section', { key: 'scope', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpDepsScope')),
+            h('dl', { className: 'rp-kv' },
+              h('dt', {}, t('rpFiles')), h('dd', {}, files.length === 0 ? h('span', { className: 'rp-muted' }, t('rpNotDeclared')) : files.map(file => h('code', { key: file, className: 'rp-inline-code' }, file))),
+              h('dt', {}, t('rpDependsOn')), h('dd', {}, deps.length === 0 ? h('span', { className: 'rp-muted' }, t('none')) : deps.map(id => h('span', { key: id, className: 'rp-pill rp-gray' }, id))),
+            ),
+          ))
+          const actions = []
+          if (feature.passes === true && partial) {
+            if (humanAccepted) {
+              actions.push(rpBtn(t('revokeCoverage'), () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: false }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }))
+            } else {
+              actions.push(rpBtn(t('acceptCoverage'), () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy }))
+            }
+          }
+          if (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0) actions.push(rpBtn(t('rpGoSession'), () => ctx.openSession(feature.assignedSessionId), 'rp-btn-secondary rp-btn-sm'))
+          sections.push(h('div', { key: 'actions', className: 'rp-drawer-actions' }, ...actions, h('span', { className: 'rp-spacer' }),
+            h('details', { className: 'rp-adv rp-drawer-verify' },
+              h('summary', {}, rpIcon('chevR', 'sm'), h('span', {}, t('rpEditVerify'))),
+              h('div', { className: 'rp-adv-box' },
+                h('div', { className: 'rp-hint', style: { marginBottom: '6px' } }, t('rpEditVerifyHint')),
+                h('div', { className: 'rp-compat' }, h(VerifyEdit, { chainId: chain.chainId, featureId: feature.id, label: undefined, value: verify, busy: ctx.busy, onAct: ctx.actRaw })),
+              ),
+            )))
+          return h(React.Fragment, null,
+            h('div', { className: 'rp-drawer-scrim', onClick: () => ctx.setDrawer(null) }),
+            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-label': t('rpFeatureDetail') },
+              h('div', { className: 'rp-drawer-head' },
+                h('div', { className: 'rp-drawer-title-wrap' },
+                  h('div', { className: 'rp-drawer-eyebrow' },
+                    h('button', { type: 'button', className: 'rp-link-btn', onClick: () => ctx.openChain(chain.chainId) }, chain.title || chain.chainId),
+                    h('span', {}, '·'), h('span', {}, rpRepo(chain)),
+                  ),
+                  h('h2', { className: 'rp-drawer-title' }, h('span', { className: 'rp-fid' }, feature.id), feature.title),
+                  h('div', { className: 'rp-pill-row', style: { marginTop: '7px' } },
+                    statusPill,
+                    partial ? rpPill(label('coverage', feature.coverage), 'amber') : (feature.coverage === 'full' ? rpPill(label('coverage', 'full'), 'green') : null),
+                    accepted ? rpPill(feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted'), 'green') : null,
+                    feature.assignedSessionId ? h('span', { className: 'rp-hint' }, `${t('owner')}：${shortId(feature.assignedSessionId)}`) : null,
+                  ),
+                ),
+                h('button', { type: 'button', className: 'rp-icon-btn rp-drawer-close', 'aria-label': t('rpClose'), onClick: () => ctx.setDrawer(null) }, rpIcon('x')),
+              ),
+              h('div', { className: 'rp-drawer-body' }, ...sections),
+            ),
+          )
+        }
+
+        function attemptNote(attempts) {
+          const parts = []
+          if ((attempts.reviews ?? 0) > 0) parts.push(t('attemptsReviews').replace('{n}', String(attempts.reviews)))
+          if ((attempts.verifies ?? 0) > 0) parts.push(t('attemptsVerifies').replace('{n}', String(attempts.verifies)))
+          if (attempts.hold === 'replan') parts.push(t('attemptsReplan'))
+          if (attempts.hold === 'ask') parts.push(t('attemptsAsk'))
+          return parts.length === 0 ? null : h('div', { className: 'rp-attempt-note', style: { marginBottom: '8px' } }, rpIcon('alert', 'sm'), h('span', {}, parts.join(' · ')))
+        }
+
+        /* ───────── chain workspace (header + tabs) ───────── */
+        function rpChainPage(ctx, chain, detail) {
+          const status = ctx.statusOf(chain)
+          const items = ctx.itemsOfChain(chain.chainId)
+          const here = items.filter(item => item.tier === 'act' || item.tier === 'accept')
+          const features = Array.isArray(detail.features) ? detail.features : []
+          const activeTab = ctx.tab
+          const paused = chain.status === 'paused'
+          const pauseDisabled = ctx.busy || ['done', 'failed', 'planning', 'awaiting_acceptance'].includes(chain.status) || chain.finishing === true
+          const sessions = Array.isArray(detail.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
+          const runningSessions = sessions.filter(session => session.running === true).length
+          const deleteBlocked = ['active', 'initializing', 'reviewing'].includes(chain.status) ? 'deleteBlocked' : (runningSessions > 0 ? 'deleteRunning' : null)
+          const currentSession = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
+          const closeMenu = (event) => { const menu = event?.currentTarget?.closest?.('details'); if (menu) menu.open = false }
+
+          const controls = []
+          if (status.canPause || paused) {
+            controls.push(h('button', {
+              key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
+              title: chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined,
+              onClick: () => { void ctx.act('relay/setPaused', { chainId: chain.chainId, paused: !paused }) },
+            }, rpIcon(paused ? 'play' : 'pause', 'sm'), h('span', {}, paused ? t('resume') : t('pause'))))
+          }
+          if (chain.currentSessionId && chain.status !== 'done') {
+            controls.push(h('button', { key: 'session', type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openSession(chain.currentSessionId) },
+              rpIcon('chat', 'sm'), h('span', {}, t('rpHeadSession'))))
+          }
+          const menuItems = []
+          if (chain.currentSessionId) {
+            menuItems.push(h('button', { key: 'session', type: 'button', className: 'rp-menu-item', onClick: (event) => { closeMenu(event); ctx.openSession(chain.currentSessionId) } }, rpIcon('chat', 'sm'), t('rpOpenHeadSession')))
+          }
+          if (['active', 'initializing'].includes(chain.status) && chain.finishing !== true) {
+            menuItems.push(h('button', { key: 'handoff', type: 'button', className: 'rp-menu-item', onClick: (event) => { closeMenu(event); ctx.setModal({ type: 'handoff', chainId: chain.chainId, error: null }) } }, rpIcon('handoff', 'sm'), t('rpHandoffNow')))
+          }
+          if (!['done', 'planning', 'awaiting_acceptance'].includes(chain.status) && (chain.maxHandoffs ?? 0) < 1000) {
+            menuItems.push(h('button', {
+              key: 'limit', type: 'button', className: 'rp-menu-item', disabled: ctx.busy,
+              title: t('raiseHandoffHint'),
+              onClick: (event) => { closeMenu(event); void ctx.act('relay/raiseHandoffLimit', { chainId: chain.chainId, maxHandoffs: Math.min(1000, (chain.maxHandoffs ?? 32) + 8) }) },
+            }, rpIcon('limit', 'sm'), t('rpRaiseLimit')))
+          }
+          menuItems.push(h('button', { key: 'settings', type: 'button', className: 'rp-menu-item', onClick: (event) => { closeMenu(event); ctx.setView('settings') } }, rpIcon('sliders', 'sm'), t('rpBudgetNotify')))
+          menuItems.push(h('div', { key: 'sep', className: 'rp-menu-sep' }))
+          if (deleteBlocked === null) {
+            menuItems.push(h('button', { key: 'delete', type: 'button', className: 'rp-menu-item rp-danger', disabled: ctx.busy, onClick: (event) => { closeMenu(event); ctx.setModal({ type: 'delete', chainId: chain.chainId }) } }, rpIcon('trash', 'sm'), t('rpDeleteChain')))
+          } else {
+            menuItems.push(h('button', { key: 'delete', type: 'button', className: 'rp-menu-item rp-disabled', disabled: true, title: t(deleteBlocked) }, rpIcon('trash', 'sm'), t('rpDeleteChain'), h('span', { className: 'rp-menu-tag' }, t(deleteBlocked))))
+          }
+          controls.push(h('details', { key: 'menu', className: 'rp-ws-menu' },
+            h('summary', { className: 'rp-icon-btn', title: t('rpMore'), 'aria-label': t('rpMore') }, rpIcon('more')),
+            h('div', { className: 'rp-menu-pop' }, ...menuItems),
+          ))
+
+          const subParts = []
+          if (status.planFoot) subParts.push(t('rpPlanningSub'))
+          else {
+            if ((chain.estimatedCnyNano ?? 0) > 0 || (chain.tokens ?? 0) > 0) subParts.push(`${t('rpEstimate')} ${formatCny(chain.estimatedCnyNano ?? 0)}`)
+            if ((chain.tokens ?? 0) > 0) subParts.push(`${kilo(chain.tokens)} tokens`)
+            subParts.push(`${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)
+            if (currentSession?.pressureRatio !== undefined && currentSession?.loaded !== false && chain.status !== 'done') subParts.push(t('rpCurrentContext').replace('{n}', String(pct(currentSession.pressureRatio))))
+            if (chain.finishing === true) subParts.push(t('rpFinishing'))
+          }
+
+          const tabDefs = [
+            { id: 'overview', label: t('rpOverview'), dot: here.length > 0 && activeTab !== 'overview' },
+            { id: 'features', label: t('rpFeatures'), count: features.length, dot: false },
+            { id: 'acceptance', label: t('rpAcceptance'), count: null, dot: chain.status === 'awaiting_acceptance' },
+            { id: 'records', label: t('rpRecords'), count: null, dot: false },
+          ]
+          const body = activeTab === 'features' ? rpFeaturesTab(ctx, chain, detail)
+            : activeTab === 'acceptance' ? rpAcceptanceTab(ctx, chain, detail)
+              : activeTab === 'records' ? rpRecordsTab(ctx, chain, detail)
+                : rpOverviewTab(ctx, chain, detail)
+
+          const total = chain.featuresTotal ?? features.length
+          const done = chain.featuresDone ?? features.filter(feature => feature.passes === true).length
+
+          return h(React.Fragment, null,
+            h('div', { className: 'rp-ws-head' },
+              h('div', { className: 'rp-ws-title-row' },
+                h('h1', { className: 'rp-ws-title' }, chain.title || chain.chainId),
+                h('div', { className: 'rp-ws-controls' }, ...controls),
+              ),
+              h('div', { className: 'rp-ws-meta' },
+                rpRepo(chain) ? h('span', { className: 'rp-repo-chip' }, rpRepo(chain)) : null,
+                h('span', {}, '·'), h('span', {}, `chain ${String(chain.chainId).slice(0, 10)}`), h('span', {}, '·'),
+                h('span', {}, chain.status === 'done' ? `${t('rpAcceptedAt')} ${stamp(chain.updatedAt) || '—'}` : `${t('rpUpdated')} ${ago(chain.updatedAt) || stamp(chain.updatedAt) || '—'}`),
+              ),
+              h('div', { className: 'rp-ws-status-row' },
+                h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
+                h('span', { className: 'rp-ws-sentence' }, status.sentence),
+              ),
+              status.planFoot
+                ? null
+                : h('div', { className: 'rp-ws-progress' },
+                  h('span', { className: `rp-ws-bar rp-${status.barCls || 'accent'}` }, h('i', { style: { width: `${status.barPct}%` } })),
+                  h('span', { className: 'rp-ws-frac' }, total > 0 ? `${done} / ${total} ${t('rpFeaturesPassed')}` : t('rpNoFeatures')),
+                ),
+              subParts.length > 0 ? h('div', { className: 'rp-ws-sub' }, ...subParts.flatMap((part, index) => (index === 0 ? [h('span', { key: `p${index}` }, part)] : [h('span', { key: `s${index}`, className: 'rp-sep' }, '·'), h('span', { key: `p${index}` }, part)]))) : null,
+              h('div', { className: 'rp-tabs', role: 'tablist' },
+                tabDefs.map(def => h('button', {
+                  key: def.id, type: 'button', role: 'tab', 'aria-selected': activeTab === def.id ? 'true' : 'false',
+                  className: `rp-tab${activeTab === def.id ? ' rp-active' : ''}`,
+                  onClick: () => ctx.openTab(def.id),
+                }, def.label, def.count !== null && def.count !== undefined ? h('span', { className: 'rp-tab-count' }, String(def.count)) : null, def.dot ? h('span', { className: 'rp-tab-dot' }) : null)),
+              ),
+            ),
+            h('div', { className: 'rp-tab-body' }, body),
+          )
+        }
+
+        /* ───────── acceptance tab ───────── */
+        function rpGateIco(state) {
+          const icon = state === 'done' ? 'check' : state === 'fail' ? 'alert' : state === 'doing' ? 'clock' : 'info'
+          return h('span', { className: `rp-gate-ico rp-${state}` }, rpIcon(icon))
+        }
+
+        function rpAcceptanceTab(ctx, chain, detail) {
+          const features = Array.isArray(detail.features) ? detail.features : []
+          const total = chain.featuresTotal ?? features.length
+          const done = chain.featuresDone ?? features.filter(feature => feature.passes === true).length
+          const allPass = total > 0 && done === total
+          const review = chain.review ?? null
+          const status = chain.status
+          const awaiting = status === 'awaiting_acceptance'
+          const doneStatus = status === 'done'
+          const reviewing = status === 'reviewing'
+          const failedStart = status === 'paused' && chain.pausedBy === 'review-failed'
+          const failed = status === 'failed'
+          const afterReview = review !== null && (review.outcome === 'passed' || review.outcome === 'uncovered' || review.skipped === 'unavailable' || review.skipped === 'disabled')
+          const partial = features.filter(feature => feature.passes === true && typeof feature.coverage === 'string' && feature.coverage !== 'full')
+          const pendingCoverage = partial.filter(feature => !coverageAccepted(feature))
+          const flaky = Array.isArray(detail.finishFlaky) ? detail.finishFlaky : []
+          const ciGaps = Array.isArray(detail.ciGaps) ? detail.ciGaps : []
+          const finishProgress = detail.finishProgress ?? chain.finishProgress ?? null
+          const counts = review?.counts ?? null
+          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status !== 'decided')
+          const sessionsList = Array.isArray(detail.sessions) ? detail.sessions : []
+          const reviewer = review?.sessionId ? sessionsList.find(session => session.sessionId === review.sessionId) : null
+          const verdicts = counts === null ? null : [
+            h('span', { key: 'match', className: 'rp-pill rp-green' }, `${t('verdict_match')} ${counts.match ?? 0}`),
+            (counts.mismatch ?? 0) > 0 ? h('span', { key: 'mismatch', className: 'rp-pill rp-amber' }, `${t('verdict_mismatch')} ${counts.mismatch}`) : null,
+            (counts.missing ?? 0) > 0 ? h('span', { key: 'missing', className: 'rp-pill rp-amber' }, `${t('verdict_missing')} ${counts.missing}`) : null,
+            (counts.uncovered ?? 0) > 0 ? h('span', { key: 'uncovered', className: 'rp-pill rp-amber' }, `${t('verdict_uncovered')} ${counts.uncovered}`) : null,
+          ]
+          const failedNames = [...new Set((Array.isArray(finishProgress?.failed) ? finishProgress.failed : []).flatMap(item => (Array.isArray(item?.features) && item.features.length > 0 ? item.features : [t('rpVerifyFull')])))]
+          const finishable = allPass && pendingCoverage.length === 0 && !doneStatus && !awaiting && !reviewing && !failedStart && !failed && chain.tamper == null
+          const editableVerify = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(status)
+
+          const gate1State = allPass && pendingCoverage.length === 0 ? 'done' : (failed ? 'fail' : (allPass ? 'doing' : 'doing'))
+          const gate1Result = allPass && pendingCoverage.length === 0 ? '✓' : `${done} / ${total}`
+          const gate1Desc = total === 0
+            ? t('rpNoFeatures')
+            : !allPass
+              ? (failed ? (errorOf(chain) || t('rpFailedSentence')) : t('rpRemainFeatures').replace('{n}', String(total - done)))
+              : pendingCoverage.length > 0
+                ? t('rpPendingCoverageGate').replace('{n}', String(pendingCoverage.length))
+                : partial.length > 0
+                  ? t('rpPartialAcceptedGate').replace('{n}', String(partial.length))
+                  : t('rpAllPassedGate')
+
+          let gate2State = 'todo'
+          let gate2Result = t('rpNotStarted')
+          if (doneStatus || awaiting) { gate2State = 'done'; gate2Result = '✓ ' + (review === null ? t('rpGateReviewUnknown') : review.skipped ? (review.skipped === 'disabled' ? t('reviewSkippedDisabled') : t('reviewSkippedUnavailable')) : t('rpReviewPassedRound').replace('{n}', String(review.round ?? '?'))) }
+          else if (failedStart || review?.outcome === 'failed') { gate2State = 'fail'; gate2Result = t('rpReviewFailedShort') }
+          else if (reviewing) { gate2State = afterReview || review?.outcome === 'passed' ? 'done' : 'doing'; gate2Result = afterReview || review?.outcome === 'passed' ? '✓ ' + t('rpReviewPassedShort') : t('rpReviewRunningShort') }
+          else if (review !== null && review.outcome === 'passed' && !doneStatus) { gate2State = 'done'; gate2Result = '✓ ' + t('rpReviewPassedShort') }
+          const gate2Desc = []
+          if (failedStart || (review?.outcome === 'failed' && !reviewing)) {
+            gate2Desc.push(t('reviewFailedNote'))
+            if (review?.summary) gate2Desc.push(review.summary)
+            if (review?.error) gate2Desc.push(review.error)
+          } else if (reviewing && !afterReview) {
+            gate2Desc.push(t('reviewRunning'))
+          } else if (review !== null) {
+            if (review.skipped === 'unavailable') gate2Desc.push(t('reviewSkippedUnavailable'))
+            if (review.skipped === 'disabled') gate2Desc.push(t('reviewSkippedDisabled'))
+            if (review.limitReached === true) gate2Desc.push(t('reviewLimit').replace('{n}', String(review.round ?? 0)))
+            if (verdicts !== null) gate2Desc.push(h('div', { key: 'verdicts', className: 'rp-pill-row', style: { marginTop: '5px' } }, ...verdicts))
+            if (typeof review.summary === 'string' && review.summary.length > 0) gate2Desc.push(h('div', { key: 'summary', style: { marginTop: '5px' } }, review.summary))
+            if (reviewer !== null) gate2Desc.push(h('div', { key: 'reviewer', style: { marginTop: '5px' } }, rpLink(`${t('rpOpenReviewer')} ${shortId(reviewer.sessionId)} ↗`, () => ctx.openSession(reviewer.sessionId))))
+          } else if (!doneStatus && !awaiting) {
+            gate2Desc.push(t('rpReviewLater'))
+          }
+
+          let gate3State = 'todo'
+          let gate3Result = t('rpNotStarted')
+          if (doneStatus || awaiting) { gate3State = 'done'; gate3Result = '✓ ' + (doneStatus || !reviewing ? t('rpFinalPassedShort') : t('rpFinalPassedShort')) }
+          else if (reviewing && afterReview) { gate3State = 'doing'; gate3Result = finishProgress ? `${finishProgress.done ?? '?'}/${finishProgress.total ?? '?'}` : t('rpRunningShort') }
+          else if (chain.finishing === true || finishProgress !== null) { gate3State = 'doing'; gate3Result = finishProgress ? `${finishProgress.done ?? '?'}/${finishProgress.total ?? '?'}` : t('rpRunningShort') }
+          else if (status === 'active' && review !== null && review.outcome === 'passed') { gate3State = 'doing'; gate3Result = t('rpFinalNotSettled') }
+          else if (failed && afterReview) { gate3State = 'fail'; gate3Result = t('rpVerifyFailedShort') }
+          const gate3Desc = []
+          if (doneStatus || awaiting) gate3Desc.push(t('rpFinalPassedDesc'))
+          else if (reviewing && afterReview) {
+            gate3Desc.push(t('finishVerifying') + (finishProgress ? ` ${finishProgress.done}/${finishProgress.total}${finishProgress.command ? ` · ${finishProgress.command}` : ''}` : ''))
+            if (failedNames.length > 0) gate3Desc.push(h('div', { key: 'failed', className: 'rp-amber-text' }, t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))))
+          } else if (reviewing) gate3Desc.push(t('rpFinalAfterReview'))
+          else if (status === 'active' && review !== null && review.outcome === 'passed') gate3Desc.push(t('rpFinalNotSettledDesc'))
+          else gate3Desc.push(t('rpFinalLater'))
+          if (review?.skipped === 'unavailable' && status === 'active' && review?.outcome === undefined) gate3Desc.push(t('rpFinalUnreviewed'))
+          if (flaky.length > 0) gate3Desc.push(h('div', { key: 'flaky', className: 'rp-amber-text' }, `${t('flakyTitle')} ${flaky.map(item => `${item.command}（${item.exitCode ?? '?'}${typeof item.outputFile === 'string' ? ` → ${item.outputFile}` : ''}）`).join('；')}`))
+          if (detail.verifyFullWaiver != null) gate3Desc.push(h('div', { key: 'waiver', className: 'rp-muted' }, `${t('rpWaivedOnce')}：${detail.verifyFullWaiver.reason ?? ''}`))
+          if ((typeof detail.verifyFull === 'string' && detail.verifyFull.trim().length > 0) || (typeof detail.remoteGate === 'string' && detail.remoteGate.trim().length > 0)) {
+            const canWaive = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(status)
+            if (canWaive) gate3Desc.push(h('div', { key: 'waive', style: { marginTop: '5px' } }, rpLink(`${t('rpWaiveOnce')}…`, () => ctx.setModal({ type: 'waive', chainId: chain.chainId, text: '', error: null }))))
+          }
+
+          const gate4State = doneStatus ? 'done' : 'todo'
+          const gate4 = h('div', { className: 'rp-gate rp-gate-4' },
+            rpGateIco(gate4State),
+            h('div', { className: 'rp-gate-body' },
+              h('div', { className: 'rp-gate-top' }, h('span', { className: 'rp-gate-name' }, t('rpHumanConfirm'))),
+              doneStatus
+                ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpAcceptedByHuman')),
+                  h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t('rpAcceptedStrip')))]
+                : awaiting
+                  ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpConfirmWarning')),
+                    h('div', { key: 'actions', className: 'rp-gate-actions' },
+                      rpBtn(t('acceptChain'), () => ctx.setModal({ type: 'accept', chainId: chain.chainId, error: null }), 'rp-btn-primary', { disabled: ctx.busy }),
+                      rpBtn(t('rpRejectButton'), () => ctx.setModal({ type: 'reject', chainId: chain.chainId, text: '', error: null }), 'rp-btn-secondary', { disabled: ctx.busy }),
+                    )]
+                  : h('div', { className: 'rp-gate-desc' }, allPass && pendingCoverage.length === 0 ? t('rpFinalGateReady') : t('rpFinalGateWait')),
+            ),
+          )
+
+          const riskItems = []
+          for (const feature of partial) {
+            const rest = feature.rest && typeof feature.rest === 'object'
+              ? `${feature.rest.what ?? ''} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}`
+              : (typeof feature.rest === 'string' ? feature.rest : '')
+            const accepted = coverageAccepted(feature)
+            riskItems.push(h('div', { key: `partial:${feature.id}`, className: 'rp-risk-item rp-amber' }, rpIcon('info'),
+              h('div', { className: 'rp-r-main' }, h('strong', {}, `${feature.id} ${feature.title ?? ''}`), ` — ${label('coverage', feature.coverage)}（${rest || t('restMissing')}）${accepted ? ` · ${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted')}` : ` · ${t('rpNotePendingAccept')}`}`),
+              rpLink(t('rpView'), () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }), 'rp-r-action')))
+          }
+          if (flaky.length > 0) riskItems.push(h('div', { key: 'flaky', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('flakyTitle')), `：${flaky.map(item => item.command).join('；')}`)))
+          if (ciGaps.length > 0) riskItems.push(h('div', { key: 'ci', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('ciGapsTitle')), `：${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`)))
+          const textOnly = features.filter(feature => feature.passes === true && feature.verifyTextOnly === true)
+          if (textOnly.length > 0) riskItems.push(h('div', { key: 'textonly', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('textOnlyVerifyTitle')), `：${textOnly.map(feature => feature.id).join(t('sep'))}`)))
+          if (awaiting && openProblems.length > 0) riskItems.push(h('div', { key: 'problems', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('openProblemsTitle')), `：${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)))
+          const defects = Array.isArray(detail.defects) ? detail.defects : []
+          if (defects.length > 0) riskItems.push(h('div', { key: 'defects', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('defectsTitle')), `：${defects.slice(-12).map(defect => `${defect.id}${defect.feature ? ` · ${defect.feature}` : ''} · ${String(defect.what ?? '').slice(0, 200)}`).join('；')}`)))
+          if (riskItems.length === 0) {
+            riskItems.push(h('div', { key: 'none', className: 'rp-risk-item' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, t('rpNoRisks'))))
+          }
+
+          const head = h('div', { className: 'rp-acc-head' },
+            h('div', { className: 'rp-acc-head-row' }, h('h2', { className: 'rp-acc-title' }, t('rpAcceptance')), rpPill(t('rpStatusOfAcceptance'), 'ok')),
+            h('p', { className: 'rp-acc-sub' }, doneStatus ? t('rpAcceptanceDoneSub') : awaiting ? t('rpAcceptanceAwaitSub') : reviewing ? t('rpAcceptanceReviewSub') : failedStart ? t('rpAcceptanceReviewFailSub') : t('rpAcceptanceSub')),
+          )
+          const gate = (key, state, name, num, result, desc, extra) => h('div', { key, className: 'rp-gate' },
+            rpGateIco(state),
+            h('div', { className: 'rp-gate-body' },
+              h('div', { className: 'rp-gate-top' }, h('span', { className: 'rp-gate-name' }, name), num ? h('span', { className: 'rp-gate-num' }, num) : null, h('span', { className: `rp-gate-result${state === 'done' ? '' : ' rp-muted'}` }, result)),
+              h('div', { className: 'rp-gate-desc' }, ...(Array.isArray(desc) ? desc : [desc])),
+              extra ?? null,
+            ),
+          )
+
+          const finishForm = finishable ? h('div', { className: 'rp-card', style: { marginTop: '12px' } },
+            h('div', { className: 'rp-overline' }, t('rpFinishTitle')),
+            h('p', { className: 'rp-card-why', style: { marginTop: '4px' } }, t('rpFinishWhy')),
+            h('div', { className: 'rp-modal-field', style: { marginBottom: '10px' } },
+              h('textarea', { className: 'rp-textarea', placeholder: t('rpFinishPlaceholder'), 'aria-label': t('rpFinishPlaceholder'), value: ctx.finishEvidence, onChange: event => ctx.setFinishEvidence(event.target.value) })),
+            h('div', { className: 'rp-card-actions' }, rpBtn(t('rpStartFinish'), () => { void ctx.act('relay/finishChain', { chainId: chain.chainId, evidence: String(ctx.finishEvidence ?? '').trim() }) }, 'rp-btn-primary', { disabled: ctx.busy || String(ctx.finishEvidence ?? '').trim().length === 0 })),
+          ) : null
+
+          return h(React.Fragment, null,
+            h('div', { className: 'rp-card rp-acc-card' },
+              head,
+              h('div', { className: 'rp-gate-list' },
+                gate('g1', gate1State, t('rpGateDone'), `${done} / ${total}`, gate1Result, gate1Desc),
+                gate('g2', gate2State, t('rpGateReview'), review !== null ? t('rpRoundN').replace('{n}', String(review.round ?? 0)) : null, gate2Result, gate2Desc.length > 0 ? gate2Desc : t('rpReviewLater')),
+                gate('g3', gate3State, t('rpGateFinal'), null, gate3Result, gate3Desc.length > 0 ? gate3Desc : t('rpFinalLater')),
+                gate4,
+              ),
+            ),
+            finishForm,
+            h('div', { className: 'rp-risk-title' }, t('rpNeedKnow')),
+            h('div', { className: 'rp-risk-card' }, ...riskItems),
+            h('details', { className: 'rp-acc-details' },
+              h('summary', {}, rpIcon('chevR', 'sm'), h('span', {}, t('rpVerifySettings'))),
+              h('div', { className: 'rp-details-body rp-compat' },
+                editableVerify
+                  ? h(VerifyCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy })
+                  : h('div', { className: 'rp-hint' }, t('rpVerifyLocked')),
+              ),
+            ),
+            h('div', { className: 'rp-card rp-compat', style: { padding: '6px 18px 10px' } }, h(ProblemsCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy })),
+            h('div', { className: 'rp-acc-footer' }, h('span', { className: 'rp-note' }, t('rpAcceptFootNote'))),
+          )
+        }
+
+        /* ───────── modal ───────── */
+        function rpModalField(ctx, labelText, placeholder) {
+          return h('div', { className: 'rp-modal-field' },
+            h('label', { htmlFor: 'rp-modal-text' }, labelText),
+            h('textarea', {
+              id: 'rp-modal-text', className: 'rp-textarea', placeholder,
+              value: ctx.modal.text ?? '',
+              onChange: event => ctx.setModal({ ...ctx.modal, text: event.target.value, error: null }),
+            }),
+          )
+        }
+
+        function rpModal(ctx) {
+          const modal = ctx.modal
+          if (modal === null || modal === undefined) return null
+          const close = () => ctx.setModal(null)
+          const fail = text => ctx.setModal({ ...ctx.modal, error: text })
+          const fieldError = ctx.modal.error ? h('div', { className: 'rp-modal-error' }, ctx.modal.error) : null
+          const submitWith = async (endpoint, args, validate) => {
+            const problem = validate !== undefined ? validate() : null
+            if (problem) { fail(problem); return }
+            const outcome = await ctx.act(endpoint, args)
+            if (outcome?.ok === true) ctx.setModal(null)
+            else if (outcome?.ok === false) ctx.setModal(prev => (prev === null ? null : { ...prev, error: outcome.failure || t('actionFailed') }))
+          }
+          let body = null
+          let title = ''
+          let subtitle = null
+          if (modal.type === 'accept') {
+            const chain = ctx.chainsById.get(modal.chainId)
+            const detail = ctx.details[modal.chainId] ?? null
+            const review = chain?.review ?? null
+            title = t('rpAcceptModalTitle').replace('{title}', chain?.title ?? '')
+            subtitle = t('rpAcceptModalSub')
+            const features = detail?.features ?? []
+            const partial = features.filter(feature => feature.passes === true && typeof feature.coverage === 'string' && feature.coverage !== 'full')
+            body = h(React.Fragment, null,
+              h('ul', { className: 'rp-modal-list' },
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalFeatures').replace('{done}', String(chain?.featuresDone ?? 0)).replace('{total}', String(chain?.featuresTotal ?? features.length)), partial.length > 0 ? `（${t('rpPartialCount').replace('{n}', String(partial.length))}）` : '')),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalReview'), ' ', review === null || review.skipped !== undefined ? t('rpStatNoReview') : t('rpStatReview').replace('{n}', String(review.round ?? '?')))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalFinal'))),
+              ),
+              h('div', { className: 'rp-modal-warn' }, rpIcon('alert', 'sm'), h('span', {}, t('rpAcceptModalWarn'))),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('acceptChain'), () => { void submitWith('relay/acceptChain', { chainId: modal.chainId, ...(typeof review?.submittedAt === 'string' ? { seen: review.submittedAt } : {}) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'reject') {
+            const chain = ctx.chainsById.get(modal.chainId)
+            title = t('rpRejectModalTitle').replace('{title}', chain?.title ?? '')
+            subtitle = t('rpRejectModalSub')
+            body = h(React.Fragment, null,
+              rpModalField(ctx, t('rpRejectReason'), t('rpRejectPlaceholder')),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('rejectChain'), () => { void submitWith('relay/rejectChain', { chainId: modal.chainId, reason: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-danger', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'handoff') {
+            title = t('rpHandoffModalTitle')
+            subtitle = t('rpHandoffModalSub')
+            body = h(React.Fragment, null,
+              h('div', { className: 'rp-modal-warn' }, rpIcon('alert', 'sm'), h('span', {}, t('rpHandoffNote'))),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('confirmHandoff'), () => { void submitWith('relay/handoffNow', { chainId: modal.chainId }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'delete') {
+            const chain = ctx.chainsById.get(modal.chainId)
+            const detail = ctx.details[modal.chainId] ?? null
+            const sessions = Array.isArray(detail?.sessions) ? detail.sessions : []
+            title = t('deleteConfirmTitle')
+            subtitle = chain?.title ?? ''
+            body = h(React.Fragment, null,
+              detail?.truthDir ? h('div', { className: 'rp-modal-sub rp-mono' }, detail.truthDir) : null,
+              h('ul', { className: 'rp-modal-list' },
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('deleteKeepsSessions').replace('{count}', String(sessions.length)).replace('{ids}', sessions.map(session => shortId(session.sessionId)).filter(Boolean).join(' · ') || t('none')))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('deleteGoalNote'))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('deleteGitNote'))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('deleteTrashNote'))),
+              ),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('confirmDelete'), () => {
+                  void (async () => {
+                    const outcome = await ctx.act('relay/deleteChain', { chainId: modal.chainId })
+                    if (outcome?.ok === true) { ctx.setModal(null); ctx.afterDelete() }
+                  })()
+                }, 'rp-btn-danger', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'purge') {
+            title = t('rpPurgeTitle')
+            subtitle = t('rpPurgeSub')
+            body = h(React.Fragment, null,
+              h('div', { className: 'rp-modal-warn' }, rpIcon('alert', 'sm'), h('span', {}, t('rpPurgeWarn'))),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('rpPurgeButton'), () => { void submitWith('relay/purgeChain', { chainId: modal.chainId }) }, 'rp-btn-danger', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'waive') {
+            title = t('rpWaiveModalTitle')
+            subtitle = t('rpWaiveModalSub')
+            body = h(React.Fragment, null,
+              rpModalField(ctx, t('rpWaiveReason'), t('rpWaivePlaceholder')),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('rpWaiveButton'), () => { void submitWith('relay/waiveVerifyFull', { chainId: modal.chainId, reason: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'overturn') {
+            title = t('rpOverturnModalTitle')
+            subtitle = t('rpOverturnModalSub')
+            body = h(React.Fragment, null,
+              rpModalField(ctx, t('rpOverturnNote'), t('rpOverturnPlaceholder')),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('rpOverturnButton'), () => { void submitWith('relay/decideRulings', { chainId: modal.chainId, ids: [modal.rulingId], confirm: false, note: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'origin') {
+            title = t('rpOriginModalTitle')
+            subtitle = t('rpOriginModalSub')
+            body = h(React.Fragment, null,
+              rpModalField(ctx, t('rpOriginReason'), t('rpOriginPlaceholder')),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('originGapsDismiss'), () => {
+                  void submitWith('relay/decideOriginGaps', { chainId: modal.chainId, hand: false, reason: String(modal.text ?? '').trim(), seen: JSON.stringify(modal.items ?? []) }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null))
+                }, 'rp-btn-primary', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'dialog') {
+            const chain = ctx.chainsById.get(modal.chainId)
+            const detail = ctx.details[modal.chainId] ?? null
+            title = modal.title || ''
+            body = h(React.Fragment, null,
+              chain !== undefined && detail !== null
+                ? h('div', { className: 'rp-compat rp-dialog-compat' }, h(TamperCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy }))
+                : h('div', { className: 'rp-hint' }, t('rpLoading')),
+              h('div', { className: 'rp-modal-actions' }, rpBtn(t('rpClose'), close, 'rp-btn-secondary')),
+            )
+          }
+          if (body === null) return null
+          return h('div', { className: 'rp-modal-scrim', onClick: event => { if (event.target === event.currentTarget) close() } },
+            h('div', { className: 'rp-modal', role: 'dialog', 'aria-label': title },
+              h('h3', { className: 'rp-modal-title' }, title),
+              subtitle !== null ? h('p', { className: 'rp-modal-sub' }, subtitle) : null,
+              body,
+            ),
+          )
+        }
+
+        /* ───────── settings & trash pages ───────── */
+        function rpSettingsPage(ctx) {
+          return h('div', { className: 'rp-page' },
+            ...rpBanners(ctx),
+            h('div', { className: 'rp-page-head' },
+              h('div', {}, h('h1', { className: 'rp-page-title' }, t('rpSettings')), h('p', { className: 'rp-page-sub' }, t('rpSettingsSub'))),
+              h('span', { className: 'rp-updated' }, t('rpSettingsSide')),
+            ),
+            h('div', { className: 'rp-compat rp-settings' }, h(PluginConfigCard, { view: 'page' })),
+          )
+        }
+
+        function rpTrashPage(ctx) {
+          return h('div', { className: 'rp-page' },
+            ...rpBanners(ctx),
+            h('div', { className: 'rp-page-head' },
+              h('div', {}, h('h1', { className: 'rp-page-title' }, t('rpTrash')), h('p', { className: 'rp-page-sub' }, t('rpTrashSub'))),
+              h('span', { className: 'rp-updated' }, t('rpTrashCount').replace('{n}', String(ctx.deleted.length))),
+            ),
+            ctx.deleted.length === 0
+              ? h('div', { className: 'rp-empty-ok', style: { marginTop: '20px' } }, rpIcon('trash', 'sm'), h('span', {}, t('rpTrashEmpty')))
+              : h('div', { className: 'rp-trash-card' }, ctx.deleted.map(item => h('div', { key: item.chainId, className: 'rp-trash-row' },
+                h('span', { className: 'rp-fi rp-todo', style: { background: 'var(--surface-3)', border: 'none', color: 'var(--text-3)' } }, rpIcon('trash', 'sm')),
+                h('div', { className: 'rp-trash-main' },
+                  h('div', { className: 'rp-trash-title' }, item.title || item.chainId),
+                  h('div', { className: 'rp-trash-sub' },
+                    item.cwd ? h('span', { className: 'rp-repo-chip' }, folderOf(item.cwd)) : null,
+                    h('span', {}, `${t('rpTrashProgress')} ${item.featuresDone ?? 0}/${item.featuresTotal ?? 0}`),
+                    h('span', {}, '·'), h('span', {}, `${stamp(item.deletedAt) || '—'} ${t('rpDeletedAt')}`),
+                  ),
+                ),
+                h('div', { className: 'rp-trash-actions' },
+                  rpBtn(t('restore'), () => {
+                    void (async () => { const outcome = await ctx.act('relay/restoreChain', { chainId: item.chainId }); if (outcome?.ok === true) ctx.afterRestore(item.chainId) })()
+                  }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                  rpBtn(t('purge'), () => ctx.setModal({ type: 'purge', chainId: item.chainId }), 'rp-btn-danger-outline rp-btn-sm', { disabled: ctx.busy }),
+                ),
+              ))),
+            h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info'), h('div', { className: 'rp-grow' }, t('rpTrashNote'))),
+          )
+        }
+
+        function rpChainLoading(ctx, chain, detail) {
+          return h('div', { className: 'rp-page' },
+            ...rpBanners(ctx),
+            h('div', { className: 'rp-ws-head' },
+              h('div', { className: 'rp-ws-title-row' }, h('h1', { className: 'rp-ws-title' }, chain?.title || t('rpChain')), h('div', { className: 'rp-ws-controls' }, h('button', { type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => { void ctx.refreshNow() } }, t('refresh')))),
+            ),
+            h('div', { className: 'rp-card' }, h('div', { className: 'rp-hint' }, detail === null ? t('loadingDetail') : t('rpLoading'))),
+          )
+        }
+
+        /* ───────── the new RelayPage ───────── */
         function RelayPage() {
+          const initialFocus = focus.chainId ?? null
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
           const [deleted, setDeleted] = useState(() => panelCache.deleted ?? [])
-          const [detail, setDetail] = useState(() => panelCache.detail ?? null)
-          const [selectedId, setSelectedId] = useState(() => focus.chainId ?? panelCache.selectedId)
+          const [details, setDetails] = useState(() => panelCache.details ?? {})
+          const [selectedId, setSelectedId] = useState(() => initialFocus ?? panelCache.selectedId ?? null)
+          const [view, setView] = useState(() => (initialFocus !== null ? 'chain' : 'inbox'))
+          const [tab, setTab] = useState('overview')
+          const [recordsSub, setRecordsSub] = useState('docs')
+          const [drawer, setDrawer] = useState(null)
+          const [modal, setModal] = useState(null)
+          const [endedOpen, setEndedOpen] = useState(false)
           const [error, setError] = useState(null)
           const [loading, setLoading] = useState(() => panelCache.chains === null)
           const [busy, setBusy] = useState(false)
-          const [filter, setFilter] = useState('all')
-          const [needle, setNeedle] = useState('')
           const [actionError, setActionError] = useState(null)
-          const [notice, setNotice] = useState(null)
-          // The detail's tab and its armed delete confirmation live here so
-          // ChainDetail stays hook-free and can be rendered independently.
-          const [section, setSection] = useState('features')
-          const [deleteArmed, setDeleteArmed] = useState(false)
-          const [panelView, setPanelView] = useState('chains')
-          // Spinner state for the header's refresh control only; polling keeps
-          // its own silent loop.
+          const [flash, setFlash] = useState(null)
+          const [featureFilter, setFeatureFilter] = useState('all')
+          const [featureSearch, setFeatureSearch] = useState('')
+          const [trust, setTrust] = useState(false)
+          const [finishEvidence, setFinishEvidence] = useState('')
           const [refreshing, setRefreshing] = useState(false)
-          const selectedRef = useRef(focus.chainId ?? panelCache.selectedId)
-          const splitRef = useRef(null)
+          const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
+          const chainsRef = useRef(chains)
+          chainsRef.current = chains
+          const detailsRef = useRef(details)
+          detailsRef.current = details
+          const flashRef = useRef(null)
           const decisions = usePendingDecisions()
-          const balance = useAccountBalance(true)
-          const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
+
+          const say = useCallback((text) => {
+            setFlash(text)
+            if (flashRef.current !== null) clearTimeout(flashRef.current)
+            flashRef.current = setTimeout(() => { setFlash(current => (current === text ? null : current)) }, 3200)
+          }, [])
 
           const refresh = useCallback(async () => {
             try {
               const listed = await call('relay/listChains')
               const next = Array.isArray(listed?.chains) ? listed.chains : []
-              // Keep the reader's chain while it exists; otherwise show the
-              // most recently updated one so the detail side is never blank.
               let wanted = selectedRef.current
-              if (wanted === null || !next.some(chain => chain.chainId === wanted)) {
+              if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
                 selectedRef.current = wanted
                 panelCache.selectedId = wanted
                 setSelectedId(wanted)
-                setDeleteArmed(false)
-                setSection('features')
               }
-              // A Host without the trash endpoint (or an unreadable trash) must
-              // still render the live chains.
               let nextDeleted = panelCache.deleted ?? []
               try {
                 const listedTrash = await call('relay/listDeleted')
@@ -5610,16 +8965,26 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
               } catch {
                 /* keep the last known deleted list */
               }
-              const nextDetail = wanted === null ? null : await call('relay/chainDetail', { chainId: wanted })
+              const needed = new Set()
+              if (wanted !== null && wanted !== undefined) needed.add(wanted)
+              for (const chain of next) if (rpNeedsDetail(chain)) needed.add(chain.chainId)
+              const previous = panelCache.details ?? detailsRef.current ?? {}
+              const merged = { ...previous }
+              await Promise.all([...needed].map(async (chainId) => {
+                try {
+                  const answer = await call('relay/chainDetail', { chainId })
+                  if (answer !== null && typeof answer === 'object') merged[chainId] = answer
+                } catch {
+                  /* keep the previous detail for this chain */
+                }
+              }))
               panelCache.chains = next
               panelCache.deleted = nextDeleted
+              panelCache.details = merged
+              panelCache.detail = wanted !== null && wanted !== undefined ? (merged[wanted] ?? null) : null
               setChains(next)
               setDeleted(nextDeleted)
-              // The reader may have picked another chain while this one loaded.
-              if (selectedRef.current === wanted) {
-                panelCache.detail = nextDetail
-                setDetail(nextDetail)
-              }
+              setDetails(merged)
               setError(null)
               setLoading(false)
             } catch (failure) {
@@ -5628,59 +8993,62 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
             }
           }, [])
 
-          /**
-           * Manual refresh. A local read finishes in milliseconds, so the press
-           * would show nothing; the icon spins for at least a moment instead.
-           */
           const refreshNow = useCallback(async () => {
             setRefreshing(true)
             try {
-              await Promise.all([refresh(), new Promise(resolve => setTimeout(resolve, 400))])
+              await Promise.all([refresh(), new Promise(resolve => setTimeout(resolve, 250))])
             } finally {
               setRefreshing(false)
             }
           }, [refresh])
 
-          const select = useCallback((chainId) => {
+          const openChain = useCallback((chainId, nextTab) => {
+            if (typeof chainId !== 'string' || chainId.length === 0) return
             selectedRef.current = chainId
             panelCache.selectedId = chainId
             setSelectedId(chainId)
-            setDeleteArmed(false)
-            setSection('features')
-            setPanelView('chains')
+            setView('chain')
+            setDrawer(null)
+            setModal(null)
+            const target = chainsRef.current.find(chain => chain.chainId === chainId)
+            const fallback = target !== undefined && ['awaiting_acceptance', 'done', 'reviewing'].includes(target.status) ? 'acceptance' : 'overview'
+            setTab(typeof nextTab === 'string' ? nextTab : fallback)
             void refresh()
           }, [refresh])
 
-          /**
-           * Jump to a chain from the attention list.
-           * A single-chain panel already auto-selects that chain, so selecting
-           * alone would change nothing on screen; scroll the detail side into
-           * view and clear any filter hiding the chain.
-           */
-          const focusChain = useCallback((chainId) => {
-            setFilter('all')
-            setNeedle('')
-            select(chainId)
-            requestAnimationFrame(() => {
-              try {
-                splitRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-              } catch {
-                /* this shell may not scroll programmatically */
-              }
-            })
-          }, [select])
-
           useEffect(() => {
             focus.chainId = null
-            focus.listeners.add(select)
+            focus.listeners.add(openChain)
             loadThresholds()
             void refresh()
             const timer = setInterval(() => { void refresh() }, POLL_MS)
             return () => {
-              focus.listeners.delete(select)
+              focus.listeners.delete(openChain)
               clearInterval(timer)
+              if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
-          }, [refresh, select])
+          }, [openChain, refresh])
+
+          useEffect(() => {
+            if (typeof document === 'undefined') return undefined
+            const closeMenus = (event) => {
+              document.querySelectorAll('details.rp-ws-menu[open]').forEach((node) => {
+                if (!node.contains(event.target)) node.open = false
+              })
+            }
+            const onKey = (event) => {
+              if (event.key !== 'Escape') return
+              document.querySelectorAll('details.rp-ws-menu[open]').forEach((node) => { node.open = false })
+              setModal(null)
+              setDrawer(null)
+            }
+            document.addEventListener('click', closeMenus)
+            document.addEventListener('keydown', onKey)
+            return () => {
+              document.removeEventListener('click', closeMenus)
+              document.removeEventListener('keydown', onKey)
+            }
+          }, [])
 
           const act = useCallback(async (endpoint, args) => {
             setBusy(true)
@@ -5688,403 +9056,78 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
             let value = null
             try {
               value = await call(endpoint, args)
-              if (value !== null && typeof value === 'object' && value.ok === false) {
-                failure = value.message ?? value.code ?? endpoint
-              }
+              if (value !== null && typeof value === 'object' && value.ok === false) failure = value.message ?? value.code ?? endpoint
             } catch (caught) {
               failure = messageOf(caught)
             }
             setBusy(false)
-            // Kept apart from the read error: the next poll clears that one,
-            // and a refused action has to stay until the reader has seen it.
             setActionError(failure)
             if (failure === null && value !== null && typeof value === 'object') {
-              if (endpoint === 'relay/deleteChain') {
-                setNotice({ kind: 'deleted', ...value })
-              } else if (endpoint === 'relay/restoreChain') {
-                setNotice({ kind: 'restored', chainId: value.chainId, title: value.title ?? '' })
-              } else if (endpoint === 'relay/purgeChain') {
-                setNotice({ kind: 'purged', chainId: value.chainId, title: value.title ?? '' })
-              }
+              if (endpoint === 'relay/deleteChain') say(t('deletedNotice'))
+              else if (endpoint === 'relay/restoreChain') say(t('rpRestoredNotice').replace('{title}', value.title ?? ''))
+              else if (endpoint === 'relay/purgeChain') say(t('rpPurgedNotice').replace('{title}', value.title ?? ''))
+              else if (endpoint === 'relay/approveCommands') say(t('rpApprovedCommands'))
+              else if (endpoint === 'relay/acceptCoverage' || endpoint === 'relay/acceptCoverageMany') say(t('rpAcceptedCoverage'))
+              else if (endpoint === 'relay/decideRulings') say(t('rpDecidedRulings'))
+              else if (endpoint === 'relay/acceptChain') say(t('rpAcceptedChain'))
+              else if (endpoint === 'relay/rejectChain') say(t('rpRejectedChain'))
             }
             await refresh()
             return { ok: failure === null, value, failure }
-          }, [refresh])
+          }, [refresh, say])
 
-          const restoreDeleted = useCallback(async (item) => {
-            const outcome = await act('relay/restoreChain', { chainId: item.chainId })
-            if (outcome.ok) {
-              setPanelView('chains')
-              select(item.chainId)
-            }
-          }, [act, select])
-
-          const purgeDeleted = useCallback((item) => {
-            void act('relay/purgeChain', { chainId: item.chainId })
-          }, [act])
-
-          const sessionsOf = chain => (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
-          const isActive = chain => chain.status === 'active' || chain.status === 'initializing' || chain.status === 'planning'
-          const active = chains.filter(isActive).length
-          const paused = chains.filter(chain => chain.status === 'paused' || chain.status === 'failed').length
-          const doneChains = chains.filter(chain => chain.status === 'done').length
-          const sessionCount = chains.reduce((sum, chain) => sum + (chain.sessions ?? 0), 0)
-          const runningSessions = chains.reduce((sum, chain) => sum + sessionsOf(chain).filter(session => session.running).length, 0)
-          const featureTotal = chains.reduce((sum, chain) => sum + (chain.featuresTotal ?? 0), 0)
-          const featureDone = chains.reduce((sum, chain) => sum + (chain.featuresDone ?? 0), 0)
-          const partial = chains.reduce((sum, chain) => sum + (chain.coveragePartial ?? 0), 0)
-          const peak = chains.reduce((max, chain) => Math.max(max, ...sessionsOf(chain).map(session => session.peakRatio ?? 0)), 0)
-
-          /** The chain a session belongs to, among the listed chains. */
-          const chainOfSession = sessionId => chains.find(chain => sessionsOf(chain).some(session => session.sessionId === sessionId))
-          const waiting = new Set(decisions.map(decision => decision.sessionId).filter(id => typeof id === 'string'))
-          // Sessions of deleted chains still surface approvals; tag them so the
-          // attention list never looks like an ownerless pending request.
-          const deletedSessions = new Map()
-          for (const item of deleted) {
-            for (const sessionId of Array.isArray(item.sessions) ? item.sessions : []) {
-              if (!deletedSessions.has(sessionId)) deletedSessions.set(sessionId, item)
-            }
+          const inbox = rpBuildItems(chains, details, decisions)
+          const chainsById = new Map(chains.map(chain => [chain.chainId, chain]))
+          const selectedChain = selectedId === null || selectedId === undefined ? null : (chainsById.get(selectedId) ?? null)
+          const selectedDetail = selectedId === null || selectedId === undefined ? null : (details[selectedId] ?? null)
+          const ctx = {
+            chains, details, deleted, inbox, decisions, chainsById, busy, error, actionError, flash, loading,
+            featureFilter, featureSearch, trust, finishEvidence, recordsSub, endedOpen, refreshing,
+            view, selectedId, selectedChain, selectedDetail, tab, drawer, modal,
+            act,
+            actRaw: (endpoint, args) => act(endpoint, args),
+            openChain,
+            openSession,
+            openTab: (next) => { setTab(next); setDrawer(null) },
+            openRecords: (sub) => { setRecordsSub(sub); setTab('records') },
+            setView: (next) => { setView(next); setDrawer(null); setModal(null) },
+            setRecordsSub,
+            setEndedOpen,
+            setDrawer,
+            setModal,
+            setFilter: setFeatureFilter,
+            setSearch: setFeatureSearch,
+            setTrust,
+            setFinishEvidence,
+            setActionError,
+            refreshNow,
+            say,
+            itemsOfChain: (chainId) => inbox.filter(item => item.chainId === chainId),
+            statusOf: (chain) => rpChainStatus(chain, details[chain.chainId] ?? null, inbox.filter(item => item.chainId === chain.chainId)),
+            afterDelete: () => { setView('inbox'); setDrawer(null) },
+            afterRestore: (chainId) => { setView('inbox') },
           }
 
-          // Everything that is waiting on a human, most actionable first.
-          const attention = []
-          for (const decision of decisions) {
-            const owner = typeof decision.sessionId === 'string' ? chainOfSession(decision.sessionId) : undefined
-            const gone = typeof decision.sessionId === 'string' ? deletedSessions.get(decision.sessionId) : undefined
-            attention.push({
-              key: decision.key,
-              tone: 'warn',
-              kind: decision.kind === 'approval' ? t('attnApproval') : t('attnQuestion'),
-              text: decision.title || decision.detail || '',
-              meta: [
-                gone === undefined ? null : t('deletedChainTag'),
-                owner?.title ?? gone?.title,
-                shortId(decision.sessionId),
-                decision.detail,
-              ].filter(part => typeof part === 'string' && part.length > 0).join(' / '),
-              action: typeof decision.sessionId === 'string' ? { label: t('openSession'), run: () => openSession(decision.sessionId) } : null,
-            })
-          }
-          for (const chain of chains) {
-            if (chain.launchPending === true) {
-              attention.push({
-                key: `launch:${chain.chainId}`,
-                tone: 'warn',
-                kind: t('attnLaunch'),
-                text: chain.objective ?? '',
-                meta: chain.title ?? '',
-                action: { label: t('attnLaunchGo'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.blocker !== null && chain.blocker !== undefined) {
-              attention.push({
-                key: `blocker:${chain.chainId}`,
-                tone: chain.blocker.kind === 'external' ? 'error' : 'warn',
-                kind: label('blocker', chain.blocker.kind),
-                text: chain.blocker.action ?? '',
-                meta: [chain.title, chain.blocker.who].filter(part => typeof part === 'string' && part.length > 0).join(' / '),
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.tamper !== null && chain.tamper !== undefined) {
-              attention.push({
-                key: `tamper:${chain.chainId}`,
-                tone: 'error',
-                kind: t('attnTamper'),
-                text: (chain.tamper.files ?? []).join(', '),
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.pausedBy === 'review-failed') {
-              attention.push({
-                key: `review:${chain.chainId}`,
-                tone: 'error',
-                kind: t('attnReview'),
-                text: chain.lastError ?? '',
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.status === 'awaiting_acceptance') {
-              attention.push({
-                key: `accept:${chain.chainId}`,
-                tone: 'warn',
-                kind: t('attnAccept'),
-                text: chain.objective ?? '',
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if ((chain.commandsPending ?? 0) > 0) {
-              attention.push({
-                key: `commands:${chain.chainId}`,
-                tone: 'warn',
-                kind: t('attnCommands'),
-                text: t('attnCommandsCount').replace('{count}', String(chain.commandsPending)),
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.writeFault !== null && chain.writeFault !== undefined) {
-              attention.push({
-                key: `write-fault:${chain.chainId}`,
-                tone: 'error',
-                kind: t('attnWriteFault'),
-                text: writeFaultText(chain.writeFault).split('\n')[0],
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.sourcesView?.needsConfirm != null) {
-              attention.push({
-                key: `sources:${chain.chainId}`,
-                tone: 'warn',
-                kind: t('attnSources'),
-                text: `${chain.sourcesView.set ?? ''} · ${chain.sourcesView.total ?? 0}`,
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) {
-              attention.push({
-                key: `defaults:${chain.chainId}`,
-                tone: 'warn',
-                kind: t('attnDefaults'),
-                text: chain.projectDefaultsPending.file ?? '',
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            for (const [field, kindKey] of [['verifyProposalsPending', 'attnVerifyProposal'], ['sourceReleasesPending', 'attnSourceRelease'], ['reviewDisputesPending', 'attnDisputes'], ['rulingsPendingUserVisible', 'attnRulings']]) {
-              if ((chain[field] ?? 0) > 0) {
-                attention.push({
-                  key: `${field}:${chain.chainId}`,
-                  tone: 'warn',
-                  kind: t(kindKey),
-                  text: `${chain[field]}`,
-                  meta: chain.title ?? '',
-                  action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-                })
-              }
-            }
-            const blockedWorkers = sessionsOf(chain).filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)
-            if (blockedWorkers.length > 0) {
-              attention.push({
-                key: `worker-blockers:${chain.chainId}`,
-                tone: 'warn',
-                kind: t('attnWorkerBlocker'),
-                text: blockedWorkers.map(session => shortId(session.sessionId)).join(', '),
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-            if (errorOf(chain) !== null) {
-              attention.push({
-                key: `error:${chain.chainId}`,
-                tone: 'error',
-                kind: t('attnError'),
-                text: errorOf(chain),
-                meta: chain.title ?? '',
-                action: { label: t('viewChain'), run: () => focusChain(chain.chainId) },
-              })
-            }
-          }
+          let main = null
+          if (view === 'settings') main = rpSettingsPage(ctx)
+          else if (view === 'trash') main = rpTrashPage(ctx)
+          else if (view === 'chain') {
+            if (selectedChain !== null && selectedDetail !== null) {
+              main = h('div', { className: 'rp-page' },
+                ...rpBanners(ctx),
+                rpChainPage(ctx, selectedChain, selectedDetail),
+              )
+            } else main = rpChainLoading(ctx, selectedChain, selectedDetail)
+          } else main = rpInboxPage(ctx)
 
-          const kpis = [
-            { label: t('statChains'), value: chains.length, sub: `${active} ${t('statActive')} / ${doneChains} ${t('statDone')}`, tone: 'brand' },
-            { label: t('statAttention'), value: attention.length, sub: `${paused} ${t('statPaused')}`, tone: attention.length > 0 ? 'warn' : 'success' },
-            { label: t('statProgress'), value: `${featureDone}/${featureTotal}`, sub: partial > 0 ? `${partial} ${t('partialCoverage')}` : '', tone: 'business' },
-            { label: t('statSessions'), value: sessionCount, sub: `${runningSessions} ${t('statRunning')}`, tone: 'brand' },
-            { label: t('statContext'), value: `${pct(peak)}%`, sub: t('statContextSub'), tone: toneOf(peak) },
-          ]
-
-          const filters = [
-            { id: 'all', label: t('filterAll'), count: chains.length },
-            { id: 'active', label: t('statActive'), count: active },
-            { id: 'stopped', label: t('statPaused'), count: paused },
-            { id: 'done', label: t('statDone'), count: doneChains },
-          ]
-          const needleText = needle.trim().toLowerCase()
-          const shown = chains.filter((chain) => {
-            if (needleText !== '' && ![chain.title, chain.objective, chain.cwd].some(text => typeof text === 'string' && text.toLowerCase().includes(needleText))) return false
-            if (filter === 'active') return isActive(chain)
-            if (filter === 'stopped') return chain.status === 'paused' || chain.status === 'failed'
-            if (filter === 'done') return chain.status === 'done'
-            return true
-          })
-          const chainWaits = chain => sessionsOf(chain).some(session => waiting.has(session.sessionId))
-          const selectedChain = chains.find(chain => chain.chainId === selectedId) ?? null
-          const selectedCost = selectedChain?.estimatedCnyNano ?? 0
-
-          return h('div', { className: 'relay-page' },
-            h('style', { 'data-plugin': 'longtask-relay' }, CSS),
-            h('div', { className: 'relay-scroll' },
-              h('div', { className: 'relay-content' },
-                h('div', { className: 'relay-head' },
-              h('div', { className: 'relay-head-main' },
-                    h('div', { className: 'relay-brand' },
-                      h('span', { className: 'relay-brand-mark', 'aria-hidden': true }, h(RelayIcon, { size: 18 })),
-                      h('h2', { className: 'relay-title' }, t('panel')),
-                    ),
-                    // The chain / trash switch belongs to the title line: it
-                    // changes what the whole page lists, so it must not cost a
-                    // row of its own above the first card.
-                    h('div', { className: 'relay-panel-tabs' },
-                      h(Seg, {
-                        options: [
-                          { id: 'chains', label: t('chains'), count: chains.length },
-                          { id: 'deleted', label: t('recentlyDeleted'), count: deleted.length },
-                        ],
-                        value: panelView,
-                        onChange: setPanelView,
-                      }),
-                    ),
-                    balance === null || balance.length === 0
-                      ? null
-                      : h('span', { className: 'relay-head-stat', title: t('balanceLabel') },
-                        h('span', { className: 'relay-head-stat-label' }, t('balanceLabel')),
-                        balance.map(item => h('span', { key: item.currency }, item.text))),
-                    selectedChain !== null
-                      ? h('span', { className: 'relay-head-stat', title: t('costHint') },
-                        h('span', { className: 'relay-head-stat-label' }, t('chainCostLabel')),
-                        h('span', {}, selectedCost > 0
-                          ? formatCny(selectedCost)
-                          : ((selectedChain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord'))))
-                      : null,
-                  ),
-                  h('div', { className: 'relay-head-actions' },
-                    updateNote !== null
-                      ? h('span', { className: 'relay-version', title: updateNote }, updateNote)
-                      : update === null
-                        ? h('span', { className: 'relay-version' }, t('checkingUpdate'))
-                        : h('span', { className: 'relay-version' }, `v${update.currentVersion ?? PLUGIN_VERSION}`),
-                    h(IconButton, { label: t('refresh'), busy: refreshing, onClick: () => { void refreshNow() } }, h(RefreshIcon)),
-                    h(IconButton, { label: t('openPluginPage'), onClick: openPluginPage }, h(SlidersIcon)),
-                  ),
-                ),
-                update !== null && update.available
-                  ? h('section', { className: 'relay-card is-update' },
-                    h('div', { className: 'relay-update' },
-                      h('span', { className: 'relay-update-text' },
-                        t('updateBanner')
-                          .replace('{current}', update.currentVersion ?? '?')
-                          .replace('{latest}', update.latestVersion ?? '?')),
-                      updateNote === null
-                        ? null
-                        : h('span', { className: 'relay-version' }, updateNote),
-                      h('button', {
-                        type: 'button',
-                        className: 'relay-btn is-primary',
-                        disabled: updateBusy,
-                        title: t('updateHint'),
-                        onClick: () => { void runUpdate() },
-                      }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
-                    ),
-                  )
-                  : null,
-                h(DeleteNotice, {
-                  notice,
-                  busy,
-                  onUndo: restoreDeleted,
-                  onViewTrash: () => setPanelView('deleted'),
-                  onDismiss: () => setNotice(null),
-                }),
-                panelView === 'deleted'
-                  ? h(RecentlyDeleted, {
-                    items: deleted,
-                    busy,
-                    onRestore: restoreDeleted,
-                    onPurge: purgeDeleted,
-                  })
-                  : h(React.Fragment, null,
-                error === null ? null : h('div', { className: 'relay-error' }, `${t('failed')}: ${error}`),
-                actionError === null ? null : h('div', { className: 'relay-error', role: 'alert' },
-                  h('span', { style: { flex: 1, minWidth: 0 } }, `${t('actionFailed')}: ${actionError}`),
-                  h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => setActionError(null) }, t('dismiss')),
-                ),
-                attention.length === 0 ? null : h('section', { className: 'relay-card is-attn' },
-                  h(CardTitle, { sub: String(attention.length) }, t('attention')),
-                  h('ul', { className: 'relay-attn' }, attention.map((item) => {
-                    // The whole row is the action: five identical "view chain"
-                    // buttons repeated the same command five times and pushed
-                    // the text column narrow.
-                    const body = [
-                      h('span', { key: 'kind', className: 'relay-attn-kind' }, item.kind),
-                      h('span', { key: 'main', className: 'relay-attn-main' },
-                        h('span', { className: 'relay-attn-text', title: item.text }, item.text),
-                        item.meta === '' ? null : h('span', { className: 'relay-attn-meta' }, item.meta),
-                      ),
-                    ]
-                    return h('li', { key: item.key, className: `relay-attn-item is-${item.tone}` },
-                      item.action === null
-                        ? h('div', { className: 'relay-attn-row' }, body, h('span', { className: 'relay-attn-go' }))
-                        : h('button', {
-                          type: 'button',
-                          className: 'relay-attn-row is-action',
-                          title: item.action.label,
-                          onClick: item.action.run,
-                        }, body, h('span', { className: 'relay-attn-go', 'aria-hidden': true }, '›')),
-                    )
-                  })),
-                ),
-                chains.length === 0 ? null : h(Kpis, { items: kpis }),
-                loading && chains.length === 0 ? h('div', { className: 'relay-text' }, t('loading')) : null,
-                // A failed read leaves no chains to show either, but the guide
-                // would then invite the reader to start a chain the Host never
-                // said was missing.
-                !loading && error === null && chains.length === 0
-                  ? deleted.length > 0
-                    ? h(NoLiveChains, { count: deleted.length })
-                    : h('section', { className: 'relay-card' }, h(EmptyState))
-                  : null,
-                chains.length === 0 ? null : h('div', { className: 'relay-split', ref: splitRef },
-                  h('section', { className: 'relay-card relay-rail' },
-                    h(CardTitle, { sub: String(chains.length) }, t('chains')),
-                    h('div', { className: 'relay-rail-tools' },
-                      h(Seg, { options: filters, value: filter, onChange: setFilter }),
-                      chains.length > 5
-                        ? h('input', {
-                          className: 'relay-input',
-                          type: 'search',
-                          value: needle,
-                          placeholder: t('filterChains'),
-                          'aria-label': t('filterChains'),
-                          onChange: event => setNeedle(event.target.value),
-                        })
-                        : null,
-                    ),
-                    shown.length === 0
-                      ? h('div', { className: 'relay-text', style: { padding: '0 4px 4px' } }, t('filterEmpty'))
-                      : h('ul', { className: 'relay-rows' }, shown.map(chain => h(ChainRow, {
-                        key: chain.chainId,
-                        chain,
-                        selected: chain.chainId === selectedId,
-                        onSelect: select,
-                        waiting: chainWaits(chain),
-                      }))),
-                  ),
-                  detail === null || detail.chain?.chainId !== selectedId
-                    ? h('section', { className: 'relay-card' },
-                      h(CardTitle, {}, selectedId === null ? t('selectChain') : t('loading')),
-                      h('div', { className: 'relay-text' }, selectedId === null ? t('selectChainBody') : t('loadingDetail')),
-                    )
-                    : h(ChainDetail, {
-                      key: selectedId,
-                      detail,
-                      onAct: act,
-                      busy,
-                      waiting,
-                      section,
-                      setSection,
-                      deleteArmed,
-                      setDeleteArmed,
-                    }),
-                ),
-                  ),
-              ),
+          return h('div', { className: 'rp-app' },
+            h('style', { 'data-plugin': 'longtask-relay' }, `${CSS}\n${RP_CSS}`),
+            h('div', { className: 'rp-shell' },
+              rpRail(ctx),
+              h('main', { className: 'rp-main', 'data-refreshing': refreshing ? 'true' : undefined }, main),
             ),
+            rpDrawer(ctx),
+            rpModal(ctx),
           )
         }
 
