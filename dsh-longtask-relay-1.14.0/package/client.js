@@ -3194,7 +3194,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
         }
         const RP_CSS = `.rp-app, .rp-app * { box-sizing: border-box; }
 .rp-app { font-family: var(--font); font-size: 13.5px; line-height: 1.55; color: var(--text); -webkit-font-smoothing: antialiased; }
-.rp-app button, .rp-app input, .rp-app textarea, .rp-app select { font: inherit; }
+:where(.rp-app) :where(button, input, textarea, select) { font: inherit; }
 .rp-app input, .rp-app textarea, .rp-app select { color: inherit; }
 .rp-app button { cursor: pointer; }
 .rp-app ::selection { background: color-mix(in srgb, var(--accent) 25%, transparent); }
