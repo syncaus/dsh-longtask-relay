@@ -432,6 +432,7 @@ function boot(options = {}) {
   for (const key of ['rpGateDone', 'rpGateReview', 'rpGateFinal', 'rpHumanConfirm', 'rpNeedKnow', 'rpVerifySettings', 'acceptChain', 'rpRejectButton']) {
     assert.ok(text.includes(key), `the acceptance tab must show ${key}`)
   }
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-problems-card')), 'the acceptance page renders the redesigned report-problem / defect card')
   const confirm = findButtons(tree, 'acceptChain')[0]
   assert.ok(confirm, 'human confirmation offers accept')
   confirm.props.onClick()
@@ -496,11 +497,14 @@ function boot(options = {}) {
   await trashApp.react.settle(trashPanel.component, {})
   assert.ok(trashApp.calls.includes('relay/restoreChain'), 'restore reaches the Host')
 
-  // settings hosts the existing configuration editor
+  // settings hosts the configuration editor in the new grouped layout
   let settingsTree = await app.react.settle(panel.component, {})
   findButtons(settingsTree, 'rpSettings')[0].props.onClick()
   settingsTree = await app.react.settle(panel.component, {})
-  assert.ok(nodesOf(settingsTree).some(node => typeof node.type === 'function' && node.type.name === 'PluginConfigCard'), 'the settings page embeds the configuration editor')
+  assert.ok(nodesOf(settingsTree).some(node => typeof node.type === 'function' && node.type.name === 'RpSettingsForm'), 'the settings page embeds the redesigned configuration editor')
+  for (let i = 0; i < 3; i += 1) await new Promise(resolve => setImmediate(resolve))
+  settingsTree = await app.react.settle(panel.component, {})
+  assert.ok(nodesOf(settingsTree).filter(node => hasClass(node, 'rp-sg')).length > 0, 'the settings editor renders grouped settings cards')
 }
 
 const flush = async (rounds = 5) => { for (let i = 0; i < rounds; i += 1) await new Promise(resolve => setImmediate(resolve)) }
@@ -767,6 +771,28 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(rows.length, 3, 'the watch filter includes verify-failed, reviewing and text-only features')
   const rowText = collectText(tree).join('')
   assert.ok(rowText.includes('F002') && rowText.includes('F003') && rowText.includes('F004') && !rowText.includes('pending partial'), 'watch filtering keeps the attention features only')
+}
+{
+  const planning = {
+    chains: [{
+      chainId: 'chain-plan', status: 'planning', title: 'cluster demo', objective: 'ship it in parallel',
+      featuresTotal: 3, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+      currentSessionId: 'session-plan', mode: 'cluster', launchPending: true, sessions: 1, cwd: 'D:/demo',
+    }],
+  }
+  const app = boot({ planning: true, chains: planning })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  await flush()
+  tree = await app.react.settle(panel.component, {})
+  collectText(tree)
+  const cards = nodesOf(tree).filter(node => hasClass(node, 'rp-group-card'))
+  assert.equal(cards.length, 2, 'the planning workspace renders one new-style group card per proposed group')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-plan-workspace')), 'the planning workspace uses the new layout')
+  assert.ok(!nodesOf(tree).some(node => hasClass(node, 'relay-launch-card')), 'the legacy launch card is no longer rendered by the new panel')
 }
 
 console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, default landing, update placement, the 「做到哪了」 progress grid, feature attention filter and inline acceptance, feature drawer, acceptance gates and confirmation, recycle bin, settings and the records directory with separate markdown, rulings, audit and session pages; actions reach the Host with the right arguments')

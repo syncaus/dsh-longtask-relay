@@ -1945,6 +1945,12 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpGroup": "并行组",
           "rpGoFeatures": "去功能页处理",
           "rpHeaderPendingPartial": "部分验证待接受 {n}",
+          "edit": "编辑",
+          "rpWaiting": "待启动",
+          "launchSharedNote": "共用当前工作目录，改动直接落在工作区",
+          "mainSessionSelf": "主会话自己做",
+          "mergedLabel": "已合并",
+          "rpMergeConflict": "合并冲突",
           "rpInboxCount": "{n} 件需要你处理或验收。",
           "rpTierAct": "要你处理",
           "rpTierAccept": "等你验收",
@@ -2576,6 +2582,12 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpGroup": "Group",
           "rpGoFeatures": "Open features",
           "rpHeaderPendingPartial": "Partial proof pending {n}",
+          "edit": "Edit",
+          "rpWaiting": "Waiting",
+          "launchSharedNote": "Shares the current workspace; edits land directly in it",
+          "mainSessionSelf": "Main session",
+          "mergedLabel": "Merged",
+          "rpMergeConflict": "Merge conflict",
           "rpInboxCount": "{n} items need your action or acceptance. ",
           "rpTierAct": "Needs you",
           "rpTierAccept": "Awaiting acceptance",
@@ -3805,6 +3817,23 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-problem-form { display: flex; align-items: center; gap: 8px; }
 .rp-problem-input { flex: 1; min-width: 0; width: auto; }
 .rp-settings-version { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.rp-settings-form { padding-bottom: 12px; }
+.rp-settings-form .rp-sg:first-of-type { margin-top: 14px; }
+.rp-settings-form .rp-set-ctl .rp-text-input { width: min(280px, 42vw); }
+.rp-settings-form .rp-set-ctl .rp-num-input { width: 96px; }
+.rp-settings-form [aria-invalid="true"] { border-color: var(--red); }
+.rp-set-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-md); z-index: 5; }
+.rp-verify-settings-row { flex-wrap: wrap; }
+.rp-verify-settings-row .rp-vs-input { flex: 1; min-width: 140px; width: auto; }
+.rp-verify-settings-row .rp-btn { flex: none; }
+.rp-plan-workspace { margin-top: 4px; }
+.rp-plan-actions .rp-hint { max-width: 280px; white-space: normal; text-align: right; }
+.rp-gc-iso { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.rp-gf-select { width: auto; min-width: 92px; max-width: 148px; padding: 2px 6px; font-size: 11.5px; }
+.rp-group-card .rp-card-foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+.rp-group-card .rp-gc-feats .rp-gf-row .rp-ico { color: var(--green); }
+.rp-verify-settings-row .rp-vs-code { color: var(--text); }
+.rp-verify-settings-row .rp-link-btn { flex: none; font-size: 11.5px; }
 
 /* ───────── drawer ───────── */
 .rp-drawer-scrim { position: absolute; inset: 0; z-index: 40; background: rgba(0, 0, 0, .55); }
@@ -5753,9 +5782,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return () => clearTimeout(timer)
           }, [armed])
           if (proposed.length === 0) {
-            return h('section', { className: 'relay-card' },
-              h(CardTitle, { icon: true }, t('launchTitle')),
-              h('div', { className: 'relay-text' }, t('launchPlanning')),
+            return h('section', { className: 'rp-card' },
+              h('div', { className: 'rp-overline' }, t('launchTitle')),
+              h('div', { className: 'rp-hint', style: { marginTop: '4px' } }, t('launchPlanning')),
             )
           }
           const limit = detail.maxClusterSessions ?? 4
@@ -5783,7 +5812,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const conflicts = launchConflictRows(judged)
           const waiting = new Map((Array.isArray(judged?.waiting) ? judged.waiting : []).map(item => [item.index, item.waitsFor ?? []]))
           const picker = (featureId, value) => h('select', {
-            className: 'relay-input',
+            className: 'rp-text-input rp-gf-select',
             value,
             disabled: busy,
             'aria-label': `${featureId} ${t('launchGroupPicker')}`,
@@ -5793,9 +5822,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('option', { value: 'keep' }, t('launchKept')),
             groups.length < limit ? h('option', { value: 'new' }, t('launchNewGroup')) : null,
           )
-          const featureLine = (featureId, value) => h('div', { key: featureId, className: 'relay-launch-feature' },
-            h('span', { className: 'relay-mono' }, featureId),
-            h('span', {}, titleOf(featureId)),
+          const featureLine = (featureId, value) => h('div', { key: featureId, className: 'rp-gf-row' },
+            h('span', { className: 'rp-gf-fid' }, featureId),
+            h('span', { className: 'rp-gf-title', title: titleOf(featureId) }, titleOf(featureId)),
             picker(featureId, value),
           )
           const startLabel = sharedCount > 0 ? `${t('launchGo')} ${sharedCount} ${t('launchSessions')}` : t('launchGo')
@@ -5809,7 +5838,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           })))
           const askText = sharedCount > 0 ? t('launchDockConfirm').replace('{n}', String(sharedCount)) : t('launchConfirmAsk')
           return h('section', {
-            className: 'relay-card relay-launch-card',
+            className: 'rp-plan-workspace',
             onKeyDown: (event) => {
               if (event.key === 'Escape' && armed) {
                 event.stopPropagation()
@@ -5817,17 +5846,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               }
             },
           },
-            h('div', { className: 'relay-launch-top' },
-              h('div', { className: 'relay-launch-top-main' },
-                h('div', { className: 'relay-launch-top-title' }, t('launchTitle')),
-                h('div', { className: 'relay-launch-top-sub' }, `${groups.length} ${t('launchGroupsUnit')} · ${grouped.size} ${t('launchFeaturesUnit')} · ${sharedCount} ${t('launchSessions')}`),
-              ),
+            h('div', { className: 'rp-plan-head' },
+              h('div', {},
+                h('div', { className: 'rp-plan-summary' }, t('launchTitle')),
+                h('div', { className: 'rp-plan-sub' }, `${groups.length} ${t('launchGroupsUnit')} · ${grouped.size} ${t('launchFeaturesUnit')} · ${sharedCount} ${t('launchSessions')}`),
+                h('div', { className: 'rp-hint', style: { marginTop: '4px' } }, edited ? t('launchLocalNote') : t('launchNote'))),
+              h('div', { className: 'rp-plan-actions' },
               armed
-                ? h('div', { className: 'relay-launch-confirm' },
-                  h('span', { className: 'relay-launch-ask', 'aria-live': 'polite' }, askText),
+                ? h(React.Fragment, {},
+                  h('span', { className: 'rp-hint rp-amber-text', 'aria-live': 'polite' }, askText),
                   h('button', {
                     type: 'button',
-                    className: 'relay-btn is-cta',
+                    className: 'rp-btn rp-btn-primary',
                     autoFocus: true,
                     disabled: busy || !canLaunch,
                     onClick: () => {
@@ -5837,31 +5867,25 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                         .finally(() => setLaunching(false))
                     },
                   }, launching ? t('launchStarting') : t('launchConfirm')),
-                  h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: () => setArmed(false) }, t('cancel')))
-                : h('div', { className: 'relay-launch-actions' },
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn is-cta',
-                    disabled: !canLaunch,
-                    title: issues.length > 0 ? launchIssueText(issues[0], groupName) : undefined,
-                    onClick: () => setArmed(true),
-                  }, launching ? t('launchStarting') : startLabel),
-                  h('span', { className: 'relay-launch-note' }, edited ? t('launchLocalNote') : t('launchNote'))),
+                  h('button', { type: 'button', className: 'rp-btn rp-btn-secondary', disabled: busy, onClick: () => setArmed(false) }, t('cancel')))
+                : h('button', {
+                  type: 'button',
+                  className: 'rp-btn rp-btn-primary',
+                  disabled: !canLaunch,
+                  title: issues.length > 0 ? launchIssueText(issues[0], groupName) : undefined,
+                  onClick: () => setArmed(true),
+                }, launching ? t('launchStarting') : startLabel)),
             ),
-            typeof plan.note === 'string' && plan.note.length > 0 ? h('p', { className: 'relay-text' }, plan.note) : null,
+            typeof plan.note === 'string' && plan.note.length > 0 ? h('p', { className: 'rp-card-why' }, plan.note) : null,
             current !== null && current.failed === true
-              ? h('div', { className: 'relay-blocker is-code' }, h('span', { className: 'relay-blocker-text' }, t('launchCheckFailed')))
+              ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, t('launchCheckFailed')))
               : null,
-            issues.map((issue, index) => h('div', { key: `issue:${index}`, className: 'relay-blocker is-external' },
-              h('span', { className: 'relay-blocker-kind' }, t('launchRefused')),
-              h('span', { className: 'relay-blocker-text' }, launchIssueText(issue, groupName)),
-            )),
-            conflicts.map(conflict => h('div', { key: conflict.key, className: 'relay-blocker is-code' },
-              h('span', { className: 'relay-blocker-kind' }, t(conflict.kind)),
-              h('span', { className: 'relay-blocker-text' }, conflict.text),
-            )),
+            issues.length > 0 ? h('div', { className: 'rp-notice rp-red' }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' },
+              ...issues.map((issue, index) => h('div', { key: `issue:${index}` }, `${t('launchRefused')}：${launchIssueText(issue, groupName)}`)))) : null,
+            conflicts.length > 0 ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' },
+              ...conflicts.map(conflict => h('div', { key: conflict.key }, `${t(conflict.kind)}：${conflict.text}`)))) : null,
             judged?.storage && typeof judged.storage === 'object'
-              ? h('div', { className: 'relay-text' },
+              ? h('div', { className: 'rp-hint', style: { marginBottom: '8px' } },
                 `${t('storageTitle')}: ${judged.storage.warning ?? t('storageInfo')
                   .replace('{available}', String(judged.storage.available ?? 0))
                   .replace('{free}', String(((judged.storage.free ?? 0) / 1024 ** 3).toFixed(1)))
@@ -5869,29 +5893,32 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   .replace('{reserve}', String(judged.storage.reserve ?? 0))}`)
               : null,
             Array.isArray(judged?.shareable) && judged.shareable.length > 0
-              ? h('div', { className: 'relay-text' }, t('storageShareable').replace('{groups}', judged.shareable.join(', ')))
+              ? h('div', { className: 'rp-hint', style: { marginBottom: '8px' } }, t('storageShareable').replace('{groups}', judged.shareable.join(', ')))
               : null,
-            groups.map((group, index) => h('div', { key: group.id, className: 'relay-launch-group' },
-              h('div', { className: 'relay-launch-head' },
-                h('span', { className: 'relay-launch-name' }, group.title),
-                h(Seg, {
-                  options: [{ id: 'shared', label: t('launchShared') }, { id: 'worktree', label: t('launchWorktree') }],
-                  value: group.isolation,
-                  onChange: next => isolate(group.id, next),
-                }),
-                group.isolation === 'worktree' ? h('span', { className: 'relay-tag' }, t('launchWorktreeNote')) : null,
-                waiting.has(index)
-                  ? h('span', { className: 'relay-chip' }, `${t('launchWaitsFor')} ${waiting.get(index).join(', ')} ${t('launchWaitsNote')}`)
-                  : null,
+            h('div', { className: 'rp-group-grid' }, groups.map((group, index) => h('div', { key: group.id, className: `rp-group-card${waiting.has(index) ? ' rp-waiting' : ''}` },
+              h('div', { className: 'rp-gc-head' },
+                h('span', { className: 'rp-gc-id' }, group.id ?? `G${index + 1}`),
+                h('span', { className: 'rp-gc-title' }, group.title),
+                waiting.has(index) ? h('span', { className: 'rp-gc-state' }, t('rpWaiting')) : null,
               ),
-              typeof group.reason === 'string' && group.reason.length > 0 ? h('div', { className: 'relay-text' }, group.reason) : null,
-              group.features.map(featureId => featureLine(featureId, group.id)),
-            )),
+              h('div', { className: 'rp-gc-iso' },
+                h('div', { className: 'rp-iso-toggle', role: 'group', 'aria-label': t('launchTitle') },
+                  ['shared', 'worktree'].map(mode => h('button', {
+                    key: mode, type: 'button', className: group.isolation === mode ? 'rp-on' : '', 'aria-pressed': group.isolation === mode, disabled: busy,
+                    onClick: () => isolate(group.id, mode),
+                  }, t(mode === 'shared' ? 'launchShared' : 'launchWorktree')))),
+                h('div', { className: 'rp-hint', style: { marginTop: '5px' } }, group.isolation === 'worktree' ? t('launchWorktreeNote') : t('launchSharedNote'))),
+              typeof group.reason === 'string' && group.reason.length > 0 ? h('div', { className: 'rp-hint', style: { marginTop: '6px' } }, group.reason) : null,
+              h('div', { className: 'rp-gc-feats' }, group.features.map(featureId => featureLine(featureId, group.id))),
+              waiting.has(index) ? h('div', { className: 'rp-gc-dep' }, rpIcon('clock', 'sm'), h('span', {}, `${t('launchWaitsFor')} ${waiting.get(index).join(', ')} ${t('launchWaitsNote')}`)) : null,
+            ))),
             kept.length === 0
               ? null
-              : h('div', { className: 'relay-launch-group' },
-                h('div', { className: 'relay-launch-head' }, h('span', { className: 'relay-launch-name' }, t('launchKept'))),
-                kept.map(feature => featureLine(feature.id, 'keep')),
+              : h('div', { className: 'rp-group-main' },
+                h('div', { className: 'rp-group-card' },
+                  h('div', { className: 'rp-gc-head' }, h('span', { className: 'rp-gc-title' }, t('launchKept')), h('span', { className: 'rp-gc-state' }, t('mainSessionSelf'))),
+                  h('div', { className: 'rp-gc-feats' }, kept.map(feature => featureLine(feature.id, 'keep'))),
+                ),
               ),
           )
         }
@@ -5907,8 +5934,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (results.length === 0) return null
           const groups = Array.isArray(plan.groups) ? plan.groups : []
           const features = Array.isArray(detail.features) ? detail.features : []
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, { icon: true, sub: String(results.length) }, t('launchGroupsUnit')),
+          return h('div', { className: 'rp-group-grid' },
             results.map((result) => {
               const group = groups.find(candidate => candidate.id === result.id)
               const groupFeatures = Array.isArray(group?.features) ? group.features : []
@@ -5918,39 +5944,50 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               })
               const worktree = group?.isolation === 'worktree'
               const merged = result.merge?.status === 'merged'
-              return h('div', { key: result.id, className: 'relay-launch-group' },
-                h('div', { className: 'relay-launch-head' },
-                  h('span', { className: 'relay-launch-name' }, group?.title ?? result.id),
+              return h('div', { key: result.id, className: `rp-group-card${result.waiting === true ? ' rp-waiting' : ''}` },
+                h('div', { className: 'rp-gc-head' },
+                  h('span', { className: 'rp-gc-id' }, result.id),
+                  h('span', { className: 'rp-gc-title' }, group?.title ?? result.id),
                   result.waiting === true
-                    ? h('span', { className: 'relay-chip' }, result.waitsForSpace === true && (result.waitsFor ?? []).length === 0
-                      ? t('waitSpace')
-                      : `${t('launchWaitsFor')} ${(result.waitsFor ?? []).join(', ')}`)
+                    ? rpPill(t('rpWaiting'), 'amber')
                     : result.launched === true
-                      ? h('span', { className: 'relay-chip is-success' }, shortId(result.sessionId ?? ''))
-                      : h('span', { className: 'relay-chip is-warn' }, String(result.reason ?? 'not launched')),
-                  h('span', { className: 'relay-tag' }, groupFeatures.join(', ')),
-                  worktree ? h('span', { className: 'relay-tag' }, t('launchWorktree')) : null,
+                      ? rpPill(shortId(result.sessionId ?? '') || t('rpSessionRunning'), 'blue')
+                      : rpPill(String(result.reason ?? t('rpFailed')), 'red'),
+                ),
+                h('div', { className: 'rp-gc-iso' },
+                  h('span', { className: 'rp-hint' }, worktree ? t('launchWorktreeNote') : t('launchSharedNote')),
+                  merged ? rpPill(t('mergedLabel'), 'green') : null,
                   result.merge?.status === 'conflict'
-                    ? h('span', { className: 'relay-chip is-warn' }, `conflict: ${(result.merge.files ?? []).join(', ')}`)
-                    : merged ? h('span', { className: 'relay-chip is-success' }, 'merged') : null,
+                    ? rpPill(`${t('rpMergeConflict')}: ${(result.merge.files ?? []).join(', ')}`, 'red')
+                    : null,
                 ),
                 typeof result.reason === 'string' && result.reason.length > 0 && result.launched !== true
-                  ? h('div', { className: 'relay-text' }, result.reason)
+                  ? h('div', { className: 'rp-hint', style: { marginTop: '6px' } }, result.reason)
                   : null,
-                h('div', { className: 'relay-actions' },
+                result.waiting === true
+                  ? h('div', { className: 'rp-gc-dep' }, rpIcon('clock', 'sm'), h('span', {}, result.waitsForSpace === true && (result.waitsFor ?? []).length === 0
+                    ? t('waitSpace')
+                    : `${t('launchWaitsFor')} ${(result.waitsFor ?? []).join(', ')}`))
+                  : null,
+                h('div', { className: 'rp-gc-feats' }, groupFeatures.map(id => {
+                  const feature = features.find(entry => entry.id === id)
+                  return h('div', { key: id, className: 'rp-gf-row' },
+                    h('span', { className: 'rp-gf-fid' }, id),
+                    h('span', { className: 'rp-gf-title' }, feature?.title ?? ''),
+                    feature?.passes === true ? rpIcon('check', 'sm') : null)
+                })),
+                h('div', { className: 'rp-card-foot' },
+                  h('div', { className: 'rp-card-actions' },
                   worktree && result.launched === true && !merged && typeof onAct === 'function'
-                    ? h(ConfirmButton, {
-                      disabled: busy === true,
-                      confirmLabel: t('confirm'),
-                      onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) },
-                    }, t('mergeGroup'))
+                    ? h(RpConfirmButton, { label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true, onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } })
                     : null,
                   result.launched === false && result.waiting !== true && !taken && typeof onAct === 'function'
-                    ? h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup'))
+                    ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup'))
                     : null,
                   worktree && result.launched === true && !merged && typeof onAct === 'function'
                     ? h(CandidateControl, { chain, result, onAct, busy })
                     : null,
+                  ),
                 ),
               )
             }),
@@ -5968,9 +6005,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const existing = result.candidateReceipt ?? receipt
           if (chain.status !== 'paused' || result.merge?.status === 'merged') return null
           if (existing?.commit && existing.verification === '已批准的命令通过') {
-            return h('div', { className: 'relay-actions' },
-              h('span', { className: 'relay-tag' }, `commit ${String(existing.commit).slice(0, 10)}`),
-              h('span', { className: 'relay-text is-ok' }, String(existing.verification)),
+            return h('div', { className: 'rp-card-actions' },
+              rpPill(`commit ${String(existing.commit).slice(0, 10)}`, 'green'),
+              h('span', { className: 'rp-hint' }, String(existing.verification)),
             )
           }
           const run = async (expected) => {
@@ -5992,25 +6029,21 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           return h(React.Fragment, {},
             existing?.commit
-              ? h('div', { className: 'relay-actions' },
-                h('span', { className: 'relay-tag' }, `commit ${String(existing.commit).slice(0, 10)}`),
-                h('span', { className: 'relay-text is-warn' }, String(existing.verification ?? '')),
+              ? h('div', { className: 'rp-card-actions' },
+                rpPill(`commit ${String(existing.commit).slice(0, 10)}`, 'amber'),
+                h('span', { className: 'rp-hint rp-amber-text' }, String(existing.verification ?? '')),
               )
               : null,
             preview === null
               ? h('button', {
                 type: 'button',
-                className: 'relay-btn is-small',
+                className: 'rp-btn rp-btn-secondary rp-btn-sm',
                 disabled: busy === true || working,
                 onClick: () => { void run() },
               }, existing?.commit ? t('groupCandidateAgain') : t('groupCandidatePreview'))
-              : h('div', { className: 'relay-actions' },
-                h('span', { className: 'relay-tag' }, `${(preview.files ?? []).length} files · ${String(preview.digest ?? '').slice(0, 10)}`),
-                h(ConfirmButton, {
-                  disabled: busy === true || working,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => { void run(preview.digest) },
-                }, t('groupCandidateCommit')),
+              : h('div', { className: 'rp-card-actions' },
+                rpPill(`${(preview.files ?? []).length} files · ${String(preview.digest ?? '').slice(0, 10)}`, 'gray'),
+                h(RpConfirmButton, { label: t('groupCandidateCommit'), confirmLabel: t('confirm'), disabled: busy === true || working, onConfirm: () => { void run(preview.digest) } }),
               ),
           )
         }
@@ -8567,6 +8600,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** Small two-step confirmation in the new button style, for low-frequency group actions. */
+        function RpConfirmButton({ label, confirmLabel, onConfirm, disabled = false, primary = false }) {
+          const [armed, setArmed] = useState(false)
+          useEffect(() => {
+            if (!armed) return undefined
+            const timer = setTimeout(() => setArmed(false), 8000)
+            return () => clearTimeout(timer)
+          }, [armed])
+          const cls = primary ? 'rp-btn rp-btn-primary rp-btn-sm' : 'rp-btn rp-btn-secondary rp-btn-sm'
+          if (!armed) return h('button', { type: 'button', className: cls, disabled, onClick: () => setArmed(true) }, label)
+          return h(React.Fragment, null,
+            h('button', { type: 'button', className: cls, disabled, onClick: () => { setArmed(false); onConfirm() } }, confirmLabel),
+            h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm', disabled, onClick: () => setArmed(false) }, t('cancel')),
+          )
+        }
+
         /** One card for one inbox item. */
         function rpItemCard(item, ctx) {
           item = { ...item, _ctx: ctx }
@@ -8985,7 +9034,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               cards.map(item => rpItemCard(item, ctx)),
             ))
             const hasPlan = detail.launchPlan !== null && detail.launchPlan !== undefined
-            parts.push(h('div', { key: 'plan', className: 'rp-card rp-compat' },
+            parts.push(h('div', { key: 'plan' },
               hasPlan
                 ? [h(LaunchCard, { key: 'launch', chain, detail, onAct: ctx.actRaw, busy: ctx.busy }), h(WaitingGroupsCard, { key: 'groups', chain, detail, onAct: ctx.actRaw, busy: ctx.busy })]
                 : h('div', { className: 'rp-empty-ok', style: { border: 'none', padding: '8px 0' } }, h('span', {}, t('rpPlanningEmpty'))),
@@ -9137,7 +9186,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             (chain.mode === 'cluster' && Array.isArray(detail.launchPlan?.results) && detail.launchPlan.results.length > 0)
               ? h('div', { className: 'rp-section' },
                 h('div', { className: 'rp-section-title' }, h('span', {}, t('rpParallelGroups'))),
-                h('div', { className: 'rp-card rp-compat' }, h(WaitingGroupsCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy })),
+                h(WaitingGroupsCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy }),
               )
               : null,
             continuityCard,
@@ -10108,6 +10157,47 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** One root verification command, editable in place; saving goes through setVerify as before. */
+        function RpVerifySettingRow({ ctx, chainId, slot, labelKey, value, disabled, allowEmpty = false }) {
+          const current = typeof value === 'string' ? value : ''
+          const [editing, setEditing] = useState(false)
+          const [text, setText] = useState(current)
+          useEffect(() => { if (!editing) setText(current) }, [current, editing])
+          const save = async (next) => {
+            const outcome = await ctx.act('relay/setVerify', { chainId, featureId: slot, command: next.trim() })
+            if (outcome?.ok === true) setEditing(false)
+          }
+          return h('div', { className: 'rp-verify-settings-row' },
+            h('span', { className: 'rp-vs-name' }, t(labelKey)),
+            editing
+              ? h(React.Fragment, null,
+                h('input', { className: 'rp-text-input rp-vs-input', value: text, disabled: ctx.busy, 'aria-label': t(labelKey), onChange: event => setText(event.target.value) }),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: ctx.busy || (!allowEmpty && text.trim().length === 0), onClick: () => { void save(text) } }, t('save')),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: ctx.busy, onClick: () => { setText(current); setEditing(false) } }, t('cancel')))
+              : h(React.Fragment, null,
+                h('code', { className: 'rp-vs-code' }, current.trim().length > 0 ? current : t('none')),
+                allowEmpty && current.trim().length > 0
+                  ? h('button', { type: 'button', className: 'rp-link-btn', disabled: disabled, onClick: () => { void save('') } }, t('verifyClearRemote'))
+                  : null,
+                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled, onClick: () => { setEditing(true); setText(current) } }, t('edit'))),
+          )
+        }
+
+        function RpVerifySettings({ ctx, chain, detail }) {
+          const editable = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)
+          const fields = [
+            ['@full', 'verifyFullLabel', detail.verifyFull],
+            ['@fast', 'verifyFastLabel', detail.verifyFast],
+            ['@status', 'verifyStatusLabel', detail.statusCheck],
+            ['@remote', 'verifyRemoteLabel', detail.remoteGate],
+          ]
+          return h('div', { className: 'rp-verify-settings' },
+            fields.map(([slot, key, value]) => h(RpVerifySettingRow, {
+              key: slot, ctx, chainId: chain.chainId, slot, labelKey: key, value, disabled: ctx.busy || !editable, allowEmpty: slot === '@remote',
+            })),
+          )
+        }
+
         function rpAcceptanceTab(ctx, chain, detail) {
           const features = Array.isArray(detail.features) ? detail.features : []
           const total = chain.featuresTotal ?? features.length
@@ -10293,11 +10383,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('div', { className: 'rp-risk-card' }, ...riskItems),
             h('details', { className: 'rp-acc-details' },
               h('summary', {}, rpIcon('chevR', 'sm'), h('span', {}, t('rpVerifySettings'))),
-              h('div', { className: 'rp-details-body rp-compat' },
+              h('div', { className: 'rp-details-body' },
                 editableVerify
-                  ? h(VerifyCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy })
+                  ? h(RpVerifySettings, { ctx, chain, detail })
                   : h('div', { className: 'rp-hint' }, t('rpVerifyLocked')),
-                h(StandingCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy }),
               ),
             ),
             h(RpProblemsCard, { ctx, chain, detail }),
@@ -10470,6 +10559,110 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /* ───────── settings & trash pages ───────── */
+        /** The plugin settings page: same fields, validation and save path as the bundle config card, in the new workbench layout. */
+        function RpSettingsForm({ ctx }) {
+          const [config, setConfig] = useState(() => configCache.value)
+          const [editable, setEditable] = useState(() => configCache.editable)
+          const [error, setError] = useState(null)
+          const [status, setStatus] = useState(null)
+          const [loading, setLoading] = useState(() => configCache.value === null)
+          const [busy, setBusy] = useState(false)
+          const load = useCallback(async () => {
+            try {
+              const value = await call('relay/getConfig')
+              const next = value?.config ?? {}
+              configCache.value = next
+              configCache.editable = value?.editable === true
+              configCache.revision = typeof value?.revision === 'string' ? value.revision : null
+              if (typeof next.wrapupRatio === 'number') thresholds.wrapup = next.wrapupRatio
+              if (typeof next.handoffRatio === 'number') thresholds.handoff = next.handoffRatio
+              setConfig(next)
+              setEditable(configCache.editable)
+              setError(null)
+            } catch (failure) {
+              setError(messageOf(failure))
+            } finally {
+              setLoading(false)
+            }
+          }, [])
+          useEffect(() => { void load() }, [load])
+          if (loading && config === null) return h('div', { className: 'rp-card', style: { marginTop: '14px', padding: '18px' } }, h('div', { className: 'rp-hint' }, t('loading')))
+          if (error !== null) return h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, `${t('failed')}: ${error}`), rpLink(t('refresh'), () => { void load() }))
+          if (config === null) return null
+          const wrapup = typeof config.wrapupRatio === 'number' ? config.wrapupRatio : 0
+          const handoff = typeof config.handoffRatio === 'number' ? config.handoffRatio : 0
+          const disordered = wrapup >= handoff
+          const dirty = JSON.stringify(config) !== JSON.stringify(configCache.value)
+          const setField = (key, value) => { setStatus(null); setConfig(previous => ({ ...(previous ?? {}), [key]: value })) }
+          const save = async () => {
+            if (config === null) return
+            setBusy(true)
+            setStatus(null)
+            const cleaned = { ...config }
+            for (const group of CONFIG_GROUPS) {
+              for (const field of group.fields) {
+                const value = cleaned[field.key]
+                if (field.kind === 'number' || field.kind === 'int') {
+                  if (typeof value !== 'number' || Number.isNaN(value)) delete cleaned[field.key]
+                }
+                if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
+                if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
+              }
+            }
+            try {
+              await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
+              setStatus({ kind: 'ok', text: t('saved') })
+              await load()
+            } catch (failure) {
+              setStatus({ kind: 'error', text: messageOf(failure) })
+            } finally {
+              setBusy(false)
+            }
+          }
+          const control = (field) => {
+            const locked = !editable || busy
+            const id = `rp-set-field-${field.key}`
+            if (field.kind === 'boolean') {
+              return h('label', { className: 'rp-switch' },
+                h('input', { id, type: 'checkbox', role: 'switch', checked: config[field.key] === true, disabled: locked, onChange: event => setField(field.key, event.target.checked) }),
+                h('span', {}))
+            }
+            if (field.kind === 'select') {
+              return h('select', { id, className: 'rp-text-input', value: config[field.key] ?? '', disabled: locked, onChange: event => setField(field.key, event.target.value) },
+                field.options.map(option => h('option', { key: option, value: option }, option)))
+            }
+            const ratioField = field.key === 'wrapupRatio' || field.key === 'handoffRatio'
+            return h('input', {
+              id, className: field.kind === 'text' || field.secret === true ? 'rp-text-input' : 'rp-num-input',
+              type: field.secret === true ? 'password' : field.kind === 'text' ? 'text' : 'number',
+              value: config[field.key] ?? '', step: field.step, min: field.min, max: field.max, disabled: locked,
+              'aria-invalid': ratioField && disordered ? 'true' : undefined,
+              onChange: event => setField(field.key, field.kind === 'text' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value))),
+            })
+          }
+          return h('div', { className: 'rp-settings-form' },
+            disordered ? h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, t('ratioOrder'))) : null,
+            !editable ? h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info', 'sm'), h('div', { className: 'rp-grow' }, t('readonlyHost'))) : null,
+            CONFIG_GROUPS.map(group => h('section', { key: group.title, className: 'rp-sg' },
+              h('div', { className: 'rp-sg-head' }, h('h2', { className: 'rp-sg-title' }, group.title)),
+              group.fields.map(field => h('div', { key: field.key, className: 'rp-set-row' },
+                h('div', { className: 'rp-set-left' },
+                  h('label', { className: 'rp-set-label', htmlFor: `rp-set-field-${field.key}` }, field.label),
+                  field.hint ? h('div', { className: 'rp-set-help' }, field.hint) : null),
+                h('div', { className: 'rp-set-ctl' }, control(field)),
+              )),
+            )),
+            dirty || busy || status !== null
+              ? h('div', { className: 'rp-set-bar' },
+                status === null ? null : h('span', { className: `rp-rulings-note rp-${status.kind === 'ok' ? 'ok' : 'err'}`, role: 'status' }, status.text),
+                h('span', { className: 'rp-spacer' }),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy, onClick: () => { setStatus(null); void load() } }, t('reset')),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: !editable || busy || disordered || !dirty, onClick: () => { void save() } }, t('save')),
+              )
+              : null,
+          )
+        }
+
         function rpSettingsPage(ctx) {
           const update = ctx.update ?? null
           return h('div', { className: 'rp-page' },
@@ -10490,7 +10683,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               : ctx.updateNote
                 ? h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info'), h('div', { className: 'rp-grow' }, ctx.updateNote))
                 : null,
-            h('div', { className: 'rp-compat rp-settings' }, h(PluginConfigCard, { view: 'page', showUpdate: false })),
+            h(RpSettingsForm, { ctx }),
           )
         }
 
