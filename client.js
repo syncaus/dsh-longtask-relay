@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.14.1'
+    const PLUGIN_VERSION = '1.14.2'
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -3296,7 +3296,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-nav-item.rp-active .rp-ico { color: var(--accent); }
 .rp-nav-count {
   margin-left: auto; min-width: 21px; padding: 1px 7px; text-align: center;
-  background: var(--accent-strong); color: #fff; font-size: 11.5px; font-weight: 650;
+  background: var(--amber); color: #241708; font-size: 11.5px; font-weight: 650;
   border-radius: 999px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .rp-nav-count.rp-zero { background: var(--surface-3); color: var(--text-3); }
@@ -3319,8 +3319,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-ci-top { display: flex; align-items: center; gap: 8px; }
 .rp-ci-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ci-chip { flex: none; font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
-.rp-ci-chip.rp-act { color: var(--accent); background: var(--accent-soft); }
-.rp-ci-chip.rp-accept { color: var(--green); background: var(--green-soft); }
+.rp-ci-chip.rp-act { color: var(--amber); background: var(--amber-soft); }
+.rp-ci-chip.rp-accept { color: var(--amber); background: var(--amber-soft); }
 .rp-ci-chip.rp-paused { color: var(--amber); background: var(--amber-soft); }
 .rp-ci-sub { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ci-repo { color: var(--text-3); flex: none; }
@@ -3331,6 +3331,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-ci-bar.rp-done i { background: var(--green); }
 .rp-ci-bar.rp-muted i { background: var(--text-3); }
 .rp-ci-bar.rp-warn i { background: var(--amber); }
+.rp-ci-bar.rp-fail i { background: var(--red); }
 .rp-ci-bar.rp-plan i { background: var(--text-3); }
 .rp-ci-frac { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rp-ci-frac.rp-quiet { font-style: normal; }
@@ -3345,6 +3346,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-rail-foot { border-top: 1px solid var(--border); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 1px; }
 .rp-rail-foot-btn { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; background: none; border: none; border-radius: 8px; color: var(--text-2); font-size: 12.5px; text-align: left; }
 .rp-rail-foot-btn:hover { background: var(--surface-3); color: var(--text); }
+.rp-rail-foot-btn.rp-active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.rp-rail-foot-btn.rp-active .rp-ico { color: var(--accent); }
 .rp-rail-foot-btn .rp-count-quiet { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
 
 /* ───────── main / page ───────── */
@@ -3607,7 +3610,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-fi.rp-run { background: var(--accent-soft); color: var(--accent); }
 .rp-fi.rp-todo { background: var(--surface); border: 1.5px solid var(--border-2); color: transparent; }
 .rp-fi.rp-wait { background: var(--amber-soft); color: var(--amber); }
-.rp-fi.rp-attn { background: var(--amber-soft); color: var(--amber); }
+.rp-fi.rp-attn { background: var(--red-soft); color: var(--red); }
 .rp-fi .rp-ico { width: 11px; height: 11px; stroke-width: 2.2; }
 .rp-fi.rp-todo .rp-ico { display: none; }
 .rp-fid-cell { flex: none; width: 34px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
@@ -3615,6 +3618,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-fcoverage { flex: none; width: 112px; display: flex; justify-content: flex-start; }
 .rp-fnote { flex: none; width: 118px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-fnote.rp-amber { color: var(--amber); font-weight: 550; }
+.rp-fnote.rp-red { color: var(--red); font-weight: 600; }
 .rp-fnote.rp-green { color: var(--green); }
 .rp-fnote.rp-blue { color: var(--accent); font-weight: 550; }
 .rp-fowner { flex: none; width: 62px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; text-align: right; }
@@ -3707,6 +3711,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-rec-item { display: flex; align-items: center; gap: 7px; text-align: left; padding: 6px 9px; border: none; background: none; border-radius: 7px; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .rp-rec-item:hover { background: var(--surface-3); color: var(--text); }
 .rp-rec-item.rp-active { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: var(--shadow-sm); }
+.rp-rec-item.rp-active .rp-ico { color: var(--accent); }
 .rp-records-content { flex: 1; min-width: 0; }
 .rp-rec-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .rp-rec-tools .rp-search-box { margin-left: 0; flex: 1; width: auto; }
@@ -3981,6 +3986,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 /* host additions for the new panel */
 .rp-status-pill.rp-fail { background: var(--red-soft); color: var(--red); }
 .rp-ws-bar.rp-warn i { background: var(--amber); }
+.rp-ws-bar.rp-fail i { background: var(--red); }
 .rp-ico-slot { display: inline-flex; width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--green); }
 .rp-ico-slot.rp-pending { color: var(--text-3); }
 .rp-ico-slot .rp-ico { width: 14px; height: 14px; stroke-width: 2; }
@@ -7864,7 +7870,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (chain.status === 'awaiting_acceptance') {
             const skipped = chain.review?.skipped !== undefined || (chain.review?.outcome !== undefined && chain.review?.outcome !== 'passed' && chain.review?.outcome !== 'uncovered')
-            return { ...base, label: t('rpAwaiting'), pill: 'ok', barCls: 'done', sentence: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), canPause: false }
+            return { ...base, label: t('rpAwaiting'), pill: 'act', barCls: 'done', sentence: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), canPause: false }
           }
           if (chain.status === 'reviewing') {
             const review = chain.review ?? null
@@ -7881,7 +7887,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (chain.status === 'failed') {
             const sentence = errorOf(chain) || chain.pauseReason || chain.lastError || t('rpFailedSentence')
-            return { ...base, label: t('rpFailed'), pill: 'fail', barCls: 'muted', sentence, railSub: sentence, canPause: false, terminal: true }
+            return { ...base, label: t('rpFailed'), pill: 'fail', barCls: 'fail', sentence, railSub: sentence, canPause: false, terminal: true }
           }
           if (chain.status === 'paused') {
             if (chain.pausedBy === 'review-failed') {
@@ -8063,8 +8069,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
           if (feature.passes === true) return partial && !coverageAccepted(feature) ? 'wait' : (partial ? 'partial' : 'pass')
           const attempts = feature.attempts ?? null
-          if (attempts !== null && ((attempts.reviews ?? 0) > 0 || attempts.hold != null)) return 'attn'
           if (feature.reviewPending === true) return 'run'
+          if (attempts !== null && ((attempts.reviews ?? 0) > 0 || (attempts.verifies ?? 0) > 0 || attempts.hold != null)) return 'attn'
+          if (feature.verifyTextOnly === true) return 'attn'
           return 'todo'
         }
 
@@ -8829,14 +8836,65 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
 }
-/* Design restraint: only short state/drawer/modal transitions; no decorative loops or hover bounce. */
-.rp-app *, .rp-app *::before, .rp-app *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; animation-delay: 0s !important; }
-.rp-app .rp-drawer, .rp-app .rp-drawer-scrim, .rp-app .rp-modal, .rp-app .rp-modal-scrim, .rp-app .rp-menu-pop { animation-duration: .15s !important; }
-.rp-app .rp-page, .rp-app .rp-tab-body > *, .rp-app .rp-tier > .rp-card, .rp-app .rp-card, .rp-app .rp-notice, .rp-app .rp-receipt, .rp-app .rp-empty-ok, .rp-app .rp-done-strip, .rp-app .rp-fp-cell, .rp-app .rp-fp-bar, .rp-app .rp-ws-bar i, .rp-app .rp-ci-bar i, .rp-app .rp-status-pill::before, .rp-app .rp-nav-count, .rp-app .rp-tab-dot, .rp-app .rp-fp-run .rp-fp-bar, .rp-app .rp-fp-wait .rp-fp-bar, .rp-app .rp-fp-attn .rp-fp-bar, .rp-app .rp-ci-chip, .rp-app .rp-updated .rp-live-dot { animation: none !important; }
-.rp-app .rp-btn:hover:not(:disabled), .rp-app .rp-btn:active:not(:disabled), .rp-app .rp-icon-btn:hover, .rp-app .rp-icon-btn:active, .rp-app .rp-chain-item:hover, .rp-app .rp-chain-item.rp-active:hover, .rp-app .rp-card:hover, .rp-app .rp-fp-cell:hover, .rp-app .rp-fp-cell:active, .rp-app .rp-frow:hover .rp-fchevron, .rp-app .rp-rec-item:hover, .rp-app .rp-rail-foot-btn:hover, .rp-app .rp-brand-mark:hover { transform: none !important; }
-.rp-app .rp-rec-item:hover { padding-left: 9px !important; }
-.rp-app .rp-menu-item:hover:not(:disabled) { padding-left: 9px !important; }
-.rp-app .rp-card, .rp-app .rp-btn, .rp-app .rp-rec-item, .rp-app .rp-frow .rp-fchevron, .rp-app .rp-fp-bar, .rp-app .rp-ended-toggle .rp-ico { transition-duration: .15s !important; }
+/* Motion polish: short, purposeful transitions and entrances; live states breathe; reduced-motion turns it all off. */
+.rp-page { animation-duration: .2s; }
+.rp-page > *, .rp-tab-body > * { animation-duration: .22s; }
+.rp-page > *:nth-child(2), .rp-tab-body > *:nth-child(2) { animation-delay: 20ms; }
+.rp-page > *:nth-child(3), .rp-tab-body > *:nth-child(3) { animation-delay: 40ms; }
+.rp-page > *:nth-child(4), .rp-tab-body > *:nth-child(4) { animation-delay: 60ms; }
+.rp-page > *:nth-child(n+5), .rp-tab-body > *:nth-child(n+5) { animation-delay: 80ms; }
+.rp-tier > .rp-card { animation-duration: .22s; }
+.rp-tier > .rp-card:nth-child(2) { animation-delay: 25ms; }
+.rp-tier > .rp-card:nth-child(3) { animation-delay: 50ms; }
+.rp-tier > .rp-card:nth-child(4) { animation-delay: 75ms; }
+.rp-tier > .rp-card:nth-child(n+5) { animation-delay: 95ms; }
+.rp-notice, .rp-receipt, .rp-empty-ok, .rp-done-strip { animation-duration: .18s; }
+.rp-drawer { animation-duration: .22s; }
+.rp-modal { animation-duration: .2s; }
+.rp-drawer .rp-d-section { animation-duration: .2s; }
+.rp-fp-cell { animation-duration: .22s; }
+.rp-nav-count:not(.rp-zero) { animation-duration: .32s; }
+.rp-brand-mark:hover { transform: rotate(-5deg) scale(1.05); }
+.rp-inbox-stats { animation: rp-fade-in .2s ease both; }
+.rp-all-done, .rp-problems-card, .rp-doc-card, .rp-rulings-form, .rp-verify-settings, .rp-settings-form > .rp-sg { animation: rp-rise .2s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-plan-head, .rp-group-grid > .rp-group-card { animation: rp-card-in .2s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-group-grid > .rp-group-card:nth-child(2) { animation-delay: 30ms; }
+.rp-group-grid > .rp-group-card:nth-child(3) { animation-delay: 55ms; }
+.rp-group-grid > .rp-group-card:nth-child(n+4) { animation-delay: 75ms; }
+.rp-set-bar { animation: rp-modal-in .18s cubic-bezier(.2,.7,.2,1) both; }
+.rp-set-row, .rp-verify-settings-row, .rp-frow-wrap, .rp-problem-row { transition: background-color .15s ease; }
+.rp-set-row:hover, .rp-verify-settings-row:hover, .rp-frow-wrap:hover, .rp-problem-row:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); }
+.rp-finline-accept { transition: transform .14s ease, box-shadow .14s ease; }
+.rp-finline-accept:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+.rp-audit-line, .rp-session-card, .rp-hit-li { animation: rp-rise .18s cubic-bezier(.2,.7,.2,1) backwards; }
+.rp-audit-line:nth-child(2), .rp-hit-li:nth-child(2), .rp-session-card:nth-child(2) { animation-delay: 20ms; }
+.rp-audit-line:nth-child(3), .rp-hit-li:nth-child(3), .rp-session-card:nth-child(3) { animation-delay: 35ms; }
+.rp-hit { transition: background-color .15s ease, transform .15s ease; }
+.rp-hit:hover { transform: translateX(2px); }
+.rp-audit-detail[open] .rp-audit-raw { animation: rp-fade-in .18s ease both; }
+.rp-acc-details[open] .rp-details-body { animation: rp-rise .18s ease both; }
+.rp-audit-detail > summary::before { transition: transform .15s ease; }
+/* Running-state motion: live work is visibly alive; paused and finished states stay calm. */
+@keyframes rp-run-ring { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); opacity: 1; } 50% { box-shadow: 0 0 0 5px transparent; opacity: .6; } }
+@keyframes rp-run-sweep { 0% { transform: translateX(-110%); opacity: .15; } 45% { opacity: .85; } 100% { transform: translateX(260%); opacity: .15; } }
+@keyframes rp-run-bar { 0% { background-position: 0 -120%; } 100% { background-position: 0 220%; } }
+@keyframes rp-run-glow { 0%, 100% { box-shadow: inset 0 0 0 1px transparent, 0 0 0 0 transparent; } 50% { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent), 0 0 0 3px color-mix(in srgb, var(--accent) 8%, transparent); } }
+.rp-app .rp-ci-live { animation: rp-run-ring 1.8s ease-in-out infinite; }
+.rp-chain-item.rp-running::after { content: ""; position: absolute; inset: 0; border-radius: 10px; pointer-events: none; animation: rp-run-glow 2.4s ease-in-out infinite; }
+.rp-app .rp-ci-chip.rp-paused { animation: none; }
+.rp-app .rp-status-pill.rp-run { animation: rp-run-glow 2.2s ease-in-out infinite; }
+.rp-now-card.rp-running { position: relative; overflow: hidden; border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.rp-now-card.rp-running::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: linear-gradient(180deg, transparent, var(--accent), transparent); background-size: 100% 220%; animation: rp-run-bar 2.4s linear infinite; opacity: .9; pointer-events: none; }
+.rp-now-card.rp-running .rp-overline:first-child::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: middle; animation: rp-dot-breathe 1.8s ease-in-out infinite; }
+.rp-ws-bar.rp-live-bar i { position: relative; overflow: hidden; }
+.rp-ws-bar.rp-live-bar i::after { content: ""; position: absolute; inset: 0; width: 42%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.9s ease-in-out infinite; }
+.rp-fi.rp-run { animation: rp-run-ring 1.8s ease-in-out infinite; }
+.rp-fi.rp-wait { animation: rp-wait-breathe 2.4s ease-in-out infinite; }
+.rp-fi.rp-attn { animation: rp-dot-breathe 1.6s ease-in-out infinite; }
+.rp-fp-run .rp-fp-bar { position: relative; overflow: hidden; animation: rp-run-glow 1.8s ease-in-out infinite; }
+.rp-fp-run .rp-fp-bar::after { content: ""; position: absolute; inset: 0; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.7s ease-in-out infinite; }
+.rp-session-card.rp-session-running { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 8px; }
+.rp-session-running .rp-session-head .rp-pill.rp-blue:first-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: rp-dot-breathe 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
 }
@@ -8887,7 +8945,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               : h('div', { className: 'rp-ci-foot' },
                 h('span', { className: `rp-ci-bar${status.barCls ? ` rp-${status.barCls}` : ''}` }, h('i', { style: { width: `${status.barPct}%` } })),
                 h('span', { className: 'rp-ci-frac' }, status.frac))
-            return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
+            return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}${runningNow ? ' rp-running' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
               h('div', { className: 'rp-ci-top' },
                 runningNow ? h('span', { className: 'rp-ci-live', 'aria-label': t('rpSessionRunning') }) : null,
                 h('span', { className: 'rp-ci-title' }, chain.title || chain.chainId),
@@ -9074,9 +9132,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const nextPills = (feature) => {
             if (rpPartialPending(feature)) return rpPill(t('rpPillPendingAccept'), 'amber')
             const attempts = feature.attempts ?? null
-            if (attempts !== null && (attempts.reviews ?? 0) > 0) return rpPill(t('rpPillReturned').replace('{n}', String(attempts.reviews)), 'amber')
-            if (attempts !== null && attempts.hold === 'replan') return rpPill(t('attemptsReplan'), 'amber')
-            if (attempts !== null && attempts.hold === 'ask') return rpPill(t('attemptsAsk'), 'amber')
+            if (attempts !== null && (attempts.reviews ?? 0) > 0) return rpPill(t('rpPillReturned').replace('{n}', String(attempts.reviews)), 'red')
+            if (attempts !== null && attempts.hold === 'replan') return rpPill(t('attemptsReplan'), 'red')
+            if (attempts !== null && attempts.hold === 'ask') return rpPill(t('attemptsAsk'), 'red')
             return null
           }
           const verifyState = current === null ? null
@@ -9084,7 +9142,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             : current.verification && typeof current.verification === 'object'
               ? rpPill(current.verification.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), current.verification.exitCode === 0 ? 'green' : 'red')
             : current.passes === true ? rpPill(t('rpPassedShort'), 'green') : rpPill(t('rpNotVerified'), 'gray')
-          const nowCard = h('div', { className: 'rp-card rp-now-card' },
+          const nowRunning = overlineKey === 'rpDoing' || overlineKey === 'rpReviewState'
+          const nowCard = h('div', { className: `rp-card rp-now-card${nowRunning ? ' rp-running' : ''}` },
             h('div', { className: 'rp-now-grid' },
               h('div', { className: 'rp-now-main' },
                 h('div', { className: 'rp-overline' }, t(overlineKey)),
@@ -9275,13 +9334,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     note = !accepted ? t('rpNotePendingAccept') : feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted')
                     noteCls = accepted ? 'green' : 'amber'
                   } else if (feature.passes !== true) {
-                    if (attempts !== null && (attempts.reviews ?? 0) > 0) { note = t('rpPillReturned').replace('{n}', String(attempts.reviews)); noteCls = 'amber' }
-                    else if (attempts !== null && (attempts.verifies ?? 0) > 0) { note = t('rpPillVerifyFailed').replace('{n}', String(attempts.verifies)); noteCls = 'amber' }
-                    else if (attempts !== null && attempts.hold === 'replan') { note = t('attemptsReplan'); noteCls = 'amber' }
-                    else if (attempts !== null && attempts.hold === 'ask') { note = t('attemptsAsk'); noteCls = 'amber' }
+                    if (attempts !== null && (attempts.reviews ?? 0) > 0) { note = t('rpPillReturned').replace('{n}', String(attempts.reviews)); noteCls = 'red' }
+                    else if (attempts !== null && (attempts.verifies ?? 0) > 0) { note = t('rpPillVerifyFailed').replace('{n}', String(attempts.verifies)); noteCls = 'red' }
+                    else if (attempts !== null && attempts.hold === 'replan') { note = t('attemptsReplan'); noteCls = 'red' }
+                    else if (attempts !== null && attempts.hold === 'ask') { note = t('attemptsAsk'); noteCls = 'red' }
                     else if (feature.reviewPending === true) { note = t('rpNoteReviewing'); noteCls = 'blue' }
                     else if (feature.reviewEvidence !== undefined && feature.reviewEvidence !== null) { note = t('rpNoteReviewing'); noteCls = 'blue' }
-                    else if (feature.verifyTextOnly === true) { note = t('rpTextOnlyVerify'); noteCls = 'amber' }
+                    else if (feature.verifyTextOnly === true) { note = t('rpTextOnlyVerify'); noteCls = 'red' }
                     else if (pendingCommandIds.has(feature.id)) { note = t('rpAwaitApproveShort'); noteCls = 'amber' }
                   }
                   const cov = !partial ? (feature.coverage === 'full' ? rpPill(label('coverage', 'full'), 'green') : null) : rpPill(label('coverage', feature.coverage), 'amber')
@@ -9677,10 +9736,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   [t('rpSessionCompactions'), `${session.compactions ?? 0}${lasted.length > 0 ? ` · ${lasted}` : ''}`],
                   [t('rpSessionRetire'), retireText],
                 ]
-                return h('div', { key: session.sessionId, className: 'rp-session-card' },
+                return h('div', { key: session.sessionId, className: `rp-session-card${state === 'running' ? ' rp-session-running' : state === 'idle' ? ' rp-session-idle' : ''}` },
                   h('div', { className: 'rp-session-head' },
                     h('span', { className: 'rp-session-role' }, label('role', session.role) || t('rpActorSession')),
-                    state === null ? null : rpPill(label('state', state), state === 'running' ? 'blue' : state === 'idle' ? 'green' : 'gray'),
+                state === null ? null : rpPill(label('state', state), state === 'running' ? 'blue' : 'gray'),
                     session.sessionId === chain.currentSessionId ? rpPill(t('rpSessionCurrent'), 'blue') : null,
                     h('span', { className: 'rp-session-id', title: session.sessionId }, shortId(session.sessionId)),
                     h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-session-open', title: session.sessionId, onClick: () => ctx.openSession(session.sessionId) }, t('rpOpenSession')),
@@ -9787,7 +9846,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   return h('li', { key: `${file}:${hit?.line ?? ''}:${index}`, className: 'rp-hit-li' },
                     h('button', { type: 'button', className: 'rp-hit', onClick: () => jumpToHit(hit) },
                       h('span', { className: 'rp-hit-where' },
-                        h('span', { className: 'rp-pill rp-blue' }, source),
+                        h('span', { className: 'rp-pill rp-gray' }, source),
                         h('span', {}, typeof hit?.line === 'number' ? `${file}:${hit.line}` : file)),
                       h('span', { className: 'rp-hit-text' }, String(hit?.text ?? '')),
                     ))
@@ -9850,7 +9909,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const run = feature.verification ?? null
           const pendingCommands = Array.isArray(detail.commands) ? detail.commands.filter(entry => entry.approved !== true && entry.deferred !== true) : []
           const commandWaiting = pendingCommands.some(entry => (entry.features ?? []).includes(feature.id))
-          const statusPill = feature.passes === true ? rpPill(t('rpPassedShort'), 'green') : key === 'attn' ? rpPill(t('rpFilterWatch'), 'amber') : rpPill(t('rpNotPassed'), 'gray')
+          const statusPill = feature.passes === true ? rpPill(t('rpPassedShort'), 'green') : key === 'attn' ? rpPill(t('rpFilterWatch'), 'red') : key === 'wait' ? rpPill(t('rpNotPassed'), 'amber') : key === 'run' ? rpPill(t('rpNotPassed'), 'blue') : rpPill(t('rpNotPassed'), 'gray')
           const verify = typeof feature.verify === 'string' && feature.verify.length > 0 ? feature.verify : ''
           const verifyPill = feature.passes === true
             ? (run !== null ? rpPill(run.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), run.exitCode === 0 ? 'green' : 'red') : rpPill(t('rpPassedShort'), 'green'))
@@ -10081,7 +10140,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               status.planFoot
                 ? null
                 : h('div', { className: 'rp-ws-progress' },
-                  h('span', { className: `rp-ws-bar rp-${status.barCls || 'accent'}` }, h('i', { style: { width: `${status.barPct}%` } })),
+                  h('span', { className: `rp-ws-bar rp-${status.barCls || 'accent'}${status.pill === 'run' ? ' rp-live-bar' : ''}` }, h('i', { style: { width: `${status.barPct}%` } })),
                   h('span', { className: 'rp-ws-frac' }, total > 0 ? `${done} / ${total} ${t('rpFeaturesPassed')}` : t('rpNoFeatures')),
                 ),
               subParts.length > 0 ? h('div', { className: 'rp-ws-sub' }, ...subParts.flatMap((part, index) => (index === 0 ? [h('span', { key: `p${index}` }, part)] : [h('span', { key: `s${index}`, className: 'rp-sep' }, '·'), h('span', { key: `p${index}` }, part)]))) : null,
