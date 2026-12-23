@@ -1075,7 +1075,7 @@ function featureRulingLines(feature, rulings, paths) {
 
 /**
  * OPT11: first message of a review session opened for one feature that just passed.
- * @param {{ chain: object, truthDir: string, feature: object, baseCommit: string|null, branch?: string }} input - the feature, the chain, and the worktree branch it was built on when not merged yet.
+ * @param {{ chain: object, truthDir: string, feature: object, baseCommit: string|null, branch?: string, previousReview?: { verdict: string, findings: string, at: string } }} input - the feature, the chain, and the worktree branch it was built on when not merged yet.
  * @returns {string} the prompt.
  */
 export function renderFeatureReviewPrompt(input) {
@@ -1103,6 +1103,12 @@ export function renderFeatureReviewPrompt(input) {
     ] : []),
     ...(typeof feature.evidence === 'string' && feature.evidence.trim().length > 0 ? [`  the builder's evidence (a claim): ${JSON.stringify(feature.evidence.trim().slice(0, 1500))}`] : []),
     ...featureRulingLines(feature, input.rulings, paths),
+    ...(input.previousReview !== undefined ? [
+      '',
+      `A previous feature review (${input.previousReview.at}) found this feature ${input.previousReview.verdict}:`,
+      `  findings: ${JSON.stringify(input.previousReview.findings)}`,
+      'The feature was reworked and passed verify again since. First check each prior finding at the code it names (fixed or not), then judge the current feature against every acceptance item for regressions. Do not repeat the earlier analysis of unchanged parts unless new evidence contradicts it.',
+    ] : []),
     '',
     ...(typeof input.branch === 'string' ? [`The feature was built in a worktree group on branch ${input.branch}, not merged yet: your working folder is that worktree, and relay_diff shows it.`] : []),
     // GitHub #55: reworked outside its group's worktree after the worker retired.

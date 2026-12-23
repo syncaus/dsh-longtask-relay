@@ -94,6 +94,8 @@ function emptyEntry(chainId) {
     approvedCommands: {},
     /** P6: per approved command, the hash of each script it ran when approved. */
     approvedScripts: {},
+    /** Commands a human trusted for the rest of the chain: test/script changes no longer take their approval back. */
+    trustedCommands: {},
     tamper: null,
     trashed: false,
     pausedGoals: [],
@@ -153,6 +155,9 @@ export class SealStore {
     if (normalized.approvedCommands === null || typeof normalized.approvedCommands !== 'object' || Array.isArray(normalized.approvedCommands)) {
       normalized.approvedCommands = {}
     }
+    if (normalized.trustedCommands === null || typeof normalized.trustedCommands !== 'object' || Array.isArray(normalized.trustedCommands)) {
+      normalized.trustedCommands = {}
+    }
     this.cache.set(chainId, { stamp, entry: normalized })
     return normalized
   }
@@ -184,6 +189,7 @@ export class SealStore {
     const entry = { ...(this.get(chainId) ?? emptyEntry(chainId)) }
     entry.approvedCommands = Object.fromEntries(Object.entries(entry.approvedCommands ?? {}).map(([command, keys]) => [command, [...keys]]))
     entry.approvedScripts = { ...(entry.approvedScripts ?? {}) }
+    entry.trustedCommands = { ...(entry.trustedCommands ?? {}) }
     mutate(entry)
     return this.put(entry)
   }
@@ -665,15 +671,26 @@ export class TruthGuard {
   }
 
   /**
+   * Commands a human trusted for the rest of the chain: their script/test changes no longer ask for approval again.
+   * @param {string} chainId - chain identity.
+   * @returns {Record<string, boolean>} trusted flags by command.
+   */
+  trustedCommands(chainId) {
+    const stored = this.seals.get(chainId)?.trustedCommands
+    return stored !== null && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}
+  }
+
+  /**
    * Record a human's approval of verification commands for the uses shown to them.
    * @param {string} chainId - chain identity.
    * @param {Array<{ command: string, uses: Array<string> }>} approvals - commands and their uses.
    */
   approveCommands(chainId, approvals) {
     this.seals.update(chainId, (entry) => {
-      for (const { command, uses, scripts } of approvals) {
+      for (const { command, uses, scripts, trusted } of approvals) {
         entry.approvedCommands[command] = [...new Set([...(entry.approvedCommands[command] ?? []), ...uses])]
         if (scripts !== undefined) entry.approvedScripts[command] = scripts
+        if (trusted === true) entry.trustedCommands[command] = true
       }
     })
   }

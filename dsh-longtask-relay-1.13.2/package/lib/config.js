@@ -156,6 +156,11 @@ export const DEFAULT_CONFIG = Object.freeze({
   requireCommandApproval: true,
   /** Seconds one verify command may run before it is killed and counted as failed. */
   verifyTimeoutSeconds: 900,
+  /**
+   * Seconds a verify command's pre-work trial baseline may run (a feature command whose inputs are not written yet is
+   * skipped instead). verifyFull timing keeps verifyTimeoutSeconds.
+   */
+  baselineTrialTimeoutSeconds: 120,
   /** GitHub #112: GiB the workspace's disk must have free for a finish to run its final verify commands (0: no check). */
   finishMinFreeGiB: 5,
   // #116 8.1: the final run runs what failed at the last one first, and stops there when it fails again.
@@ -262,6 +267,10 @@ function issueFor(name, value) {
     return undefined
   }
   if (name === 'verifyTimeoutSeconds') {
+    if (!Number.isInteger(value) || value < 5 || value > 86400) return `${name} must be an integer from 5 to 86400`
+    return undefined
+  }
+  if (name === 'baselineTrialTimeoutSeconds') {
     if (!Number.isInteger(value) || value < 5 || value > 86400) return `${name} must be an integer from 5 to 86400`
     return undefined
   }
