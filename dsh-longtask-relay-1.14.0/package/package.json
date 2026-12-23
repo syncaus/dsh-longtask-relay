@@ -1,0 +1,60 @@
+{
+  "name": "dsh-longtask-relay",
+  "version": "1.14.0",
+  "type": "module",
+  "description": "Keep one long task moving across fresh sessions: truth source in workspace files, handoff carries goal and preset, delivery gated by a seal, plugin-run verify, independent review, and human sign-off.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/syncaus/dsh-longtask-relay.git"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "long-task",
+    "relay",
+    "handoff",
+    "context"
+  ],
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
+  },
+  "scripts": {
+    "test": "node test/smoke.mjs && node test/client-boot.mjs && node test/hooks-render.mjs"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./feishu": "./feishu/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib/*.js",
+    "feishu/*.js",
+    "locale/*.json",
+    "docs",
+    "scripts",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.78.0"
+  }
+}

@@ -1,0 +1,1573 @@
+/**
+ * The plugin's own run of a feature's verify command.
+ *
+ * A session's "it passed" is a claim; this runs the command in the chain's
+ * workspace and records what actually happened: exit code, duration, the tail of
+ * the output, and the git commit it ran against. The command runs in the Host
+ * process, outside the session's sandbox, which is why commands need a human's
+ * approval before they run (see the engine's `verifyFeatures`).
+ */
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { readFile, readdir, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+
+/** Characters of combined output kept from the end of a run. */
+const OUTPUT_TAIL = 2000
+/** GitHub #112: how much of a command's output end is kept for the file a failed final run leaves (a few hundred lines). */
+const OUTPUT_LOG = 64 * 1024
+
+/** Root command names a feature's `verify` may reference instead of a command line. */
+export const ROOT_COMMANDS = Object.freeze(['statusCheck', 'verifyFast', 'verifyFull'])
+/** GitHub #49: the slot a project-level command takes in setVerify and the proposals, and back. */
+// GitHub #106: remoteGate, run at the finish after every local command passed (a CI run of the commit, say), takes a slot
+// too; unlike the others a feature's verify may not name it.
+export const ROOT_SLOTS = Object.freeze({ '@full': 'verifyFull', '@fast': 'verifyFast', '@status': 'statusCheck', '@remote': 'remoteGate' })
+export const SLOT_OF = Object.freeze({ verifyFull: '@full', verifyFast: '@fast', statusCheck: '@status', remoteGate: '@remote' })
+
+/**
+ * GitHub #37/#49: why a command with a line break is refused, and what it reads as one line: a long command copied
+ * from a terminal carries the terminal's wrap as a line break where there was a space.
+ * @param {string} text - the command.
+ * @returns {{ at: number, joined: string }|null} the first break (1-based character) and the one-line form; null without one.
+ */
+export function lineBreakOf(text) {
+  const value = String(text ?? '')
+  const index = value.search(/[\r\n]/)
+  if (index < 0) return null
+  return { at: index + 1, joined: value.replace(/[ \t]*(?:\r\n|\r|\n)+[ \t]*/g, ' ').trim() }
+}
+
+/** The checks a command runs, by name: what a replacement may drop without saying so. */
+const CHECK_WORDS = /\b(?:vitest|jest|mocha|pytest|playwright|cypress|eslint|lint|tsc|typecheck|build|test|tests|cargo|gradle|mvn|make|go\s+(?:test|build|vet))\b/gi
+
+/**
+ * GitHub #49: the checks an old command ran that a new one does not, so a person replacing it sees it replaces, not adds.
+ * @param {string} previous - the command now.
+ * @param {string} next - the one to take its place.
+ * @returns {Array<string>} the check words of the old command missing from the new one.
+ */
+export function droppedChecks(previous, next) {
+  const words = text => new Set((String(text ?? '').match(CHECK_WORDS) ?? []).map(word => word.toLowerCase().replace(/\s+/g, ' ')))
+  const after = words(next)
+  return [...words(previous)].filter(word => !after.has(word))
+}
+
+/** What an added part of a command may not hold: anything that could decide the exit code instead of the old command. */
+const LOOSENING = /\|\||;|#|`|\r|\n|(?:^|[^&])&(?:[^&]|$)/
+
+/**
+ * Whether a new verify command only adds to the old one: it starts with the old command whole and chains more after
+ * it with `&&`, so the old command runs as before and must pass first (a part put in front could change where or how
+ * it runs, as `cd elsewhere &&` or `exit 0 &&` would); what it adds holds no `||`, `;`, lone `&`, comment, backtick
+ * or line break, anything that could decide the exit code instead (`2>&1` is refused with them: a human approves it).
+ * @param {string} previous - the command it replaces.
+ * @param {string} next - the proposed command.
+ * @returns {boolean} whether it loosens nothing.
+ */
+export function extendsCommand(previous, next) {
+  const old = String(previous ?? '').trim()
+  const now = String(next ?? '').trim()
+  if (old.length === 0 || now === old) return false
+  // GitHub #82 V13: a root name (verifyFull) stands for the root command; `verifyFull && x` would run a program of that name.
+  if (ROOT_COMMANDS.includes(old)) return false
+  const added = now.startsWith(`${old} && `) ? now.slice(old.length + 4) : null
+  // Starting with the old command whole, it keeps every check of it: nothing to compare word by word.
+  return added !== null && added.trim().length > 0 && !LOOSENING.test(added)
+}
+
+/**
+ * The command line one feature's verify resolves to.
+ * @param {{ verify?: string }} feature - normalized feature.
+ * @param {{ statusCheck?: string, verifyFast?: string, verifyFull?: string }} document - normalized features document.
+ * @returns {string} command line; empty when there is nothing to run.
+ */
+/** P6: words of a command that name a script it runs. */
+// GitHub #82 V10: go run, php, perl, and cmd.exe's batch files too.
+const SCRIPT_FILE = /\.(?:mjs|cjs|js|ts|mts|sh|bash|py|ps1|rb|go|php|pl|cmd|bat)$/i
+/** P6: calls that run tests, a build, or a type check: a command without any checks less than it seems to. */
+const TEST_OR_BUILD = /\b(?:test|tests|jest|vitest|mocha|pytest|unittest|playwright|cypress|tsc|build|lint|eslint|cargo|gradle|mvn|make|ctest|phpunit|rspec|go\s+(?:test|build|vet))\b/i
+
+/** Retro P3: interpreters whose entry argument is the script they run. */
+const INTERPRETERS = new Set(['node', 'nodejs', 'bun', 'deno', 'python', 'python3', 'python2', 'py', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'ruby', 'perl', 'pwsh', 'powershell', 'tsx', 'ts-node', 'ts-node-esm'])
+/** Retro P3: interpreters that take a command string (`-c`, `-Command`) and run it as shell. */
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'])
+const POWERSHELLS = new Set(['pwsh', 'powershell'])
+/** Retro P3: the option that makes an interpreter run inline code instead of a file (`-e` is that for node, not for sh). */
+function evalFlags(base) {
+  if (['node', 'nodejs', 'bun', 'deno', 'tsx', 'ts-node', 'ts-node-esm'].includes(base)) return ['-e', '--eval', '-p', '--print']
+  if (base === 'ruby') return ['-e']
+  if (base === 'perl') return ['-e', '-E']
+  if (['python', 'python3', 'python2', 'py'].includes(base)) return ['-c']
+  return []
+}
+/** Retro P3: interpreter options that take a value (a script file given as one runs too: a preload, `-File`). */
+const VALUE_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file', '-C', '--conditions', '--input-type', '-o', '-O', '+o', '+O', '--rcfile', '--init-file'])
+/** Retro P3: the same for powershell, whose options are case-insensitive (compared lowercased). */
+const PS_VALUE_OPTIONS = new Set(['-file', '-executionpolicy', '-ep', '-windowstyle', '-version', '-inputformat', '-outputformat', '-workingdirectory', '-wd', '-configurationname', '-psconsolefile', '-settingsfile'])
+/** Retro P3: test runners reached as `<interpreter> -m <module>`: the files they are given run. */
+const TEST_MODULES = new Set(['pytest', 'unittest', 'py.test'])
+/** Retro P3: programs that only read the files they are given; the target of one is not something a verify command runs. */
+const READ_ONLY = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'cat', 'test', '[', '[[', 'head', 'tail', 'wc', 'diff', 'cmp', 'ls', 'stat', 'findstr', 'select-string', 'sls', 'get-content', 'test-path', 'get-childitem', 'file', 'sort', 'uniq', 'md5sum', 'sha1sum', 'sha256sum', 'echo', 'printf', 'true', 'false', 'exit'])
+const GIT_READ = new Set(['show', 'diff', 'log', 'status', 'blame', 'ls-files', 'rev-parse', 'cat-file', 'grep', 'describe', 'rev-list', 'merge-base'])
+/** Retro P3: words in front of a command that only change how it runs, or shell syntax that leads into the next command. */
+const PLAIN_PREFIXES = new Set(['!', 'then', 'do', 'else', 'elif', 'if', 'while', 'until', '{', '}', 'cross-env', 'cross-env-shell', 'nohup'])
+/** Retro P3: wrappers with options; the value is the options that take a value. */
+const OPTION_PREFIXES = { env: ['-u', '-C', '-S'], sudo: ['-u', '-g', '-h', '-p', '-C', '-D', '-R', '-T', '-U'], xargs: ['-n', '-I', '-P', '-d', '-L', '-s', '-E', '-a'], nice: ['-n'], time: [], exec: ['-a'], command: [], 'xvfb-run': ['-n', '-s', '-e', '-f', '-l'] }
+
+/** @private Words of a command line, quotes taken off, with `&&`, `||`, `;`, `|`, `&`, `(`, `)`, `` ` `` as separators ({ op }). */
+function shellWords(command) {
+  const words = []
+  let word = ''
+  let quote = null
+  let has = false
+  const flush = () => {
+    if (has) words.push(word)
+    word = ''
+    has = false
+  }
+  const text = String(command)
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]
+    if (quote !== null) {
+      if (char === quote) quote = null
+      else word += char
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      has = true
+      continue
+    }
+    if (/\s/.test(char)) {
+      flush()
+      continue
+    }
+    if ('&|;()`'.includes(char)) {
+      flush()
+      const pair = text.slice(i, i + 2)
+      const double = pair === '&&' || pair === '||'
+      words.push({ op: double ? pair : char })
+      if (double) i += 1
+      continue
+    }
+    word += char
+    has = true
+  }
+  flush()
+  return words
+}
+
+/**
+ * Retro P3: the script words of one simple command. Failing safe: only a program known to merely read its files
+ * (`READ_ONLY`) leaves its arguments out; an interpreter is read by its options (an entry script, a preload, a
+ * `-c` string parsed again, a test runner's files); any other program contributes every word that looks like a
+ * script, as before this change.
+ * @private
+ * What a read-only program reads still runs when it goes on to something else: its output piped on (`cat x.sh | bash`)
+ * or taken in as text (`$(cat x.sh)`, backticks, `<(...)`); the file a `<` feeds in runs too (`bash < x.sh`).
+ * @param {Array<string>} segment - the words of one simple command.
+ * @param {number} depth - how many `-c` strings deep this is.
+ * @param {{ piped?: boolean, substituted?: boolean }} [context] - its output goes to a pipe; the line substitutes commands.
+ * @returns {Array<string>} the script words.
+ */
+function executedWords(segment, depth, context = {}) {
+  const fed = []
+  const kept = []
+  for (let i = 0; i < segment.length; i += 1) {
+    const word = segment[i]
+    const attached = /^0?<([^<(].*)$/.exec(word)
+    if (word === '<' || word === '0<' || attached !== null) {
+      const target = attached === null ? segment[(i += 1)] : attached[1]
+      if (target !== undefined && SCRIPT_FILE.test(target)) fed.push(target)
+      continue
+    }
+    kept.push(word)
+  }
+  // GitHub #80: output written to a file (`cat x.txt > y.sh`) may be run after, as output piped on may.
+  // Standard output into a script file only: `2>/dev/null`, `>&2`, `> out.txt` write nothing that would be run.
+  const writes = kept.some((word, at) => {
+    const out = /^1?>>?(.*)$/.exec(word)
+    if (out === null) return false
+    const target = out[1] !== '' ? out[1] : kept[at + 1]
+    return target !== undefined && SCRIPT_FILE.test(target)
+  })
+  return [...fed, ...commandWords(kept, depth, writes ? { ...context, writes: true } : context)]
+}
+
+/** @private `executedWords` for a command with its `<` redirections taken out. */
+function commandWords(segment, depth, context) {
+  let words = [...segment]
+  // Environment assignments, wrappers, shell syntax, timeouts and package runners in front of the command.
+  for (;;) {
+    const head = words[0]
+    if (head === undefined) return []
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head) || PLAIN_PREFIXES.has(head)) {
+      words = words.slice(1)
+      continue
+    }
+    if (Object.hasOwn(OPTION_PREFIXES, head)) {
+      words = words.slice(1)
+      while (words[0]?.startsWith('-')) words = words.slice(OPTION_PREFIXES[head].includes(words[0]) ? 2 : 1)
+      continue
+    }
+    if (head === 'timeout') {
+      words = words.slice(1)
+      while (words[0]?.startsWith('-')) words = words.slice(['-k', '-s', '--kill-after', '--signal'].includes(words[0]) ? 2 : 1)
+      words = words.slice(1) // the duration
+      continue
+    }
+    if (head === 'npx' || head === 'bunx' || head === 'pnpx') {
+      words = words.slice(1)
+      while (words[0]?.startsWith('-')) words = words.slice(1)
+      continue
+    }
+    if ((head === 'pnpm' || head === 'yarn' || head === 'bun') && ['exec', 'dlx', 'x'].includes(words[1])) {
+      words = words.slice(2)
+      continue
+    }
+    if ((head === 'pnpm' || head === 'yarn') && INTERPRETERS.has(words[1])) {
+      words = words.slice(1)
+      continue
+    }
+    if ((head === 'uv' || head === 'poetry') && words[1] === 'run') {
+      words = words.slice(2)
+      continue
+    }
+    break
+  }
+  const name = words[0]
+  if (name === 'source' || name === '.') return words[1] === undefined ? [] : [words[1]]
+  // GitHub #80: what is copied, moved or linked may be run under its new name (`cp x.txt y.sh; bash y.sh`).
+  if (['cp', 'mv', 'ln', 'install', 'copy', 'copy-item', 'move-item'].includes(name.split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase())) {
+    return words.slice(1).filter(word => !word.startsWith('-') && /[./\\]/.test(word))
+  }
+  if (SCRIPT_FILE.test(name)) return [name]
+  // GitHub #82 V10: a program of the workspace's own, by a relative path (./scripts/check), is itself what runs.
+  if (/[\\/]/.test(name) && !isAbsolute(name) && !/^~/.test(name)) return [name]
+  // GitHub #82 V10: a package script or a make target runs what package.json or the Makefile says.
+  if (['npm', 'pnpm', 'yarn'].includes(name) && words.length > 1) return ['package.json']
+  if (name === 'make' || name === 'gmake') return ['Makefile']
+  const base = name.split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase()
+  const reads = READ_ONLY.has(base) || (base === 'git' && GIT_READ.has(words[1]))
+  if (reads && context.writes === true) return words.slice(1).filter(word => !word.startsWith('-') && !/>/.test(word) && /[./\\]/.test(word) && !/^(?:\/dev\/null|nul)$/i.test(word))
+  if (reads && context.piped !== true && context.substituted !== true) return []
+  if (reads) return words.slice(1).filter(word => SCRIPT_FILE.test(word))
+  if (!INTERPRETERS.has(base)) {
+    // Not known: every script-looking word, a quoted command (`ssh host "bash x.sh"`) read again.
+    const out = []
+    for (const word of words) {
+      if (/\s/.test(word) && depth < MAX_DEPTH) out.push(...scriptNames(word, depth + 1))
+      else if (SCRIPT_FILE.test(word)) out.push(word)
+    }
+    return out
+  }
+  let rest = words.slice(1)
+  let allFiles = rest.includes('--test')
+  if ((base === 'bun' || base === 'deno') && rest[0] === 'run') rest = rest.slice(1)
+  if ((base === 'bun' || base === 'deno') && rest[0] === 'test') {
+    rest = rest.slice(1)
+    allFiles = true
+  }
+  const shell = SHELLS.has(base)
+  const powershell = POWERSHELLS.has(base)
+  const evals = evalFlags(base)
+  const out = []
+  for (let i = 0; i < rest.length; i += 1) {
+    const word = rest[i]
+    const key = powershell ? word.toLowerCase() : word
+    if (shell && (powershell ? key === '-command' || key === '-c' : word === '-c')) {
+      const text = powershell ? rest.slice(i + 1).join(' ') : rest[i + 1]
+      if (text !== undefined && depth < MAX_DEPTH) out.push(...scriptNames(text, depth + 1))
+      return out
+    }
+    if (evals.includes(word) || key === '-encodedcommand') return out
+    if (word === '-m' && TEST_MODULES.has(rest[i + 1])) {
+      for (const file of rest.slice(i + 2)) if (SCRIPT_FILE.test(file)) out.push(file)
+      return out
+    }
+    if (word === '-m') return out
+    if (word.startsWith('-') || word.startsWith('+')) {
+      const eq = word.indexOf('=')
+      const option = eq < 0 ? key : key.slice(0, eq)
+      if (powershell ? PS_VALUE_OPTIONS.has(option) : VALUE_OPTIONS.has(option)) {
+        const value = eq < 0 ? rest[(i += 1)] : word.slice(eq + 1)
+        if (value !== undefined && SCRIPT_FILE.test(value)) out.push(value)
+      }
+      continue
+    }
+    if (!SCRIPT_FILE.test(word)) {
+      if (allFiles) continue
+      // GitHub #80: an interpreter's first operand is its program whatever it is named (`bash x.txt`); a word that is
+      // no path (a module name, a URL) is left out.
+      if (out.length === 0 && /^[\w.-][\w./\\-]*$/.test(word) && /[./\\]/.test(word) && !/^\w+:\/\//.test(word)) out.push(word)
+      return out
+    }
+    out.push(word)
+    if (!allFiles) return out
+  }
+  return out
+}
+
+/**
+ * @private Whether a command may run what a pipe feeds it: an interpreter given no program of its own (`bash`,
+ * `sh -s`, `node -`) does, and so may a program this does not know (`xargs`, `ssh host`); a read-only program
+ * (`wc -l`, `grep`) and an interpreter running its own script or inline code (`node check.mjs`) take it as data.
+ * @param {Array<string>} segment - the words of the command the pipe goes to.
+ * @returns {boolean}
+ */
+function runsInput(segment) {
+  let words = segment.filter(word => !/^0?</.test(word))
+  for (;;) {
+    const head = words[0]
+    if (head === undefined) return false
+    // What xargs runs takes its input as arguments: `xargs -0 node -e` runs the text it is fed.
+    if (head === 'xargs') return true
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(head) || PLAIN_PREFIXES.has(head) || Object.hasOwn(OPTION_PREFIXES, head) || ['timeout', 'npx', 'bunx', 'pnpx'].includes(head)) {
+      words = words.slice(1)
+      while (words[0]?.startsWith('-')) words = words.slice(1)
+      if (head === 'timeout' && words[0] !== undefined) words = words.slice(1)
+      continue
+    }
+    break
+  }
+  const base = words[0].split(/[\\/]/).pop().replace(/\.exe$/i, '').toLowerCase()
+  if (READ_ONLY.has(base) || (base === 'git' && GIT_READ.has(words[1]))) return false
+  if (!INTERPRETERS.has(base)) return true
+  const inline = [...evalFlags(base), '-c', '-m', '-command', '-file', '-encodedcommand']
+  return !words.slice(1).some(word => SCRIPT_FILE.test(word) || inline.includes(word.toLowerCase()))
+}
+
+/** @private How deep `-c` strings and quoted commands are read again. */
+const MAX_DEPTH = 4
+
+/**
+ * @private The script words of a whole command line, `&&` / `||` / `;` / `|` / `&` taking it apart.
+ * @param {string} command - command line.
+ * @param {number} [depth] - how many strings deep this is.
+ * @returns {Array<string>} script words, in order.
+ */
+function scriptNames(command, depth = 0, within = false) {
+  // A line that substitutes commands: what a read-only program there reads becomes text another command runs.
+  const substituted = within || /\$\(|`|<\(/.test(String(command))
+  const segments = [{ words: [], op: null }]
+  for (const word of shellWords(command)) {
+    if (typeof word === 'string') segments.at(-1).words.push(word)
+    else {
+      segments.at(-1).op = word.op
+      segments.push({ words: [], op: null })
+    }
+  }
+  const out = []
+  // GitHub #82 V10: `cd scripts && node check.mjs` runs scripts/check.mjs: a plain cd is followed for what comes after it.
+  let dir = ''
+  segments.forEach(({ words, op }, index) => {
+    if (words[0] === 'cd' && words.length === 2 && !isAbsolute(words[1]) && !/^[~$-]/.test(words[1])) {
+      dir = dir === '' ? words[1] : `${dir}/${words[1]}`
+      return
+    }
+    // Any later stage of the same pipeline may run it: `cat x.sh | grep -v '^#' | bash`.
+    let piped = false
+    for (let next = index; segments[next]?.op === '|' && !piped; next += 1) piped = runsInput(segments[next + 1]?.words ?? [])
+    const names = executedWords(words, depth, { piped, substituted })
+    out.push(...(dir === '' ? names : names.map(name => (isAbsolute(name) ? name : `${dir}/${name}`))))
+    // A substitution inside a quoted word (`node -e "$(cat x.js)"`, `bash <<<"$(cat x.sh)"`) is read as its own line.
+    for (const word of words) {
+      if (depth >= MAX_DEPTH) break
+      for (const inner of word.match(/\$\((.*)\)|`([^`]*)`/g) ?? []) {
+        out.push(...scriptNames(inner.startsWith('`') ? inner.slice(1, -1) : inner.slice(2, -1), depth + 1, true))
+      }
+    }
+  })
+  return out
+}
+
+/**
+ * GitHub #68: a command that only reads: every part a program known to merely read (`grep`, `test`, `git merge-base`,
+ * `cat`), joined by `&&`, `||`, `;` or a pipe; nothing written (`>`), run in the background, in a subshell or substituted.
+ * Such a command needs no human's approval even where verify commands do (`requireCommandApproval`): it changes nothing.
+ * @param {string} command - verify command line.
+ * @returns {boolean}
+ */
+export function readOnlyCommand(command) {
+  const text = String(command ?? '')
+  // GitHub #82 V8: judged as bash reads it; without Git Bash on Windows the command runs in cmd.exe, which splits on & in
+  // quotes and runs a test.cmd of the workspace for `test`.
+  if (process.platform === 'win32' && findGitBash() === null) return false
+  // No redirect, substitution, variable or escape at all ($'\x24(' spells "$(", a backslash hides a quote from the split).
+  if (text.trim() === '' || /[>`\r\n$\\]|<\(/.test(text)) return false
+  const parts = [[]]
+  for (const word of shellWords(text)) {
+    if (typeof word === 'string') parts.at(-1).push(word)
+    else if (['&&', '||', ';', '|'].includes(word.op)) parts.push([])
+    else return false
+  }
+  return parts.every((words) => {
+    // A bare program name only: ./grep or scripts/cat is the workspace's own file; no NAME=value before it (PATH,
+    // LD_PRELOAD, GIT_CONFIG_*); no test -v (it evaluates an array subscript).
+    if (words.length === 0 || /[\\/=]/.test(words[0]) || (['test', '['].includes(words[0]) && words.includes('-v'))) return false
+    // GitHub #82 V13: only files of the workspace: what it reads goes back to the session (the failure's output).
+    // An option and its path written together (-f/etc/x, -f../x) are read without the option. A link inside the workspace
+    // to a file outside it cannot be told from here: left as it is.
+    if (words.slice(1).map(word => word.replace(/^-+[A-Za-z]*/, '')).some(word => /(^|=)([A-Za-z]:|\/|~)/.test(word) || /(^|[\/=])\.\.([\/]|$)/.test(word))) return false
+    const base = words[0].toLowerCase()
+    return HARMLESS.has(base) || (base === 'git' && GIT_HARMLESS.has(words[1]))
+  })
+}
+
+/**
+ * GitHub #68: programs that neither write nor run anything else, whatever their arguments (`sort -o` and `uniq` write,
+ * `rg --pre` runs a program: not here). Git only where its repository config cannot make it run a program
+ * (no diff driver, textconv, pager or fsmonitor: ls-files and describe refresh the index, which runs core.fsmonitor, and so do `rev-parse :path` and `rev-list --indexed-objects`).
+ * `[[` and `printf` are left out: `[[ x -eq y ]]` and `printf -v` evaluate an array subscript, which can run a command.
+ */
+const HARMLESS = new Set(['grep', 'egrep', 'fgrep', 'test', '[', 'cat', 'head', 'tail', 'wc', 'cmp', 'ls', 'stat', 'md5sum', 'sha1sum', 'sha256sum', 'echo', 'true', 'false', 'exit', 'findstr', 'select-string', 'sls', 'get-content', 'test-path'])
+// GitHub #82 V9: none. merge-base fetches missing objects lazily in a partial clone, and the fetch runs what the
+// repository's config names (an ext:: remote): a session can write that config.
+const GIT_HARMLESS = new Set([])
+
+/** GitHub #100: verify scripts as last read, by path, kept while their size and modification time stay the same. */
+const SCRIPT_CACHE = new Map()
+
+/**
+ * Retro P3: the paths (relative to `cwd`, `/` separators) of the scripts a verify command runs, whether they exist or not.
+ * @param {string} command - verify command line.
+ * @param {string} cwd - the directory it runs in.
+ * @returns {Array<string>} paths.
+ */
+export function executedPaths(command, cwd) {
+  return [...new Set(scriptNames(command).map(name => relative(cwd, isAbsolute(name) ? name : resolve(cwd, name)).split('\\').join('/')))]
+}
+
+/**
+ * P6: the script files a verify command runs, as they are on disk now. Retro P3: only the scripts it runs
+ * (`executedWords`): a file a read-only program (grep / cat / test) is given, changed by another feature, no longer
+ * takes its approval back. Paths resolve against `cwd`, as before (a `cd` inside the command is not followed).
+ * @param {string} command - verify command line.
+ * @param {string} cwd - the directory it runs in.
+ * @returns {Array<{ path: string, hash: string, text: string }>} scripts that exist, path relative to cwd with / separators.
+ */
+export function verifyScripts(command, cwd, { strict = false } = {}) {
+  const out = []
+  const seen = new Set()
+  for (const name of scriptNames(command)) {
+    const path = isAbsolute(name) ? name : resolve(cwd, name)
+    if (seen.has(path)) continue
+    seen.add(path)
+    try {
+      const stats = statSync(path)
+      if (!stats.isFile()) continue
+      // GitHub #100: the status the panel polls lists every chain's commands; a script unchanged on disk is not read
+      // and hashed again each time.
+      // Log review (12-16): only a file last changed well before it was read is trusted by size and time: one written
+      // again within the file system's clock tick (about 16 ms on Windows) keeps the same time, and an edit of the same
+      // length slipped by (git's "racy clean").
+      let known = SCRIPT_CACHE.get(path)
+      if (strict || known === undefined || !known.settled || known.mtimeMs !== stats.mtimeMs || known.size !== stats.size) {
+        const text = readFileSync(path, 'utf8')
+        known = { mtimeMs: stats.mtimeMs, size: stats.size, settled: Date.now() - stats.mtimeMs > 2000, text, hash: createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex') }
+        if (SCRIPT_CACHE.size >= 500) SCRIPT_CACHE.clear()
+        SCRIPT_CACHE.set(path, known)
+      }
+      out.push({ path: relative(cwd, path).split('\\').join('/'), hash: known.hash, text: known.text })
+    } catch (error) {
+      if (strict && error.code !== 'ENOENT') throw error
+    }
+  }
+  return out
+}
+
+/**
+ * P6: what a human approving a verify command should know: hints only, nothing is refused on them.
+ * @param {{ command: string, scripts: Array<{ path: string, text: string }>, truthDir: string|undefined, cwd: string, uses: number, total: number }} input - the command and its context.
+ * @returns {Array<'inTruthDir'|'shared'|'noChecks'|'textOnly'|'bytes'|'cleanTree'|'remoteCi'>} hint codes.
+ */
+export function verifyHints({ command, scripts, truthDir, cwd, uses, total }) {
+  const hints = []
+  // A script inside the truth source is written by the sessions the command is meant to judge.
+  if (truthDir !== undefined && scripts.some(script => !relative(truthDir, resolve(cwd, script.path)).startsWith('..'))) hints.push('inTruthDir')
+  // One script for every feature decides little per feature: usually it only reads a list.
+  if (total >= 3 && uses === total && scripts.length > 0) hints.push('shared')
+  if (!TEST_OR_BUILD.test(command) && !scripts.some(script => TEST_OR_BUILD.test(script.text))) hints.push('noChecks')
+  // GitHub #106: a command that only reads text (grep a config, node -e that reads a file and looks for words) proves the
+  // file says it, not that it runs.
+  if (textOnlyVerify(command, scripts)) hints.push('textOnly')
+  hints.push(...fragileHints(command, scripts))
+  return hints
+}
+
+/**
+ * codex-relay #8: what makes a verify command fail after a merge though the feature still works: comparing file bytes
+ * (a checkout may change line endings), needing a clean work tree, or reading a CI run that must exist for this commit.
+ * @param {string} command - the command line.
+ * @param {Array<{ text: string }>} scripts - the scripts it runs.
+ * @returns {Array<'bytes'|'cleanTree'|'remoteCi'>} hint codes.
+ */
+export function fragileHints(command, scripts) {
+  const texts = [String(command ?? ''), ...scripts.map(script => String(script.text ?? ''))]
+  const has = pattern => texts.some(text => pattern.test(text))
+  return [
+    ...(has(/\b(?:createHash\s*\(|sha(?:1|256|512)sum\b|md5sum\b|hashlib\.|Get-FileHash\b)/i) ? ['bytes'] : []),
+    ...(has(/\bstatus['",\s]+--porcelain\b/) ? ['cleanTree'] : []),
+    ...(has(/\bgh['",\s]+(?:run|pr['",\s]+checks)\b/) ? ['remoteCi'] : []),
+  ]
+}
+
+/** GitHub #106: inline code that reads files, and does nothing else that runs or calls anything. */
+const INLINE_CODE = /^\s*(?:node|python3?|py)\s+(?:-e|-c|--eval)\s+(['"])([\s\S]*)\1\s*$/
+const READS_FILE = /\b(?:readFileSync|readFile|open\s*\(|read_text\s*\()/
+const RUNS_SOMETHING = /\b(?:child_process|spawn|exec|execSync|execFile|fork|subprocess|os\.system|popen|fetch|http|https|net|import\s*\(|require\s*\(\s*['"](?!(?:node:)?(?:fs|path)['"]))/
+
+/**
+ * GitHub #106: whether a verify command only reads text: a read-only shell line that reads file contents (grep, cat,
+ * ...), or an inline node / python program that reads files and runs nothing. It proves what a file says, not that it
+ * works (a CI workflow whose keywords are all there never ran once).
+ * @param {string} command - the command line.
+ * @returns {boolean}
+ */
+export function textOnlyCommand(command) {
+  const text = String(command ?? '').trim()
+  if (text.length === 0) return false
+  const inline = INLINE_CODE.exec(text)
+  if (inline !== null) return READS_FILE.test(inline[2]) && !RUNS_SOMETHING.test(inline[2])
+  return readOnlyCommand(text) && /\b(?:grep|egrep|fgrep|findstr|select-string|sls|cat|get-content|head|tail)\b/i.test(text)
+}
+
+/** GitHub #106: a static import of anything but fs and path: the script calls code, not only reads text. */
+const STATIC_IMPORT = /(?:^|\n)\s*import\s+(?:[^'"\n]*\s+from\s+)?['"](?!(?:node:)?(?:fs|fs\/promises|path)['"])/
+
+/**
+ * GitHub #106: textOnlyCommand, or `node <script>` whose one script reads files and neither runs, calls nor imports
+ * anything else.
+ * @param {string} command - the command line.
+ * @param {Array<{ text: string }>} scripts - the scripts it runs (verifyScripts).
+ * @returns {boolean}
+ */
+export function textOnlyVerify(command, scripts) {
+  if (textOnlyCommand(command)) return true
+  const text = String(command ?? '').trim()
+  const scriptOnly = body => READS_FILE.test(String(body ?? '')) && !RUNS_SOMETHING.test(String(body ?? '')) && !STATIC_IMPORT.test(String(body ?? ''))
+  if (/^\s*node\s+[^\s;&|]+\.(?:m?js|cjs)\s*$/.test(text)) return scripts.length === 1 && scriptOnly(scripts[0].text)
+  // A chain of read-only checks (`node -e "read a doc" && node check-plan.mjs`): every part reads text or runs one
+  // text-reading script, and every script it runs does only that. A part that runs anything else makes it not text-only.
+  const parts = gateSegments(text)
+  if (parts === null || parts.length < 2) return false
+  if (!parts.every(part => textOnlyCommand(part) || /^\s*node\s+[^\s;&|]+\.(?:m?js|cjs)(?:\s+[^;&|]*)?\s*$/.test(part))) return false
+  return scripts.length > 0 && scripts.every(script => scriptOnly(script.text))
+}
+
+/** GitHub #106: steps of a workflow that set the job up rather than check anything. */
+const SETUP_ACTION = /^(?:actions\/(?:checkout|setup-[\w-]+|cache|upload-artifact|download-artifact|github-script|configure-pages|upload-pages-artifact|deploy-pages)|docker\/(?:setup-[\w-]+|login-action|metadata-action))(?:@|$)/i
+const SETUP_RUN = /^(?:npm\s+(?:ci|install)|pnpm\s+install|yarn(?:\s+install)?$|pip3?\s+install|apt(?:-get)?\s+(?:update|install)|corepack\s+enable|echo|cd|mkdir|export|git\s+config)\b/i
+
+/**
+ * GitHub #106: the steps of the GitHub Actions workflows of a workspace (.github/workflows/*.yml), read line by line:
+ * each job's steps with their name, the action they use, or the first line of what they run.
+ * @param {string} cwd - workspace.
+ * @returns {Array<{ workflow: string, job: string, name: string, uses?: string, run?: string }>}
+ */
+export function workflowSteps(cwd) {
+  const folder = join(cwd, '.github', 'workflows')
+  let files = []
+  try {
+    files = readdirSync(folder).filter(name => /\.ya?ml$/i.test(name)).sort()
+  } catch {
+    return []
+  }
+  const steps = []
+  for (const file of files) {
+    let text
+    try {
+      text = readFileSync(join(folder, file), 'utf8')
+    } catch {
+      continue
+    }
+    let inJobs = false
+    let jobIndent = -1
+    let job = ''
+    let inSteps = false
+    let stepsIndent = -1
+    let step = null
+    let itemIndent = -1
+    let block = null
+    const flush = () => { if (step !== null && (step.uses !== undefined || step.run)) steps.push(step); step = null }
+    const handle = (line, indent) => {
+      const pair = /^(name|uses|run)\s*:\s*(.*)$/.exec(line)
+      if (pair === null || step === null) return
+      const value = pair[2].replace(/^(['"])(.*)\1$/, '$2').trim()
+      if (pair[1] === 'run' && /^[|>][-+]?$/.test(value)) {
+        step.run = ''
+        block = { indent }
+      } else step[pair[1]] = value
+    }
+    for (const raw of text.split(/\r?\n/)) {
+      if (/^\s*(?:#.*)?$/.test(raw)) continue
+      const indent = raw.length - raw.trimStart().length
+      const line = raw.trim()
+      if (block !== null) {
+        if (indent > block.indent) {
+          if (step !== null && step.run === '') step.run = line
+          continue
+        }
+        block = null
+      }
+      if (indent === 0) {
+        flush()
+        inJobs = /^jobs\s*:/.test(line)
+        jobIndent = -1
+        inSteps = false
+        continue
+      }
+      if (!inJobs) continue
+      if (jobIndent < 0 || indent <= jobIndent) {
+        const key = /^([\w-]+)\s*:\s*$/.exec(line)
+        if (key !== null) {
+          flush()
+          jobIndent = indent
+          job = key[1]
+          inSteps = false
+        }
+        continue
+      }
+      if (inSteps && indent <= stepsIndent && !line.startsWith('-')) {
+        flush()
+        inSteps = false
+      }
+      if (!inSteps) {
+        if (/^steps\s*:\s*$/.test(line)) {
+          inSteps = true
+          stepsIndent = indent
+          itemIndent = -1
+        }
+        continue
+      }
+      const item = /^-\s*(.*)$/.exec(line)
+      if (item !== null && (itemIndent < 0 || indent <= itemIndent)) {
+        flush()
+        itemIndent = indent
+        step = { workflow: `.github/workflows/${file}`, job, name: '' }
+        if (item[1].length > 0) handle(item[1], indent + 2)
+        continue
+      }
+      if (step !== null && indent > itemIndent) handle(line, indent)
+    }
+    flush()
+  }
+  return steps
+}
+
+/**
+ * GitHub #106: the CI steps that check something and that none of the chain's own commands (nor the scripts they run)
+ * names: what only CI judges. A step counts as named when the local text holds its action's name, or the first words
+ * of what it runs. A hint for the human at the finish, never a gate.
+ * @param {string} cwd - workspace.
+ * @param {Array<string>} commands - the chain's project commands (verifyFull, verifyFast, statusCheck, remoteGate).
+ * @returns {Array<{ workflow: string, job: string, step: string }>}
+ */
+export function ciGaps(cwd, commands) {
+  const steps = workflowSteps(cwd)
+  if (steps.length === 0) return []
+  const local = commands.filter(command => typeof command === 'string' && command.trim().length > 0)
+    .flatMap(command => [command, ...verifyScripts(command, cwd).map(script => script.text)]).join('\n').toLowerCase()
+  const gaps = []
+  for (const step of steps) {
+    if (step.uses !== undefined) {
+      if (SETUP_ACTION.test(step.uses)) continue
+      const action = step.uses.replace(/@.*$/, '').toLowerCase()
+      if (local.includes(action) || local.includes(action.split('/').pop())) continue
+      gaps.push({ workflow: step.workflow, job: step.job, step: step.name || step.uses })
+      continue
+    }
+    const run = String(step.run ?? '').replace(/^(?:sudo\s+|env\s+)?(?:[A-Z_][A-Z0-9_]*=\S+\s+)*/, '').trim()
+    if (run.length === 0 || SETUP_RUN.test(run)) continue
+    const tokens = run.split(/\s+/)
+    const words = tokens.slice(0, /^(?:npm|pnpm|yarn|bun|npx|python3?|go|cargo|make|docker|bash|sh|node)$/.test(tokens[0]) ? 3 : 2).join(' ').toLowerCase()
+    if (local.includes(words)) continue
+    gaps.push({ workflow: step.workflow, job: step.job, step: step.name || run.slice(0, 120) })
+  }
+  return gaps
+}
+
+export function resolveVerify(feature, document) {
+  const text = String(feature?.verify ?? '').trim()
+  if (ROOT_COMMANDS.includes(text)) return String(document?.[text] ?? '').trim()
+  return text
+}
+
+/** GitHub #47: files whose change no verify command is expected to exercise. */
+const NOT_CODE = /(?:^|\/)docs\/|\.(?:md|mdx|txt|rst|adoc|png|jpe?g|gif|svg|webp|ico)$/i
+
+/** GitHub #47: a command that checks the whole project, whatever files it names. */
+const PROJECT_WIDE = /\b(?:statusCheck|verifyFast|verifyFull)\b|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+[\w:.-]+|test|t|lint|build)\b|\bmake\b|\bcargo\s+(?:test|build|clippy)\b|\bgo\s+(?:test|vet|build)\s+\.\/\.\.\.|\bmvn\b|\bgradlew?\b|\btsc\b(?!\s+\S*\.\w+)|\beslint\s+\.(?:\s|$)/
+
+/**
+ * GitHub #47: the code files a feature changed that its verify command names neither by path, by file name nor by a
+ * folder they are in, when the command does not run a project-wide check either. A hint, never a gate: it errs on
+ * the side of saying it.
+ * @param {{ command: string, raw?: string, files: Array<string> }} input - command: the resolved command line; raw:
+ *   the feature's own verify (a root command name); files: changed paths, relative to the workspace, with `/`.
+ * @returns {Array<string>} the code files the command leaves out; none when it covers them or there are none.
+ */
+export function uncoveredFiles({ command, raw = '', files }) {
+  const code = files.filter(file => !NOT_CODE.test(file))
+  const text = String(command ?? '').split('\\').join('/')
+  if (code.length === 0 || ROOT_COMMANDS.includes(String(raw).trim()) || PROJECT_WIDE.test(text)) return []
+  const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const names = (word) => new RegExp(`(?:^|[\\s'"=:(,/])${escape(word)}(?:$|[\\s'"/),;*])`).test(text)
+  const named = (file) => {
+    const parts = file.split('/')
+    if (names(file) || names(parts.at(-1))) return true
+    for (let depth = parts.length - 1; depth > 0; depth -= 1) if (names(parts.slice(0, depth).join('/'))) return true
+    return false
+  }
+  return code.some(named) ? [] : code
+}
+
+/**
+ * Retro P4: whether a changed file is under one of a feature's `files` (path prefixes; `*` and `**` as in a glob).
+ * @param {string} file - workspace-relative path with `/`.
+ * @param {Array<string>} prefixes - the feature's files.
+ * @returns {boolean}
+ */
+export function underPrefixes(file, prefixes) {
+  return prefixes.some((raw) => {
+    const prefix = String(raw).split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, '')
+    if (prefix === '' || prefix === '.') return true
+    if (!prefix.includes('*')) return file === prefix || file.startsWith(`${prefix}/`)
+    const pattern = prefix.split(/(\*\*|\*)/).map(part => (part === '**' ? '.*' : part === '*' ? '[^/]*' : part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))).join('')
+    return new RegExp(`^${pattern}(?:/|$)`).test(file)
+  })
+}
+
+/** Retro P4: reflog entries of commits made in this workspace (not a checkout, reset, fast-forward or rebase start). */
+const OWN_REFLOG = /^(?:commit(?: \([a-z]+\))?|cherry-pick|revert|[\w -]*\((?:pick|reword|edit|squash|fixup|continue)\)):/
+
+/**
+ * @private Retro P4: after a rebase (the base is no longer an ancestor of HEAD), the files of the commits since the base
+ * that this workspace made: the commits on HEAD's side of their merge-base with the base, less the rebased copies of
+ * commits the base already had (`--cherry-pick`), less those its HEAD reflog does not show it making (upstream work
+ * the rebase put under them). Without a reflog the last filter is skipped.
+ */
+function rebasedOwnFiles(cwd, base, spec) {
+  const run = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+  let commits = run(['rev-list', '--cherry-pick', '--right-only', '--no-merges', `${base}...HEAD`]).split(/\r?\n/).filter(Boolean)
+  let reflog = ''
+  try { reflog = run(['reflog', 'show', '--format=%H %gs', 'HEAD']) } catch { /* no reflog */ }
+  const own = new Set(reflog.split(/\r?\n/).map(line => /^([0-9a-f]+) (.*)$/.exec(line)).filter(match => match !== null && OWN_REFLOG.test(match[2])).map(match => match[1]))
+  if (own.size > 0) commits = commits.filter(sha => own.has(sha))
+  return commits.length === 0 ? [] : run(['log', '--no-walk=unsorted', '--name-only', '--format=', ...commits, ...spec]).split(/\r?\n/)
+}
+
+/**
+ * GitHub #47: the files changed in the workspace since a commit, committed or not, and the untracked ones, the truth
+ * directory left out. GitHub #58: committed changes are those of the branch's own commits since then (first parent, no
+ * merges), so main merged into the branch does not count its changes as the chain's; a base that is not an ancestor of
+ * HEAD (the branch was rebased) counts the commits this workspace made since then (retro P4: `rebasedOwnFiles`), not
+ * the difference of the two trees, which held all the upstream work the rebase brought in.
+ * @param {string} cwd - workspace.
+ * @param {string} base - the commit to compare with.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {Array<string>|null} the paths with `/`, or null when git cannot tell.
+ */
+export function changedFiles(cwd, base, exclude) {
+  try {
+    const rel = exclude === undefined ? '' : relative(resolve(cwd), resolve(exclude)).split('\\').join('/')
+    const spec = rel === '' || rel.startsWith('..') || isAbsolute(rel) ? ['--', '.'] : ['--', '.', `:(exclude)${rel}`]
+    // GitHub #82 V12: no core.fsmonitor program from the repository's config (diff and ls-files refresh the index).
+    const git = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args, ...spec], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+    let ancestor = true
+    try { execFileSync('git', ['merge-base', '--is-ancestor', base, 'HEAD'], { cwd, stdio: 'ignore', windowsHide: true, timeout: 30_000 }) } catch { ancestor = false }
+    const committed = ancestor
+      ? [...git(['log', '--first-parent', '--no-merges', '--name-only', '--format=', `${base}..HEAD`]).split(/\r?\n/), ...git(['diff', '--name-only', 'HEAD']).split(/\r?\n/)]
+      : [...rebasedOwnFiles(cwd, base, spec), ...git(['diff', '--name-only', 'HEAD']).split(/\r?\n/)]
+    const untracked = git(['ls-files', '--others', '--exclude-standard']).split(/\r?\n/).filter(Boolean)
+    // GitHub #67: which of them are untracked (a scratch script left in the workspace), for a caller that weighs them apart.
+    return Object.defineProperty([...new Set([...committed, ...untracked].filter(Boolean))], 'untracked', { value: new Set(untracked) })
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The commit a run verified, or null outside a git repository.
+ * @param {string} cwd - workspace directory.
+ * @returns {string|null} commit hash.
+ */
+export function gitHead(cwd) {
+  try {
+    return execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10_000 }).trim() || null
+  } catch {
+    return null
+  }
+}
+
+/** GitHub #99: a segment that changes what the next ones run in: they cannot be told apart from the text. */
+const CONTEXT_SEGMENT = /^(?:cd|pushd|popd|export|source|\.|set|unset|alias|eval|exec|shift|trap|ulimit|umask)(?:\s|$)|^[A-Za-z_]\w*=\S*$/
+
+/**
+ * GitHub #99: the parts of a command joined by `&&` at its top level, when each runs the same wherever it stands: no
+ * `;`, `|`, `||`, `&`, subshell, backtick, `$(` or line break outside quotes, and no part that changes the directory or
+ * the environment of the next ones. Null when it cannot be told.
+ * @param {string} command - command line.
+ * @returns {string[]|null} the parts, trimmed.
+ */
+export function gateSegments(command) {
+  const text = String(command ?? '').trim()
+  const parts = []
+  let current = ''
+  let quote = null
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index]
+    if (quote !== null) {
+      if (char === quote) quote = null
+      else if (char === '\\' && quote === '"') {
+        current += char + (text[index + 1] ?? '')
+        index++
+        continue
+      }
+      current += char
+      continue
+    }
+    if (char === "'" || char === '"') {
+      quote = char
+      current += char
+      continue
+    }
+    if (char === '&' && text[index + 1] === '&') {
+      parts.push(current.trim())
+      current = ''
+      index++
+      continue
+    }
+    if (';|&()`\n\r'.includes(char) || (char === '$' && text[index + 1] === '(') || char === '\\') return null
+    current += char
+  }
+  if (quote !== null) return null
+  parts.push(current.trim())
+  if (parts.some(part => part.length === 0 || CONTEXT_SEGMENT.test(part))) return null
+  return parts
+}
+
+/**
+ * GitHub #96: the files of the workspace not committed yet (changed tracked files and untracked ones), relative to
+ * `cwd`, the truth directory left out; null when git cannot tell.
+ * @param {string} cwd - workspace.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {string[]|null} the files.
+ */
+export function uncommittedFiles(cwd, exclude) {
+  try {
+    const git = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+    const skip = exclude === undefined ? '' : relative(resolve(cwd), resolve(exclude)).split('\\').join('/')
+    const files = [...git(['diff', '--name-only', '--relative', 'HEAD', '--', '.']).split(/\r?\n/), ...git(['ls-files', '--others', '--exclude-standard', '--', '.']).split(/\r?\n/)]
+    return [...new Set(files.filter(file => file.length > 0 && (skip === '' || skip.startsWith('..') || !(file === skip || file.startsWith(`${skip}/`)))))]
+  } catch {
+    return null
+  }
+}
+
+/**
+ * GitHub #112: the files of `cwd` changed since commit `head` (committed since, not committed yet, and untracked),
+ * relative to it, the truth directory left out; null when git cannot tell (that commit is gone, say).
+ * @param {string} cwd - workspace.
+ * @param {string} head - the commit.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {string[]|null} the files.
+ */
+export function filesChangedSince(cwd, head, exclude) {
+  if (!/^[0-9a-f]{7,64}$/i.test(String(head ?? ''))) return null
+  try {
+    const git = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+    const skip = exclude === undefined ? '' : relative(resolve(cwd), resolve(exclude)).split('\\').join('/')
+    // Review of #112: the whole repository, as contentFingerprint sees it: a file outside the workspace comes back as
+    // ../path, which no feature owns (so everything runs again); no rename detection, or a file moved from one
+    // feature's folder to another's would name only the second.
+    const top = resolve(git(['rev-parse', '--show-toplevel']).trim())
+    const named = [...git(['diff', '--name-only', '--no-renames', head, '--', ':/']).split(/\r?\n/), ...git(['ls-files', '--others', '--exclude-standard', '--full-name', '--', ':/']).split(/\r?\n/)]
+    const files = named.filter(file => file.length > 0).map(file => relative(resolve(cwd), join(top, file)).split('\\').join('/'))
+    return [...new Set(files.filter(file => skip === '' || skip.startsWith('..') || !(file === skip || file.startsWith(`${skip}/`))))]
+  } catch {
+    return null
+  }
+}
+
+/**
+ * GitHub #96: the tracked files of `cwd` under `prefixes`, relative to it; [] when git cannot tell.
+ * @param {string} cwd - workspace.
+ * @param {string[]} prefixes - path prefixes.
+ * @returns {string[]} the files.
+ */
+export function trackedUnder(cwd, prefixes) {
+  if (!Array.isArray(prefixes) || prefixes.length === 0) return []
+  try {
+    const spec = prefixes.map(raw => String(raw).split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, '')).map(prefix => (prefix.includes('*') ? `:(glob)${prefix}` : prefix === '' ? '.' : prefix))
+    return execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', 'ls-files', '--', ...spec], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 }).split(/\r?\n/).filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * GitHub #96: whether a verify run's output names `file`: as given, or by its last two path segments (a tool run in a
+ * package directory prints paths from there).
+ * @param {string} output - the run's output, slashes made forward.
+ * @param {string} file - a workspace-relative path.
+ * @returns {boolean}
+ */
+export function outputNames(output, file) {
+  const parts = file.split('/')
+  const tail = parts.length >= 2 ? parts.slice(-2).join('/') : file
+  return output.includes(file) || (tail.length >= 5 && output.includes(tail))
+}
+
+/**
+ * GitHub #82 V13: the files under a feature's `files` prefixes, by content (index, work tree, untracked files): what a
+ * feature review judged, so its verdict does not lapse on work elsewhere in the workspace.
+ * @param {string} cwd - workspace.
+ * @param {Array<string>|undefined} prefixes - the feature's files.
+ * @returns {string|null} the fingerprint, or null without prefixes or when it cannot be told.
+ */
+export function scopedFingerprint(cwd, prefixes) {
+  if (!Array.isArray(prefixes) || prefixes.length === 0) return null
+  try {
+    const git = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 })
+    const spec = scopeSpec(prefixes)
+    // By content (the index, and the work tree against it): a commit that changes nothing here changes nothing.
+    const hash = createHash('sha256').update(git(['ls-files', '-s', ...spec])).update('\0').update(git(['diff', '--binary', '--no-ext-diff', '--no-textconv', ...spec]))
+    for (const file of git(['ls-files', '--others', '--exclude-standard', '-z', ...spec]).toString('utf8').split('\0').filter(Boolean).sort()) {
+      hash.update(`\0${file}\0`).update(readFileSync(join(cwd, file)))
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/** @private The pathspec of a feature's `files` prefixes. */
+function scopeSpec(prefixes) {
+  return ['--', ...prefixes.map(raw => String(raw).split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, '')).map(prefix => (prefix.includes('*') ? `:(glob)${prefix}` : prefix === '' ? '.' : prefix))]
+}
+
+/**
+ * GitHub #100: scopedFingerprint without holding the event loop (89 features took 14 s of a stopped relayd at a final
+ * review's start); the same value.
+ * @param {string} cwd - workspace.
+ * @param {Array<string>|undefined} prefixes - the feature's files.
+ * @returns {Promise<string|null>} the fingerprint, or null without prefixes or when it cannot be told.
+ */
+export async function scopedFingerprintAsync(cwd, prefixes) {
+  if (!Array.isArray(prefixes) || prefixes.length === 0) return null
+  try {
+    const git = args => new Promise((done, fail) => {
+      execFile('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 }, (error, stdout) => (error ? fail(error) : done(stdout)))
+    })
+    const spec = scopeSpec(prefixes)
+    const [listed, diff, untracked] = await Promise.all([git(['ls-files', '-s', ...spec]), git(['diff', '--binary', '--no-ext-diff', '--no-textconv', ...spec]), git(['ls-files', '--others', '--exclude-standard', '-z', ...spec])])
+    const hash = createHash('sha256').update(listed).update('\0').update(diff)
+    for (const file of untracked.toString('utf8').split('\0').filter(Boolean).sort()) {
+      hash.update(`\0${file}\0`).update(await readFile(join(cwd, file)))
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Review of #99: the workspace by content alone: every file (tracked, or untracked and not ignored) with the blob id of
+ * what is in the work tree now, the truth directory left out. Committing or staging the same content changes nothing;
+ * any byte that differs does. Null when git cannot tell.
+ * @param {string} cwd - workspace.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {string|null} the fingerprint.
+ */
+export function contentFingerprint(cwd, exclude) {
+  return fingerprintOf(contentMap(cwd, exclude))
+}
+
+/**
+ * #120 3.2: what contentFingerprint hashes: each file's path and blob id, from the index or, where the work tree
+ * differs or the file is untracked, from the work tree.
+ * @param {string} cwd - workspace.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {Map<string, string>|null} path → blob id, or null when it cannot be told.
+ */
+export function contentMap(cwd, exclude) {
+  try {
+    const run = (args, at, input) => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd: at, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
+    const top = resolve(run(['rev-parse', '--show-toplevel'], cwd).toString('utf8').trim())
+    const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
+    const spec = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? ['--', '.', `:(exclude)${rel}`] : ['--', '.']
+    const blobs = new Map()
+    for (const line of run(['ls-files', '-s', '-z', ...spec], top).toString('utf8').split('\0')) {
+      const tab = line.indexOf('\t')
+      if (tab > 0) blobs.set(line.slice(tab + 1), line.slice(0, tab).split(' ')[1])
+    }
+    // What differs from the index (changed, deleted) and what is not in it: hashed from the work tree.
+    const changed = new Set([
+      ...run(['diff', '--name-only', '-z', ...spec], top).toString('utf8').split('\0'),
+      ...run(['ls-files', '--others', '--exclude-standard', '-z', ...spec], top).toString('utf8').split('\0'),
+    ].filter(name => name.length > 0 && !name.endsWith('/')))
+    const present = [...changed].filter(name => existsSync(join(top, name)) && statSync(join(top, name)).isFile())
+    for (const name of changed) blobs.delete(name)
+    if (present.length > 0) {
+      const ids = run(['hash-object', '--stdin-paths'], top, present.join('\n') + '\n').toString('utf8').trim().split(/\r?\n/)
+      present.forEach((name, index) => blobs.set(name, ids[index]))
+    }
+    return blobs
+  } catch {
+    return null
+  }
+}
+
+/** #120 3.2: the fingerprint of a content map (contentMap), or null for none. */
+export function fingerprintOf(map) {
+  if (map == null) return null
+  const hash = createHash('sha256')
+  for (const name of [...map.keys()].sort()) hash.update(`${name}\0${map.get(name)}\0`)
+  return hash.digest('hex')
+}
+
+const RUN_OUTPUT_EXT = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg|mp4|webm|mov|avi|mkv|pdf)$/i
+const RUN_OUTPUT_DIRS = new Set(['screens', 'screenshots', '__screenshots__', 'snapshots', '__snapshots__', 'report', 'reports', 'test-results', 'playwright-report', 'coverage'])
+// Review of #120: folders of those names hold code too (src/screens/Home.tsx, pages/report/index.vue). A source file is
+// never a run output, nor is anything but a picture, a video or a PDF under a source folder, unless the folder's name can
+// mean nothing else (src/__snapshots__).
+const SOURCE_EXT = /\.(?:[cm]?[jt]sx?|n?vue|uvue|svelte|astro|py|go|rs|java|kts?|swift|c|cc|cpp|h|hpp|cs|rb|php|dart|lua|sql|sh|ps1|css|scss|sass|less|wxml|wxss|wxs)$/i
+const SOURCE_DIRS = new Set(['src', 'pages', 'components'])
+
+/**
+ * #120 3.2: a file a verify command writes as its output (a screenshot, a video, a PDF, a report or coverage file),
+ * not code: one rewritten during a final run does not void the passes.
+ * @param {string} path - repository-relative, with forward slashes.
+ * @returns {boolean} whether it is a run output.
+ */
+export function isRunOutput(path) {
+  if (RUN_OUTPUT_EXT.test(path)) return true
+  const dirs = String(path).split('/').slice(0, -1)
+  const inSource = dirs.some(part => SOURCE_DIRS.has(part))
+  return !SOURCE_EXT.test(path) && dirs.some(part => RUN_OUTPUT_DIRS.has(part) && (!inSource || part.startsWith('__')))
+}
+
+/**
+ * codex-relay #8: the exit code of a verify command that stopped before it judged the feature, as what it needs was not
+ * there (a stale build, a missing service, a file checked out with other line endings). Only the code says so: the
+ * output is free text, and nothing in it lets a run off.
+ */
+export const PRECONDITION_EXIT = 75
+export const preconditionFailed = run => run?.exitCode === PRECONDITION_EXIT && run.timedOut !== true && run.stoppedEarly !== true
+
+/** codex-relay #8: runs that stopped at a precondition, one line per reason (the last line each printed) with its features. */
+export function preconditionReasons(items) {
+  const byReason = new Map()
+  for (const item of items) {
+    const reason = String(item.outputTail ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1)?.slice(0, 200) ?? 'no reason printed'
+    byReason.set(reason, [...(byReason.get(reason) ?? []), item.id])
+  }
+  return [...byReason].map(([reason, ids]) => `${reason} (${[...new Set(ids)].join(', ')})`)
+}
+
+/** #121 M1: text files a build or an install reads. */
+const BUILD_TEXT = /(?:^|\/)(?:requirements[\w.-]*|constraints[\w.-]*|CMakeLists)\.txt$/i
+
+/** Review of #120: a file whose change makes the delivery another one: not a run output, nor notes or a log. */
+export function isDeliveredCode(path) {
+  return !isRunOutput(path) && (BUILD_TEXT.test(path) || !/\.(?:mdx?|txt|log|tsbuildinfo)$/i.test(path))
+}
+
+/** #121 M1: what a file holds, as a short mark; 'gone' when it cannot be read (removed, a folder). */
+export function contentMark(path) {
+  try {
+    return createHash('sha1').update(readFileSync(path)).digest('hex').slice(0, 16)
+  } catch {
+    return 'gone'
+  }
+}
+
+/** #121 M1: the most uncommitted files a review notes as it opens; with more it notes none, and each counts as changed since. */
+const LOOSE_MAX = 50
+
+/**
+ * #121 M1: the commit a review opens on, and what was not committed then: from both, what changed since can be told.
+ * @param {string} cwd - where the reviewer reads.
+ * @param {string} exclude - the truth directory.
+ * @returns {{ reviewHead?: string, reviewLoose?: Record<string, string> }} for its session record; {} without git.
+ */
+export function reviewedAt(cwd, exclude) {
+  const reviewHead = gitHead(cwd)
+  if (typeof reviewHead !== 'string') return {}
+  const loose = (filesChangedSince(cwd, reviewHead, exclude) ?? []).filter(isDeliveredCode)
+  return { reviewHead, ...(loose.length === 0 || loose.length > LOOSE_MAX ? {} : { reviewLoose: Object.fromEntries(loose.map(file => [file, contentMark(join(cwd, file))])) }) }
+}
+
+/**
+ * #121 M1: of the files that differ from the commit a review opened on, those that changed since it opened: one that was not
+ * committed then and holds the same now (committed since, or still not) did not.
+ * @param {string[]} files - what differs from that commit.
+ * @param {Record<string, string>|undefined} loose - the review's reviewLoose.
+ * @param {(file: string) => string} mark - what a file holds now (contentMark).
+ * @returns {string[]} the files.
+ */
+export function movedSince(files, loose = {}, mark) {
+  return [...new Set([...files, ...Object.keys(loose)])].filter(file => loose[file] === undefined || mark(file) !== loose[file])
+}
+
+/** Review of #120: repository-relative paths (contentMap) as `filesChangedSince` names them, relative to the workspace. */
+export function workspacePaths(cwd, paths) {
+  if (paths.length === 0) return []
+  const top = resolve(execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000 }).trim())
+  return paths.map(path => relative(resolve(cwd), join(top, path)).split('\\').join('/'))
+}
+
+/** #120 3.2: the paths added, removed or changed between two content maps. */
+export function mapChanges(before, after) {
+  const changed = []
+  for (const [path, blob] of after) if (before.get(path) !== blob) changed.push(path)
+  for (const path of before.keys()) if (!after.has(path)) changed.push(path)
+  return changed
+}
+
+/**
+ * #120 3.2: a content map with what earlier final runs rewrote counted as it was: a run output whose content is what a
+ * run rewrote it to (left as it is, or committed as it is) counts as before; one restored is the same already; one
+ * changed to a third content is a change.
+ * @param {Map<string, string>} map - the content now.
+ * @param {Record<string, [string|null, string|null]>} rewrote - path → [before, after] (null: no such file).
+ * @returns {Map<string, string>} a new map.
+ */
+export function undoRewrites(map, rewrote) {
+  const out = new Map(map)
+  for (const [path, [before, after]] of Object.entries(rewrote ?? {})) {
+    if ((out.get(path) ?? null) !== after) continue
+    if (before === null) out.delete(path)
+    else out.set(path, before)
+  }
+  return out
+}
+
+/**
+ * Stricter worktree fingerprint for reusing a verify result: the tracked and
+ * untracked content fingerprint plus ignored files that a verification could
+ * read or run (`.env*`, generated sources, `dist/`), leaving out the truth
+ * directory (hashed separately by the caller) and dependency/cache trees that
+ * no verify command reads as source.
+ * @param {string} cwd - working directory.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {string|null} fingerprint, or null when it cannot be computed.
+ */
+const FINGERPRINT_SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.turbo', '.vite', '.cache', '__pycache__', '.pytest_cache', '.parcel-cache', '.nuxt', '.svelte-kit'])
+
+/** @private The ignored files completeContentFingerprint hashes, sorted; null when a directory cannot be read. */
+function ignoredFingerprintFiles(top, excluded) {
+  const listed = execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.'], {
+    cwd: top, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024,
+  })
+  const skipped = (name) => {
+    if (name === '.git' || name.startsWith('.git/')) return true
+    if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) return true
+    return name.split('/').some(part => FINGERPRINT_SKIP_DIRS.has(part))
+  }
+  const files = new Set()
+  const walk = (dir) => {
+    let entries
+    try { entries = readdirSync(join(top, dir), { withFileTypes: true }) } catch { return false }
+    for (const entry of entries) {
+      if (entry.isDirectory() && FINGERPRINT_SKIP_DIRS.has(entry.name)) continue
+      const name = `${dir}/${entry.name}`
+      if (entry.isDirectory()) {
+        if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) continue
+        if (!walk(name)) return false
+        continue
+      }
+      if (entry.isSymbolicLink()) {
+        let target
+        try { target = statSync(join(top, name)) } catch { continue }
+        if (!target.isFile()) continue
+      } else if (!entry.isFile()) continue
+      files.add(name)
+    }
+    return true
+  }
+  for (const raw of listed.toString('utf8').split('\0').filter(Boolean)) {
+    const name = raw.split('\\').join('/').replace(/\/+$/, '')
+    if (name === '' || skipped(name)) continue
+    let kind
+    try { kind = lstatSync(join(top, name)) } catch { continue }
+    if (kind.isSymbolicLink()) {
+      let target
+      try { target = statSync(join(top, name)) } catch { continue }
+      if (target.isFile()) files.add(name)
+      continue
+    }
+    if (kind.isDirectory()) {
+      if (!walk(name)) return null
+    } else if (kind.isFile()) {
+      files.add(name)
+    }
+  }
+  return [...files].sort()
+}
+
+export function completeContentFingerprint(cwd, exclude) {
+  const base = contentFingerprint(cwd, exclude)
+  if (base === null) return null
+  try {
+    const run = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 })
+    const top = resolve(run(['rev-parse', '--show-toplevel']).toString('utf8').trim())
+    const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
+    const excluded = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null
+    const ignored = ignoredFingerprintFiles(top, excluded)
+    if (ignored === null) return null
+    const hash = createHash('sha256').update(base)
+    for (const name of ignored) {
+      let content
+      try { content = readFileSync(join(top, name)) } catch { return null }
+      hash.update(name).update('\0').update(content).update('\0')
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The content of the ignored files a verify command could read or run (`.env*`, generated sources, `dist/`), the truth
+ * directory and dependency/cache trees left out; null when it cannot be told.
+ * @param {string} cwd - working directory.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {string|null} the fingerprint.
+ */
+export function ignoredContentFingerprint(cwd, exclude) {
+  try {
+    const run = args => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 })
+    const top = resolve(run(['rev-parse', '--show-toplevel']).toString('utf8').trim())
+    const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
+    const excluded = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null
+    const ignored = ignoredFingerprintFiles(top, excluded)
+    if (ignored === null) return null
+    const hash = createHash('sha256')
+    for (const name of ignored) {
+      let content
+      try { content = readFileSync(join(top, name)) } catch { return null }
+      hash.update(name).update('\0').update(content).update('\0')
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The content of the files no feature owns (shared code, configs, docs), so a scoped verify cache still runs again when
+ * something outside every feature's `files` changes. The truth directory is left out.
+ * @param {string} cwd - working directory.
+ * @param {Array<string>} prefixes - every feature's `files` prefixes, relative to `cwd`.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {string|null} the fingerprint, or null when it cannot be told.
+ */
+export function unownedContentFingerprint(cwd, prefixes, exclude) {
+  if (!Array.isArray(prefixes) || prefixes.length === 0) return null
+  try {
+    const run = (args, input) => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'], windowsHide: true, timeout: 60_000, maxBuffer: 256 * 1024 * 1024 })
+    const top = resolve(run(['rev-parse', '--show-toplevel']).toString('utf8').trim())
+    const spec = ['--', '.']
+    const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
+    if (rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)) spec.push(`:(exclude)${rel}`)
+    const owned = []
+    for (const raw of prefixes) {
+      if (typeof raw !== 'string' || raw.trim() === '') continue
+      const p = relative(top, resolve(cwd, raw.trim().split('\\').join('/'))).split('\\').join('/')
+      // A feature that owns the whole workspace (or its parent) gives no safe "everything else" set: use the whole
+      // worktree fingerprint instead of an empty complement.
+      if (p === '' || p === '.') return null
+      if (p.startsWith('..') || isAbsolute(p)) continue
+      owned.push(p)
+    }
+    for (const p of owned) spec.push(p.includes('*') ? `:(exclude,glob)${p}` : `:(exclude)${p}`)
+    const hash = createHash('sha256')
+    hash.update(run(['ls-files', '-s', '-z', ...spec], undefined)).update('\0')
+    hash.update(run(['diff', '--binary', '--no-ext-diff', '--no-textconv', ...spec], undefined)).update('\0')
+    for (const file of run(['ls-files', '--others', '--exclude-standard', '-z', ...spec], undefined).toString('utf8').split('\0').filter(Boolean).sort()) {
+      hash.update(`\0${file}\0`).update(readFileSync(join(top, file)))
+    }
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Fingerprint for reusing a verify result: the content of the files the command's features own (and their dependsOn
+ * closure and the scripts it runs), plus everything no feature owns and every ignored file. A change in an unrelated
+ * feature's own files or in the truth files does not invalidate the result; a shared config change or an ignored file
+ * change does. Null when any part cannot be told.
+ * @param {string} cwd - working directory.
+ * @param {Array<string>} closurePrefixes - prefixes of the owning features' dependsOn closure and executed scripts.
+ * @param {Array<string>} allPrefixes - every feature's `files` prefixes.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {string|null} the fingerprint.
+ */
+export function verifyScopeFingerprint(cwd, closurePrefixes, allPrefixes, exclude) {
+  if (!Array.isArray(closurePrefixes) || closurePrefixes.length === 0) return null
+  const scoped = scopedFingerprint(cwd, closurePrefixes)
+  if (scoped === null) return null
+  const rest = unownedContentFingerprint(cwd, allPrefixes ?? [], exclude)
+  if (rest === null) return null
+  const ignored = ignoredContentFingerprint(cwd, exclude)
+  if (ignored === null) return null
+  return createHash('sha256').update(scoped).update('\0').update(rest).update('\0').update(ignored).digest('hex')
+}
+
+/**
+ * GitHub #68: the code a review read, not the commit it was in: HEAD's files (path and blob) and the tracked changes,
+ * the truth directory left out. A commit of the truth files alone (a new verify command, PROGRESS) leaves it the same,
+ * where HEAD's id would differ.
+ * @param {string} cwd - workspace.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {string|null} the fingerprint, or null when it cannot be told.
+ */
+export function codeFingerprint(cwd, exclude) {
+  try {
+    // The whole repository, from its top, whatever subdirectory the session works in. The repository's own config
+    // must not run anything or shape what is hashed: no fsmonitor, no external diff, no textconv.
+    const run = (args, at) => execFileSync('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd: at, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 })
+    const top = resolve(run(['rev-parse', '--show-toplevel'], cwd).toString('utf8').trim())
+    const git = args => run(args, top)
+    const rel = exclude === undefined ? '' : relative(top, resolve(exclude)).split('\\').join('/')
+    const excluded = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? `${rel}/` : null
+    const spec = excluded === null ? ['--', '.'] : ['--', '.', `:(exclude)${rel}`]
+    const tree = git(['ls-tree', '-r', '--full-tree', 'HEAD']).toString('utf8').split('\n').filter(line => line !== '' && (excluded === null || !line.split('\t')[1]?.startsWith(excluded)))
+    const hash = createHash('sha256').update(tree.join('\n')).update('\0').update(git(['diff', 'HEAD', '--binary', '--no-ext-diff', '--no-textconv', ...spec]))
+    // Files not added yet are code too (a new module the tracked code imports): by content.
+    const untracked = git(['ls-files', '--others', '--exclude-standard', '-z', ...spec]).toString('utf8').split('\0').filter(Boolean).sort()
+    for (const file of untracked.filter(name => !name.endsWith('/'))) hash.update(`\0${file}\0`).update(createHash('sha256').update(readFileSync(join(top, file))).digest('hex'))
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/** K31: Git Bash found for verify runs on Windows; undefined until first looked up, null when there is none. */
+let gitBash
+
+/**
+ * K31: the bash.exe of Git for Windows, the shell DSH gives the model on Windows, so a verify command is run
+ * the way the model wrote and tried it (`VAR=x cmd`, `test -f`, `$VAR`). Looked up once: CLAUDE_CODE_GIT_BASH_PATH,
+ * then next to the git on PATH, then the default install. Never System32's bash.exe, which is WSL.
+ * @returns {string|null} path of bash.exe, or null when Git Bash is not installed.
+ */
+export function findGitBash() {
+  if (gitBash !== undefined) return gitBash
+  const candidates = []
+  if (process.env.CLAUDE_CODE_GIT_BASH_PATH) candidates.push(process.env.CLAUDE_CODE_GIT_BASH_PATH)
+  try {
+    for (const git of execFileSync('where', ['git'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 10_000 }).split(/\r?\n/).filter(Boolean)) {
+      candidates.push(join(dirname(git), '..', 'bin', 'bash.exe'), join(dirname(git), '..', '..', 'bin', 'bash.exe'))
+    }
+  } catch {}
+  candidates.push(join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe'))
+  gitBash = candidates.find(path => existsSync(path)) ?? null
+  return gitBash
+}
+
+/**
+ * Kill a child and everything it started.
+ * @param {import('node:child_process').ChildProcess} child - running child.
+ */
+function killTree(child) {
+  if (child.pid === undefined) return
+  try {
+    if (process.platform === 'win32') {
+      spawn('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' })
+    } else {
+      process.kill(-child.pid, 'SIGKILL')
+    }
+  } catch {
+    try {
+      child.kill('SIGKILL')
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+/** K11: verify commands running now, so a relayd that stops takes their process trees along. */
+const running = new Set()
+const cancelled = new WeakSet()
+
+/**
+ * K11: kill every verify command still running, with all it started. relayd calls it when it stops (engine
+ * `dispose`), and it runs by itself when the process exits for any other reason (a crash); only a kill from
+ * outside, which runs no code, leaves them.
+ */
+export function stopVerifyRuns() {
+  for (const child of running) {
+    cancelled.add(child)
+    if (child.exitCode !== null || child.signalCode !== null) continue
+    try {
+      if (process.platform === 'win32') {
+        const result = spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore', timeout: 10_000 })
+        if (result.status !== 0) child.kill('SIGKILL')
+      }
+      else process.kill(-child.pid, 'SIGKILL')
+    } catch {
+      try { child.kill('SIGKILL') } catch { /* already gone */ }
+    }
+  }
+  running.clear()
+}
+process.on('exit', stopVerifyRuns)
+
+/**
+ * K9: temporary directories of verify runs (and of background sessions, K10) that are a day old: a run whose
+ * directory could not be removed (a process it left holds a file there) left it behind. relayd sweeps them at start;
+ * a day is longer than any run or session that could still use one.
+ * @param {number} [maxAgeMs] - age from which a directory counts as left behind.
+ * @returns {Promise<number>} how many were removed.
+ */
+export async function sweepStaleTemp(maxAgeMs = 24 * 60 * 60_000) {
+  let removed = 0
+  let names = []
+  try { names = await readdir(tmpdir()) } catch { return 0 }
+  for (const name of names) {
+    if (!/^relay-(verify|session)-/.test(name)) continue
+    const path = join(tmpdir(), name)
+    try {
+      if (Date.now() - (await stat(path)).mtimeMs < maxAgeMs) continue
+      await rm(path, { recursive: true, force: true })
+      removed += 1
+    } catch { /* held or gone: the next start tries again */ }
+  }
+  return removed
+}
+
+/**
+ * How a verify command is started, with its own temporary directory. Git Bash is started with the inherited TEMP and
+ * hands the run's directory to the command by export: the first Git Bash process of a user mounts /tmp on its TEMP
+ * for every Git Bash process after it, so one started on a run's directory left /tmp pointing at a removed
+ * directory, for the whole machine, once the run ended.
+ * @param {{ command: string, bash: string|null, temp: string|null, extra?: Record<string, string> }} input - what to run.
+ * @returns {{ file: string, args: string[], env: Record<string, string|undefined> }} how to spawn it.
+ */
+export function verifyLaunch({ command, bash, temp, extra = {} }) {
+  if (temp === null) return { file: bash ?? command, args: bash === null ? [] : ['-c', command], env: { ...process.env, ...extra } }
+  if (bash !== null) {
+    const quoted = `'${temp.replace(/'/g, `'\\''`)}'`
+    return { file: bash, args: ['-c', `export TEMP=${quoted} TMP=${quoted} TMPDIR=${quoted}\n${command}`], env: { ...process.env, ...extra } }
+  }
+  return {
+    file: command,
+    args: [],
+    env: {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(TEMP|TMP|TMPDIR)$/i.test(key))),
+      TEMP: temp, TMP: temp, TMPDIR: temp,
+      ...extra,
+    },
+  }
+}
+
+/**
+ * Run one command line through the platform shell; on Windows through Git Bash when it is installed (K31), else cmd.exe.
+ * @param {string} command - command line.
+ * @param {{ cwd: string, timeoutMs: number }} options - where and how long.
+ * @returns {Promise<{ command: string, exitCode: number|null, timedOut: boolean, durationMs: number, outputTail: string, head: string|null, at: string, by: 'plugin' }>} run record.
+ */
+export function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {} }) {
+  const startedAt = Date.now()
+  const at = new Date(startedAt).toISOString()
+  const head = gitHead(cwd)
+  // The command's own temporary directory, removed after the run: test suites that never clean up
+  // after themselves would otherwise leave every run's directories in the system temp directory.
+  // Without one (a full disk) the command runs with the inherited environment.
+  let temp = null
+  try { temp = mkdtempSync(join(tmpdir(), 'relay-verify-')) } catch {}
+  return new Promise((resolvePromise) => {
+    let output = ''
+    let timedOut = false
+    let settled = false
+    let timer
+    let backstop
+    const keep = (chunk) => {
+      output += chunk.toString('utf8')
+      if (output.length > OUTPUT_LOG * 2) output = output.slice(-OUTPUT_LOG)
+    }
+    const finish = (exitCode, extra = '') => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(backstop)
+      if (child !== undefined) running.delete(child)
+      // The shell can exit successfully even when shutdown interrupted its children.
+      const stopped = cancelled.has(child)
+      const text = `${output}${extra}${stopped ? '\n[relay] verification cancelled during shutdown' : ''}`
+      // A process the command left behind may still hold files here; what it holds stays (K9: swept at the next
+      // relayd start). Removed without blocking relayd, before the run is reported.
+      const removed = temp === null ? Promise.resolve() : rm(temp, { recursive: true, force: true }).catch(() => {})
+      void removed.then(() => resolvePromise({
+        command,
+        exitCode: stopped ? null : exitCode,
+        timedOut,
+        durationMs: Date.now() - startedAt,
+        outputTail: text.length > OUTPUT_TAIL ? text.slice(-OUTPUT_TAIL) : text,
+        // GitHub #112: the longer end, for the file a failed final run leaves (never stored on a record).
+        outputLog: text.length > OUTPUT_LOG ? text.slice(-OUTPUT_LOG) : text,
+        head,
+        at,
+        by: 'plugin',
+        shell,
+      }))
+    }
+    let child
+    let shell = null
+    try {
+      const bash = process.platform === 'win32' ? findGitBash() : null
+      shell = bash === null ? (process.platform === 'win32' ? 'cmd.exe' : 'sh') : 'git-bash'
+      const launch = verifyLaunch({ command, bash, temp, extra })
+      child = spawn(launch.file, launch.args, {
+        cwd,
+        env: launch.env,
+        shell: bash === null,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+      })
+      if (child.pid !== undefined) running.add(child)
+    } catch (error) {
+      finish(null, `\n[relay] could not start: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    timer = setTimeout(() => {
+      timedOut = true
+      killTree(child)
+    }, timeoutMs)
+    child.stdout?.on('data', keep)
+    child.stderr?.on('data', keep)
+    child.on('error', (error) => finish(null, `\n[relay] could not start: ${error.message}`))
+    // The exit code decides as soon as the command exits. A background process it left behind
+    // can keep the output pipes open forever, so 'close' only gets a short grace for the tail.
+    const release = () => {
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+    }
+    child.on('exit', (code) => {
+      const result = timedOut ? null : code
+      const extra = timedOut ? `\n[relay] killed after ${Math.round(timeoutMs / 1000)}s` : ''
+      const grace = setTimeout(() => {
+        release()
+        finish(result, `${extra}\n[relay] output closed after exit; a process the command started may still run`)
+      }, 1000)
+      child.once('close', () => {
+        clearTimeout(grace)
+        finish(result, extra)
+      })
+    })
+    // A last resort for a child whose exit is never reported: the run counts as failed.
+    backstop = setTimeout(() => {
+      release()
+      finish(null, '\n[relay] no exit reported; counted as failed')
+    }, timeoutMs + 10_000)
+    backstop.unref?.()
+  })
+}
