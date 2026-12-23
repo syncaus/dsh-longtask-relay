@@ -564,7 +564,18 @@ export const viewMethods = {
       try { chain = JSON.parse(seal?.relay ?? 'null') } catch { chain = null }
       if (typeof chain?.status !== 'string' || !Array.isArray(chain.sessions)) continue
       seen.add(entry.chainId)
-      items.push({ ...chainSummary(chain), truthDir: entry.truthDir, truthMissing: true })
+      // The workspace truth directory was archived or removed, but the seal still carries
+      // the last sealed features document; keep the finished chain's feature statistics.
+      let progress
+      try {
+        const sealedDocument = typeof seal?.features === 'string' ? JSON.parse(seal.features) : seal?.features
+        if (sealedDocument !== null && typeof sealedDocument === 'object' && Array.isArray(sealedDocument.features)) {
+          progress = featureProgress(sealedDocument)
+        }
+      } catch {
+        /* an unreadable sealed snapshot leaves the counts at 0, as before */
+      }
+      items.push({ ...chainSummary(chain, { progress }), truthDir: entry.truthDir, truthMissing: true })
     }
     items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
     // A list missing a chain it could not read is not kept: the next read tries that chain again (L31).
