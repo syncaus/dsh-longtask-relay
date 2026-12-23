@@ -3319,8 +3319,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-ci-top { display: flex; align-items: center; gap: 8px; }
 .rp-ci-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ci-chip { flex: none; font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 6px; border-radius: 6px; white-space: nowrap; }
-.rp-ci-chip.rp-act { color: var(--accent); background: var(--accent-soft); }
-.rp-ci-chip.rp-accept { color: var(--green); background: var(--green-soft); }
+.rp-ci-chip.rp-act { color: var(--amber); background: var(--amber-soft); }
+.rp-ci-chip.rp-accept { color: var(--amber); background: var(--amber-soft); }
 .rp-ci-chip.rp-paused { color: var(--amber); background: var(--amber-soft); }
 .rp-ci-sub { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ci-repo { color: var(--text-3); flex: none; }
@@ -7864,7 +7864,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (chain.status === 'awaiting_acceptance') {
             const skipped = chain.review?.skipped !== undefined || (chain.review?.outcome !== undefined && chain.review?.outcome !== 'passed' && chain.review?.outcome !== 'uncovered')
-            return { ...base, label: t('rpAwaiting'), pill: 'ok', barCls: 'done', sentence: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), canPause: false }
+            return { ...base, label: t('rpAwaiting'), pill: 'act', barCls: 'done', sentence: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), canPause: false }
           }
           if (chain.status === 'reviewing') {
             const review = chain.review ?? null
