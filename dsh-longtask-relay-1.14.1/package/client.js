@@ -3296,7 +3296,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-nav-item.rp-active .rp-ico { color: var(--accent); }
 .rp-nav-count {
   margin-left: auto; min-width: 21px; padding: 1px 7px; text-align: center;
-  background: var(--accent-strong); color: #fff; font-size: 11.5px; font-weight: 650;
+  background: var(--amber); color: #241708; font-size: 11.5px; font-weight: 650;
   border-radius: 999px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .rp-nav-count.rp-zero { background: var(--surface-3); color: var(--text-3); }
@@ -3331,6 +3331,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-ci-bar.rp-done i { background: var(--green); }
 .rp-ci-bar.rp-muted i { background: var(--text-3); }
 .rp-ci-bar.rp-warn i { background: var(--amber); }
+.rp-ci-bar.rp-fail i { background: var(--red); }
 .rp-ci-bar.rp-plan i { background: var(--text-3); }
 .rp-ci-frac { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rp-ci-frac.rp-quiet { font-style: normal; }
@@ -3345,6 +3346,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-rail-foot { border-top: 1px solid var(--border); padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 1px; }
 .rp-rail-foot-btn { display: flex; align-items: center; gap: 9px; width: 100%; padding: 7px 9px; background: none; border: none; border-radius: 8px; color: var(--text-2); font-size: 12.5px; text-align: left; }
 .rp-rail-foot-btn:hover { background: var(--surface-3); color: var(--text); }
+.rp-rail-foot-btn.rp-active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+.rp-rail-foot-btn.rp-active .rp-ico { color: var(--accent); }
 .rp-rail-foot-btn .rp-count-quiet { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
 
 /* ───────── main / page ───────── */
@@ -3607,7 +3610,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-fi.rp-run { background: var(--accent-soft); color: var(--accent); }
 .rp-fi.rp-todo { background: var(--surface); border: 1.5px solid var(--border-2); color: transparent; }
 .rp-fi.rp-wait { background: var(--amber-soft); color: var(--amber); }
-.rp-fi.rp-attn { background: var(--amber-soft); color: var(--amber); }
+.rp-fi.rp-attn { background: var(--red-soft); color: var(--red); }
 .rp-fi .rp-ico { width: 11px; height: 11px; stroke-width: 2.2; }
 .rp-fi.rp-todo .rp-ico { display: none; }
 .rp-fid-cell { flex: none; width: 34px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
@@ -3615,6 +3618,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-fcoverage { flex: none; width: 112px; display: flex; justify-content: flex-start; }
 .rp-fnote { flex: none; width: 118px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-fnote.rp-amber { color: var(--amber); font-weight: 550; }
+.rp-fnote.rp-red { color: var(--red); font-weight: 600; }
 .rp-fnote.rp-green { color: var(--green); }
 .rp-fnote.rp-blue { color: var(--accent); font-weight: 550; }
 .rp-fowner { flex: none; width: 62px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; text-align: right; }
@@ -3707,6 +3711,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-rec-item { display: flex; align-items: center; gap: 7px; text-align: left; padding: 6px 9px; border: none; background: none; border-radius: 7px; font-size: 12.5px; color: var(--text-2); line-height: 1.5; }
 .rp-rec-item:hover { background: var(--surface-3); color: var(--text); }
 .rp-rec-item.rp-active { background: var(--surface); color: var(--text); font-weight: 650; box-shadow: var(--shadow-sm); }
+.rp-rec-item.rp-active .rp-ico { color: var(--accent); }
 .rp-records-content { flex: 1; min-width: 0; }
 .rp-rec-tools { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .rp-rec-tools .rp-search-box { margin-left: 0; flex: 1; width: auto; }
@@ -3981,6 +3986,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 /* host additions for the new panel */
 .rp-status-pill.rp-fail { background: var(--red-soft); color: var(--red); }
 .rp-ws-bar.rp-warn i { background: var(--amber); }
+.rp-ws-bar.rp-fail i { background: var(--red); }
 .rp-ico-slot { display: inline-flex; width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--green); }
 .rp-ico-slot.rp-pending { color: var(--text-3); }
 .rp-ico-slot .rp-ico { width: 14px; height: 14px; stroke-width: 2; }
@@ -7881,7 +7887,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (chain.status === 'failed') {
             const sentence = errorOf(chain) || chain.pauseReason || chain.lastError || t('rpFailedSentence')
-            return { ...base, label: t('rpFailed'), pill: 'fail', barCls: 'muted', sentence, railSub: sentence, canPause: false, terminal: true }
+            return { ...base, label: t('rpFailed'), pill: 'fail', barCls: 'fail', sentence, railSub: sentence, canPause: false, terminal: true }
           }
           if (chain.status === 'paused') {
             if (chain.pausedBy === 'review-failed') {
@@ -8063,8 +8069,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
           if (feature.passes === true) return partial && !coverageAccepted(feature) ? 'wait' : (partial ? 'partial' : 'pass')
           const attempts = feature.attempts ?? null
-          if (attempts !== null && ((attempts.reviews ?? 0) > 0 || attempts.hold != null)) return 'attn'
           if (feature.reviewPending === true) return 'run'
+          if (attempts !== null && ((attempts.reviews ?? 0) > 0 || (attempts.verifies ?? 0) > 0 || attempts.hold != null)) return 'attn'
+          if (feature.verifyTextOnly === true) return 'attn'
           return 'todo'
         }
 
@@ -9125,9 +9132,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const nextPills = (feature) => {
             if (rpPartialPending(feature)) return rpPill(t('rpPillPendingAccept'), 'amber')
             const attempts = feature.attempts ?? null
-            if (attempts !== null && (attempts.reviews ?? 0) > 0) return rpPill(t('rpPillReturned').replace('{n}', String(attempts.reviews)), 'amber')
-            if (attempts !== null && attempts.hold === 'replan') return rpPill(t('attemptsReplan'), 'amber')
-            if (attempts !== null && attempts.hold === 'ask') return rpPill(t('attemptsAsk'), 'amber')
+            if (attempts !== null && (attempts.reviews ?? 0) > 0) return rpPill(t('rpPillReturned').replace('{n}', String(attempts.reviews)), 'red')
+            if (attempts !== null && attempts.hold === 'replan') return rpPill(t('attemptsReplan'), 'red')
+            if (attempts !== null && attempts.hold === 'ask') return rpPill(t('attemptsAsk'), 'red')
             return null
           }
           const verifyState = current === null ? null
@@ -9327,13 +9334,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     note = !accepted ? t('rpNotePendingAccept') : feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted')
                     noteCls = accepted ? 'green' : 'amber'
                   } else if (feature.passes !== true) {
-                    if (attempts !== null && (attempts.reviews ?? 0) > 0) { note = t('rpPillReturned').replace('{n}', String(attempts.reviews)); noteCls = 'amber' }
-                    else if (attempts !== null && (attempts.verifies ?? 0) > 0) { note = t('rpPillVerifyFailed').replace('{n}', String(attempts.verifies)); noteCls = 'amber' }
-                    else if (attempts !== null && attempts.hold === 'replan') { note = t('attemptsReplan'); noteCls = 'amber' }
-                    else if (attempts !== null && attempts.hold === 'ask') { note = t('attemptsAsk'); noteCls = 'amber' }
+                    if (attempts !== null && (attempts.reviews ?? 0) > 0) { note = t('rpPillReturned').replace('{n}', String(attempts.reviews)); noteCls = 'red' }
+                    else if (attempts !== null && (attempts.verifies ?? 0) > 0) { note = t('rpPillVerifyFailed').replace('{n}', String(attempts.verifies)); noteCls = 'red' }
+                    else if (attempts !== null && attempts.hold === 'replan') { note = t('attemptsReplan'); noteCls = 'red' }
+                    else if (attempts !== null && attempts.hold === 'ask') { note = t('attemptsAsk'); noteCls = 'red' }
                     else if (feature.reviewPending === true) { note = t('rpNoteReviewing'); noteCls = 'blue' }
                     else if (feature.reviewEvidence !== undefined && feature.reviewEvidence !== null) { note = t('rpNoteReviewing'); noteCls = 'blue' }
-                    else if (feature.verifyTextOnly === true) { note = t('rpTextOnlyVerify'); noteCls = 'amber' }
+                    else if (feature.verifyTextOnly === true) { note = t('rpTextOnlyVerify'); noteCls = 'red' }
                     else if (pendingCommandIds.has(feature.id)) { note = t('rpAwaitApproveShort'); noteCls = 'amber' }
                   }
                   const cov = !partial ? (feature.coverage === 'full' ? rpPill(label('coverage', 'full'), 'green') : null) : rpPill(label('coverage', feature.coverage), 'amber')
@@ -9732,7 +9739,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 return h('div', { key: session.sessionId, className: `rp-session-card${state === 'running' ? ' rp-session-running' : state === 'idle' ? ' rp-session-idle' : ''}` },
                   h('div', { className: 'rp-session-head' },
                     h('span', { className: 'rp-session-role' }, label('role', session.role) || t('rpActorSession')),
-                    state === null ? null : rpPill(label('state', state), state === 'running' ? 'blue' : state === 'idle' ? 'green' : 'gray'),
+                state === null ? null : rpPill(label('state', state), state === 'running' ? 'blue' : 'gray'),
                     session.sessionId === chain.currentSessionId ? rpPill(t('rpSessionCurrent'), 'blue') : null,
                     h('span', { className: 'rp-session-id', title: session.sessionId }, shortId(session.sessionId)),
                     h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-session-open', title: session.sessionId, onClick: () => ctx.openSession(session.sessionId) }, t('rpOpenSession')),
@@ -9839,7 +9846,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   return h('li', { key: `${file}:${hit?.line ?? ''}:${index}`, className: 'rp-hit-li' },
                     h('button', { type: 'button', className: 'rp-hit', onClick: () => jumpToHit(hit) },
                       h('span', { className: 'rp-hit-where' },
-                        h('span', { className: 'rp-pill rp-blue' }, source),
+                        h('span', { className: 'rp-pill rp-gray' }, source),
                         h('span', {}, typeof hit?.line === 'number' ? `${file}:${hit.line}` : file)),
                       h('span', { className: 'rp-hit-text' }, String(hit?.text ?? '')),
                     ))
@@ -9902,7 +9909,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const run = feature.verification ?? null
           const pendingCommands = Array.isArray(detail.commands) ? detail.commands.filter(entry => entry.approved !== true && entry.deferred !== true) : []
           const commandWaiting = pendingCommands.some(entry => (entry.features ?? []).includes(feature.id))
-          const statusPill = feature.passes === true ? rpPill(t('rpPassedShort'), 'green') : key === 'attn' ? rpPill(t('rpFilterWatch'), 'amber') : rpPill(t('rpNotPassed'), 'gray')
+          const statusPill = feature.passes === true ? rpPill(t('rpPassedShort'), 'green') : key === 'attn' ? rpPill(t('rpFilterWatch'), 'red') : key === 'wait' ? rpPill(t('rpNotPassed'), 'amber') : key === 'run' ? rpPill(t('rpNotPassed'), 'blue') : rpPill(t('rpNotPassed'), 'gray')
           const verify = typeof feature.verify === 'string' && feature.verify.length > 0 ? feature.verify : ''
           const verifyPill = feature.passes === true
             ? (run !== null ? rpPill(run.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), run.exitCode === 0 ? 'green' : 'red') : rpPill(t('rpPassedShort'), 'green'))
