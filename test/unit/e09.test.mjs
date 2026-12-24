@@ -3,6 +3,12 @@
 // E09a (M06, gate-17): the user stops a relay_checkpoint whose verify command runs long: the command's process tree ends
 // within 5 seconds, the feature is not recorded as passing, no failure is counted, and the result says 被停止，未判定.
 // relay_finish stopped stops waiting at once; the final run goes on and reports by message.
+// E09b (M07, gate-25): the first freeze stops half way (relay.json or the seal not written); the next checkpoint freezes
+// the list in full, resetting a pass written by hand meanwhile, and a pass written by hand after that is caught.
+// E09b (M08, gate-26): PROGRESS.md cannot take a checkpoint's note: the pass is still recorded, audited and reviewed,
+// and the result says the note was not written.
+// E09b (P35, #124 3.5): the Host stops (the plugin unloads) while a merged group's verify runs again: the killed command
+// reopens nothing and counts as no regression, and the next plugin runs the check again.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -35,8 +41,8 @@ const alive = (pid) => {
 }
 
 /** A chain whose list (with `root` commands) is frozen by s1, its trial run settled and s1 idle. */
-async function frozenWorld({ root = {}, features = [feature('F001')], files = {} } = {}) {
-  const world = await chainWorld({ frozen: false, idle: false, config: { cooldownMs: 0 } })
+async function frozenWorld({ root = {}, features = [feature('F001')], files = {}, config = {} } = {}) {
+  const world = await chainWorld({ frozen: false, idle: false, config: { cooldownMs: 0, ...config } })
   for (const [name, text] of Object.entries(files)) writeFileSync(join(world.cwd, name), text)
   if (Object.keys(files).length > 0) commit(world.cwd, Object.keys(files), 'scripts')
   const doc = JSON.parse(readFileSync(join(world.dir, 'features.json'), 'utf8'))
@@ -163,4 +169,129 @@ test('M06: stopping relay_finish ends the wait at once; the final run goes on an
   assert.ok(Date.now() - stoppedAt < 2000, `the call returns at once after the stop (${Date.now() - stoppedAt} ms)`)
   assert.equal(reply.status, 'finishing', JSON.stringify(reply))
   settleFinish({ ok: false, code: 'verify_failed', message: 'later' })
+})
+
+/** A chain started by s1 with its list written and not frozen yet. */
+async function unfrozenWorld() {
+  const world = await chainWorld({ frozen: false, idle: false, config: { cooldownMs: 0 } })
+  const doc = JSON.parse(readFileSync(join(world.dir, 'features.json'), 'utf8'))
+  writeFileSync(join(world.dir, 'features.json'), JSON.stringify({ ...doc, verifyFull: 'node check.js', features: [feature('F001'), feature('F002')] }, null, 2))
+  writeFileSync(join(world.dir, 'PLAN.md'), '# Plan\n\nDo the features one by one.\n')
+  return world
+}
+
+const writePassByHand = (world, id) => {
+  const file = join(world.dir, 'features.json')
+  const doc = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...doc, features: doc.features.map(item => (item.id === id ? { ...item, passes: true, evidence: 'trust me' } : item)) }, null, 2))
+}
+
+for (const step of ['relay.json', 'the seal']) {
+  test(`M07: a first freeze that fails at ${step} is done in full at the next checkpoint, and a pass written by hand after it is caught`, async () => {
+    const world = await unfrozenWorld()
+    let failed = false
+    if (step === 'relay.json') {
+      const update = world.store.update.bind(world.store)
+      world.store.update = (chainId, mutate) => update(chainId, (record) => {
+        const before = record.status
+        mutate(record)
+        if (!failed && before === 'initializing' && record.status === 'active') {
+          failed = true
+          throw new Error('EBUSY: relay.json is held for a moment')
+        }
+      })
+    } else {
+      const arm = world.engine.guard.arm.bind(world.engine.guard)
+      world.engine.guard.arm = (...args) => {
+        if (!failed) {
+          failed = true
+          throw new Error('ENOSPC: the seal file was not written')
+        }
+        return arm(...args)
+      }
+    }
+    await world.host.callTool('s1', 'relay_checkpoint', { note: 'freeze the list' }).catch(() => undefined)
+    assert.equal(failed, true, `the first freeze failed at ${step}`)
+    assert.equal(world.engine.guard.armed(world.chainId), false, 'the list is not sealed after the failed freeze')
+    // Meanwhile a pass is written into the unsealed file by hand.
+    writePassByHand(world, 'F001')
+    const next = await world.host.callTool('s1', 'relay_checkpoint', { note: 'go on' })
+    assert.notEqual(next.ok, false, JSON.stringify(next))
+    assert.equal(world.engine.guard.armed(world.chainId), true, 'the next checkpoint sealed the list')
+    assert.equal(world.chain().status, 'active')
+    assert.equal(audit(world, 'features.frozen').length, 1, 'the freeze is audited once it is done')
+    assert.notEqual(world.store.readFeatures(world.chainId).features.find(item => item.id === 'F001').passes, true, 'the pass written by hand before the freeze was reset')
+    // A pass written by hand now is caught.
+    writePassByHand(world, 'F002')
+    const after = await world.host.callTool('s1', 'relay_checkpoint', { note: 'after the hand edit' })
+    assert.notEqual(world.engine.guard.tamperOf(world.chainId), null, `the hand-written pass is caught: ${JSON.stringify(after)}`)
+  })
+}
+
+test('M08: PROGRESS.md failing to take the note still records the pass, its audit and its review, and the result says so', async () => {
+  const world = await frozenWorld()
+  const reviewed = []
+  world.engine.config.featureReview = true
+  world.engine.config.independentReview = true
+  world.engine.queueFeatureReview = async (chainId, id) => { reviewed.push(id) }
+  const append = world.store.appendProgress.bind(world.store)
+  let refused = 0
+  world.store.appendProgress = (chainId, lines) => {
+    if (lines.includes('F001 done')) {
+      refused += 1
+      throw new Error('EBUSY: PROGRESS.md is held by an editor')
+    }
+    return append(chainId, lines)
+  }
+  const result = await world.host.callTool('s1', 'relay_checkpoint', { note: 'F001 done', features: [{ id: 'F001', passes: true, evidence: 'ran node check.js: exit 0', coverage: 'full' }] })
+  assert.equal(refused, 1, 'the note was tried')
+  assert.notEqual(result.ok, false, JSON.stringify(result))
+  assert.match(String(result.progressNotWritten), /not added to PROGRESS\.md[\s\S]*EBUSY/, `the result says the note was not written: ${JSON.stringify(result)}`)
+  assert.equal(world.store.readFeatures(world.chainId).features.find(item => item.id === 'F001').passes, true, 'F001 passes')
+  assert.equal(audit(world, 'feature.passed').length, 1, 'the pass is audited')
+  assert.deepEqual(reviewed, ['F001'], 'its feature review is queued')
+})
+
+test('P35: the Host stopping while a merged group is checked again reopens nothing, and the next plugin runs the check again', async () => {
+  const pidFile = join(tmpdir(), `relay-e09-merge-${process.pid}-${Date.now()}.json`)
+  const before = await frozenWorld({ features: [feature('F001', { verify: 'node slow.js' })], files: { 'slow.js': 'process.exit(0)\n' } })
+  await pass(before, 'F001')
+  writeFileSync(join(before.cwd, 'slow.js'), [
+    "const { spawn } = require('child_process')",
+    "const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'ignore' })",
+    `require('fs').writeFileSync(${JSON.stringify(pidFile)}, JSON.stringify([process.pid, child.pid]))`,
+    'setTimeout(() => process.exit(0), 20000)',
+    '',
+  ].join('\n'))
+  commit(before.cwd, ['slow.js'], 'slow verify')
+  const group = { id: 'G1', title: 'group one', features: ['F001'], isolation: 'worktree' }
+  before.store.update(before.chainId, (record) => {
+    record.launchPlan = { groups: [group], results: [{ id: 'G1', launched: true, merge: { status: 'merged', commit: 'abc1234', at: new Date().toISOString() } }] }
+  })
+  const check = before.engine.reverifyGroup(before.chain(), before.store, group)
+  await until(() => existsSync(pidFile), 'the check after the merge to start')
+  const pids = JSON.parse(readFileSync(pidFile, 'utf8'))
+  // The Host stops: the plugin unloads and its verify commands go with it; it starts again over the same data.
+  const host = before.host.restart()
+  const outcome = await check
+  await until(() => !pids.some(alive), 'the killed commands to end', 5000)
+  assert.equal(outcome.stopped, true, JSON.stringify(outcome))
+  const { store } = host.engine.findChain(before.chainId)
+  const world = { ...before, host, engine: host.engine, store, chain: () => store.readChain(before.chainId) }
+  assert.equal(store.readFeatures(world.chainId).features[0].passes, true, 'F001 is not reopened by the killed command')
+  assert.equal(audit(world, 'feature.regressed').length, 0, 'no regression is recorded')
+  assert.equal(world.chain().blocker ?? null, null, 'no blocker is raised')
+  assert.equal(audit(world, 'verify.ran').filter(record => record.detail?.after === 'merge').length, 0, 'the killed check is no verdict')
+  assert.notEqual(world.chain().launchPlan.results[0].merge.reverifyPending ?? null, null, 'the check is noted to run again')
+  // The next plugin runs it again (the head going idle looks after the groups).
+  writeFileSync(join(world.cwd, 'slow.js'), 'process.exit(0)\n')
+  commit(world.cwd, ['slow.js'], 'fast verify')
+  await world.engine.lookAfterGroups(world.chain(), store)
+  assert.equal(audit(world, 'cluster.reverify-resumed').length, 1, 'the check is taken up again')
+  const ran = audit(world, 'verify.ran').filter(record => record.detail?.after === 'merge')
+  assert.equal(ran.length, 1, 'the check after the merge ran again')
+  assert.equal(ran[0].detail.runs[0].exitCode, 0)
+  assert.equal(world.chain().launchPlan.results[0].merge.reverifyPending ?? null, null, 'the note is cleared once it judged')
+  assert.equal(store.readFeatures(world.chainId).features[0].passes, true)
+  host.dispose()
 })
