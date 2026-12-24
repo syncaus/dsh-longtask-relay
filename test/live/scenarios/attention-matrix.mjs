@@ -6,8 +6,10 @@
 // Made by the real flow: a head's blocker with options, a head pausing its own chain, a planning head's blocked=true,
 // a head whose round ended in a model error (its goal stopped), a chain whose directory went, a planning chain over the
 // token cap, a chain under its final review over the token cap, a worker that asks a person to act, a worker whose goal
-// used up its rounds, a chain whose source baseline waits to be confirmed, and (phase 2, after a restart) heads the host
-// has not loaded.
+// used up its rounds, a chain whose source baseline waits to be confirmed, and (phase 2) a restart of the host. The plugin
+// acts on three of them by itself: the stopped head's goal is resumed after a backoff (H07; listed while it waits), the
+// worker out of rounds gets more rounds (H07; then its features go back to the head) and the heads are loaded again after
+// the restart (H05): those two are listed nowhere.
 // Written straight to the chain record (seeded): a failed handoff and a review that did not open; the plugin's own
 // writers for those need a session that does not open, which the host gives no way to cause.
 // Not pressed here: raise-budget (it saves the settings, which reloads the plugin and this driver with it until U03a
@@ -19,7 +21,7 @@ import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { chainOf, feature, firstText, lastText, mark, startChain, storeOf } from '../lib.mjs'
+import { auditLines, chainOf, feature, firstText, lastText, mark, startChain, storeOf } from '../lib.mjs'
 import { loadClient } from '../../unit/client-kit.mjs'
 
 export const sources = ['H18']
@@ -107,7 +109,9 @@ async function fourPlaces(kit, fake, client, attentionItems, known) {
   for (const item of listed.inbox) known.set(item.key, item)
   // What the webhook watch sends for each item (the same call it makes, chain titles included).
   const notices = attentionItems(kit.engine)
-  const told = new Set(fake.posts.map(post => notices.find(notice => notice.title === post.title && notice.text === post.text)?.key).filter(Boolean))
+  // An item is told once per key; a count in its text (a budget item's tokens) may have grown since: digits do not count.
+  const shape = text => String(text).replace(/\d+/g, '#')
+  const told = new Set(fake.posts.map(post => notices.find(notice => notice.title === post.title && shape(notice.text) === shape(post.text))?.key).filter(Boolean))
   const cards = client.rpBuildItems(listed.chains, {}, [], listed.inbox)
   return {
     listed,
@@ -194,7 +198,9 @@ export const phases = [
       BLOCKER: { step: () => ({ tool: 'relay_checkpoint', input: { blocked: true, blocker: { kind: 'decision', who: 'human', action: 'which store backs the cache?', options: ['sqlite', 'postgres'], recommend: { option: 1, why: 'one file, no server to run' } } } }) },
       PAUSE: { step: () => ({ tool: 'relay_control', input: { action: 'pause', reason: 'waiting for the staging deploy of 4f2c' } }) },
       PLANNING: { step: () => ({ tool: 'relay_checkpoint', input: { blocked: true, note: 'the API owner has to say which version we target' } }) },
-      STALLED: { step: () => ({ error: { status: 400, type: 'invalid_request_error', message: 'the fake model refuses this round' } }) },
+      // H07: the plugin resumes the goal after a minute (then waits 2 minutes): the round it resumes fails again, so the
+      // head is still stopped when the panel is read. Emptied before its resume-goal is pressed.
+      STALLED: { steps: [1, 2].map(() => ({ error: { status: 400, type: 'invalid_request_error', message: 'the fake model refuses this round' } })) },
       HANDOFF: { step: () => HANG },
       FAULT: { step: () => HANG },
       GONE: { step: () => HANG },
@@ -245,14 +251,15 @@ export const phases = [
     check(await waitFor(() => kit.model.requests.some(record => record.step?.error !== undefined), 'the failed round', 30000), 'STALLED: a round of the head ended in a model error')
     const worker = await waitFor(() => (chainOf(kit, chainIds.SPAWN)?.sessions ?? []).find(session => session.role !== 'head' && session.blocker != null), 'the worker blocker', 40000)
     check(worker !== undefined, 'SPAWN: the worker asked a person to act')
-    // ROUNDS: its worker's goal gets no more rounds than it used: once its round ends, the goal stops (round limit).
+    // ROUNDS: its worker's goal gets no more rounds than it used: once its round ends, the goal stops (round limit). H07:
+    // the plugin raises its rounds itself (then gives its features back to the head), so it is no person's to-do.
     const roundsWorker = await waitFor(() => (chainOf(kit, chainIds.ROUNDS)?.sessions ?? []).find(session => session.role === 'worker' && session.retiredAt == null && kit.ctx.agents.get(session.sessionId) !== undefined), 'the ROUNDS worker', 40000)
     if (roundsWorker !== undefined) {
       const agent = kit.ctx.agents.get(roundsWorker.sessionId)
       const view = await waitFor(() => { const got = kit.ctx.goals.get(agent); return got?.roundsStarted > 0 && got }, 'the worker goal', 20000)
       try { kit.ctx.goals.edit(agent, { id: view.id, revision: view.revision }, { maxGoalRounds: view.roundsStarted }) } catch (error) { log('goal edit refused', error.message) }
-      const stopped = await waitFor(() => { const got = kit.ctx.goals.get(agent); return got?.phase !== 'active' && agent.status === 'idle' && got }, 'the worker goal stops', 30000)
-      check(stopped !== undefined, 'ROUNDS: the worker used up its goal rounds', kit.goal(agent))
+      const raised = await waitFor(() => auditLines(kit, chainIds.ROUNDS, 400).some(line => line.startsWith('goal.resumed') && line.includes(roundsWorker.sessionId) && line.includes('"why":"round-limit"')), 'the plugin raises the worker\'s rounds', 30000)
+      check(raised === true, 'ROUNDS: the worker used up its goal rounds and the plugin raised them itself', kit.goal(agent))
     } else check(false, 'ROUNDS: the worker opened')
     // The cap stops the reviewer (lib/engine.js noteUsage cancels it): the review ends without a verdict.
     check(await waitFor(() => chainOf(kit, chainIds.REVIEWING)?.pausedBy === 'review-failed', 'the final review stopped', 40000), 'REVIEWING: the final review the cap stopped', statusOf('REVIEWING'))
@@ -261,7 +268,7 @@ export const phases = [
       await kit.panel('listChains')
       for (const [key, at] of kit.engine.inboxSince ?? new Map()) kit.engine.inboxSince.set(key, at - 3 * 60_000)
     }
-    await waitFor(async () => { await pastGrace(); return (await kit.panel('listChains')).inbox.filter(item => item.kind === 'stalled').length >= 2 }, 'the stalled head and worker', 30000)
+    await waitFor(async () => { await pastGrace(); return (await kit.panel('listChains')).inbox.some(item => item.kind === 'stalled' && item.chainId === chainIds.STALLED) }, 'the stalled head', 30000)
     await waitFor(async () => (await kit.panel('listChains')).inbox.filter(item => item.kind === 'budget').length >= 2, 'the budget items', 30000)
 
     const seen = await agree(kit, fake, client, attentionItems, known, 'phase 1')
@@ -272,8 +279,7 @@ export const phases = [
     for (const [tag, kind] of Object.entries(rows)) check(itemOf(tag, kind) !== undefined, `${tag}: the panel lists a ${kind} item`, seen.listed.inbox.filter(item => item.chainId === chainIds[tag]).map(item => item.key))
     const workerItem = seen.listed.inbox.find(item => item.chainId === chainIds.SPAWN && item.kind === 'blocker' && item.action?.sessionId != null)
     check(workerItem !== undefined, 'SPAWN: the panel lists the worker\'s request')
-    const roundsItem = seen.listed.inbox.find(item => item.chainId === chainIds.ROUNDS && item.kind === 'stalled' && item.action?.sessionId === roundsWorker?.sessionId)
-    check(roundsItem !== undefined, 'ROUNDS: the panel lists the worker whose rounds ran out', seen.listed.inbox.filter(item => item.chainId === chainIds.ROUNDS))
+    check(!seen.listed.inbox.some(item => item.chainId === chainIds.ROUNDS && item.kind === 'stalled'), 'ROUNDS: the worker whose rounds ran out is not listed: the plugin raised them', seen.listed.inbox.filter(item => item.chainId === chainIds.ROUNDS))
     check(!seen.listed.inbox.some(item => item.kind === 'error' && [chainIds.HANDOFF, chainIds.PLANNING].includes(item.chainId)), 'a failed handoff and a planning note are not told twice as errors')
 
     // Pressing: each item goes from all four places.
@@ -292,17 +298,11 @@ export const phases = [
     }
     await press(itemOf('BLOCKER', 'blocker'), 'choose:0')
     await press(itemOf('PLANNING', 'planning-blocked'), 'planning-note', 'target v2')
+    roles.STALLED.steps = []
     await press(itemOf('STALLED', 'stalled'), 'resume-goal')
     await press(itemOf('HANDOFF', 'handoff-failed'), 'resume')
     // GONE: its delete button is pressed after the restart (phase 2), to see it listed the same way there.
     await press(workerItem, 'clear-blocker', 'the key is in')
-    const roundsBefore = roundsWorker === undefined ? undefined : kit.goal(kit.ctx.agents.get(roundsWorker.sessionId))
-    await press(roundsItem, 'resume-goal')
-    if (roundsWorker !== undefined) {
-      // The worker spends the raised rounds in seconds here (each answer ends its round): compare with the cap it stopped at.
-      const goal = kit.goal(kit.ctx.agents.get(roundsWorker.sessionId))
-      check(goal?.maxGoalRounds > roundsBefore?.maxGoalRounds && goal?.roundsStarted > roundsBefore?.roundsStarted, 'ROUNDS: resuming raised the worker\'s rounds and it went on', { before: roundsBefore, after: goal })
-    }
     await press(itemOf('SOURCES', 'sources'), 'confirm-sources')
     // One press on the Feishu card itself.
     const pauseItem = itemOf('PAUSE', 'session-pause')
@@ -330,8 +330,12 @@ export const phases = [
     await kit.panel('listChains')
     for (const [key, at] of kit.engine.inboxSince ?? new Map()) kit.engine.inboxSince.set(key, at - 3 * 60_000)
     const seen = await agree(kit, fake, client, attentionItems, known, 'phase 2')
+    // H05: after the restart the plugin loads the heads itself (sessionController.resolveAgent), so none waits for a
+    // person's 「打开链头」 (test/unit/u01.test.mjs lists and presses head-gone on a head left unloaded).
     const gone = seen.listed.inbox.filter(item => item.kind === 'head-gone')
-    check(gone.length > 0, 'after the restart, heads the host has not loaded are listed', seen.keys)
+    check(gone.length === 0, 'after the restart no head is listed as not loaded', seen.keys)
+    const blockerHead = chainOf(kit, chainIds.BLOCKER)?.currentSessionId
+    check(await kit.waitFor(() => blockerHead !== undefined && kit.ctx.agents.get(blockerHead) !== undefined, 'the BLOCKER head loaded', 30000), 'after the restart the plugin loaded the head itself', blockerHead)
     const missing = seen.listed.inbox.find(item => item.chainId === chainIds.GONE && item.action?.type === 'delete-chain')
     check(missing !== undefined, 'GONE: after the restart the chain whose directory went is listed with its delete button', seen.listed.inbox.filter(item => item.chainId === chainIds.GONE))
     const pressHere = async (item, act) => {
@@ -342,8 +346,6 @@ export const phases = [
       check(!(await kit.panel('listChains')).inbox.some(entry => entry.key === item.key), `${item.key}: gone from the panel after ${act}`)
       check(await kit.waitFor(() => !fake.liveCards(known).has(item.key), `${item.key}'s card settled`, 30000), `${item.key}: its Feishu card no longer asks`)
     }
-    const target = gone.find(item => item.chainId === chainIds.BLOCKER) ?? gone[0]
-    if (target !== undefined) await pressHere(target, 'open-head')
     if (missing !== undefined) await pressHere(missing, 'delete-chain')
     writeFileSync(join(kit.run, 'attention-matrix.json'), JSON.stringify({ chainIds, phase2: seen.keys }, null, 1))
   },

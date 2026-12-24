@@ -74,7 +74,7 @@ export default async (kit) => {
 
   // 「继续」 in the panel: round after round.
   const pressedAt = Date.now()
-  const pressed = kit.panel('continueWorker', chainId, secondId)
+  const pressed = await kit.panel('continueWorker', chainId, secondId)
   log('continueWorker', JSON.stringify(pressed))
   check(pressed?.sent === true, 'the panel\'s 「继续」 reaches the worker', pressed)
   check(await waitFor(() => workerRequests(pressedAt).filter(isRound).length >= 3, 'three goal rounds after the press', 60000), 'the worker goes on round after round, not for one request', { asked: workerRequests(pressedAt).length, goal: kit.goal(second) })

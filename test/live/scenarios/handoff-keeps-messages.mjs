@@ -98,7 +98,9 @@ export default async (kit) => {
   kit.save({ reloading: { chainId, successor, failures } })
   const relay = kit.ctx.get('relay')
   const { config: current, revision } = relay.getConfig()
-  await relay.saveConfig({ ...current, staleHandoffMinutes: Number(current.staleHandoffMinutes) + 1 }, revision)
+  // M26: a numeric setting is committed hot (no reload); a text setting still reloads the plugin. This one only matters
+  // when a worktree group opens, which this chain never does.
+  await relay.saveConfig({ ...current, worktreeSymlinkDirectories: 'node_modules' }, revision)
   // This driver instance goes with the reload; the next one finishes the run.
   await new Promise(() => {})
 }
