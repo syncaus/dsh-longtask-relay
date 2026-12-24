@@ -52,18 +52,12 @@ export const phases = [
       }
       return { tool: 'relay_checkpoint', input: { features: [{ id: 'F001', passes: true, evidence: 'wrote src/F001.js; node check.js exits 0', coverage: 'full' }] } }
     }
-    // The planning session is opened again, as a person does; the launch goes by itself or from the panel's card.
-    const head = await ctx.get('sessionController').resolveAgent(headId)
-    check(head.agent?.id === headId, 'the planning session is loaded again', head.error?.message)
-    if (!(await waitFor(() => chainOf(kit, chainId)?.status === 'active', 'a launch by itself', 5000))) {
-      try {
-        await kit.panel('launchCluster', chainId)
-      } catch (error) {
-        log('the launch from the panel was refused:', error?.message)
-      }
-    }
+    // P53: nobody opens the planning session: the plugin loads it after the restart, and the launch the stop cut off
+    // goes again by itself (not given up because the planning session was not loaded yet).
+    check(await waitFor(() => ctx.get('agents').get(headId) !== undefined, 'the planning session to be loaded by the plugin', 30000), 'the plugin loaded the planning session again')
+    check(await waitFor(() => chainOf(kit, chainId)?.status === 'active', 'a launch by itself', 60000), 'the launch went again by itself after the restart', { status: chainOf(kit, chainId)?.status, auto: chainOf(kit, chainId)?.launchPlan?.auto })
     const chain = chainOf(kit, chainId)
-    check(chain?.status === 'active', 'the launch went through after the restart', { status: chain?.status, lastError: chain?.lastError, auto: chain?.launchPlan?.auto })
+    check(chain?.launchPlan?.auto?.status === 'launched', 'launched by the plugin, not from the panel', chain?.launchPlan?.auto)
     const result = chain?.launchPlan?.results?.find(item => item.id === 'G1')
     check(result?.launched === true && result.sessionId === workerId, 'the worker that got its brief keeps the group', result)
     check(result?.worktree !== undefined && existsSync(result.worktree.path), 'the group keeps its worktree', result?.worktree)
@@ -72,15 +66,11 @@ export const phases = [
     equal(chain?.sessions.filter(session => session.role === 'worker').map(session => session.sessionId), [workerId], 'one worker in the chain: no second session')
     equal(featuresOf(kit, chainId)?.features.find(item => item.id === 'F001')?.assignedSessionId, workerId, 'F001 is the worker\'s')
     check(chain?.lastError == null, 'no group is said to have failed', chain?.lastError)
-    // The worker goes on in its worktree once its session is open again (this branch's plugin does not open sessions
-    // after a restart by itself; a person does, as with the planning session): its goal was seeded before the stop.
-    const worker = await ctx.get('sessionController').resolveAgent(workerId)
-    check(worker.agent?.id === workerId, 'the worker session is there to be loaded', worker.error?.message)
-    if (!(await waitFor(() => featuresOf(kit, chainId)?.features[0]?.passes === true, 'the worker by its goal', 20000))) {
-      log('the worker did not go on by its goal; it is told to go on')
-      await kit.say(workerId, 'go on with your feature')
-    }
-    check(await waitFor(() => featuresOf(kit, chainId)?.features[0]?.passes === true, 'F001 to pass', 60000), 'the worker passed its feature in the group worktree', featuresOf(kit, chainId)?.features[0])
+    // P53: the worker is loaded by the plugin too, and goes on in its worktree by the goal seeded before the stop.
+    check(await waitFor(() => ctx.get('agents').get(workerId) !== undefined, 'the worker to be loaded by the plugin', 30000), 'the plugin loaded the worker again')
+    check(await waitFor(() => featuresOf(kit, chainId)?.features[0]?.passes === true, 'F001 to pass', 60000), 'the worker passed its feature in the group worktree by its goal', featuresOf(kit, chainId)?.features[0])
+    const noGoal = kit.warnings?.filter?.(line => /has no goal/.test(line)) ?? []
+    check(noGoal.length <= 2, 'the "has no goal" warning is not repeated every second', noGoal.length)
     log('audit', auditLines(kit, chainId, 300).filter(line => /^cluster\.|^delegation\.|^feature\.assigned/.test(line)))
   },
 ]
