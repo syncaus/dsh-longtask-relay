@@ -284,3 +284,53 @@ test('L04: a follow-up a Host restart cut off is told to go on; one that cannot 
   assert.ok(item)
   assert.match(item.text, /宿主重启打断了/)
 })
+
+// ---- P28: a follow-up that timed out is still archived once it ends -------------------------------------------------
+
+/** One chain's follow-up runs past its time and the second chain's follow-up starts. */
+async function overdue() {
+  const world = await finished()
+  world.aftercare.timeoutMs = 300
+  world.done(world.chainId)
+  assert.ok(await until(() => activeOf(world.aftercare)?.chainId === world.chainId))
+  const stuck = activeOf(world.aftercare).sessionId
+  world.host.drive(stuck).step()
+  const second = world.another()
+  world.done(second)
+  assert.ok(await until(() => activeOf(world.aftercare)?.chainId === second), 'the second chain starts once the first is overdue')
+  assert.equal(world.store.readChain(world.chainId).aftercare.outcome, 'timeout')
+  return { ...world, stuck, second, next: activeOf(world.aftercare).sessionId }
+}
+
+test('L01 P28: a follow-up that timed out is archived when its turn ends later, and the next chain\'s follow-up runs on', async (t) => {
+  const { host, chainId, store, fake, aftercare, stuck, second, next } = await overdue()
+  t.after(() => host.dispose())
+  assert.equal(fake.archived.includes(stuck), false)
+  await host.drive(stuck).endTurn()
+  assert.ok(await until(() => fake.archived.includes(stuck)), JSON.stringify(fake.calls))
+  assert.equal(activeOf(aftercare)?.chainId, second, 'the follow-up of the next chain still holds the slot')
+  assert.equal(activeOf(aftercare).sessionId, next)
+  assert.equal(fake.archived.includes(next), false)
+  assert.equal(store.readChain(second).aftercare.outcome, 'running')
+  const listed = host.remote.chainDetail(chainId).sessions.find(session => session.sessionId === stuck)
+  assert.ok(listed, 'the chain detail still lists it')
+  assert.equal(listed.retireReason, 'aftercare-done')
+  assert.ok(listed.retiredAt !== null)
+  assert.equal(waitingItems(host.engine.status(), { detail: () => null, headGone: () => false }).filter(entry => entry.kind === 'aftercare' && entry.chainId === chainId).length, 0, 'the timeout to-do is gone once it ended')
+  assert.deepEqual(aftercare.state.overdue, [])
+})
+
+test('L01 P28: the timed-out follow-up is still known after a restart and archived on its running→idle', async (t) => {
+  const { host, chainId, aftercare, fake, stuck, second } = await overdue()
+  assert.deepEqual(aftercare.state.overdue.map(entry => entry.sessionId), [stuck])
+  const restarted = host.restart()
+  t.after(() => restarted.dispose())
+  const again = restarted.engine.aftercare
+  assert.deepEqual(again.state.overdue.map(entry => entry.sessionId), [stuck], 'the timed-out session is in the saved state')
+  assert.ok(await until(() => activeOf(again)?.chainId === second))
+  again.noteStatus({ id: stuck }, 'running')
+  again.noteStatus({ id: stuck }, 'idle')
+  assert.ok(await until(() => fake.archived.includes(stuck)), JSON.stringify(fake.calls))
+  assert.equal(activeOf(again)?.chainId, second, 'the next chain\'s follow-up is not ended by it')
+  assert.equal(restarted.engine.findChain(chainId).store.readChain(chainId).aftercare.outcome, 'done')
+})
