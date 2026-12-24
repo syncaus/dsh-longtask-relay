@@ -119,7 +119,7 @@ const detailOf = (record, extra = {}) => ({
  * Boot the panel page on two chains. `hold` names endpoints whose answer waits until released.
  * @returns {Promise<{ react: object, page: Function, requests: Array<{ endpoint: string, args: object }>, release: () => void, tree: () => Promise<object> }>}
  */
-async function bootPage({ chains, details, hold = [], globals = {} }) {
+async function bootPage({ chains, details, hold = [], globals = {}, hostInbox = [] }) {
   const react = fakeReact()
   // listChains carries each chain's sessions and baseline view, as lib/engine-views.js listChains does.
   chains = chains.map(record => ({ sessionsDetail: details[record.chainId]?.sessions ?? [], sourcesView: details[record.chainId]?.sourcesView ?? null, ...record }))
@@ -128,7 +128,7 @@ async function bootPage({ chains, details, hold = [], globals = {} }) {
   const rpc = (endpoint, args) => {
     requests.push({ endpoint, args })
     if (hold.includes(endpoint)) return new Promise(resolve => held.push(() => resolve({ ok: true, value: { ok: true } })))
-    if (endpoint === 'relay/listChains') return Promise.resolve({ ok: true, value: { chains, inbox: waitingItems(chains, { detail: chainId => details[chainId] }).map(item => ({ ...item, buttons: [] })) } })
+    if (endpoint === 'relay/listChains') return Promise.resolve({ ok: true, value: { chains, inbox: [...waitingItems(chains, { detail: chainId => details[chainId] }).map(item => ({ ...item, buttons: [] })), ...hostInbox] } })
     if (endpoint === 'relay/listDeleted') return Promise.resolve({ ok: true, value: { chains: [] } })
     if (endpoint === 'relay/chainDetail') return Promise.resolve({ ok: true, value: details[args.chainId] })
     if (endpoint === 'relay/checkUpdate') return Promise.resolve({ ok: true, value: { available: false } })
@@ -235,6 +235,29 @@ test('X11 合并或结束链进行中，只置灰这条链的按钮', async () =
   app.release()
   inbox = await app.tree()
   assert.equal(disabled(cardOf(inbox, 'a')), 0, 'chain a\'s buttons come back once it is done')
+})
+
+test('X11 P39 收件箱通用卡片的按钮只置灰所属的链', async () => {
+  const a = chain('a')
+  const b = chain('b')
+  // A kind no rich card claims, so each chain gets the generic RpInboxCard with the host's buttons.
+  const budget = id => ({ key: `budget:${id}`, kind: 'budget', chainId: id, text: `budget reached on ${id}`, buttons: [{ act: 'raise', label: '调高预算', style: 'primary' }] })
+  const app = await bootPage({ chains: [a, b], details: { a: detailOf(a), b: detailOf(b) }, hold: ['relay/inboxAct'], hostInbox: [budget('a'), budget('b')] })
+  // RpInboxCard is a component (it owns a hook): render each one with the page's ctx of that moment.
+  const cards = async (tree) => Promise.all(nodesOf(tree).filter(node => typeof node.type === 'function' && node.type.name === 'RpInboxCard').map(node => app.react.settle(node.type, node.props)))
+  const cardOf = (list, id) => list.find(node => textOf(node).includes(`budget reached on ${id}`))
+  let inbox = await cards(await app.tree())
+  assert.ok(cardOf(inbox, 'a') && cardOf(inbox, 'b'), 'both chains have a generic inbox card')
+  const raiseA = buttons(cardOf(inbox, 'a'), '调高预算')
+  assert.equal(raiseA.length, 1)
+  raiseA[0].props.onClick()
+  inbox = await cards(await app.tree())
+  assert.deepEqual(app.requests.filter(entry => entry.endpoint === 'relay/inboxAct').map(entry => JSON.parse(JSON.stringify(entry.args))), [{ key: 'budget:a', act: 'raise', reason: '' }], 'inboxAct keeps its host arguments: no chainId added')
+  assert.equal(buttons(cardOf(inbox, 'a'), '调高预算')[0].props.disabled, true, 'chain a\'s button greys while its action runs')
+  assert.notEqual(buttons(cardOf(inbox, 'b'), '调高预算')[0].props.disabled, true, 'chain b\'s button stays usable')
+  app.release()
+  inbox = await cards(await app.tree())
+  assert.notEqual(buttons(cardOf(inbox, 'a'), '调高预算')[0].props.disabled, true, 'chain a\'s button comes back once it is done')
 })
 
 test('X11 「结束链」的说明按链分开', async () => {

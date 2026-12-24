@@ -6442,7 +6442,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 : null,
               h('div', { className: 'rp-card-foot' },
                 h('div', { className: 'rp-card-actions' },
-                  ...(entry.buttons ?? []).map(button => rpBtn(button.label, () => { void ctx.act('relay/inboxAct', { key: entry.key, act: button.act, reason: button.reason === true ? (notes[entry.key] ?? '') : '' }) }, button.style === 'primary' ? 'rp-btn-primary' : button.style === 'danger' ? 'rp-btn-danger' : 'rp-btn-secondary', { key: button.act, disabled: ctx.busy })),
+                  ...(entry.buttons ?? []).map(button => rpBtn(button.label, () => { void ctx.act('relay/inboxAct', { key: entry.key, act: button.act, reason: button.reason === true ? (notes[entry.key] ?? '') : '' }, item.chainId) }, button.style === 'primary' ? 'rp-btn-primary' : button.style === 'danger' ? 'rp-btn-danger' : 'rp-btn-secondary', { key: button.act, disabled: ctx.busy })),
                   item.chainId != null ? rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost', { key: 'open' }) : null)))))
         }
 
@@ -9483,8 +9483,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (back !== null && back !== undefined && back.isConnected && typeof back.focus === 'function') back.focus()
           }, [dialogOpen, modal?.type, drawer])
 
-          const act = useCallback(async (endpoint, args) => {
-            const busyKey = typeof args?.chainId === 'string' && args.chainId.length > 0 ? args.chainId : '*'
+          const act = useCallback(async (endpoint, args, busyChainId) => {
+            const owner = typeof busyChainId === 'string' && busyChainId.length > 0 ? busyChainId : args?.chainId
+            const busyKey = typeof owner === 'string' && owner.length > 0 ? owner : '*'
             const markBusy = step => setBusyKeys((current) => {
               const next = { ...current, [busyKey]: (current[busyKey] ?? 0) + step }
               if (next[busyKey] <= 0) delete next[busyKey]
