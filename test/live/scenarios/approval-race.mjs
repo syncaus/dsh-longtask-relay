@@ -170,6 +170,13 @@ export default async (kit) => {
     await waitFor(() => pendingApprovals().length === 0, 'D: the web card taken back', 10000)
     check(pendingApprovals().length === 0, 'D: the web card at the gateway is taken back', pendingApprovals())
     log('approval audit', auditLines(kit, chainId).filter(line => line.startsWith('approval.')))
+
+    // native-11: when the worker's turn ends, the calls the host refused (B by the head, D in Feishu) are on the chain.
+    const refused = () => [kit.engine.audit(chainId, 500)].flatMap(got => Array.isArray(got) ? got : got.records ?? []).filter(record => record.kind === 'session.permission-denied')
+    await waitFor(() => refused().length > 0, 'the refused calls noted on the chain at the end of the worker\'s turn', 60000)
+    const inputs = refused().flatMap(record => record.detail.tools.map(item => `${item.tool} ${item.input}`)).join('\n')
+    check(/pwsh[^\n]*race-B/.test(inputs) && /pwsh[^\n]*race-D/.test(inputs), 'native-11: the chain records the refused calls B and D with their input', inputs)
+    check(!/race-A|race-C/.test(inputs), 'native-11: the allowed calls A and C are not recorded as refused', inputs)
   } finally {
     offApproval()
     service.dispose()
