@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.15.0'
+    const PLUGIN_VERSION = '1.15.1'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -8730,7 +8730,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-dot-breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
 @keyframes rp-chip-breathe { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); } }
 @keyframes rp-wait-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
-@keyframes rp-stripes { to { background-position: 16px 0; } }
+/* 8px repeat along 135deg is 11.314px horizontally: one full shift loops seamlessly. */
+@keyframes rp-stripes { to { background-position: 11.314px 0; } }
 @keyframes rp-loading { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 @keyframes rp-soft-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
 
@@ -8820,7 +8821,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-block-chip { transition: background-color .2s ease; }
 .rp-menu-tag { transition: background-color .2s ease; }
 
-/* 做到哪了: cells sweep in with a small stagger; live states breathe */
+/* 做到哪了: cells sweep in with a small stagger; state blocks carry their own motion */
 .rp-fp-cell { animation: rp-cell-in .34s cubic-bezier(.2,.8,.2,1) backwards; transition: transform .18s ease; }
 .rp-fp-cell:hover { transform: translateY(-2px); }
 .rp-fp-cell:active { transform: translateY(0) scale(.96); }
@@ -8841,7 +8842,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-fp-run .rp-fp-bar { animation: rp-wait-breathe 1.9s ease-in-out infinite; }
 .rp-fp-wait .rp-fp-bar { animation: rp-wait-breathe 2.6s ease-in-out infinite; }
 .rp-fp-attn .rp-fp-bar { animation: rp-wait-breathe 1.5s ease-in-out infinite; }
-.rp-fp-partial:hover .rp-fp-bar { animation: rp-stripes .9s linear infinite; }
+.rp-fp-partial .rp-fp-bar { background-size: 11.314px 100%; animation: rp-stripes .62s linear infinite; }
 .rp-fp-leg { transition: transform .16s ease; }
 .rp-fp-leg:hover { transform: translateY(-1px); }
 
@@ -8953,8 +8954,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-fi.rp-run { animation: rp-run-ring 1.8s ease-in-out infinite; }
 .rp-fi.rp-wait { animation: rp-wait-breathe 2.4s ease-in-out infinite; }
 .rp-fi.rp-attn { animation: rp-dot-breathe 1.6s ease-in-out infinite; }
-.rp-fp-run .rp-fp-bar { position: relative; overflow: hidden; animation: rp-run-glow 1.8s ease-in-out infinite; }
-.rp-fp-run .rp-fp-bar::after { content: ""; position: absolute; inset: 0; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.7s ease-in-out infinite; }
+.rp-fp-run .rp-fp-bar { animation: rp-run-glow 1.8s ease-in-out infinite; }
+.rp-fp-pass .rp-fp-bar,
+.rp-fp-run .rp-fp-bar,
+.rp-fp-wait .rp-fp-bar,
+.rp-fp-attn .rp-fp-bar { position: relative; overflow: hidden; }
+.rp-fp-pass .rp-fp-bar::after,
+.rp-fp-run .rp-fp-bar::after,
+.rp-fp-wait .rp-fp-bar::after,
+.rp-fp-attn .rp-fp-bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.7s ease-in-out infinite; pointer-events: none; }
+.rp-fp-pass .rp-fp-bar::after { animation-duration: 3.6s; }
+.rp-fp-run .rp-fp-bar::after { animation-duration: 1.7s; }
+.rp-fp-wait .rp-fp-bar::after { animation-duration: 2.6s; }
+.rp-fp-attn .rp-fp-bar::after { animation-duration: 1.25s; }
 .rp-session-card.rp-session-running { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 8px; }
 .rp-session-running .rp-session-head .rp-pill.rp-blue:first-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: rp-dot-breathe 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
