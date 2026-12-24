@@ -293,7 +293,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 一个 Host 进程内的运行态不跨进程共享：峰值压力、判定冷却、交接中的忙标记。压缩次数、收尾时间、`ready` 和链结构都持久化在链文件里，重启或重载后恢复，不会重复收尾。
 - 委派给 subagent 的调用会被工具拒绝。
 - worktree 组要求工作区是 git 仓库、它起步要用的文件都已提交（未 `git add` 的新文件也算，验证产物不算）；合并后的 worktree 和分支会在 worker 空闲、没有评审会话占用且原会话不再负责被重开的功能时自动清理（有新提交、未提交改动、子模块提交搬不走或清理失败时保留并在审计说明）。规划会话上下文吃紧时会交接给新的规划会话；子会话上下文吃紧时把未完成的功能交回链头。
-- 独立 Codex relayd / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
+- 独立 Codex 后台进程 / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
 - 飞书侧挂需要配置自建飞书应用并安装 SDK，并确保 bundle 的 `longtask-relay-feishu` 行已加载；未配置时只走站内面板与 Webhook / 命令通知。真实飞书长连接与按钮回传仍需在配置后实机验证。DSH 原生审批中只有接力链会话的 `approval/request` 会进入飞书远程授权卡片，审批人以外的用户、过期卡片和断开连接的请求都不会被放行；普通问答 `user-questions/request` 仍留在 DSH 原生界面。
 
 **跨链报告（0.2.141–0.2.144 移植补充）**：`node scripts/relay-report.mjs [--split <版本>] [--json] [--home <dir>]` 读取 DSH 自己的 host audit（`<home>/longtask-relay/audit/<chainId>.jsonl` 或 `--home` 指向的 relay home）和各链的 `chain.context`（插件版本、去敏设置）以及 `session.model`（DSH 原生 `agent.model.current()` 与 `request/context`），按版本对比耗时、等人、评审打回、验证失败和事后缺陷。DSH 没有 Claude 的 `relayd.log`，也没有 USD 费用字段：没有 `chain.context` 的老链版本显示「未知」，费用不进入报告；等人的口径只算必须等人处理才能继续的时间（code blocker、partial coverage 待接受不计）。同理 `relay-metrics.mjs` 只读 DSH host audit。

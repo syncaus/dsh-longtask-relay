@@ -39,6 +39,7 @@
     "locale/*.json",
     "docs",
     "scripts",
+    "skills",
     "icon.svg",
     "README.md",
     "LICENSE"

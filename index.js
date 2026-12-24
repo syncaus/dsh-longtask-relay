@@ -284,6 +284,23 @@ export function apply(ctx, config) {
     }, 'longtask-relay command')
   })
 
+  // The prompts send sessions to the `relay-chain` skill; it ships in the package (skills/relay-chain/SKILL.md) and is
+  // registered as a runtime skill, so every session sees it in its skill list. Optional like the command above.
+  ctx.inject(['skills'], (scope) => {
+    scope.effect(() => {
+      try {
+        const raw = readFileSync(new URL('./skills/relay-chain/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+        const parts = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw)
+        const description = /^description: (.+)$/m.exec(parts?.[1] ?? '')?.[1]
+        if (parts === null || description === undefined) throw new Error('SKILL.md has no front matter with a description')
+        return scope.skills.register({ name: 'relay-chain', description, source: 'runtime', provider: 'longtask-relay', content: parts[2].trimEnd() })
+      } catch (error) {
+        engine.warn(`could not register the relay-chain skill: ${error instanceof Error ? error.message : String(error)}`)
+        return undefined
+      }
+    }, 'longtask-relay skill')
+  })
+
   // An idle chain head emits no idle event after a reload, so a chain that was
   // already ready (or wrapped up) would sit still until someone typed again.
   engine.resumeEvaluations()
