@@ -56,22 +56,10 @@ window.__ModuleLoader__.load({
       updateBanner: '插件有新版本 v{latest}（当前 v{current}），更新后会自动重载',
       checkingUpdate: '检查更新…',
       openPluginPage: '插件设置',
-      emptyTitle: '还没有接力任务',
-      emptyBody: '长任务跑久了上下文会满。开一条链后，接近上限时先让当前会话收尾，再开一个干净的会话接手。',
-      step1Title: '让模型开始一条链',
-      step1Body: '在任意会话里说一句，或者直接调用工具。',
-      step2Title: '模型写真理源',
-      step2Body: '功能清单、进度、交接说明写进工作区的 .relay/ 目录。',
-      step3Title: '自动收尾与交接',
-      step3Body: '到阈值时收尾，下一次空闲创建新会话并交接；这里可以暂停或手动交接。',
-      copyExample: '复制示例',
       copy: '复制',
-      copyPath: '复制路径',
       copied: '已复制',
-      example: '用 relay_start 开始这个长任务：把订单导出从 CSV 改成流式 XLSX，覆盖 3 个入口，全部要有测试',
       statActive: '进行中',
       statDone: '已完成',
-      statPassed: '已通过',
       statSessions: '会话',
       statHandoffs: '交接',
       statChains: '任务链',
@@ -82,10 +70,6 @@ window.__ModuleLoader__.load({
       statBlocked: '被阻塞',
       statAttention: '待处理',
       statRunning: '运行中',
-      rowRunning: '运行中',
-      rowIdle: '空闲',
-      rowParallel: '并行',
-      rowBusy: '后台运行',
       jobChip: '后台作业 {n}',
       jobNote: '链头这一轮已经结束，但它起的后台作业还在跑：{labels}。这不是空闲，作业结束或你去看它的输出都行。',
       stallChip: '{n} 分钟无进展',
@@ -93,16 +77,12 @@ window.__ModuleLoader__.load({
       conflictChip: '跨链冲突',
       conflictNote: '这条链和「{title}」都在改这些路径：{paths}。先暂停其中一条链，别让两个会话同时改同一批文件。',
       chains: '任务链',
-      filterAll: '全部',
-      acceptAllPartial: '接受全部 {count} 条部分验证',
-      filterPending: '未完成',
       filterEmpty: '这个筛选下没有内容',
       loading: '加载中…',
       failed: '读取失败',
       selectChain: '从列表选择一条链',
       selectChainBody: '这里显示它的接力轨道、功能清单、真理源文档和审计记录。',
       loadingDetail: '正在读取这条链的详情…',
-      initializingHint: '功能清单还没冻结：模型调一次 relay_checkpoint 之后，这条链才会转入进行中。',
       objective: '目标',
       progress: '进度',
       sessions: '会话',
@@ -110,15 +90,7 @@ window.__ModuleLoader__.load({
       handoff: '交接说明',
       pause: '暂停',
       resume: '恢复',
-      handoffNow: '立即交接',
       confirmHandoff: '确认交接',
-      handoffDone: '已完成的链不需要交接',
-      handoffUnloaded: '当前会话未加载，先打开它再交接',
-      handoffReviewing: '评审中或待验收的链不能交接',
-      handoffFinishing: '这条链正在结束：验证命令跑完才能交接',
-      pauseDone: '已完成的链不能暂停',
-      pauseAwaiting: '待验收的链只能确认完成或驳回',
-      pauseFinishing: '这条链正在结束：验证命令跑完才能暂停',
       cancel: '取消',
       none: '无',
       pressure: '上下文',
@@ -126,15 +98,12 @@ window.__ModuleLoader__.load({
       compactions: '压缩',
       contextMix: '构成 系统 {system} / 工具 {tools} / 消息 {messages}',
       pruneSaved: '已裁剪 {chars} 字符',
-      noFeatures: '还没有功能清单',
       partialCoverage: '部分验证',
       acceptedByHuman: '人工接受',
       acceptedByReview: '评审接受',
       acceptCoverage: '接受',
       revokeCoverage: '撤销接受',
-      raiseHandoffLimit: '调高交接上限',
       raiseHandoffHint: '把这条链的交接次数上限提高 8 次；上限在链启动时确定，随时可以调高',
-      docSpec: '需求',
       launchTitle: '启动方案',
       launchPlanning: '主会话正在规划：谈需求、交计划、写 SPEC.md 和 PLAN.md。计划批准后它会提交启动方案，由你在这里确认。',
       launchSessions: '个并行会话',
@@ -174,14 +143,11 @@ window.__ModuleLoader__.load({
       issuePasses: '功能已经通过',
       issueDuplicate: '功能出现在两个组里',
       issueUnknownFeature: '功能不在清单里',
-      attnLaunch: '等你确认启动',
       attnLaunchGo: '去启动',
       launchWaitingTitle: '待启动的组',
       launchWaitingSub: '前置功能通过后自动开会话',
       launchWaitsFor: '等',
       launchWaitsNote: '通过后才开会话',
-      pausePlanning: '规划中的链不能暂停；要取消就删除这条链',
-      handoffPlanning: '规划中的链还没有可交接的工作',
       paused_manual: '手动暂停',
       paused_blocker: '因阻塞暂停',
       paused_handoff_failed: '交接失败后暂停',
@@ -192,14 +158,7 @@ window.__ModuleLoader__.load({
       reclaim: '收回',
       confirmReclaim: '确认收回',
       reclaimNote: '未完成的功能交还主线，子会话会收到停止通知。',
-      finishChain: '结束这条链',
-      finishReady: '功能已全部通过，可以结束这条链。',
-      finishEvidence: '整体是怎么验证的（一段话）',
       search: '搜索',
-      searchPlaceholder: '在交接、进度、决策、踩坑、审计里搜索',
-      searchNone: '没有匹配的内容',
-      searchCount: '{n} 处匹配',
-      searchClear: '清除',
       handoffStale: '交接说明还是上一棒写的，当前会话没有更新过。',
       handoffMissing: '交接说明里没有状态块，交接前会先让会话收尾补写。',
       filterChains: '筛选任务链',
@@ -224,8 +183,6 @@ window.__ModuleLoader__.load({
       deletedChainTitle: '原任务链已删除',
       deletedChainBody: '「{title}」已于 {when} 移入最近删除。会话和目标保留；在面板里恢复后，链仍处于暂停状态。',
       openPanel: '打开长任务接力',
-      noLiveChainsTitle: '没有进行中的任务链',
-      noLiveChainsBody: '最近删除里还有 {count} 条；恢复后会以暂停状态回来。',
       noChildrenTitle: '还没有派发过子会话',
       noChildrenBody: '用 relay_spawn 把一部分功能交给新的子会话并行执行，这里会显示它们的执行情况。',
       noChildrenNotCurrent: '只有链的当前会话可以派发子会话，本会话已不是当前会话。',
@@ -240,14 +197,10 @@ window.__ModuleLoader__.load({
       posCurrent: '当前接力会话',
       posSuccessor: '已交接给',
       open: '打开',
-      openSession: '打开会话',
       viewInPanel: '在面板中查看',
       viewChain: '查看这条链',
       childCount: '子会话',
-      childrenShort: '子',
       audit: '审计',
-      auditKey: '关键',
-      auditIssues: '异常',
       noAudit: '还没有审计记录',
       auditMaxHandoffs: '交接上限',
       unassigned: '未分派',
@@ -259,7 +212,6 @@ window.__ModuleLoader__.load({
       navAttentionAria: '{n} 项需要你处理',
       attnApproval: '等待审批',
       attnQuestion: '等待回答',
-      attnError: '出错',
       confirm: '确认',
       status_reviewing: '评审中',
       status_awaiting_acceptance: '待验收',
@@ -272,17 +224,11 @@ window.__ModuleLoader__.load({
       tamperRestore: '恢复封存版本',
       tamperAdopt: '采纳磁盘改动',
       tamperReason: '为什么采纳这些改动（必填，写进审计）',
-      tamperChip: '真理源被改动',
       attnTamper: '真理源被改动',
-      commandsTitle: '验证命令',
-      commandsNote: '插件会在会话沙箱之外直接执行这些命令，用退出码判定功能是否通过。批准前逐条看清命令内容。',
-      commandsApprove: '批准 {count} 条待批命令',
       commandsTrust: '信任所选命令到本链结束：本链内测试或脚本改动不再重新批准',
       commandsTrusted: '已全链信任',
       commandsMissing: '没有验证命令的功能',
-      commandApproved: '已批准',
         commandPending: '待批准',
-        commandDeferred: '脚本已变，运行前再确认',
       attnCommands: '验证命令待批准',
       attnCommandsCount: '{count} 条命令',
       attnSources: '来源基线待确认',
@@ -301,24 +247,15 @@ window.__ModuleLoader__.load({
       defaultsNote: '工作区里的 {file} 要你批准才生效（会话也能改它）；批准前清单不会冻结。',
       defaultsApprove: '批准并采用',
       defaultsIgnore: '这条链不用',
-      proposalsTitle: '会话提议',
-      verifyProposalNote: '会话提议把 {label} 的验证命令换成下面这条（旧命令保留作对照）；批准后原来的通过会重开。',
       verifyProposalApprove: '批准新命令',
       verifyProposalApproveAll: '批准全部 {count} 条提议',
       verifyProposalDeny: '拒绝',
-      sourceReleaseNote: '会话提议把来源 {id} 从功能 {feature} 移出并列入「本链不做」：{reason}',
       sourceReleaseApprove: '批准移出',
       sourceReleaseDeny: '拒绝',
-      disputeTitle: '评审与人已接受的部分覆盖有分歧',
       disputeReopen: '打回重开',
       disputeKeep: '维持通过',
-      rulingsTitle: '待确认的裁定',
-      rulingsNote: '会话自己做的决定（记录在 decisions.md）。确认或写明替代做法驳回。',
       rulingsConfirm: '确认',
       rulingsConfirmAll: '全部确认',
-      rulingsOverturn: '驳回',
-      rulingsOverturnNote: '驳回时写替代做法（会发给链头会话）',
-      workerBlockersTitle: '工作会话的阻塞',
       answerOption: '选择',
       recommended: '推荐',
       sayWords: '发送原话',
@@ -326,26 +263,18 @@ window.__ModuleLoader__.load({
       sayWordsPlaceholder: '要发送的原话',
       clearBlockerNote: '解除阻塞并转告会话（可选说明）',
       clearBlockerSend: '解除并转告',
-      standingTitle: '常设裁定与整体验证',
-      standingNote: '整条链有效的裁定（保存即通知在跑的会话）。verifyFull 卡住时可以写明理由豁免一次。',
-      standingSave: '保存裁定',
-      standingPlaceholder: '例如：测试全绿可直接推 main',
-      waiverPlaceholder: '豁免 verifyFull 一次的理由',
       waiverButton: '豁免一次',
       mergeGroup: '合并到工作区',
       relaunchGroup: '重开这一组',
       featureReviewPending: '功能评审中',
-      reviewTitle: '独立评审',
       reviewRunning: '评审会话正在对照 SPEC.md / PLAN.md 核验交付，结论出来前链不会推进。',
       reviewRestart: '重新评审',
       reviewRound: '第 {n} 轮',
-      reviewPassed: '独立评审认为交付与设计一致。',
       reviewFailedNote: '上一轮评审没有通过，不一致的功能已重开，链头会话会继续修。',
       textOnlyVerifyTitle: '以下功能的验证只读取文件文本（不执行代码或测试），只能证明文件这么写，不能证明能运行：',
       reviewSkippedUnavailable: '未经独立评审：这个 Host 不能新建会话。',
       reviewSkippedDisabled: '独立评审已在配置里关闭，没有做设计核验。',
       reviewLimit: '评审已连续 {n} 轮未通过，需要你决定确认还是驳回。',
-      acceptTitle: '待你验收',
       acceptChain: '确认完成',
       rejectChain: '驳回',
       problemsTitle: '发现的问题',
@@ -371,7 +300,6 @@ window.__ModuleLoader__.load({
       attemptsAsk: '等你定',
       finishVerifying: '收尾复验中',
       finishFailed: '已有 {n} 项没过：{names}',
-      rejectReason: '驳回理由（会发给链头会话）',
       attnAccept: '待你验收',
       attnReview: '评审会话未能启动',
       attnWriteFault: '写盘失败',
@@ -393,10 +321,6 @@ window.__ModuleLoader__.load({
       goalPausedWithChain: '随链暂停',
       goalBudget: '本会话的轮次额度',
       planModeChip: '计划模式',
-      planModeNote: '当前会话在计划模式：先规划、不执行。计划批准后才会拆出功能清单。',
-      emptyPlanNote: '在计划模式下，先让计划获得批准，再启动链；批准的计划会写进 PLAN.md。',
-      dangerZone: '危险操作',
-      dangerZoneNote: '删除会把链移入最近删除；进行中的链和正在运行的会话不能删除。',
       delete: '删除',
       confirmDelete: '移入最近删除',
       deleteBlocked: '先暂停这条链才能删除',
@@ -406,37 +330,15 @@ window.__ModuleLoader__.load({
       deleteGoalNote: '删除后这些会话不再受接力监管；恢复链后目标仍是暂停的。',
       deleteGitNote: '已提交的真理源会在工作区显示为删除；恢复后回来。',
       deleteTrashNote: '移入最近删除后可以恢复；永久删除不能从面板恢复。',
-      deleteDoneNote: '这条链已完成；删除会同时移走它的验收证据。',
       deletedNotice: '已移入最近删除：「{title}」 · 保留 {count} 个会话',
-      restoredNotice: '已恢复「{title}」；链仍是暂停状态',
-      purgedNotice: '已永久删除「{title}」',
-      undo: '撤销',
-      recentlyDeleted: '最近删除',
-      viewTrash: '查看最近删除',
-      emptyTrashTitle: '最近删除是空的',
-      emptyTrashBody: '删除任务链后，它会出现在这里；恢复后保持暂停，永久删除不能从面板恢复。',
       restore: '恢复',
       purge: '永久删除',
-      confirmPurge: '确认永久删除',
-      purgeNote: '链目录和审计会一起删除；不能从面板恢复。',
       deletedChainTag: '原链已删除',
-      deletedAt: '删除于',
-      trashLiveHint: '恢复后保持暂停，不会自动继续',
-      track: '接力轨道',
-      leg: '第 {n} 棒',
       legs: '棒',
-      thresholds: '收尾 {w}%，强制交接 {h}%',
       unloadedNote: '未加载，没有实时数值',
       current: '当前',
       docs: '真理源',
-      docPlan: '计划',
-      docProgress: '进度',
-      docHistory: '交接历史',
-      docDecisions: '决策',
-      docTraps: '踩坑',
-      docEmpty: '这份文档还没有内容',
       docTruncated: '内容较长，只显示最新的部分',
-      docLocation: '文件位置',
       workspace: '工作区',
       createdAt: '创建',
       updatedAt: '更新',
@@ -464,34 +366,6 @@ window.__ModuleLoader__.load({
       modeClusterNote: '集群：先规划，再由你确认并行开多个会话',
       status_done: '已完成',
       status_failed: '失败',
-      execDoing: '正在执行',
-      execDoingHint: '会话正在推进任务',
-      execWaiting: '空闲，等待继续',
-      execWaitingHint: '当前没有会话在生成；可打开会话继续，或在需要时交接',
-      execUnloaded: '当前会话未加载',
-      execUnloadedHint: '打开当前会话后可继续推进',
-      execWorkers: '后台会话执行中',
-      execWorkersHint: '{n} 个后台会话正在并行推进',
-      execReviewing: '独立评审中',
-      execReviewingHint: '评审会话正在对照设计核验交付物',
-      execVerifying: '收尾复验中',
-      execVerifyingHint: '独立评审已通过，插件正在重跑验证命令',
-      execVerifyingHintLimit: '评审到了上限仍没通过，插件正在重跑验证命令',
-      execAccept: '等待你验收',
-      execAcceptHint: '评审已完成，确认后这条链才会真正结束',
-      execPlanning: '规划中',
-      execPlanningHint: '规划会话正在拆解需求，提交启动方案后由你确认',
-      execPaused: '已暂停',
-      execPausedHint: '暂停期间不会自动交接或推进',
-      execBlocked: '等待处理',
-      execBlockedHint: '需要先解除阻塞才能继续',
-      execDone: '任务已完成',
-      execDoneHint: '全部功能已通过、复验和验收',
-      execFailed: '任务失败',
-      execFailedHint: '这条链已失败，请查看错误信息',
-      execRunningSessions: '{n} 个会话运行中',
-      settingsFoldTitle: '验证命令与常设裁定（点击展开）',
-      quickActionsLabel: '待你处理',
       role_initializer: '初始化',
       role_worker: '执行',
       role_reviewer: '复核',
@@ -573,13 +447,9 @@ window.__ModuleLoader__.load({
       originTitle: '来源文档与基线',
       noBaselineNote: '链头点名了这些设计文档，但没有来源基线：{documents}。确认不带基线后才能冻结清单。',
       noBaselineConfirm: '确认不带基线',
-      originGapsNote: '来源文档里有基线未收录的需求 {count} 条（另 {more} 条）：{items}',
       originGapsHand: '交给链头纳入',
       originGapsDismiss: '不纳入本链',
-      originGapsReason: '不纳入的理由（必填）',
       remoteGateLabel: '完成前远程门禁',
-      verifyCardTitle: '验证命令',
-      verifyCardNote: '你在这里改的命令直接视为已批准；改已通过功能的命令会重开该功能。',
       verifyFullLabel: '整体验证 verifyFull',
       verifyFastLabel: '快速验证 verifyFast',
       verifyStatusLabel: '状态检查 statusCheck',
@@ -595,10 +465,8 @@ window.__ModuleLoader__.load({
       hint_scriptChanged: '命令没变，引用的脚本改过，要重新批准',
       continueWorker: '继续这个工作会话',
       continueWorkerTitle: '让空闲的工作会话立刻继续做它手上的功能',
-      acceptedRestsTitle: '已接受的部分覆盖，没验到的部分去向：',
       restMissing: '（没写没验到部分的去向）',
       ciGapsTitle: '只在 CI 跑的检查',
-      ciGapsNote: '这些 CI 步骤没有对应的本地验证命令，结束时请人工核对。',
       flakyTitle: '收尾复验时第一次失败、单独重跑通过的命令（按偶发算通过，没重开功能）：',
       writeFaultTitle: '写盘失败',
       writeFaultUnknown: '未保存的记录',
@@ -617,7 +485,6 @@ window.__ModuleLoader__.load({
       groupCandidateCommit: '确认提交候选',
       groupCandidateVerify: '提交后复验',
       tokensLabel: 'Tokens',
-      estimatedCostLabel: '估算费用',
       noUsageRecord: '无记录',
       balanceLabel: 'DeepSeek账号余额',
       chainCostLabel: '当前任务链消耗',
@@ -644,22 +511,10 @@ window.__ModuleLoader__.load({
       updateBanner: 'A newer plugin build is available: v{latest} (current v{current}); updating reloads it',
       checkingUpdate: 'Checking for updates…',
       openPluginPage: 'Plugin settings',
-      emptyTitle: 'No relay chain yet',
-      emptyBody: 'Long tasks fill their context window. Start a chain and the plugin closes the current session at the limit, then opens a clean one.',
-      step1Title: 'Start a chain from a session',
-      step1Body: 'Ask the model in any session, or have it call the tool directly.',
-      step2Title: 'The model writes the truth source',
-      step2Body: 'Features, progress, and the handoff brief land in the workspace .relay/ directory.',
-      step3Title: 'Wrap up and hand off automatically',
-      step3Body: 'The session wraps up at the threshold; the next idle opens a fresh session and hands over.',
-      copyExample: 'Copy example',
       copy: 'Copy',
-      copyPath: 'Copy path',
       copied: 'Copied',
-      example: 'Use relay_start for this long task: convert the order export from CSV to streaming XLSX across three entry points, with tests',
       statActive: 'active',
       statDone: 'done',
-      statPassed: 'Passed',
       statSessions: 'Sessions',
       statHandoffs: 'Handoffs',
       statChains: 'Chains',
@@ -670,10 +525,6 @@ window.__ModuleLoader__.load({
       statBlocked: 'blocked',
       statAttention: 'Needs you',
       statRunning: 'running',
-      rowRunning: 'running',
-      rowIdle: 'idle',
-      rowParallel: 'parallel',
-      rowBusy: 'background',
       jobChip: '{n} background job(s)',
       jobNote: 'The head finished its turn but the background job it started still runs: {labels}. This is not idle; wait for the job or read its output.',
       stallChip: 'no progress {n} min',
@@ -681,16 +532,12 @@ window.__ModuleLoader__.load({
       conflictChip: 'cross-chain conflict',
       conflictNote: 'This chain and "{title}" both work on {paths}. Pause one of them so two sessions do not edit the same files at once.',
       chains: 'Chains',
-      filterAll: 'All',
-      acceptAllPartial: 'Accept all {count} partial',
-      filterPending: 'Pending',
       filterEmpty: 'Nothing matches this filter',
       loading: 'Loading…',
       failed: 'Read failed',
       selectChain: 'Select a chain from the list',
       selectChainBody: 'Its relay track, feature list, truth-source documents, and audit log appear here.',
       loadingDetail: 'Reading this chain…',
-      initializingHint: 'The feature list is not frozen yet: the chain turns active after the model calls relay_checkpoint once.',
       objective: 'Objective',
       progress: 'Progress',
       sessions: 'Sessions',
@@ -698,15 +545,7 @@ window.__ModuleLoader__.load({
       handoff: 'Handoff brief',
       pause: 'Pause',
       resume: 'Resume',
-      handoffNow: 'Hand off now',
       confirmHandoff: 'Confirm handoff',
-      handoffDone: 'A finished chain needs no handoff',
-      handoffUnloaded: 'The current session is not loaded; open it first',
-      handoffReviewing: 'A chain under review or waiting for acceptance cannot be handed off',
-      handoffFinishing: 'This chain is finishing: wait for the verify commands to settle',
-      pauseDone: 'A finished chain cannot be paused',
-      pauseAwaiting: 'A delivered chain can only be confirmed or rejected',
-      pauseFinishing: 'This chain is finishing: wait for the verify commands to settle',
       cancel: 'Cancel',
       none: 'none',
       pressure: 'Context',
@@ -714,15 +553,12 @@ window.__ModuleLoader__.load({
       compactions: 'Compactions',
       contextMix: 'Mix system {system} / tools {tools} / messages {messages}',
       pruneSaved: 'Pruned {chars} chars',
-      noFeatures: 'No features recorded yet',
       partialCoverage: 'Partial proof',
       acceptedByHuman: 'Accepted by human',
       acceptedByReview: 'Accepted by review',
       acceptCoverage: 'Accept',
       revokeCoverage: 'Revoke',
-      raiseHandoffLimit: 'Raise handoff limit',
       raiseHandoffHint: 'Raise the handoff cap of this chain by 8; the cap is set when the chain starts and can be raised at any time',
-      docSpec: 'Spec',
       launchTitle: 'Launch plan',
       launchPlanning: 'The main session is planning: requirements, the plan, SPEC.md and PLAN.md. Once the plan is approved it proposes a launch for you to confirm here.',
       launchSessions: 'parallel sessions',
@@ -762,14 +598,11 @@ window.__ModuleLoader__.load({
       issuePasses: 'already passes',
       issueDuplicate: 'appears in two groups',
       issueUnknownFeature: 'is not in the feature list',
-      attnLaunch: 'Waiting for you to launch',
       attnLaunchGo: 'Go start',
       launchWaitingTitle: 'Groups not opened yet',
       launchWaitingSub: 'Opened automatically once their dependencies pass',
       launchWaitsFor: 'waits for',
       launchWaitsNote: 'to pass before its session opens',
-      pausePlanning: 'A planning chain cannot be paused; delete it to cancel',
-      handoffPlanning: 'A planning chain has no work to hand off yet',
       paused_manual: 'Paused by hand',
       paused_blocker: 'Paused by a blocker',
       paused_handoff_failed: 'Paused after a failed handoff',
@@ -780,14 +613,7 @@ window.__ModuleLoader__.load({
       reclaim: 'Reclaim',
       confirmReclaim: 'Confirm reclaim',
       reclaimNote: 'Unfinished features return to the main line and the child is told to stop.',
-      finishChain: 'Finish this chain',
-      finishReady: 'Every feature passes; the chain can be finished.',
-      finishEvidence: 'How the whole objective was verified (one paragraph)',
       search: 'Search',
-      searchPlaceholder: 'Search handoffs, progress, decisions, traps, and the audit log',
-      searchNone: 'Nothing matches',
-      searchCount: '{n} matches',
-      searchClear: 'Clear',
       handoffStale: 'The handoff brief was written by the previous leg; the current session has not updated it.',
       handoffMissing: 'The handoff brief has no state block; the session is asked to wrap up before a handoff.',
       filterChains: 'Filter chains',
@@ -812,8 +638,6 @@ window.__ModuleLoader__.load({
       deletedChainTitle: 'Its relay chain was deleted',
       deletedChainBody: '"{title}" was moved to deleted on {when}. The session and its goal stay; restoring it in the panel brings the chain back paused.',
       openPanel: 'Open long-task relay',
-      noLiveChainsTitle: 'No live relay chain',
-      noLiveChainsBody: 'There are {count} deleted chains to restore; a restored chain comes back paused.',
       noChildrenTitle: 'Nothing delegated yet',
       noChildrenBody: 'Use relay_spawn to hand part of the work to a fresh child session; its progress appears here.',
       noChildrenNotCurrent: 'Only the chain\'s current session can delegate, and this session is no longer current.',
@@ -828,14 +652,10 @@ window.__ModuleLoader__.load({
       posCurrent: 'Current relay session',
       posSuccessor: 'Handed over to',
       open: 'Open',
-      openSession: 'Open session',
       viewInPanel: 'View in panel',
       viewChain: 'View chain',
       childCount: 'Children',
-      childrenShort: 'child',
       audit: 'Audit',
-      auditKey: 'Key',
-      auditIssues: 'Issues',
       noAudit: 'No audit records yet',
       auditMaxHandoffs: 'handoff cap',
       unassigned: 'unassigned',
@@ -847,7 +667,6 @@ window.__ModuleLoader__.load({
       navAttentionAria: '{n} items need your attention',
       attnApproval: 'Approval',
       attnQuestion: 'Question',
-      attnError: 'Error',
       confirm: 'Confirm',
       status_reviewing: 'In review',
       status_awaiting_acceptance: 'Awaiting acceptance',
@@ -860,17 +679,11 @@ window.__ModuleLoader__.load({
       tamperRestore: 'Restore sealed copy',
       tamperAdopt: 'Adopt the change',
       tamperReason: 'Why the change is accepted (required, audited)',
-      tamperChip: 'Truth source changed',
       attnTamper: 'Truth source changed',
-      commandsTitle: 'Verify commands',
-      commandsNote: 'The plugin runs these commands outside the session sandbox and decides a pass by the exit code. Read each one before approving.',
-      commandsApprove: 'Approve {count} pending',
       commandsTrust: 'Trust these commands until this chain ends: test or script changes in this chain will not ask for approval again',
       commandsTrusted: 'Trusted for this chain',
       commandsMissing: 'Features without a verify command',
-      commandApproved: 'Approved',
         commandPending: 'Pending',
-        commandDeferred: 'Script changed; confirm when it runs',
       attnCommands: 'Verify commands to approve',
       attnCommandsCount: '{count} commands',
       attnSources: 'Source baseline needs confirmation',
@@ -889,24 +702,15 @@ window.__ModuleLoader__.load({
       defaultsNote: 'The workspace file {file} takes effect only with your approval (sessions can edit it too); the feature list is not frozen before that.',
       defaultsApprove: 'Approve and use',
       defaultsIgnore: 'Do not use for this chain',
-      proposalsTitle: 'Proposals from sessions',
-      verifyProposalNote: 'A session proposes changing the verify command of {label} to the one below (the old command stays for comparison); approving reopens a pass decided under the old command.',
       verifyProposalApprove: 'Approve new command',
       verifyProposalApproveAll: 'Approve all {count} proposals',
       verifyProposalDeny: 'Reject',
-      sourceReleaseNote: 'A session proposes moving source {id} off feature {feature} into "not in this chain": {reason}',
       sourceReleaseApprove: 'Approve release',
       sourceReleaseDeny: 'Reject',
-      disputeTitle: 'Review disputes a partial coverage you accepted',
       disputeReopen: 'Reopen the feature',
       disputeKeep: 'Keep it passed',
-      rulingsTitle: 'Rulings to confirm',
-      rulingsNote: 'Decisions sessions made on their own (recorded in decisions.md). Confirm them, or overturn with what to do instead.',
       rulingsConfirm: 'Confirm',
       rulingsConfirmAll: 'Confirm all',
-      rulingsOverturn: 'Overturn',
-      rulingsOverturnNote: 'What to do instead (sent to the chain head)',
-      workerBlockersTitle: 'Worker blockers',
       answerOption: 'Choose',
       recommended: 'Recommended',
       sayWords: 'Send the words',
@@ -914,26 +718,18 @@ window.__ModuleLoader__.load({
       sayWordsPlaceholder: 'The words to send',
       clearBlockerNote: 'Clear and tell the session what you did (optional note)',
       clearBlockerSend: 'Clear and tell',
-      standingTitle: 'Standing rulings and full verification',
-      standingNote: 'Rulings for the whole chain (saving tells the live sessions). A stuck verifyFull can be waived once with a reason.',
-      standingSave: 'Save rulings',
-      standingPlaceholder: 'e.g. push to main when all tests pass',
-      waiverPlaceholder: 'Why waive verifyFull once',
       waiverButton: 'Waive once',
       mergeGroup: 'Merge into workspace',
       relaunchGroup: 'Reopen this group',
       featureReviewPending: 'In feature review',
-      reviewTitle: 'Independent review',
       reviewRunning: 'A review session is checking the delivery against SPEC.md / PLAN.md; the chain waits for its verdict.',
       reviewRestart: 'Restart review',
       reviewRound: 'Round {n}',
-      reviewPassed: 'The independent review found the delivery matches the design.',
       reviewFailedNote: 'The last review did not pass; mismatched features were reopened and the head keeps working.',
       textOnlyVerifyTitle: 'These features passed on a verify that only reads file text (it runs no code or tests): it proves what the file says, not that it works:',
       reviewSkippedUnavailable: 'Not independently reviewed: this Host cannot open sessions.',
       reviewSkippedDisabled: 'Independent review is turned off in the settings; the design was not checked.',
       reviewLimit: 'The review failed {n} rounds in a row; confirm or reject it.',
-      acceptTitle: 'Waiting for your acceptance',
       acceptChain: 'Confirm done',
       rejectChain: 'Reject',
       problemsTitle: 'Reported problems',
@@ -959,7 +755,6 @@ window.__ModuleLoader__.load({
       attemptsAsk: 'waits for you',
       finishVerifying: 'Final run after review',
       finishFailed: '{n} failed so far: {names}',
-      rejectReason: 'Why (sent to the chain head)',
       attnAccept: 'Waiting for your acceptance',
       attnReview: 'Review session failed to start',
       attnWriteFault: 'Write failed',
@@ -981,10 +776,6 @@ window.__ModuleLoader__.load({
       goalPausedWithChain: 'Paused with the chain',
       goalBudget: "This session's round budget",
       planModeChip: 'Plan mode',
-      planModeNote: 'This session is in plan mode: it plans and does not execute. The feature list is created once the plan is approved.',
-      emptyPlanNote: 'In plan mode, get the plan approved before starting a chain; the approved plan is written to PLAN.md.',
-      dangerZone: 'Danger zone',
-      dangerZoneNote: 'Deleting moves the chain to deleted; an active chain or a running session cannot be deleted.',
       delete: 'Delete',
       confirmDelete: 'Move to deleted',
       deleteBlocked: 'Pause the chain before deleting it',
@@ -994,37 +785,15 @@ window.__ModuleLoader__.load({
       deleteGoalNote: 'After this, those sessions are no longer supervised; a restored chain still has its goals paused.',
       deleteGitNote: 'A committed truth source shows as a working-tree delete; restoring brings it back.',
       deleteTrashNote: 'It can be restored from deleted; a permanent delete cannot be undone from the panel.',
-      deleteDoneNote: 'This chain is finished; deleting it also moves its acceptance evidence away.',
       deletedNotice: 'Moved to deleted: "{title}" · kept {count} sessions',
-      restoredNotice: 'Restored "{title}"; the chain is still paused',
-      purgedNotice: 'Permanently deleted "{title}"',
-      undo: 'Undo',
-      recentlyDeleted: 'Deleted',
-      viewTrash: 'View deleted',
-      emptyTrashTitle: 'Nothing deleted',
-      emptyTrashBody: 'Deleted relay chains appear here; a restore brings the chain back paused, while a permanent delete cannot be undone from the panel.',
       restore: 'Restore',
       purge: 'Delete forever',
-      confirmPurge: 'Confirm permanent delete',
-      purgeNote: 'The chain directory and audit go with it; the panel cannot restore them.',
       deletedChainTag: 'chain deleted',
-      deletedAt: 'Deleted',
-      trashLiveHint: 'Restores paused and does not resume on its own',
-      track: 'Relay track',
-      leg: 'Leg {n}',
       legs: 'legs',
-      thresholds: 'wrap-up {w}%, forced handoff {h}%',
       unloadedNote: 'Not loaded; no live reading',
       current: 'current',
       docs: 'Truth source',
-      docPlan: 'Plan',
-      docProgress: 'Progress',
-      docHistory: 'Handoff history',
-      docDecisions: 'Decisions',
-      docTraps: 'Traps',
-      docEmpty: 'This document is still empty',
       docTruncated: 'Long document; only the newest part is shown',
-      docLocation: 'Location',
       workspace: 'Workspace',
       createdAt: 'Created',
       updatedAt: 'Updated',
@@ -1052,34 +821,6 @@ window.__ModuleLoader__.load({
       modeClusterNote: 'Cluster: plan first, then open several sessions in parallel',
       status_done: 'Done',
       status_failed: 'Failed',
-      execDoing: 'Running',
-      execDoingHint: 'A session is actively working on the task',
-      execWaiting: 'Idle, waiting to continue',
-      execWaitingHint: 'No session is generating right now; open the session to resume, or hand off when needed',
-      execUnloaded: 'Current session is not loaded',
-      execUnloadedHint: 'Open the current session to continue',
-      execWorkers: 'Background sessions running',
-      execWorkersHint: '{n} background sessions are working in parallel',
-      execReviewing: 'In independent review',
-      execReviewingHint: 'The reviewer is checking the delivery against the design',
-      execVerifying: 'Final verification',
-      execVerifyingHint: 'Review passed; the plugin is re-running the verify commands',
-      execVerifyingHintLimit: 'The review reached its limit without passing; the plugin is re-running the verify commands',
-      execAccept: 'Waiting for your acceptance',
-      execAcceptHint: 'Review is done; the chain finishes only after you confirm',
-      execPlanning: 'Planning',
-      execPlanningHint: 'The planning session is breaking down the request; you confirm the launch plan',
-      execPaused: 'Paused',
-      execPausedHint: 'No automatic handoff or progress while paused',
-      execBlocked: 'Needs attention',
-      execBlockedHint: 'Resolve the blocker to continue',
-      execDone: 'Completed',
-      execDoneHint: 'All features passed, re-verified and accepted',
-      execFailed: 'Failed',
-      execFailedHint: 'This chain failed; see the error details',
-      execRunningSessions: '{n} running sessions',
-      settingsFoldTitle: 'Verify commands and standing rulings (click to expand)',
-      quickActionsLabel: 'Needs you',
       role_initializer: 'Initializer',
       role_worker: 'Worker',
       role_reviewer: 'Reviewer',
@@ -1161,13 +902,9 @@ window.__ModuleLoader__.load({
       originTitle: 'Source documents and baseline',
       noBaselineNote: 'The chain names design documents but has no source baseline: {documents}. Confirm going without one before the list freezes.',
       noBaselineConfirm: 'Confirm no baseline',
-      originGapsNote: 'The origin documents hold {count} requirements the baseline lacks ({more} more): {items}',
       originGapsHand: 'Hand to the head',
       originGapsDismiss: 'Leave out of this chain',
-      originGapsReason: 'Reason for leaving them out (required)',
       remoteGateLabel: 'Remote gate before finish',
-      verifyCardTitle: 'Verify commands',
-      verifyCardNote: 'A command you change here counts as approved; changing a passing feature\'s command reopens it.',
       verifyFullLabel: 'Whole-project verifyFull',
       verifyFastLabel: 'Quick verifyFast',
       verifyStatusLabel: 'Status check statusCheck',
@@ -1183,10 +920,8 @@ window.__ModuleLoader__.load({
       hint_scriptChanged: 'the command is unchanged but a script it runs has changed; approve it again',
       continueWorker: 'Continue this worker',
       continueWorkerTitle: 'Wake an idle worker to go on with the features it holds right now',
-      acceptedRestsTitle: 'Accepted reduced coverage, and where each unverified part goes:',
       restMissing: '(no rest written for the unverified part)',
       ciGapsTitle: 'Checks that only run in CI',
-      ciGapsNote: 'These CI steps have no local verify command; review them by hand at delivery.',
       flakyTitle: 'Commands that failed once in the final run and passed when run again alone (counted as passed, not reopened):',
       writeFaultTitle: 'Write failed',
       writeFaultUnknown: 'record not saved',
@@ -1205,7 +940,6 @@ window.__ModuleLoader__.load({
       groupCandidateCommit: 'Commit candidate',
       groupCandidateVerify: 'Verify after commit',
       tokensLabel: 'Tokens',
-      estimatedCostLabel: 'Estimated cost',
       noUsageRecord: 'No record',
       balanceLabel: 'DeepSeek account balance',
       chainCostLabel: 'Current chain cost',
@@ -1221,21 +955,6 @@ window.__ModuleLoader__.load({
       blocked: 'failed',
       complete: 'done',
     }
-
-    /**
-     * Documents the reader offers. Only the handoff brief arrives with the chain
-     * detail: it is rewritten whole and stays short. The others are append-only
-     * and are fetched on demand so the reader gets their newest part.
-     */
-    const DOCS = [
-      { id: 'handoff', label: 'handoff', inline: true },
-      { id: 'spec', label: 'docSpec', inline: false, cluster: true },
-      { id: 'plan', label: 'docPlan', inline: false },
-      { id: 'progress', label: 'docProgress', inline: false },
-      { id: 'history', label: 'docHistory', inline: false },
-      { id: 'decisions', label: 'docDecisions', inline: false },
-      { id: 'traps', label: 'docTraps', inline: false },
-    ]
 
     /** Editable settings, grouped for the plugin page card. */
     const CONFIG_GROUPS = [
@@ -4842,49 +4561,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        /** Settings: three sliders, the header's way into the plugin page. */
-        function SlidersIcon() {
-          return h('svg', {
-            viewBox: '0 0 24 24',
-            width: 15,
-            height: 15,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.9,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': true,
-          },
-            h('path', { d: 'M5 21v-6' }),
-            h('path', { d: 'M5 9V3' }),
-            h('path', { d: 'M12 21v-9' }),
-            h('path', { d: 'M12 8V3' }),
-            h('path', { d: 'M19 21v-4' }),
-            h('path', { d: 'M19 11V3' }),
-            h('path', { d: 'M2 15h6' }),
-            h('path', { d: 'M9 8h6' }),
-            h('path', { d: 'M16 17h6' }),
-          )
-        }
-
-        /** Refresh: one full turn. */
-        function RefreshIcon() {
-          return h('svg', {
-            viewBox: '0 0 24 24',
-            width: 15,
-            height: 15,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.9,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': true,
-          },
-            h('path', { d: 'M20.5 12a8.5 8.5 0 1 1-2.49-6.01' }),
-            h('path', { d: 'M20.5 4.5V10h-5.5' }),
-          )
-        }
-
         /** Card title: a label, optional controls, and a trailing count. */
         function CardTitle({ children, sub, tools, icon = false }) {
           return h('div', { className: 'relay-card-title' },
@@ -4892,31 +4568,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             tools === undefined || tools === null ? null : h('span', { className: 'relay-card-tools' }, tools),
             sub === undefined || sub === null ? null : h('span', { className: 'relay-card-sub' }, sub),
           )
-        }
-
-        /** Row of KPI tiles. */
-        function Kpis({ items }) {
-          return h('div', { className: 'relay-kpis' },
-            items.map(kpi => h('div', { key: kpi.label, className: `relay-kpi is-${kpi.tone ?? 'brand'}` },
-              h('span', { className: 'relay-kpi-label' }, kpi.label),
-              h('span', { className: 'relay-kpi-value' }, String(kpi.value)),
-              kpi.sub === '' || kpi.sub === undefined ? null : h('span', { className: 'relay-kpi-sub' }, kpi.sub),
-            )))
-        }
-
-        /** Segmented choice; each option may carry a count. */
-        function Seg({ options, value, onChange }) {
-          return h('div', { className: 'relay-seg', role: 'group' },
-            options.map(option => h('button', {
-              key: option.id,
-              type: 'button',
-              className: `relay-seg-btn${option.id === value ? ' is-on' : ''}`,
-              'aria-pressed': option.id === value,
-              onClick: () => onChange(option.id),
-            },
-              option.label,
-              option.count === undefined ? null : h('span', { className: 'relay-seg-count' }, String(option.count)),
-            )))
         }
 
         /**
@@ -4961,23 +4612,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Square icon control for the header. The label is never rendered, so it
-         * has to be carried by `title` and `aria-label` both. `busy` spins the
-         * icon and blocks a second press while the action runs.
-         */
-        function IconButton({ label, onClick, busy = false, children }) {
-          return h('button', {
-            type: 'button',
-            className: `relay-icon-btn${busy ? ' is-busy' : ''}`,
-            title: label,
-            'aria-label': label,
-            'aria-busy': busy ? 'true' : undefined,
-            disabled: busy,
-            onClick,
-          }, children)
-        }
-
-        /**
          * Button that asks once more before a consequential action.
          * The second step replaces the first in place and steps back on its own.
          */
@@ -5013,236 +4647,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const state = stateOf(session)
           if (state === null) return null
           return h('span', { className: `relay-status is-${state === 'retired' ? 'done' : state}` }, label('state', state))
-        }
-
-        /** First-run guidance shown when no chain exists yet. */
-        function EmptyState() {
-          const steps = [
-            { title: t('step1Title'), body: t('step1Body') },
-            { title: t('step2Title'), body: t('step2Body') },
-            { title: t('step3Title'), body: t('step3Body') },
-          ]
-          return h('div', { className: 'relay-empty' },
-            h('div', { className: 'relay-empty-title' }, t('emptyTitle')),
-            h('div', {}, t('emptyBody')),
-            h('ol', { className: 'relay-steps' },
-              steps.map((step, index) => h('li', { key: step.title, className: 'relay-step' },
-                h('span', { className: 'relay-step-index' }, String(index + 1)),
-                h('div', {},
-                  h('div', { className: 'relay-step-title' }, step.title),
-                  h('div', {}, step.body),
-                ),
-              )),
-            ),
-            // A note, not a step: plan mode changes when the chain should be started.
-            h('div', { className: 'relay-text' }, t('emptyPlanNote')),
-            h('div', { className: 'relay-example' }, t('example')),
-            h('div', {}, h(CopyButton, { text: t('example'), small: false }, t('copyExample'))),
-          )
-        }
-
-        /** One chain in the list. */
-        function ChainRow({ chain, selected, onSelect, waiting }) {
-          const total = chain.featuresTotal ?? 0
-          const done = chain.featuresDone ?? 0
-          const sessions = Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []
-          const peak = sessions.reduce((max, session) => Math.max(max, session.peakRatio ?? 0), 0)
-          // Two active chains carry the same status. What tells them apart is
-          // whether their sessions are generating right now, and how many are.
-          const live = sessions.filter(session => session.running === true).length
-          const jobs = chain.jobs ?? null
-          const jobCount = jobs?.running ?? 0
-          const headSession = sessions.find(session => session.sessionId === chain.currentSessionId)
-            ?? sessions[sessions.length - 1]
-          const phase = phaseOf(chain)
-          const hasBlocker = chain.blocker !== null && chain.blocker !== undefined
-          const hasError = errorOf(chain) !== null
-          return h('li', {},
-            h('div', {
-              role: 'button',
-              tabIndex: 0,
-              className: `relay-row is-${chain.status}${selected ? ' is-selected' : ''}`,
-              'aria-current': selected ? 'true' : undefined,
-              onClick: () => onSelect(chain.chainId),
-              onKeyDown: (event) => {
-                // A key press on the open button belongs to that button, not to
-                // the row: it would otherwise select the chain as a side effect.
-                if (event.target !== event.currentTarget) return
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                onSelect(chain.chainId)
-              },
-            },
-              h('span', { className: 'relay-row-head' },
-                h('span', { className: 'relay-row-title' }, chain.title || chain.chainId),
-                modeChip(chain),
-                h('span', { className: `relay-row-status${live > 0 || jobCount > 0 ? ' is-live' : ''}` },
-                  phase !== null
-                    ? t(phase)
-                    : chain.status === 'active'
-                      ? t(live > 0 ? 'rowRunning' : jobCount > 0 ? 'rowBusy' : 'rowIdle')
-                      : (chain.status === 'paused' && typeof chain.pausedBy === 'string' ? label('paused', chain.pausedBy) : label('status', chain.status))),
-              ),
-              h('span', { className: 'relay-row-where' },
-                h('span', { title: chain.cwd }, folderOf(chain.cwd)),
-                h('span', {}, ago(chain.updatedAt)),
-                // The chain lives in a conversation; the row opens it, so a card
-                // is never just a title when several chains are active at once.
-                headSession === undefined
-                  ? null
-                  : h('button', {
-                    type: 'button',
-                    className: 'relay-row-open',
-                    title: `${t('openSession')} ${headSession.sessionId}`,
-                    onClick: (event) => {
-                      event.stopPropagation()
-                      openSession(headSession.sessionId)
-                    },
-                  }, shortId(headSession.sessionId)),
-              ),
-              h('span', { className: 'relay-row-progress' },
-                h(Bar, { done, total }),
-                h('b', {}, `${done}/${total}`),
-              ),
-              h('span', { className: 'relay-row-facts' },
-                h('span', {}, t('statHandoffs'), h('b', {}, `${chain.handoffCount ?? 0}/${chain.maxHandoffs ?? 0}`)),
-                h('span', {}, t('sessions'), h('b', {}, String(chain.sessions ?? sessions.length))),
-                // Cluster chains run several sessions at once under one card.
-                live > 1 ? h('span', {}, t('rowParallel'), h('b', {}, String(live))) : null,
-                h('span', {}, t('peak'), h('b', {}, `${pct(peak)}%`)),
-                h('span', { title: t('costHint') }, t('estimatedCostLabel'), h('b', {}, (chain.estimatedCnyNano ?? 0) > 0
-                  ? formatCny(chain.estimatedCnyNano ?? 0)
-                  : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')))),
-                // The round cap is a budget for the whole chain, so the list shows it too.
-                chain.head?.goal
-                  ? h('span', {}, t('goalRow'), h('b', {}, `${chain.head.goal.roundsStarted ?? 0}/${chain.head.goal.maxGoalRounds ?? 0}`))
-                  : null,
-              ),
-              hasBlocker || hasError || waiting || chain.head?.planMode === true || (chain.stall ?? null) !== null
-                || (Array.isArray(chain.conflicts) && chain.conflicts.length > 0) || jobCount > 0 || chain.launchPending === true
-                ? h('span', { className: 'relay-pills' },
-                  waiting ? h('span', { className: 'relay-chip is-warn' }, t('decisionShort')) : null,
-                  chain.launchPending === true ? h('span', { className: 'relay-chip is-warn' }, t('attnLaunch')) : null,
-                  chain.head?.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-                  stallChip(chain),
-                  conflictChip(chain),
-                  jobChip(chain),
-                  hasBlocker
-                    ? h('span', { className: `relay-chip is-${chain.blocker.kind === 'external' ? 'error' : 'warn'}` }, label('blocker', chain.blocker.kind))
-                    : null,
-                  hasError ? h('span', { className: 'relay-chip is-error' }, t('attnError')) : null,
-                )
-                : null,
-            ),
-          )
-        }
-
-        /**
-         * The chain as a relay: main-line sessions in handoff order, each with
-         * the child sessions it delegated to hanging below it.
-         */
-        function RelayTrack({ sessions, features, currentSessionId, waiting, onReclaim, onContinue, busy }) {
-          // Reviewer sessions belong to a feature/final review, not to the handoff line:
-          // their parentSessionId is null, so leaving them in would number every review as
-          // another mainline leg and inflate the handoff line shown on the track.
-          const tracked = sessions.filter(session => session.role !== 'reviewer')
-          const known = new Set(tracked.map(session => session.sessionId))
-          const isChild = session => typeof session.parentSessionId === 'string' && known.has(session.parentSessionId)
-          const mainline = tracked.filter(session => !isChild(session))
-          const kidsOf = parentId => tracked.filter(session => session.parentSessionId === parentId && isChild(session))
-          const owned = sessionId => features.filter(feature => feature.assignedSessionId === sessionId)
-          return h('div', {},
-            h('ol', { className: 'relay-track' }, mainline.map((session, position) => {
-              const state = stateOf(session) ?? 'idle'
-              const retired = state === 'retired'
-              const peak = session.peakRatio ?? 0
-              const reading = retired || state === 'unloaded' ? peak : (session.pressureRatio ?? 0)
-              const tokens = kilo(session.pressureTokens)
-              const windowSize = kilo(session.contextWindow)
-              const usage = tokens !== '' && windowSize !== '' ? ` (${tokens}/${windowSize})` : ''
-              const first = retired
-                ? `${label('reason', session.retireReason) || label('state', 'retired')}${t('sep')}${t('peak')} ${pct(peak)}%`
-                : state === 'unloaded'
-                  ? t('unloadedNote')
-                  : `${t('pressure')} ${pct(reading)}%${usage}`
-              const lasted = span(session.joinedAt, retired ? session.retiredAt : undefined)
-              const second = `${t('compactions')} ${session.compactions ?? 0}${lasted === '' ? '' : `${t('sep')}${lasted}`}`
-              const mix = session.contextBreakdown
-              const mixText = value => (typeof value === 'number' && value > 0 ? kilo(value) || String(Math.round(value)) : '0')
-              const mixLine = mix === null || mix === undefined
-                ? null
-                : t('contextMix')
-                  .replace('{system}', mixText(mix.systemTokens))
-                  .replace('{tools}', mixText(mix.toolsTokens))
-                  .replace('{messages}', mixText(mix.messageTokens))
-              const pruneLine = session.pruneSavedChars
-                ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars))
-                : null
-              const kids = kidsOf(session.sessionId)
-              return h('li', {
-                key: session.sessionId,
-                className: `relay-leg is-${state}${session.sessionId === currentSessionId ? ' is-current' : ''}`,
-              },
-                h('span', { className: 'relay-leg-dot', 'aria-hidden': true }),
-                h('button', {
-                  type: 'button',
-                  className: 'relay-leg-card',
-                  title: `${t('openSession')} ${session.sessionId}${t('sep')}${t('peak')} ${pct(Math.max(peak, reading))}%`,
-                  onClick: () => openSession(session.sessionId),
-                },
-                  h('span', { className: 'relay-leg-top' },
-                    h('span', { className: 'relay-leg-no' },
-                      `${t('leg').replace('{n}', String(position + 1))} ${label('role', session.role)}`),
-                    waiting.has(session.sessionId) ? h('span', { className: 'relay-chip is-warn' }, t('decisionShort')) : null,
-                    h(StatePill, { session }),
-                  ),
-                  h('span', { className: 'relay-mono' }, shortId(session.sessionId)),
-                  h(Gauge, { ratio: reading, peak, muted: retired || state === 'unloaded' }),
-                  h('span', { className: 'relay-leg-line' }, first),
-                  h('span', { className: 'relay-leg-line' }, second),
-                  mixLine === null ? null : h('span', { className: 'relay-leg-line' }, mixLine),
-                  pruneLine === null ? null : h('span', { className: 'relay-leg-line' }, pruneLine),
-                ),
-                kids.length === 0 ? null : h('ul', { className: 'relay-kids' }, kids.map((kid) => {
-                  const mine = owned(kid.sessionId)
-                  const pending = mine.some(feature => !feature.passes)
-                  return h('li', { key: kid.sessionId, className: 'relay-kid-row' },
-                    h('button', {
-                      type: 'button',
-                      className: 'relay-kid',
-                      title: `${t('openSession')} ${kid.sessionId}`,
-                      onClick: () => openSession(kid.sessionId),
-                    },
-                      h('span', {}, t('childrenShort')),
-                      h('span', { className: 'relay-mono' }, shortId(kid.sessionId)),
-                      mine.length === 0 ? null : h('b', {}, `${mine.filter(feature => feature.passes).length}/${mine.length}`),
-                      h('span', {}, label('state', stateOf(kid) ?? 'idle')),
-                    ),
-                    pending && onReclaim !== undefined
-                      ? h(ConfirmButton, {
-                        small: true,
-                        disabled: busy,
-                        title: t('reclaimNote'),
-                        confirmLabel: t('confirmReclaim'),
-                        onConfirm: () => onReclaim(kid.sessionId),
-                      }, t('reclaim'))
-                      : null,
-                    pending && stateOf(kid) === 'idle' && onContinue !== undefined
-                      ? h('button', {
-                        type: 'button',
-                        className: 'relay-btn is-small',
-                        disabled: busy,
-                        title: t('continueWorkerTitle'),
-                        onClick: () => onContinue(kid.sessionId),
-                      }, t('continueWorker'))
-                      : null,
-                  )
-                })),
-              )
-            })),
-            h('div', { className: 'relay-track-note' },
-              t('thresholds').replace('{w}', String(pct(thresholds.wrapup))).replace('{h}', String(pct(thresholds.handoff)))),
-          )
         }
 
         /** The Host's sign-off test: only a stamped human or feature-review acceptance counts. */
@@ -5377,166 +4781,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        /** The chain's feature list with a pass-state filter. */
-        function FeatureCard({ chainId, features, onAccept, onAcceptAll, planMode = false, onAct, busy }) {
-          const [filter, setFilter] = useState('all')
-          const done = features.filter(feature => feature.passes).length
-          const partial = features.filter(feature => feature.passes
-            && typeof feature.coverage === 'string' && feature.coverage !== 'full'
-            && !coverageAccepted(feature))
-          const shown = features.filter(feature => {
-            if (filter === 'pending') return !feature.passes
-            if (filter === 'done') return feature.passes
-            if (filter === 'partial') return partial.includes(feature)
-            return true
-          })
-          const options = [
-            { id: 'all', label: t('filterAll'), count: features.length },
-            { id: 'pending', label: t('filterPending'), count: features.length - done },
-            { id: 'partial', label: t('partialCoverage'), count: partial.length },
-            { id: 'done', label: t('statPassed'), count: done },
-          ]
-          const acceptAll = onAcceptAll !== undefined && partial.length > 0
-            ? h('button', {
-              type: 'button',
-              className: 'relay-btn is-small',
-              onClick: () => onAcceptAll(partial.map(feature => feature.id)),
-            }, t('acceptAllPartial').replace('{count}', String(partial.length)))
-            : null
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {
-              tools: features.length === 0
-                ? null
-                : h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-                  acceptAll,
-                  h(Seg, { options, value: filter, onChange: setFilter })),
-            }, t('features')),
-            features.length === 0
-              ? h('div', { className: 'relay-text' }, planMode ? t('planModeNote') : t('noFeatures'))
-              : shown.length === 0
-                ? h('div', { className: 'relay-text' }, t('filterEmpty'))
-                : h('ul', { className: 'relay-list' }, shown.map(feature => h(FeatureRow, { key: feature.id, feature, onAccept, chainId, onAct, busy }))),
-          )
-        }
-
         /** Last fetched text per chain and document, so a revisit renders at once. */
         const docCache = new Map()
-
-        /**
-         * Reader for the chain's truth-source documents.
-         * The handoff brief arrives with the chain detail; progress and the
-         * ledgers are fetched when their tab is opened.
-         */
-        function DocsCard({ chainId, detail, onSection }) {
-          const [name, setName] = useState('handoff')
-          const [fetched, setFetched] = useState(() => docCache.get(`${chainId}:handoff`) ?? null)
-          const [error, setError] = useState(null)
-          const [query, setQuery] = useState('')
-          const [hits, setHits] = useState(null)
-          const [searchError, setSearchError] = useState(null)
-          const stamp = detail.chain?.updatedAt ?? ''
-          const inline = DOCS.find(doc => doc.id === name)?.inline === true
-          const search = () => {
-            const words = query.trim()
-            setSearchError(null)
-            if (words.length === 0) {
-              setHits(null)
-              return
-            }
-            call('relay/recall', { chainId, query: words })
-              .then((value) => {
-                setHits({ total: value?.total ?? 0, matches: Array.isArray(value?.matches) ? value.matches : [] })
-              })
-              .catch((failure) => { setSearchError(messageOf(failure)) })
-          }
-          /** Open the document a search hit came from. */
-          const openHit = (file) => {
-            const lower = String(file).toLowerCase()
-            if (lower === 'features.json') {
-              onSection('features')
-              return
-            }
-            if (lower === 'audit.jsonl') {
-              onSection('audit')
-              return
-            }
-            const target = DOCS.find(doc => `${doc.id}.md` === lower)
-            if (target === undefined) return
-            setHits(null)
-            setName(target.id)
-          }
-          const freshness = detail.handoffFreshness ?? null
-          const openChain = detail.chain?.status !== 'done'
-          useEffect(() => {
-            let live = true
-            setError(null)
-            setFetched(docCache.get(`${chainId}:${name}`) ?? null)
-            if (inline) return () => { live = false }
-            call('relay/chainDoc', { chainId, name })
-              .then((value) => {
-                if (!live) return
-                const next = { text: typeof value?.text === 'string' ? value.text : '', truncated: value?.truncated === true }
-                docCache.set(`${chainId}:${name}`, next)
-                setFetched(next)
-              })
-              .catch((failure) => { if (live) setError(messageOf(failure)) })
-            return () => { live = false }
-          }, [chainId, name, inline, stamp])
-          const text = inline ? (typeof detail[name] === 'string' ? detail[name] : '') : fetched?.text
-          const body = (() => {
-            if (error !== null) return h('div', { className: 'relay-error' }, `${t('failed')}: ${error}`)
-            if (text === undefined) return h('div', { className: 'relay-text' }, t('loading'))
-            if (text.trim().length === 0) return h('div', { className: 'relay-text' }, t('docEmpty'))
-            return h('pre', { className: 'relay-doc', tabIndex: 0 }, text)
-          })()
-          const results = hits === null ? null : (hits.matches.length === 0
-            ? h('div', { className: 'relay-text' }, t('searchNone'))
-            : h('ul', { className: 'relay-list' }, hits.matches.map((hit, index) => h('li', { key: `${hit.file}:${hit.line}:${index}`, className: 'relay-hit' },
-              h('button', { type: 'button', className: 'relay-hit-where', onClick: () => openHit(hit.file) },
-                typeof hit.line === 'number' ? `${hit.file}:${hit.line}` : hit.file),
-              h('span', { className: 'relay-hit-text' }, hit.text),
-            ))))
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {
-              tools: h(Seg, {
-                options: DOCS.filter(doc => doc.cluster !== true || detail.mode === 'cluster').map(doc => ({ id: doc.id, label: t(doc.label) })),
-                value: hits === null ? name : null,
-                onChange: (next) => { setHits(null); setName(next) },
-              }),
-            }, t('docs')),
-            h('form', {
-              className: 'relay-search',
-              onSubmit: (event) => { event.preventDefault(); search() },
-            },
-              h('input', {
-                className: 'relay-input',
-                type: 'search',
-                value: query,
-                placeholder: t('searchPlaceholder'),
-                'aria-label': t('searchPlaceholder'),
-                onChange: event => setQuery(event.target.value),
-              }),
-              h('button', { type: 'submit', className: 'relay-btn', disabled: query.trim().length === 0 }, t('search')),
-              hits === null
-                ? null
-                : h('button', { type: 'button', className: 'relay-btn', onClick: () => { setHits(null); setQuery(''); setSearchError(null) } }, t('searchClear')),
-              hits === null ? null : h('span', { className: 'relay-tag' }, t('searchCount').replace('{n}', String(hits.total))),
-            ),
-            searchError === null ? null : h('div', { className: 'relay-error', style: { margin: '0 0 8px' } }, `${t('search')}: ${searchError}`),
-            hits === null && name === 'handoff' && openChain && freshness !== null && freshness.fresh === false
-              ? h('div', { className: 'relay-blocker', style: { margin: '0 0 8px' } }, freshness.reason === 'missing' ? t('handoffMissing') : t('handoffStale'))
-              : null,
-            hits === null && !inline && fetched?.truncated === true ? h('div', { className: 'relay-text', style: { marginBottom: '6px' } }, t('docTruncated')) : null,
-            hits === null ? body : results,
-            typeof detail.truthDir === 'string'
-              ? h('div', { className: 'relay-doc-foot' },
-                h('span', {}, t('docLocation')),
-                h('span', { className: 'relay-mono', title: detail.truthDir }, detail.truthDir),
-                h(CopyButton, { text: detail.truthDir }, t('copyPath')),
-              )
-              : null,
-          )
-        }
 
         /** Audit kind in plain language; new kinds use the rpAudit_ table. */
         const rpAuditKind = (kind) => {
@@ -5680,80 +4926,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return ''
         }
 
-        /** Last audit page seen per chain, so a revisit renders before the poll. */
-        const auditCache = new Map()
-
-        /** Newest audit records for one chain, newest first. */
-        function AuditCard({ chainId }) {
-          const [records, setRecords] = useState(() => auditCache.get(chainId) ?? null)
-          const [error, setError] = useState(null)
-          const [filter, setFilter] = useState('all')
-          useEffect(() => {
-            let live = true
-            setRecords(auditCache.get(chainId) ?? null)
-            const load = () => {
-              rpRead('relay/chainAudit', { chainId, limit: 100 })
-                .then((value) => {
-                  if (!live) return
-                  const next = Array.isArray(value) ? value : []
-                  auditCache.set(chainId, next)
-                  setRecords(next)
-                  setError(null)
-                })
-                .catch((failure) => { if (live) setError(messageOf(failure)) })
-            }
-            const stop = rpSubscribe(load, 10_000)
-            return () => { live = false; stop() }
-          }, [chainId])
-          const all = records === null ? [] : records.slice().reverse()
-          const isKey = record => auditTone(record.kind) === 'is-key'
-          const isIssue = record => auditTone(record.kind) === 'is-error' || auditTone(record.kind) === 'is-warn'
-          const rows = all.filter(record => (filter === 'all' ? true : filter === 'key' ? isKey(record) : isIssue(record)))
-          const options = [
-            { id: 'all', label: t('filterAll'), count: all.length },
-            { id: 'key', label: t('auditKey'), count: all.filter(isKey).length },
-            { id: 'issues', label: t('auditIssues'), count: all.filter(isIssue).length },
-          ]
-          const body = (() => {
-            if (error !== null) return h('div', { className: 'relay-error' }, `${t('failed')}: ${error}`)
-            if (records === null) return h('div', { className: 'relay-text' }, t('loading'))
-            if (all.length === 0) return h('div', { className: 'relay-text' }, t('noAudit'))
-            if (rows.length === 0) return h('div', { className: 'relay-text' }, t('filterEmpty'))
-            return h('ul', { className: 'relay-list' }, rows.map((record, index) => h('li', {
-              key: `${record.at ?? ''}-${index}`,
-              className: `relay-audit-row ${auditTone(record.kind)}`,
-            },
-              h('span', { className: 'relay-audit-time' }, clock(record.at)),
-              h('span', { className: 'relay-audit-kind', title: record.kind }, label('audit', record.kind)),
-              h('span', { className: 'relay-audit-detail' }, auditDetail(record)),
-              h('span', { className: 'relay-tag', title: record.actor }, /^session-/.test(record.actor ?? '') ? shortId(record.actor) : (record.actor ?? '')),
-            )))
-          })()
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, { tools: all.length === 0 ? null : h(Seg, { options, value: filter, onChange: setFilter }) }, t('audit')),
-            body,
-          )
-        }
-
-        /** Closes a chain whose features all pass; the Host re-checks the evidence. */
-        function FinishForm({ onFinish, busy }) {
-          const [evidence, setEvidence] = useState('')
-          return h('form', {
-            className: 'relay-finish',
-            onSubmit: (event) => { event.preventDefault(); if (evidence.trim().length > 0) onFinish(evidence.trim()) },
-          },
-            h('span', { className: 'relay-finish-note' }, t('finishReady')),
-            h('input', {
-              className: 'relay-input',
-              value: evidence,
-              placeholder: t('finishEvidence'),
-              'aria-label': t('finishEvidence'),
-              onChange: event => setEvidence(event.target.value),
-            }),
-            h('button', { type: 'submit', className: 'relay-btn is-primary', disabled: busy || evidence.trim().length === 0 }, t('finishChain')),
-          )
-        }
-
         /**
          * A sealed truth file changed outside the plugin. The chain stands still
          * until the human restores the sealed copy or adopts the change with a reason.
@@ -5801,202 +4973,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               }),
               h('button', { type: 'submit', className: 'relay-btn', disabled: busy || reason.trim().length === 0 }, t('tamperAdopt')),
             ),
-          )
-        }
-
-        /**
-         * The verify commands the plugin runs outside the session sandbox.
-         * Each needs a human's approval before its first run.
-         */
-        function CommandsCard({ chain, detail, onAct, busy }) {
-          const [trust, setTrust] = useState(false)
-          const commands = Array.isArray(detail.commands) ? detail.commands : []
-          const missing = Array.isArray(detail.missingVerify) ? detail.missingVerify : []
-          if (commands.length === 0 && missing.length === 0) return null
-          const pending = commands.filter(entry => entry.approved !== true && entry.deferred !== true)
-          return h('section', { className: `relay-card relay-gate${pending.length > 0 ? ' is-warn' : ''}` },
-            h(CardTitle, { sub: `${commands.length - pending.length}/${commands.length}` }, t('commandsTitle')),
-            pending.length > 0 ? h('div', { className: 'relay-text' }, t('commandsNote')) : null,
-            h('ul', { className: 'relay-list' }, commands.map(entry => h('li', { key: entry.command, className: 'relay-command' },
-              h('span', { className: `relay-chip ${entry.approved ? 'is-success' : 'is-warn'}` }, entry.approved ? t('commandApproved') : entry.deferred ? t('commandDeferred') : t('commandPending')),
-              h('div', { className: 'relay-feature-body' },
-                h('code', { className: 'relay-gate-command' }, entry.command),
-                h('div', { className: 'relay-feature-line' },
-                  h('span', {}, [...(entry.features ?? []), ...(entry.full ? ['verifyFull'] : []), ...(entry.remote ? [t('remoteGateLabel')] : [])].join(', ')),
-                ),
-                (() => {
-                  const notes = [
-                    ...(entry.scriptChanged === true ? [`${t('hint_scriptChanged')}${Array.isArray(entry.changedScripts) && entry.changedScripts.length > 0 ? `：${entry.changedScripts.join(t('sep'))}` : ''}`] : []),
-                    ...((Array.isArray(entry.hints) ? entry.hints : []).map(code => t(`hint_${code}`))),
-                    ...(entry.trusted === true ? [t('commandsTrusted')] : []),
-                  ]
-                  return notes.length === 0 ? null : h('div', { className: 'relay-feature-line is-warn' }, notes.join('；'))
-                })(),
-              ),
-            ))),
-            missing.length > 0
-              ? h('div', { className: 'relay-text is-warn' }, `${t('commandsMissing')}: ${missing.join(', ')}`)
-              : null,
-            pending.length > 0
-              ? h('div', { className: 'relay-actions' },
-                h('label', { className: 'relay-text' },
-                  h('input', { type: 'checkbox', checked: trust, onChange: event => setTrust(Boolean(event.target?.checked)) }),
-                  ' ',
-                  t('commandsTrust'),
-                ),
-                h(ConfirmButton, {
-                  primary: true,
-                  disabled: busy,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => {
-                    const withRefs = pending.every(entry => typeof entry.ref === 'string' && entry.ref.length > 0)
-                    void onAct('relay/approveCommands', {
-                      chainId: chain.chainId,
-                      commands: pending.map(entry => entry.command),
-                      ...(withRefs ? { refs: pending.map(entry => entry.ref) } : {}),
-                      ...(trust ? { trust: true } : {}),
-                    })
-                  },
-                }, t('commandsApprove').replace('{count}', String(pending.length))),
-              )
-              : null,
-          )
-        }
-
-        /**
-         * K38 / K45: the project-level verify commands a human edits here (the command typed here counts as approved),
-         * and the optional remote gate with its clear action.
-         */
-        function VerifyCard({ chain, detail, onAct, busy }) {
-          const editable = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)
-          const fields = [
-            ['@full', 'verifyFullLabel', detail.verifyFull],
-            ['@fast', 'verifyFastLabel', detail.verifyFast],
-            ['@status', 'verifyStatusLabel', detail.statusCheck],
-            ['@remote', 'verifyRemoteLabel', detail.remoteGate],
-          ]
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {}, t('verifyCardTitle')),
-            h('div', { className: 'relay-text' }, t('verifyCardNote')),
-            fields.map(([slot, key, value]) => h('div', { key: slot, className: 'relay-launch-group' },
-              h(VerifyEdit, {
-                chainId: chain.chainId,
-                featureId: slot,
-                label: t(key),
-                value: typeof value === 'string' ? value : '',
-                busy: busy || !editable,
-                onAct,
-                allowEmpty: slot === '@remote',
-                ...(slot === '@remote' && typeof value === 'string' && value.trim().length > 0 ? { clearLabel: t('verifyClearRemote') } : {}),
-              }),
-            )),
-          )
-        }
-
-        /**
-         * The independent review of a finished chain and the human's final word on it.
-         */
-        function ReviewCard({ chain, detail, onAct, busy }) {
-          const [reason, setReason] = useState('')
-          const review = chain.review ?? null
-          const reviewing = chain.status === 'reviewing'
-          const awaiting = chain.status === 'awaiting_acceptance'
-          const failedStart = chain.status === 'paused' && chain.pausedBy === 'review-failed'
-          const verifyingAfterReview = reviewing && (review?.outcome === 'passed' || review?.outcome === 'uncovered' || review?.skipped === 'unavailable')
-          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status === 'open')
-          if (!reviewing && !awaiting && !failedStart && (review === null || review.outcome !== 'failed')) return null
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const waiting = new Set(ctx.decisions.map(decision => decision.sessionId).filter(id => typeof id === 'string'))
-          const reviewer = sessions.find(session => session.sessionId === review?.sessionId) ?? null
-          const counts = review?.counts ?? null
-          const round = String(review?.round ?? 0)
-          const notes = []
-          if (review?.skipped === 'unavailable') notes.push(t('reviewSkippedUnavailable'))
-          if (review?.skipped === 'disabled') notes.push(t('reviewSkippedDisabled'))
-          if (review?.limitReached === true) notes.push(t('reviewLimit').replace('{n}', round))
-          const flaky = Array.isArray(detail.finishFlaky) ? detail.finishFlaky : []
-          const ciGaps = Array.isArray(detail.ciGaps) ? detail.ciGaps : []
-          const textOnlyFeatures = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true && feature.verifyTextOnly === true)
-          const acceptedRests = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true
-            && typeof feature.coverage === 'string' && feature.coverage !== 'full' && coverageAccepted(feature))
-          // #121 M1: what failed so far in the final run, as the pane shows it while the rest still runs.
-          const failedNames = [...new Set((Array.isArray(detail.finishProgress?.failed) ? detail.finishProgress.failed : [])
-            .flatMap(item => (Array.isArray(item?.features) && item.features.length > 0 ? item.features : ['整体验证'])))]
-          const failedSoFar = failedNames.length === 0 ? '' : ` · ${t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))}`
-          return h('section', { className: `relay-card relay-gate${awaiting ? ' is-success' : reviewing ? '' : ' is-warn'}` },
-            h(CardTitle, { sub: t('reviewRound').replace('{n}', round) }, awaiting ? t('acceptTitle') : t('reviewTitle')),
-            reviewing
-              ? h('div', { className: 'relay-text' }, verifyingAfterReview
-                ? `${t('finishVerifying')}${detail.finishProgress ? ` ${detail.finishProgress.done}/${detail.finishProgress.total}${failedSoFar}` : ''}`
-                : t('reviewRunning'))
-              : null,
-            awaiting && review?.outcome === 'passed' ? h('div', { className: 'relay-text' }, t('reviewPassed')) : null,
-            !reviewing && !awaiting && review?.outcome === 'failed' ? h('div', { className: 'relay-text' }, t('reviewFailedNote')) : null,
-            notes.map(note => h('div', { key: note, className: 'relay-text is-warn' }, note)),
-            flaky.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('flakyTitle')} ${flaky.map(item => `${item.command}（${item.exitCode ?? '?'}${typeof item.outputFile === 'string' ? ` → ${item.outputFile}` : ''}）`).join('；')}`),
-            ciGaps.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('ciGapsTitle')}：${t('ciGapsNote')} ${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`),
-            textOnlyFeatures.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('textOnlyVerifyTitle')} ${textOnlyFeatures.map(feature => feature.id).join(t('sep'))}`),
-            acceptedRests.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('acceptedRestsTitle')} ${acceptedRests.map(feature => `${feature.id} ${feature.title ?? ''}（${feature.coverage}，${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('acceptedByHuman')}）${feature.rest && typeof feature.rest === 'object' ? `${feature.rest.what} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}` : t('restMissing')}`).join('；')}`),
-            typeof review?.summary === 'string' && review.summary.length > 0
-              ? h('div', { className: 'relay-feature-line' }, h('span', {}, `${review.limitReached === true ? t('rpReviewFinalVerdict') : ''}${review.summary}`))
-              : null,
-            awaiting && openProblems.length > 0
-              ? h('div', { className: 'relay-text is-warn' }, `${t('openProblemsTitle')} ${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)
-              : null,
-            counts === null
-              ? null
-              : h('div', { className: 'relay-pills' },
-                h('span', { className: 'relay-chip is-success' }, `${t('verdict_match')} ${counts.match ?? 0}`),
-                (counts.mismatch ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_mismatch')} ${counts.mismatch}`) : null,
-                (counts.missing ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_missing')} ${counts.missing}`) : null,
-                (counts.uncovered ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_uncovered')} ${counts.uncovered}`) : null,
-              ),
-            h('div', { className: 'relay-actions is-spaced' },
-              reviewer === null
-                ? null
-                : h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(reviewer.sessionId) }, `${t('open')} ${shortId(reviewer.sessionId)}`),
-              reviewing || failedStart
-                ? h(ConfirmButton, {
-                  disabled: busy,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => { void onAct('relay/restartReview', { chainId: chain.chainId }) },
-                }, t('reviewRestart'))
-                : null,
-              awaiting
-                ? h(ConfirmButton, {
-                  primary: true,
-                  disabled: busy,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => { void onAct('relay/acceptChain', { chainId: chain.chainId, ...(typeof review?.submittedAt === 'string' ? { seen: review.submittedAt } : {}) }) },
-                }, t('acceptChain'))
-                : null,
-            ),
-            awaiting
-              ? h('form', {
-                className: 'relay-finish',
-                onSubmit: (event) => {
-                  event.preventDefault()
-                  if (reason.trim().length > 0) void onAct('relay/rejectChain', { chainId: chain.chainId, reason: reason.trim() })
-                },
-              },
-                h('input', {
-                  className: 'relay-input',
-                  value: reason,
-                  placeholder: t('rejectReason'),
-                  'aria-label': t('rejectReason'),
-                  onChange: event => setReason(event.target.value),
-                }),
-                h('button', { type: 'submit', className: 'relay-btn', disabled: busy || reason.trim().length === 0 }, t('rejectChain')),
-              )
-              : null,
           )
         }
 
@@ -6404,308 +5380,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        function SourcesCard({ chain, detail, onAct, busy }) {
-          const view = detail.sourcesView ?? null
-          if (view === null || view.needsConfirm === null || view.needsConfirm === undefined) return null
-          const items = Array.isArray(view.items) ? view.items : []
-          const excluded = Array.isArray(view.excluded) ? view.excluded : []
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, { sub: view.set ?? '' }, t('sourcesTitle')),
-            h('div', { className: 'relay-text' }, t('sourcesConfirmNote')),
-            h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, view.file ?? ''), ` · ${items.length || view.total || 0}`),
-            typeof view.originChanged === 'string' && view.originChanged.length > 0
-              ? h('div', { className: 'relay-text is-warn' }, t('sourcesOriginChanged').replace('{path}', view.originChanged))
-              : null,
-            items.length > 0 ? h('ul', { className: 'relay-list' }, items.slice(0, 30).map(item => h('li', { key: item.id, className: 'relay-text' },
-              h('span', { className: 'relay-mono' }, item.id), ` ${item.title ?? ''}`, typeof item.bar === 'string' && item.bar.length > 0 ? ` — ${item.bar}` : ''))) : null,
-            excluded.length > 0 ? h('div', { className: 'relay-text' }, `${t('sourcesExcluded')}: ${excluded.map(entry => entry?.id ?? String(entry)).join(', ')}`) : null,
-            h('div', { className: 'relay-actions' },
-              h(ConfirmButton, {
-                primary: true,
-                disabled: busy,
-                confirmLabel: t('confirm'),
-                onConfirm: () => { void onAct('relay/confirmSources', { chainId: chain.chainId, seen: view.seen }) },
-              }, t('sourcesConfirm')),
-            ),
-          )
-        }
-
-        function DefaultsCard({ chain, detail, onAct, busy }) {
-          const pending = detail.projectDefaultsPending ?? null
-          if (pending === null) return null
-          const defaults = pending.defaults ?? {}
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, {}, t('defaultsTitle')),
-            h('div', { className: 'relay-text' }, t('defaultsNote').replace('{file}', pending.file ?? '.relay/defaults.json')),
-            typeof defaults.standingRulings === 'string' && defaults.standingRulings.length > 0
-              ? h('div', { className: 'relay-text' }, defaults.standingRulings)
-              : null,
-            Array.isArray(defaults.planChecks) && defaults.planChecks.length > 0
-              ? h('pre', { className: 'relay-gate-pre' }, defaults.planChecks.join('\n'))
-              : null,
-            Number.isFinite(defaults.verifyTimeoutSeconds)
-              ? h('div', { className: 'relay-text' }, `verifyTimeoutSeconds: ${defaults.verifyTimeoutSeconds}`)
-              : null,
-            h('div', { className: 'relay-actions' },
-              h('button', { type: 'button', className: 'relay-btn is-primary', disabled: busy, onClick: () => { void onAct('relay/decideProjectDefaults', { chainId: chain.chainId, approve: true }) } }, t('defaultsApprove')),
-              h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: () => { void onAct('relay/decideProjectDefaults', { chainId: chain.chainId, approve: false }) } }, t('defaultsIgnore')),
-            ),
-          )
-        }
-
-        function ProposalsCard({ chain, detail, onAct, busy }) {
-          const verifyProposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
-          const sourceReleases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
-          const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
-          if (verifyProposals.length === 0 && sourceReleases.length === 0 && disputes.length === 0) return null
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, {}, t('proposalsTitle')),
-            verifyProposals.length > 1
-              ? h('div', { className: 'relay-actions', style: { marginBottom: '8px' } },
-                h('button', {
-                  type: 'button',
-                  className: 'relay-btn is-small is-primary',
-                  disabled: busy,
-                  onClick: () => {
-                    void onAct('relay/approveVerifyProposals', {
-                      chainId: chain.chainId,
-                      items: verifyProposals.map(entry => ({ id: entry.id, seen: entry.command })),
-                    })
-                  },
-                }, t('verifyProposalApproveAll').replace('{count}', String(verifyProposals.length))))
-              : null,
-            verifyProposals.map(entry => h('div', { key: `verify:${entry.id}`, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, t('verifyProposalNote').replace('{label}', entry.label ?? entry.id)),
-              h('code', { className: 'relay-gate-command' }, entry.command),
-              typeof entry.previous === 'string' && entry.previous.length > 0
-                ? h('code', { className: 'relay-gate-command is-previous', title: entry.previous }, entry.previous)
-                : null,
-              Array.isArray(entry.drops) && entry.drops.length > 0
-                ? h('div', { className: 'relay-text is-warn' }, entry.drops.join('; '))
-                : null,
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideVerifyProposal', { chainId: chain.chainId, featureId: entry.id, approve: true, seen: entry.command }) } }, t('verifyProposalApprove')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideVerifyProposal', { chainId: chain.chainId, featureId: entry.id, approve: false, seen: entry.command }) } }, t('verifyProposalDeny')),
-              ),
-            )),
-            sourceReleases.map(entry => h('div', { key: `release:${entry.key}`, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, t('sourceReleaseNote').replace('{id}', entry.id ?? '').replace('{feature}', entry.feature ?? '').replace('{reason}', entry.reason ?? '')),
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideSourceRelease', { chainId: chain.chainId, key: entry.key, approve: true }) } }, t('sourceReleaseApprove')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideSourceRelease', { chainId: chain.chainId, key: entry.key, approve: false }) } }, t('sourceReleaseDeny')),
-              ),
-            )),
-            disputes.map(entry => h('div', { key: `dispute:${entry.featureId}`, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, `${t('disputeTitle')}: ${entry.featureId} — ${entry.verdict ?? ''}`),
-              typeof entry.findings === 'string' && entry.findings.length > 0
-                ? h('div', { className: 'relay-text is-warn' }, entry.findings)
-                : null,
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideReviewDispute', { chainId: chain.chainId, featureId: entry.featureId, reopen: true }) } }, t('disputeReopen')),
-                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideReviewDispute', { chainId: chain.chainId, featureId: entry.featureId, reopen: false }) } }, t('disputeKeep')),
-              ),
-            )),
-          )
-        }
-
-        function RulingsCard({ chain, detail, onAct, busy }) {
-          const [note, setNote] = useState('')
-          const pending = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending')
-          if (pending.length === 0) return null
-          const ids = pending.map(ruling => ruling.id)
-          return h('section', { className: 'relay-card relay-gate' },
-            h(CardTitle, { sub: String(pending.length) }, t('rulingsTitle')),
-            h('div', { className: 'relay-text' }, t('rulingsNote')),
-            pending.map(ruling => h('div', { key: ruling.id, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, ruling.id), ` ${ruling.summary ?? ''}`),
-              ruling.userVisible === true ? h('span', { className: 'relay-chip is-warn' }, 'user-visible') : null,
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: true, seen: { [ruling.id]: ruling.seen } }) } }, t('rulingsConfirm')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy || note.trim().length === 0, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: false, note: note.trim(), seen: { [ruling.id]: ruling.seen } }) } }, t('rulingsOverturn')),
-              ),
-            )),
-            h('input', {
-              className: 'relay-input',
-              value: note,
-              placeholder: t('rulingsOverturnNote'),
-              'aria-label': t('rulingsOverturnNote'),
-              onChange: event => setNote(event.target.value),
-            }),
-            h('div', { className: 'relay-actions' },
-              h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids, confirm: true, seen: Object.fromEntries(pending.map(ruling => [ruling.id, ruling.seen])) }) } }, t('rulingsConfirmAll')),
-            ),
-          )
-        }
-
-        /** #120 1.2: reported problems of the chain, and the form a human reports one from. */
-        function ProblemsCard({ chain, detail, onAct, busy }) {
-          const [what, setWhat] = useState('')
-          const problems = Array.isArray(detail.problems) ? detail.problems : []
-          const defects = Array.isArray(detail.defects) ? detail.defects : []
-          const isDone = chain.status === 'done'
-          // #121 M3: a finished chain takes defects found after acceptance; a failed one takes none.
-          const canReport = chain.status !== 'failed'
-          const reportPlaceholder = isDone ? t('defectPlaceholder') : t('reportProblemPlaceholder')
-          const reportLabel = isDone ? t('defectButton') : t('reportProblemButton')
-          const outcome = problem => problem.status !== 'decided'
-            ? t('problemOpen')
-            : problem.verdict === 'not_real'
-              ? `${t('problemNotReal')}${problem.reason ? `：${problem.reason}` : ''}`
-              : problem.verdict === 'feature'
-                ? `${t('problemFeature')} ${problem.feature ?? ''}`
-                : `${t('problemElsewhere')} ${problem.ref ?? ''}`
-          return h('section', { className: 'relay-card relay-problems-card' },
-            h(CardTitle, { sub: String(problems.length) }, t('problemsTitle')),
-            h('div', { className: 'relay-text' }, t('problemsNote')),
-            problems.length === 0
-              ? h('div', { className: 'relay-text' }, t('problemsEmpty'))
-              : problems.map(problem => h('div', { key: problem.id, className: 'relay-launch-group' },
-                h('div', { className: 'relay-text' },
-                  h('span', { className: 'relay-mono' }, problem.id),
-                  ` ${problem.what ?? ''}`,
-                  problem.where ? ` (${problem.where})` : '',
-                ),
-                h('span', { className: `relay-chip ${problem.status === 'open' ? 'is-warn' : 'is-success'}` }, problem.status === 'decided' ? `${t('problemDecided')} · ${outcome(problem)}` : outcome(problem)),
-              )),
-            isDone
-              ? h('div', { className: 'relay-launch-group' },
-                h('div', { className: 'relay-text' }, `${t('defectsTitle')} · ${defects.length}`),
-                defects.slice(-12).map(defect => h('div', { key: `defect:${defect.id}`, className: 'relay-text is-warn' },
-                  `${defect.id}${defect.feature ? ` · ${defect.feature}` : ''} · ${String(defect.what ?? '').slice(0, 200)}`)),
-              )
-              : null,
-            canReport
-              ? h('form', {
-                className: 'relay-finish',
-                onSubmit: (event) => {
-                  event.preventDefault()
-                  const text = what.trim()
-                  if (text.length === 0) return
-                  setWhat('')
-                  void onAct('relay/reportProblem', { chainId: chain.chainId, what: text })
-                },
-              },
-                h('input', {
-                  className: 'relay-input',
-                  value: what,
-                  placeholder: reportPlaceholder,
-                  'aria-label': reportPlaceholder,
-                  onChange: event => setWhat(event.target.value),
-                }),
-                h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || what.trim().length === 0 }, reportLabel),
-              )
-              : null,
-          )
-        }
-
-        function WorkerBlockersCard({ chain, detail, onAct, busy }) {
-          const sessions = (Array.isArray(detail.sessions) ? detail.sessions : []).filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)
-          if (sessions.length === 0) return null
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, { sub: String(sessions.length) }, t('workerBlockersTitle')),
-            sessions.map(session => h('div', { key: session.sessionId, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, shortId(session.sessionId)), ` ${session.blocker.action ?? ''}`),
-              h(BlockerActions, { chainId: chain.chainId, sessionId: session.sessionId, blocker: session.blocker, busy, onAct }),
-            )),
-          )
-        }
-
-        function StandingCard({ chain, detail, onAct, busy }) {
-          const current = typeof detail.standingRulings?.text === 'string' ? detail.standingRulings.text : ''
-          const [text, setText] = useState(current)
-          const [reason, setReason] = useState('')
-          useEffect(() => { setText(current) }, [current])
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {}, t('standingTitle')),
-            h('div', { className: 'relay-text' }, t('standingNote')),
-            h('form', {
-              className: 'relay-finish',
-              onSubmit: (event) => {
-                event.preventDefault()
-                void onAct('relay/setStandingRulings', { chainId: chain.chainId, text: text.trim(), seen: JSON.stringify(detail.standingRulings ?? null) })
-              },
-            },
-              h('input', {
-                className: 'relay-input',
-                value: text,
-                placeholder: t('standingPlaceholder'),
-                'aria-label': t('standingPlaceholder'),
-                onChange: event => setText(event.target.value),
-              }),
-              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy }, t('standingSave')),
-            ),
-            (typeof detail.verifyFull === 'string' && detail.verifyFull.trim().length > 0)
-              || (typeof detail.remoteGate === 'string' && detail.remoteGate.trim().length > 0)
-              ? h('form', {
-                className: 'relay-finish',
-                onSubmit: (event) => {
-                  event.preventDefault()
-                  if (reason.trim().length > 0) void onAct('relay/waiveVerifyFull', { chainId: chain.chainId, reason: reason.trim() })
-                },
-              },
-                h('input', {
-                  className: 'relay-input',
-                  value: reason,
-                  placeholder: t('waiverPlaceholder'),
-                  'aria-label': t('waiverPlaceholder'),
-                  onChange: event => setReason(event.target.value),
-                }),
-                h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || reason.trim().length === 0 }, t('waiverButton')),
-              )
-              : null,
-          )
-        }
-
-        /**
-         * Delete is a destructive action, so it opens a consequence list before
-         * it moves anything. The engine refuses a running session; the button
-         * says so before the click as well.
-         */
-        function DeleteChainControl({ detail, busy, onAct, armed, onArm, onCancel }) {
-          const chain = detail.chain ?? {}
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const running = sessions.filter(session => session.running === true).length
-          // A chain under review has to be paused (which cancels the review) before it can be deleted.
-          const blocked = chain.status === 'active' || chain.status === 'initializing' || chain.status === 'reviewing'
-            ? t('deleteBlocked')
-            : running > 0 ? t('deleteRunning') : undefined
-          if (blocked !== undefined || !armed) {
-            return h('button', {
-              type: 'button',
-              className: 'relay-btn is-danger',
-              disabled: busy || blocked !== undefined,
-              title: blocked,
-              onClick: onArm,
-            }, t('delete'))
-          }
-          const ids = sessions.map(session => shortId(session.sessionId)).filter(Boolean).join(' · ')
-          return h('div', { className: 'relay-delete-confirm' },
-            h('div', { className: 'relay-delete-title' }, t('deleteConfirmTitle')),
-            typeof detail.truthDir === 'string' && detail.truthDir.length > 0
-              ? h('div', { className: 'relay-delete-path relay-mono', title: detail.truthDir }, detail.truthDir)
-              : null,
-            h('ul', { className: 'relay-delete-list' },
-              h('li', {}, t('deleteKeepsSessions')
-                .replace('{count}', String(sessions.length))
-                .replace('{ids}', ids.length > 0 ? ids : t('none'))),
-              h('li', {}, t('deleteGoalNote')),
-              running > 0 ? h('li', { className: 'is-warn' }, t('deleteRunning')) : null,
-              chain.status === 'done' ? h('li', {}, t('deleteDoneNote')) : null,
-              h('li', {}, t('deleteGitNote')),
-              h('li', {}, t('deleteTrashNote')),
-            ),
-            h('div', { className: 'relay-actions' },
-              h('button', {
-                type: 'button',
-                className: 'relay-btn is-danger',
-                disabled: busy,
-                onClick: () => { onCancel(); void onAct('relay/deleteChain', { chainId: chain.chainId }) },
-              }, t('confirmDelete')),
-              h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: onCancel }, t('cancel')),
-            ),
-          )
-        }
-
         function ContinuityCard({ detail }) {
           const notes = detail.continuity
           const gaps = detail.evidenceGaps
@@ -6735,383 +5409,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   .replace('{missing}', String(gaps.missingEvidence?.count ?? 0))
                   .replace('{unchecked}', String(gaps.withoutSuccessfulRun?.count ?? 0))}`)
               : null,
-          )
-        }
-
-        function OriginCard({ chain, detail, onAct, busy }) {
-          const [reason, setReason] = useState('')
-          const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending
-          const originGaps = detail.originGapsPending ?? chain.originGapsPending
-          if (noBaseline == null && originGaps == null) return null
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, {}, t('originTitle')),
-            noBaseline == null
-              ? null
-              : h('div', {},
-                h('p', { className: 'relay-text' },
-                  t('noBaselineNote').replace('{documents}', (noBaseline.documents ?? []).join('、'))),
-                h('div', { className: 'relay-actions' },
-                  h(ConfirmButton, {
-                    primary: true,
-                    disabled: busy,
-                    confirmLabel: t('confirm'),
-                    onConfirm: () => { void onAct('relay/confirmNoBaseline', { chainId: chain.chainId, seen: JSON.stringify(noBaseline.documents ?? []) }) },
-                  }, t('noBaselineConfirm')),
-                ),
-              ),
-            originGaps == null
-              ? null
-              : h('div', {},
-                h('p', { className: 'relay-text' },
-                  t('originGapsNote')
-                    .replace('{count}', String((originGaps.items ?? []).length))
-                    .replace('{more}', String(originGaps.more ?? 0))
-                    .replace('{items}', (originGaps.items ?? []).slice(0, 6).map(item => `${item.section ?? ''}: ${item.requirement ?? ''}`).join('；'))),
-                h('input', {
-                  className: 'relay-input',
-                  value: reason,
-                  placeholder: t('originGapsReason'),
-                  'aria-label': t('originGapsReason'),
-                  onChange: event => setReason(event.target.value),
-                }),
-                h('div', { className: 'relay-actions' },
-                  h(ConfirmButton, {
-                    primary: true,
-                    disabled: busy,
-                    confirmLabel: t('confirm'),
-                    onConfirm: () => { void onAct('relay/decideOriginGaps', { chainId: chain.chainId, hand: true, seen: JSON.stringify(originGaps.items ?? []) }) },
-                  }, t('originGapsHand')),
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn',
-                    disabled: busy || reason.trim().length === 0,
-                    onClick: () => { void onAct('relay/decideOriginGaps', { chainId: chain.chainId, hand: false, reason: reason.trim(), seen: JSON.stringify(originGaps.items ?? []) }) },
-                  }, t('originGapsDismiss')),
-                ),
-              ),
-          )
-        }
-
-        function ChainDetail({ detail, onAct, busy, waiting, section, setSection, deleteArmed, setDeleteArmed }) {
-          const chain = detail.chain ?? {}
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const features = Array.isArray(detail.features) ? detail.features : []
-          const total = chain.featuresTotal ?? features.length
-          const done = chain.featuresDone ?? features.filter(feature => feature.passes).length
-          const current = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
-          // An older Host sends no head: treat that as no goal and no plan mode.
-          const head = detail.head ?? {}
-          const headGoal = head.goal ?? null
-          const currentState = stateOf(current)
-          const live = currentState === 'running' || currentState === 'idle'
-          const pressure = live ? (current.pressureRatio ?? 0) : null
-          const isPaused = chain.status === 'paused'
-          const isDone = chain.status === 'done'
-          const isPlanning = chain.status === 'planning'
-          const blocker = chain.blocker ?? null
-          const phase = phaseOf(chain)
-          const goalOwned = blocker !== null && typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
-          const finishable = total > 0 && done === total && !isDone
-            && chain.status !== 'reviewing' && chain.status !== 'awaiting_acceptance'
-            && (chain.tamper === null || chain.tamper === undefined)
-          const handoffCap = chain.maxHandoffs ?? 0
-          const handoffTone = handoffCap > 0 && (chain.handoffCount ?? 0) >= Math.max(1, Math.floor(handoffCap * 0.7)) ? 'warn' : 'brand'
-          const metas = [
-            { label: t('progress'), value: `${done}/${total}`, tone: total > 0 && done === total ? 'success' : 'brand' },
-            { label: t('statHandoffs'), value: `${chain.handoffCount ?? 0}/${handoffCap}`, tone: handoffTone },
-            { label: t('sessions'), value: `${sessions.length}`, tone: 'brand' },
-            { label: t('pressure'), value: pressure === null ? '–' : `${pct(pressure)}%`, tone: pressure === null ? 'brand' : toneOf(pressure) },
-          ]
-          if ((chain.coveragePartial ?? 0) > 0) {
-            metas.push({ label: t('partialCoverage'), value: `${chain.coveragePartial}`, tone: 'warn' })
-          }
-          if ((chain.tokens ?? 0) > 0) {
-            metas.push({ label: t('tokensLabel'), value: kilo(chain.tokens), tone: 'brand' })
-          }
-          metas.push({
-            label: t('estimatedCostLabel'),
-            value: (chain.estimatedCnyNano ?? 0) > 0
-              ? formatCny(chain.estimatedCnyNano ?? 0)
-              : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')),
-            tone: 'brand',
-          })
-          const underReview = chain.status === 'reviewing' || chain.status === 'awaiting_acceptance'
-          const handoffBlocked = isDone
-            ? t('handoffDone')
-            : isPlanning
-              ? t('handoffPlanning')
-              : underReview ? t('handoffReviewing') : chain.finishing === true ? t('handoffFinishing') : (current === null || !live ? t('handoffUnloaded') : undefined)
-          const sections = [
-            { id: 'features', label: t('features'), count: `${done}/${total}` },
-            { id: 'docs', label: t('docs') },
-            { id: 'audit', label: t('audit') },
-          ]
-          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status !== 'decided').length
-          const runningSessions = sessions.filter(session => stateOf(session) === 'running').length
-          const finishProgress = detail.finishProgress ?? null
-          let execution
-          if (isDone) execution = { tone: 'success', title: t('execDone'), hint: t('execDoneHint') }
-          else if (chain.status === 'failed') execution = { tone: 'error', title: t('execFailed'), hint: errorOf(chain) ?? t('execFailedHint') }
-          else if (isPaused) execution = { tone: 'warn', title: t('execPaused'), hint: blocker?.action ?? t('execPausedHint') }
-          else if (isPlanning) execution = { tone: 'warn', title: t('execPlanning'), hint: t('execPlanningHint') }
-          else if (underReview && (chain.finishing === true || finishProgress !== null)) execution = { tone: 'brand', title: t('execVerifying'), hint: t(chain.review?.limitReached === true ? 'execVerifyingHintLimit' : 'execVerifyingHint') }
-          else if (chain.status === 'reviewing') execution = { tone: 'brand', title: t('execReviewing'), hint: t('execReviewingHint') }
-          else if (chain.status === 'awaiting_acceptance') execution = { tone: 'success', title: t('execAccept'), hint: t('execAcceptHint') }
-          else if (blocker !== null) execution = { tone: 'error', title: t('execBlocked'), hint: blocker.action ?? blocker.kind ?? t('execBlockedHint') }
-          else if (phase !== null) execution = { tone: 'warn', title: t(phase), hint: chain.readyAt || chain.wrapupAt ? stamp(chain.readyAt ?? chain.wrapupAt) : t('execDoingHint') }
-          else if (currentState === 'running') execution = { tone: 'success', title: t('execDoing'), hint: t('execDoingHint') }
-          else if (runningSessions > 0) execution = { tone: 'success', title: t('execWorkers'), hint: t('execWorkersHint').replace('{n}', String(runningSessions)) }
-          else if (currentState === 'idle') execution = { tone: 'muted', title: t('execWaiting'), hint: t('execWaitingHint') }
-          else if (currentState === 'unloaded' || current === null) execution = { tone: 'muted', title: t('execUnloaded'), hint: t('execUnloadedHint') }
-          else execution = { tone: 'brand', title: t('execDoing'), hint: t('execDoingHint') }
-          const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true).length
-          const pendingProposals = (Array.isArray(detail.verifyProposals) ? detail.verifyProposals.length : 0)
-            + (Array.isArray(detail.sourceReleases) ? detail.sourceReleases.length : 0)
-            + (Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes.length : 0)
-          const blockedWorkers = sessions.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
-          const quickActions = []
-          const quick = (key, label, tone = 'warn') => quickActions.push({ key, label, tone })
-          if (detail.tamperDetail !== null && detail.tamperDetail !== undefined) quick('tamper', t('tamperChip'), 'error')
-          if (chain.status === 'awaiting_acceptance' || (isPaused && chain.pausedBy === 'review-failed')) quick('review', chain.status === 'awaiting_acceptance' ? t('acceptTitle') : t('reviewTitle'))
-          if (pendingCommands > 0) quick('commands', `${t('commandsTitle')} ${pendingCommands}`)
-          if (pendingProposals > 0) quick('proposals', `${t('proposalsTitle')} ${pendingProposals}`)
-          if (detail.sourcesView?.needsConfirm != null) quick('sources', t('sourcesTitle'))
-          if (detail.originGapsPending != null) quick('origin', t('originTitle'))
-          if (detail.projectDefaultsPending != null) quick('defaults', t('defaultsTitle'))
-          if ((chain.rulingsPendingUserVisible ?? 0) > 0) quick('rulings', t('rulingsTitle'))
-          if (openProblems > 0) quick('problems', `${t('problemsTitle')} ${openProblems}`)
-          if (blockedWorkers > 0) quick('workers', `${t('workerBlockersTitle')} ${blockedWorkers}`)
-          if (isPlanning) quick('launch', t('launchTitle'))
-          if (finishable) quick('finish', t('finishChain'))
-          const jumpTo = (key) => {
-            try {
-              const page = document.querySelector('.relay-page')
-              const target = (page ?? document).querySelector(`[data-relay-card="${key}"]`)
-              target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-            } catch { /* the shell may not offer scrolling */ }
-          }
-          return h('div', { className: `relay-detail is-${chain.status}${quickActions.length > 0 ? ' has-quick' : ''}` },
-            quickActions.length === 0
-              ? null
-              : h('div', { className: 'relay-quick-bar', role: 'navigation', 'aria-label': t('quickActionsLabel') },
-                h('span', { className: 'relay-quick-label' }, t('quickActionsLabel')),
-                h('div', { className: 'relay-quick-list' }, quickActions.map(item => h('button', {
-                  key: item.key,
-                  type: 'button',
-                  className: `relay-quick-btn is-${item.tone}`,
-                  onClick: () => jumpTo(item.key),
-                }, item.label))),
-              ),
-            h('section', { className: 'relay-card relay-detail-hero' },
-              h('div', { className: 'relay-detail-head' },
-                h('div', { className: 'relay-detail-main' },
-                  h('h3', { className: 'relay-detail-title' }, chain.title || chain.chainId),
-                  h('div', { className: 'relay-pills' },
-                    modeChip(chain),
-                    h('span', { className: `relay-status is-${chain.status}` },
-                      isPaused && typeof chain.pausedBy === 'string' ? label('paused', chain.pausedBy) : label('status', chain.status)),
-                    phase === null ? null : h('span', { className: 'relay-status is-warn' }, t(phase)),
-                    stallChip(chain),
-                    conflictChip(chain),
-                    jobChip(chain),
-                    blocker === null
-                      ? null
-                      : h('span', { className: `relay-status is-${blocker.kind === 'external' ? 'failed' : 'paused'}` }, label('blocker', blocker.kind)),
-                    head.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-                    openProblems > 0 ? h('span', { className: 'relay-status is-warn' }, `${t('problemsTitle')} ${openProblems}`) : null,
-                  ),
-                ),
-                h('div', { className: 'relay-actions' },
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn',
-                    disabled: busy || isDone || isPlanning || chain.status === 'awaiting_acceptance' || chain.finishing === true,
-                    title: isDone
-                      ? t('pauseDone')
-                      : isPlanning
-                        ? t('pausePlanning')
-                        : chain.status === 'awaiting_acceptance'
-                          ? t('pauseAwaiting')
-                          : chain.finishing === true ? t('pauseFinishing') : undefined,
-                    onClick: () => { void onAct('relay/setPaused', { chainId: chain.chainId, paused: !isPaused }) },
-                  }, isPaused ? t('resume') : t('pause')),
-                  h(ConfirmButton, {
-                    primary: true,
-                    disabled: busy || handoffBlocked !== undefined,
-                    title: handoffBlocked,
-                    confirmLabel: t('confirmHandoff'),
-                    onConfirm: () => { void onAct('relay/handoffNow', { chainId: chain.chainId }) },
-                  }, t('handoffNow')),
-                  // Always available: a chain's cap is fixed when it starts, and a
-                  // start that asked for too few handoffs would otherwise have to
-                  // wait for the wall before the control appears.
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn',
-                    disabled: busy || (chain.maxHandoffs ?? 0) >= 1000,
-                    title: t('raiseHandoffHint'),
-                    onClick: () => {
-                      void onAct('relay/raiseHandoffLimit', {
-                        chainId: chain.chainId,
-                        maxHandoffs: Math.min(1000, (chain.maxHandoffs ?? 32) + 8),
-                      })
-                    },
-                  }, `${t('raiseHandoffLimit')} +8`),
-                ),
-              ),
-              h('div', { className: `relay-exec is-${execution.tone}` },
-                h('div', { className: 'relay-exec-main' },
-                  h('span', { className: 'relay-exec-dot', 'aria-hidden': true }),
-                  h('div', { className: 'relay-exec-text' },
-                    h('span', { className: 'relay-exec-title' }, execution.title),
-                    h('span', { className: 'relay-exec-hint' }, execution.hint),
-                  ),
-                ),
-                h('div', { className: 'relay-exec-side' },
-                  h('div', { className: 'relay-exec-progress-top' },
-                    h('span', {}, `${t('progress')} ${done}/${total}`),
-                    runningSessions > 0 ? h('span', {}, t('execRunningSessions').replace('{n}', String(runningSessions))) : null,
-                  ),
-                  h(Bar, { done, total }),
-                ),
-              ),
-              h('p', { className: 'relay-text relay-objective' }, chain.objective),
-              // An initializing chain is not stuck: the list is editable until the
-              // first relay_checkpoint freezes it. Without this line the status
-              // chip is the only signal, and it reads as "nothing is happening".
-              chain.status === 'initializing'
-                ? h('div', { className: 'relay-text is-warn' }, t('initializingHint'))
-                : null,
-              errorOf(chain) !== null
-                ? h('div', { className: 'relay-error' }, errorOf(chain))
-                : null,
-              detail.writeFault === null || detail.writeFault === undefined
-                ? null
-                : h('div', { className: 'relay-error', role: 'alert' },
-                  h('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' } }, writeFaultText(detail.writeFault)),
-                  h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/dismissWriteFault', { chainId: chain.chainId }) } }, t('dismiss')),
-                ),
-              blocker === null
-                ? null
-                : h('div', { className: `relay-blocker is-${blocker.kind}`, 'data-relay-card': 'blocker' },
-                  h('span', { className: 'relay-blocker-kind' }, label('blocker', blocker.kind)),
-                  h('span', { className: 'relay-blocker-text' }, blocker.action ?? ''),
-                  blocker.who ? h('span', { className: 'relay-tag' }, blocker.who) : null,
-                  goalOwned
-                    ? h('span', { className: 'relay-blocker-hint' }, t('goalBlockerHint'))
-                  : h(BlockerActions, { chainId: chain.chainId, sessionId: null, blocker, busy, onAct, targetSessionId: chain.currentSessionId ?? null }),
-                ),
-              finishable
-                ? h('div', { 'data-relay-card': 'finish' }, h(FinishForm, { busy, onFinish: (evidence) => { void onAct('relay/finishChain', { chainId: chain.chainId, evidence }) } }))
-                : null,
-              h('div', { className: 'relay-metas' },
-                metas.map(meta => h('div', { key: meta.label, className: `relay-meta is-${meta.tone}` },
-                  h('span', { className: 'relay-meta-value' }, meta.value),
-                  h('span', { className: 'relay-meta-label' }, meta.label),
-                )),
-              ),
-              h('dl', { className: 'relay-facts' },
-                h('dt', {}, t('workspace')),
-                h('dd', {},
-                  h('span', { className: 'relay-mono', title: chain.cwd }, chain.cwd ?? ''),
-                  typeof chain.cwd === 'string' ? h(CopyButton, { text: chain.cwd }, t('copy')) : null,
-                ),
-                h('dt', {}, t('currentSession')),
-                h('dd', {},
-                  current === null
-                    ? h('span', { className: 'relay-tag' }, t('none'))
-                    : h(React.Fragment, {},
-                      h('span', { className: 'relay-mono', title: current.sessionId }, shortId(current.sessionId)),
-                      h(StatePill, { session: current }),
-                      h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(current.sessionId) }, t('open')),
-                    ),
-                ),
-                headGoal === null ? null : h('dt', {}, t('goalRow')),
-                headGoal === null
-                  ? null
-                  : h('dd', {},
-                    h(GoalPills, { goal: headGoal, held: head.goalHeld === true, pausedByRelay: head.goalPausedByRelay === true }),
-                    h('span', { className: 'relay-tag' }, t('goalBudget')),
-                  ),
-                headGoal === null || typeof headGoal.blockedMessage !== 'string' || headGoal.blockedMessage.length === 0
-                  ? null
-                  : h('dd', { className: 'relay-facts-note' }, h('div', { className: 'relay-text' }, headGoal.blockedMessage)),
-                h('dt', {}, t('updatedAt')),
-                h('dd', {},
-                  h('span', { title: chain.updatedAt }, ago(chain.updatedAt)),
-                  typeof chain.createdAt === 'string'
-                    ? h('span', { className: 'relay-tag', title: chain.createdAt }, `${t('createdAt')} ${ago(chain.createdAt)}`)
-                    : null,
-                ),
-              ),
-            ),
-            // Everything that waits for the reader (approval, input, a decision) sits directly under the hero and is
-            // reachable from the quick-action bar; settings that are rarely edited fold away here as well.
-            h('div', { 'data-relay-card': 'tamper' }, detail.tamperDetail === null || detail.tamperDetail === undefined
-              ? null
-              : h(TamperCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'review' }, h(ReviewCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'commands' }, h(CommandsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'sources' }, h(SourcesCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'origin' }, h(OriginCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'defaults' }, h(DefaultsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'proposals' }, h(ProposalsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'rulings' }, h(RulingsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'problems' }, h(ProblemsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'workers' }, h(WorkerBlockersCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'launch' }, isPlanning ? h(LaunchCard, { chain, detail, onAct, busy }) : h(WaitingGroupsCard, { chain, detail, onAct, busy })),
-            h('details', { className: 'relay-card relay-fold', 'data-relay-card': 'settings' },
-              h('summary', { className: 'relay-fold-summary' }, t('settingsFoldTitle')),
-              h(VerifyCard, { chain, detail, onAct, busy }),
-              h(StandingCard, { chain, detail, onAct, busy }),
-            ),
-            h(ContinuityCard, { detail }),
-            h('section', { className: 'relay-card' },
-              h(CardTitle, { icon: true, sub: `${chain.handoffCount ?? 0}/${handoffCap} ${t('statHandoffs')}` }, t('track')),
-              sessions.length === 0
-                ? h('div', { className: 'relay-text' }, t('none'))
-                : h(RelayTrack, {
-                  sessions,
-                  features,
-                  currentSessionId: chain.currentSessionId,
-                  waiting,
-                  busy,
-                  onReclaim: (sessionId) => { void onAct('relay/reclaimWorker', { chainId: chain.chainId, sessionId }) },
-                  onContinue: (sessionId) => { void onAct('relay/continueWorker', { chainId: chain.chainId, sessionId }) },
-                }),
-            ),
-            h('div', { className: 'relay-detail-sections' }, h(Seg, { options: sections, value: section, onChange: setSection })),
-            section === 'features'
-              ? h(FeatureCard, {
-                chainId: chain.chainId,
-                features,
-                planMode: head.planMode === true,
-                onAct,
-                busy,
-                onAccept: (target, accepted) => {
-                  void onAct('relay/acceptCoverage', { chainId: chain.chainId, featureId: target.id, accepted })
-                },
-                onAcceptAll: (featureIds) => {
-                  void onAct('relay/acceptCoverageMany', { chainId: chain.chainId, featureIds })
-                },
-              })
-              : null,
-            section === 'docs' ? h(DocsCard, { chainId: chain.chainId, detail, onSection: setSection }) : null,
-            section === 'audit' ? h(AuditCard, { chainId: chain.chainId }) : null,
-            h('section', { className: 'relay-card relay-danger-zone' },
-              h('div', { className: 'relay-danger-head' },
-                h('b', {}, t('dangerZone')),
-                h('span', { className: 'relay-text' }, t('dangerZoneNote')),
-              ),
-              h(DeleteChainControl, {
-                detail,
-                busy,
-                onAct,
-                armed: deleteArmed,
-                onArm: () => setDeleteArmed(true),
-                onCancel: () => setDeleteArmed(false),
-              }),
-            ),
           )
         }
 
@@ -7965,91 +6262,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               },
               onClick: () => { void run() },
             }, busy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
-          )
-        }
-
-        /** What the last delete/restore did, with the way back while it is open. */
-        function DeleteNotice({ notice, busy, onUndo, onViewTrash, onDismiss }) {
-          if (notice === null || notice === undefined) return null
-          const title = typeof notice.title === 'string' && notice.title.length > 0 ? notice.title : notice.chainId
-          let text
-          if (notice.kind === 'deleted') {
-            const sessions = Array.isArray(notice.sessions) ? notice.sessions : []
-            text = t('deletedNotice')
-              .replace('{title}', title)
-              .replace('{count}', String(sessions.length))
-          } else if (notice.kind === 'restored') {
-            text = t('restoredNotice').replace('{title}', title)
-          } else {
-            text = t('purgedNotice').replace('{title}', title)
-          }
-          const sessions = Array.isArray(notice.sessions) ? notice.sessions : []
-          return h('section', { className: `relay-card relay-notice is-${notice.kind}` },
-            h('div', { className: 'relay-notice-row' },
-              h('span', { className: 'relay-notice-text' }, text),
-              notice.kind === 'deleted'
-                ? h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => onUndo(notice) }, t('undo'))
-                : null,
-              notice.kind === 'deleted'
-                ? h('button', { type: 'button', className: 'relay-btn is-small', onClick: onViewTrash }, t('viewTrash'))
-                : null,
-              h('button', { type: 'button', className: 'relay-btn is-small', onClick: onDismiss }, t('dismiss')),
-            ),
-            notice.kind === 'deleted' && sessions.length > 0
-              ? h('div', { className: 'relay-notice-sessions' },
-                sessions.slice(0, 6).map(sessionId => h('button', {
-                  key: sessionId,
-                  type: 'button',
-                  className: 'relay-btn is-small',
-                  title: sessionId,
-                  onClick: () => openSession(sessionId),
-                }, shortId(sessionId))),
-                sessions.length > 6 ? h('span', { className: 'relay-tag' }, `+${sessions.length - 6}`) : null)
-              : null,
-          )
-        }
-
-        /** The first-run wizard would be wrong when every live chain was deleted. */
-        function NoLiveChains({ count }) {
-          return h('section', { className: 'relay-card' },
-            h('div', { className: 'relay-empty' },
-              h('div', { className: 'relay-empty-title' }, t('noLiveChainsTitle')),
-              h('div', {}, t('noLiveChainsBody').replace('{count}', String(count))),
-            ),
-          )
-        }
-
-        /** The recycle-bin view: always available, even when empty. */
-        function RecentlyDeleted({ items, busy, onRestore, onPurge }) {
-          const list = Array.isArray(items) ? items : []
-          return h('section', { className: 'relay-card relay-trash' },
-            h(CardTitle, { sub: String(list.length) }, t('recentlyDeleted')),
-            h('div', { className: 'relay-trash-hint' }, t('trashLiveHint')),
-            list.length === 0
-              ? h('div', { className: 'relay-empty' },
-                h('div', { className: 'relay-empty-title' }, t('emptyTrashTitle')),
-                h('div', {}, t('emptyTrashBody')),
-              )
-              : list.map(item => h('div', { key: item.chainId, className: 'relay-trash-row' },
-                h('div', { className: 'relay-trash-main' },
-                  h('span', { className: 'relay-trash-title', title: item.chainId }, item.title || item.chainId),
-                  h('span', { className: 'relay-tag' }, `${item.featuresDone ?? 0}/${item.featuresTotal ?? 0}`),
-                  h('span', { className: 'relay-tag' }, `${(item.sessions ?? []).length} ${t('sessions')}`),
-                  typeof item.deletedAt === 'string' && item.deletedAt.length > 0
-                    ? h('span', { className: 'relay-trash-when' }, `${t('deletedAt')} ${stamp(item.deletedAt)}`)
-                    : null,
-                ),
-                h('div', { className: 'relay-actions' },
-                  h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => onRestore(item) }, t('restore')),
-                  h(ConfirmButton, {
-                    small: true,
-                    disabled: busy,
-                    confirmLabel: t('confirmPurge'),
-                    note: t('purgeNote'),
-                    onConfirm: () => onPurge(item),
-                  }, t('purge')),
-                ),
-              )),
           )
         }
 
