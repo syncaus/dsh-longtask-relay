@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { waitingItems } from '../../lib/inbox.js'
-import { DRIVER_ERROR_RETRIES } from '../../lib/engine.js'
 import { chainWorld, settle, texts } from './relay-world.mjs'
 
 /** Wait for the trial verify run the freeze started (it notifies the head and starts a turn), then run s1 idle. */
@@ -84,7 +83,7 @@ test('H07: more failed turns in a row than the retries wait for a human: a block
   t.after(() => world.host.dispose())
   await ready(world)
   const waits = [1, 2, 5, 15]
-  for (let attempt = 1; attempt <= DRIVER_ERROR_RETRIES; attempt += 1) {
+  for (let attempt = 1; attempt <= waits.length; attempt += 1) {
     await failedRound(world, serverError)
     await look(world)
     assert.equal(goalOf(world).activation, 'disarmed', `attempt ${attempt} waits first`)
