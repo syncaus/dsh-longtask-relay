@@ -77,3 +77,31 @@ export async function proposeCluster(kit, { features, groups, answer = () => und
   const launched = await waitFor(() => chainOf(kit, started.chainId)?.status === 'active', 'the launch', wait)
   return { ...started, launched: launched === true }
 }
+
+// ---- a head that only waits (H02) ---------------------------------------------------------------------------------
+/** Requests of one session since `since` (epoch ms). */
+export const requestsSince = (kit, sessionId, since) => kit.model.requests.filter(record => record.session === sessionId && record.at >= since).length
+
+/**
+ * H02: the head waits `seconds` with nothing of its own to do. Checks: at most 2 of its requests, no handoff, no
+ * blocker of the plugin's (a blocked goal mirrored to the chain), the chain still active, no worker cancelled.
+ * Returns when the wait is over.
+ */
+export async function quietWait(kit, { agent, chainId, seconds = 60, workers = [] }) {
+  const { check, sleep, log } = kit
+  const since = Date.now()
+  const before = chainOf(kit, chainId)
+  await sleep(seconds * 1000)
+  const chain = chainOf(kit, chainId)
+  const asked = requestsSince(kit, agent.id, since)
+  check(asked <= 2, `the waiting head made at most 2 requests in ${seconds} s`, { asked })
+  check(chain.currentSessionId === agent.id && (chain.handoffCount ?? 0) === (before.handoffCount ?? 0), 'no handoff while it waits', { head: chain.currentSessionId, handoffs: chain.handoffCount })
+  check(chain.status === 'active', 'the chain is still active', { status: chain.status, pausedBy: chain.pausedBy })
+  check(!(chain.blocker?.action ?? '').startsWith('goal blocked'), 'no blocker of the plugin\'s own', chain.blocker)
+  for (const id of workers) {
+    const entry = chain.sessions.find(session => session.sessionId === id)
+    check(entry !== undefined && entry.retiredAt == null && entry.userInterruptedAt == null, `worker ${id.slice(8, 16)} was neither cancelled nor marked interrupted`, entry)
+  }
+  log('head requests while waiting', asked, 'goal', kit.goal(agent)?.phase, kit.goal(agent)?.activation)
+  return since
+}
