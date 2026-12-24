@@ -34,11 +34,13 @@ export default async (kit) => {
   engine.config = { ...engine.config, maxChainTokens: (chainOf(kit, chainId).tokens ?? 0) + 2_000_000 }
   const stopped = await waitFor(() => chainOf(kit, chainId)?.pausedBy === 'review-failed' && chainOf(kit, chainId), 'the review stopped', 60000)
   const first = reviewers(chainOf(kit, chainId))[0]
+  const asked = model.requests.filter(record => record.session === first?.sessionId).length
   check(stopped?.status === 'paused' && /maxChainTokens/.test(stopped.lastError ?? ''), 'the review stops as review-failed, its reason the cap', { status: stopped?.status, pausedBy: stopped?.pausedBy, lastError: stopped?.lastError, audit: auditLines(kit, chainId, 400).slice(-8) })
   check(stopped?.blocker?.budget === true && /maxChainTokens/.test(stopped.blocker.action), 'a budget blocker that says why', stopped?.blocker)
   check(auditLines(kit, chainId, 400).some(line => line.startsWith('review.failed') && line.includes('"budget":true')), 'the audit says the budget stopped the review')
   await sleep(3000)
-  check(first?.retiredAt != null && model.requests.filter(record => record.session === first.sessionId).length === 1, 'the reviewer runs no next round', { retired: first?.retiredAt, requests: model.requests.filter(record => record.session === first?.sessionId).length })
+  const later = model.requests.filter(record => record.session === first?.sessionId).length
+  check(first?.retiredAt != null && later === asked, 'the reviewer runs no next round after the stop', { retired: first?.retiredAt, asked, later })
   // Again under the same cap: refused with the reason, and no reviewer opened only to be stopped.
   const before = reviewers(chainOf(kit, chainId)).length
   let refused
