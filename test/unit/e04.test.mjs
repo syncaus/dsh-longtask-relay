@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { waitingItems } from '../../lib/inbox.js'
-import { chainWorld, settle, texts } from './relay-world.mjs'
+import { chainWorld, feature, settle, texts } from './relay-world.mjs'
 
 /** Wait for the trial verify run the freeze started (it notifies the head and starts a turn), then run s1 idle. */
 async function ready(world) {
@@ -248,6 +248,82 @@ test('M19: a stopped worker keeps its notices until 「继续」 is pressed for 
   await settle(3)
   await look(world, worker)
   assert.equal(goalOf(world, worker).activation, 'armed', 'and its goal goes on after that turn')
+})
+
+// ---- E04c (P22): the notices that went to the session directly, past the M19 guard --------------------------------
+
+/** A chain whose head s1 a person stopped mid-turn: it is idle and its notices are held. */
+async function stoppedHead() {
+  const world = await chainWorld()
+  await ready(world)
+  world.host.say('s1', 'do F001')
+  world.drive.step({ text: 'working' })
+  world.drive.agent.cancel({ kind: 'user' })
+  await settle(3)
+  assert.equal(world.drive.agent.status, 'idle')
+  return world
+}
+
+/** The notice did not wake the stopped head; it is held and goes in with the turn the person starts. */
+async function heldUntilSpoken(world, pattern) {
+  await settle(3)
+  const agent = world.drive.agent
+  assert.equal(agent.status, 'idle', 'the notice does not wake the stopped head')
+  assert.equal(agent.inbox.nextTurn.length, 0, 'nothing is queued as its next turn')
+  assert.match((world.engine.pendingNotices.get('s1') ?? []).map(item => item.text).join('\n'), pattern, 'the notice is held')
+  world.host.say('s1', 'go on')
+  const first = world.drive.step({ text: 'going on' })
+  await settle(3)
+  const second = world.drive.step({ text: 'read it' })
+  assert.match(texts([...first, ...second]), pattern, 'it goes in with the person\'s turn')
+}
+
+test('M19 P22 lock granted: a lock that comes to a stopped head does not wake it', async (t) => {
+  const world = await stoppedHead()
+  t.after(() => world.host.dispose())
+  world.engine.locks.grant('s1', { name: 'heavy', scope: 'machine', expiresAt: new Date(0).toISOString() })
+  await heldUntilSpoken(world, /<relay_lock_granted>/)
+})
+
+test('M19 P22 lock short: a lock skipped for memory does not wake a stopped head', async (t) => {
+  const world = await stoppedHead()
+  t.after(() => world.host.dispose())
+  world.engine.locks.short('s1', { name: 'heavy', scope: 'machine', freeGb: 1, minFreeMemoryGb: 4 })
+  await heldUntilSpoken(world, /<relay_lock_short>/)
+})
+
+test('M19 P22 finish result: a final run that outlasts its reply does not wake a stopped head with its result', async (t) => {
+  const world = await stoppedHead()
+  t.after(() => world.host.dispose())
+  let settleFinish
+  world.engine.finishVerified = () => new Promise((resolve) => { settleFinish = resolve })
+  world.engine.config.finishReplyMs = 1
+  const reply = await world.engine.finishForSession({ agent: world.drive.agent, chainId: world.chainId, evidence: 'all pass' })
+  assert.equal(reply.status, 'finishing')
+  settleFinish({ ok: false, code: 'verify_failed', message: 'F002 failed again' })
+  await heldUntilSpoken(world, /<relay_finish_result>[\s\S]*F002 failed again/)
+})
+
+test('M19 P22 cleanup failed: a merged worktree that could not be removed does not wake a stopped head', async (t) => {
+  const world = await stoppedHead()
+  t.after(() => world.host.dispose())
+  world.engine.tellCleanupFailed(world.chain(), 'G1', 'D:/x-G1', 'EBUSY: resource busy')
+  await heldUntilSpoken(world, /<relay_cleanup_failed>[\s\S]*EBUSY/)
+})
+
+test('M19 P22 merge: groups merged for a dependent feature do not wake a stopped head', async (t) => {
+  const world = await stoppedHead()
+  t.after(() => world.host.dispose())
+  const { chain, store } = world.engine.findChain(world.chainId)
+  const cluster = { ...chain, mode: 'cluster', launchPlan: { groups: [{ id: 'G1', features: ['F001'] }] } }
+  const features = [{ ...feature('F001'), passes: true }, feature('F002', { dependsOn: ['F001'] })]
+  const fake = Object.assign(Object.create(store), { readChain: () => cluster, readFeatures: () => ({ features }) })
+  world.engine.findChain = () => ({ chain: cluster, store: fake })
+  let unmerged = true
+  world.engine.unmergedGroupsOf = () => (unmerged ? [{ id: 'G1' }] : [])
+  world.engine.mergeGroup = async () => { unmerged = false; return { merged: true } }
+  await world.engine.mergeForDependents(world.chainId)
+  await heldUntilSpoken(world, /G1/)
 })
 
 // ---- E04b -------------------------------------------------------------------------------------------------------

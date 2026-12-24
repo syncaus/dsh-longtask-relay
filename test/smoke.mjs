@@ -2701,7 +2701,8 @@ await checkAsync('K51 review: a finish result that cannot be delivered after the
   assert.equal(early.status, 'finishing')
   assert.match(early.message, /if it shows false and no result has arrived/)
   for (let end = Date.now() + 2000; Date.now() < end && warned.length === 0;) await new Promise(resolve => setTimeout(resolve, 20))
-  assert.match(warned.join('\n'), /could not send the finish result to session-old: no open background session/)
+  // P22: the result goes through notifyAgent (the M19 guard), which logs a refused delivery as its own.
+  assert.match(warned.join('\n'), /could not queue notice for session-old: no open background session/)
 })
 
 await checkAsync('K51 re-review: a returning worker relayd no longer runs still returns its features; two parallel spawns into one worktree group do not both pass', async () => {
