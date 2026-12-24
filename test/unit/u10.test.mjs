@@ -81,3 +81,22 @@ test('P46: the README says a head\'s questions wait as relay to-dos and workers 
   assert.match(line, /链头会话的会进接力待办（面板、飞书/)
   assert.match(line, /工作会话和评审员没有提问工具/)
 })
+
+test('P54: a background job that ends wakes an idle head past a notice DSH parked in its next step, not past words of a person', async () => {
+  const { viewMethods } = await import('../../lib/engine-views.js')
+  const run = nextStep => {
+    const told = []
+    const agent = { status: 'idle', inbox: { nextTurn: [], nextStep } }
+    const self = {
+      membershipForSession: () => ({ chain: { status: 'active', sessions: [{ sessionId: 's1', role: 'head', retiredAt: null }] } }),
+      ctx: { get: () => new Map([['s1', agent]]) },
+      notifyAgent: (_agent, text) => told.push(text),
+      warn: () => {},
+    }
+    viewMethods.noteJobSettled.call(self, { id: 'bash-1', owner: 's1', label: 'build', status: 'completed' })
+    return told
+  }
+  assert.equal(run([{ source: { kind: 'approval-policy' } }]).length, 1, 'a parked notice does not hold the wake-up')
+  assert.equal(run([{ source: { kind: 'user' } }]).length, 0, 'words of a person go first')
+  assert.equal(run([]).length, 1)
+})

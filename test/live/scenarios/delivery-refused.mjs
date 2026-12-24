@@ -7,7 +7,11 @@
 import { auditLines, chainOf, feature, startChain } from '../lib.mjs'
 
 export const sources = ['H06', 'M20']
-export const config = { requireCommandApproval: false, featureReview: false, compactTokenLimit: 50000, wrapupTimeoutMinutes: 1 }
+// M21: the pressure is the larger of the last usage and the host's own estimate, which counts the tool definitions and the
+// relay_start prompt (about 27k tokens right after the start): under a 50k window that alone passed the wrap-up line before
+// the refusal below was in place. At 80k the estimate stays under the line (40k) and the 44k answers pass it, under the
+// handoff line (56k).
+export const config = { requireCommandApproval: false, featureReview: false, compactTokenLimit: 80000, wrapupTimeoutMinutes: 1 }
 export const timeout = 150
 
 export const phases = [async (kit) => {
@@ -32,8 +36,8 @@ export const phases = [async (kit) => {
   }
   // Every answer keeps the context where the read put it: the goal's rounds run on meanwhile, and an answer without usage
   // would drop the pressure under the wrap-up line before the cooldown lets the evaluation see it.
-  model.fallback = () => ({ text: 'working', delay: 200, usage: { input_tokens: 32000 } })
-  model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { tool: 'read', input: { file_path: 'src/a.js' }, usage: { input_tokens: 32000 } }, { text: 'read it', usage: { input_tokens: 32000 } }])
+  model.fallback = () => ({ text: 'working', delay: 200, usage: { input_tokens: 44000 } })
+  model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { tool: 'read', input: { file_path: 'src/a.js' }, usage: { input_tokens: 44000 } }, { text: 'read it', usage: { input_tokens: 44000 } }])
   await kit.say(agent.id, 'freeze the list and read a file')
   check(await waitFor(() => refused.length > 0, 'the refused wrap-up', 20000), 'DSH refused the first wrap-up')
   await waitFor(() => refused[0].after !== undefined, 'the look after the refusal', 5000)
@@ -48,8 +52,8 @@ export const phases = [async (kit) => {
 }, async (kit) => {
   const { model, check, waitFor, log, ctx } = kit
   const { agent, chainId, isHead } = await startChain(kit, [feature('F001'), feature('F002')])
-  model.fallback = () => ({ text: 'noted', delay: 200, usage: { input_tokens: 32000 } })
-  model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { tool: 'read', input: { file_path: 'src/a.js' }, usage: { input_tokens: 32000 } }, { text: 'read it', usage: { input_tokens: 32000 } }])
+  model.fallback = () => ({ text: 'noted', delay: 200, usage: { input_tokens: 44000 } })
+  model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { tool: 'read', input: { file_path: 'src/a.js' }, usage: { input_tokens: 44000 } }, { text: 'read it', usage: { input_tokens: 44000 } }])
   await kit.say(agent.id, 'freeze the list and read a file')
   check(await waitFor(() => typeof chainOf(kit, chainId).wrapupAt === 'string', 'the wrap-up', 20000), 'the wrap-up went out')
   await waitFor(() => agent.status === 'idle' && agent.inbox.nextTurn.length === 0, 'idle after the wrap-up', 20000)

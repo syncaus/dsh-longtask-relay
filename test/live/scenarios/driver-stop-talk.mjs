@@ -54,7 +54,7 @@ export default async (kit) => {
   check(requests('worker', stoppedAt).length === 0, 'the worker is still stopped: nobody spoke to it', requests('worker', stoppedAt).length)
 
   // 「继续」 for the worker in the panel.
-  const pressed = kit.panel('continueWorker', chainId, workerId)
+  const pressed = await kit.panel('continueWorker', chainId, workerId)
   log('continueWorker', JSON.stringify(pressed))
   check(pressed?.sent === true, 'the panel\'s 「继续」 reaches the worker', pressed)
   // E04b: 「继续」 resumes the worker's goal at the press (why "continue"), not only after that turn (why "talk").
