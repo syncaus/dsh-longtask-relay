@@ -1,0 +1,37 @@
+// H06 (gate-11, native-08): PLAN.md is edited by hand while the head's goal drives rounds. The goal is paused and the
+// locked chain stops spending rounds; once a human adopts the edit in the panel the goal resumes and the chain moves on.
+// (1.15.0: the pause is made inside the session/event listener, refused, and never tried again: the head spends every
+// round on a chain that refuses its writes, and after the adopt nothing resumes it.)
+import { appendFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { frozenChain } from '../chain-kit.mjs'
+import { featuresOf, playChain } from '../lib.mjs'
+
+export const sources = ['H06']
+export const config = { requireCommandApproval: false, featureReview: false }
+export const timeout = 120
+
+export default async (kit) => {
+  const { model, check, waitFor, goal, sleep, log, engine } = kit
+  const { agent, chainId, dir, isHead } = await frozenChain(kit)
+  // The head works without reporting: its goal keeps sending rounds.
+  model.fallback = () => ({ text: 'looking around', delay: 300 })
+  model.play(isHead, [{ text: 'starting' }])
+  await kit.say(agent.id, 'go on with the features')
+  check(await waitFor(() => goal(agent)?.phase === 'active' && goal(agent)?.activation === 'armed', 'an armed goal', 10000), 'the goal is armed')
+  await sleep(1500)
+  appendFileSync(join(dir, 'PLAN.md'), '\nOne more line, typed by hand.\n')
+  log('PLAN.md edited by hand')
+  check(await waitFor(() => engine.guard.tamperOf(chainId) !== null, 'the tamper is found', 15000), 'the tamper was found')
+  check(await waitFor(() => goal(agent)?.phase === 'paused', 'the goal pauses', 10000), 'the goal is paused', goal(agent))
+  await waitFor(() => agent.status === 'idle', 'idle', 15000)
+  const before = kit.requestsOf(agent.id)
+  await sleep(8000)
+  const spent = kit.requestsOf(agent.id) - before
+  check(spent === 0, 'the locked chain spent no rounds in 8 s', { spent })
+  // A human adopts the edit; the head goes on with the features.
+  playChain(kit, () => ({ chainId }))
+  kit.panel('resolveTamper', chainId, 'adopt', 'my own edit')
+  check(await waitFor(() => goal(agent)?.phase === 'active' && goal(agent)?.activation === 'armed', 'the goal resumes', 15000), 'adopting resumed the goal', goal(agent))
+  check(await waitFor(() => featuresOf(kit, chainId).features.some(item => item.passes === true), 'a feature passes', 40000), 'the chain moves on: a feature passes')
+}
