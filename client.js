@@ -487,6 +487,11 @@ window.__ModuleLoader__.load({
       role_initializer: '初始化',
       role_worker: '执行',
       role_reviewer: '复核',
+      role_aftercare: '跟进',
+      reason_aftercare_done: '跟进已结束',
+      reason_aftercare_timeout: '跟进超时',
+      reason_aftercare_failed: '跟进没能开始',
+      reason_aftercare_interrupted: '跟进被重启打断',
       role_leader: '统筹',
       coverage_full: '完整验证',
       coverage_partial: '部分验证',
@@ -1067,6 +1072,11 @@ window.__ModuleLoader__.load({
       role_initializer: 'Initializer',
       role_worker: 'Worker',
       role_reviewer: 'Reviewer',
+      role_aftercare: 'Follow-up',
+      reason_aftercare_done: 'follow-up finished',
+      reason_aftercare_timeout: 'follow-up timed out',
+      reason_aftercare_failed: 'follow-up could not start',
+      reason_aftercare_interrupted: 'follow-up cut off by a restart',
       role_leader: 'Leader',
       coverage_full: 'Full proof',
       coverage_partial: 'Partial proof',
@@ -2083,6 +2093,10 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagWriteFault": "写盘失败",
           "rpWriteFaultHint": "请检查磁盘空间。",
           "rpGotIt": "知道了",
+          "rpTagAftercare": "跟进会话",
+          "rpAftercareTimeout": "链结束后的跟进会话跑了 {min} 分钟还没结束，已不再占着跟进队列，后面结束的链照常跟进；去会话里看看它是不是卡在审批或提问上",
+          "rpAftercareFailed": "链结束后的跟进会话没能开始（试了 {n} 次）：{reason}；这条链不再自动跟进",
+          "rpAftercareInterrupted": "宿主重启打断了链结束后的跟进会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
           "rpTagTamper": "任务定义被改动",
           "rpTamperQuestion": "受保护的任务文件被改动，链已停住。要恢复原版，还是采用磁盘上的改动？",
           "rpTamperWhy": "这些文件被插件封存过；直接改文件不会生效。磁盘上的改动会原样保留作证据，由你决定恢复还是采用。",
@@ -2730,6 +2744,10 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagWriteFault": "Write failed",
           "rpWriteFaultHint": "Check the free disk space.",
           "rpGotIt": "Got it",
+          "rpTagAftercare": "Follow-up",
+          "rpAftercareTimeout": "The follow-up session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and chains finishing later are followed up as usual. Check whether it waits on an approval or a question",
+          "rpAftercareFailed": "The follow-up session after the finish could not start ({n} tries): {reason}; this chain is not followed up automatically any more",
+          "rpAftercareInterrupted": "A Host restart cut off the follow-up session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
           "rpTagTamper": "Protected files changed",
           "rpTamperQuestion": "Protected task files were changed and the chain is stopped. Restore the sealed version or adopt the files on disk?",
           "rpTamperWhy": "These files are sealed by the plugin; editing them directly does not take effect. Disk changes are kept as evidence for your decision.",
@@ -8044,6 +8062,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (chain.status === 'done' || chain.status === 'failed') {
               const staleFault = chain.writeFault ?? null
               if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
+              // L04: the follow-up after the finish timed out, failed or was cut off, until the person dismisses it.
+              const aftercare = chain.aftercare ?? null
+              if (aftercare != null && aftercare.dismissedAt == null && ['timeout', 'failed', 'interrupted'].includes(aftercare.outcome)) {
+                const summary = aftercare.outcome === 'timeout'
+                  ? t('rpAftercareTimeout').replace('{min}', String(Math.round((aftercare.timeoutMs ?? 3600000) / 60000)))
+                  : t(aftercare.outcome === 'failed' ? 'rpAftercareFailed' : 'rpAftercareInterrupted').replace('{n}', String(aftercare.attempts ?? 3)).replace('{reason}', String(aftercare.reason ?? ''))
+                push('act', 'aftercare', { priority: 1, summary, sessionId: typeof aftercare.sessionId === 'string' ? aftercare.sessionId : null })
+              }
               continue
             }
             if (chain.tamper != null) {
@@ -8484,6 +8510,20 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** L04: a finished chain's follow-up that timed out, failed or was cut off. */
+        function rpAftercareCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card rp-tight' },
+            rpCardHead(item, t('rpTagAftercare'), 'amber'),
+            h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
+              h('div', { className: 'rp-item-main' },
+                h('p', { className: 'rp-card-why', style: { marginBottom: '0', fontSize: '12.5px' } }, item.summary),
+              ),
+              item.sessionId ? rpBtn(t('rpGoSession'), () => ctx.openSession(item.sessionId), 'rp-btn-secondary rp-btn-sm') : null,
+              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissAftercare', { chainId: item.chainId }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+            ),
+          )
+        }
+
         function rpTamperCard(item, ctx) {
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, t('rpTagTamper'), 'red'),
@@ -8701,6 +8741,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'worker': return rpWorkerCard(item, ctx)
             case 'accept': return rpAcceptCard(item, ctx)
             case 'writeFault': return rpWriteFaultCard(item, ctx)
+            case 'aftercare': return rpAftercareCard(item, ctx)
             case 'tamper': return rpTamperCard(item, ctx)
             case 'reviewFailed': return rpReviewFailedCard(item, ctx)
             case 'handoffLimit': return h(RpHandoffLimitCard, { item, ctx })
