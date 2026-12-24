@@ -8,10 +8,11 @@
 //   - every visible piece of text in the panel (text nodes, and the values of inputs) has a contrast of at least 4.5:1
 //     against the background it is drawn on (backgrounds composited up the ancestors; disabled controls are exempt, as
 //     in WCAG 1.4.3).
+// X11: at 420, 620 and 900 px wide the same pages do not scroll sideways (1.15.0: 478 px of content in a 420 px window).
 import { launchBrowser, loginUrl } from '../browser.mjs'
 import { chainOf, feature, startChain } from '../lib.mjs'
 
-export const sources = ['M46']
+export const sources = ['M46', 'X11']
 export const browser = true
 export const config = { requireCommandApproval: true, featureReview: false, independentReview: false }
 export const timeout = 240
@@ -77,6 +78,29 @@ export default async function scenario(kit) {
         check(result.failing.length === 0, `M46 ${scheme} ${view}: every text has a contrast of at least 4.5:1`, result.failing.slice(0, 12))
       }
     }
+
+    for (const width of [900, 620, 420]) {
+      await page.send('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false })
+      await new Promise(done => setTimeout(done, 800))
+      const views = []
+      await clickWhere(page, `.rp-nav-item`, '')
+      views.push(['inbox', await overflow(page)])
+      await clickWhere(page, `.rp-chain-item`, 'theme chain')
+      views.push(['chain', await overflow(page)])
+      const count = await page.evaluate(`document.querySelectorAll('.rp-page .rp-tab').length`)
+      for (let at = 0; at < (count ?? 0); at += 1) {
+        await page.evaluate(`document.querySelectorAll('.rp-page .rp-tab')[${at}]?.click()`)
+        await new Promise(done => setTimeout(done, 600))
+        views.push([`chain tab ${at + 1}`, await overflow(page)])
+      }
+      await clickWhere(page, `.rp-rail-foot-btn`, '')
+      views.push(['settings', await overflow(page)])
+      for (const [view, result] of views) {
+        log(`${width}px ${view}: window ${result.window}, document ${result.document}, panel ${result.panel}/${result.panelBox}`)
+        check(result.document <= result.window && result.panel <= result.panelBox + 1, `X11 ${width}px ${view}: nothing scrolls sideways`, result)
+      }
+    }
+    await page.send('Emulation.clearDeviceMetricsOverride', {})
   } finally {
     await close()
   }
@@ -91,6 +115,20 @@ async function clickWhere(page, selector, text) {
     return true
   })()`, 15000)
   await new Promise(done => setTimeout(done, 1200))
+}
+
+/** How wide the page and the panel's scrolling area are against their boxes, and what sticks out past the panel. */
+function overflow(page) {
+  return page.evaluate(`(() => {
+    const main = document.querySelector('.rp-main')
+    const edge = main.getBoundingClientRect().right
+    const out = [...document.querySelectorAll('.rp-app *')]
+      .filter(node => node.getClientRects().length > 0 && node.getBoundingClientRect().right > edge + 1 && !node.closest('.rp-modal-scrim, .rp-drawer'))
+      .filter(node => !(node.parentElement && node.parentElement.getBoundingClientRect().right > edge + 1))
+      .slice(0, 8)
+      .map(node => ({ cls: String(node.className).slice(0, 60), tag: node.tagName, right: Math.round(node.getBoundingClientRect().right), width: Math.round(node.getBoundingClientRect().width), text: (node.innerText ?? '').trim().slice(0, 30) }))
+    return { window: window.innerWidth, document: document.documentElement.scrollWidth, panel: main.scrollWidth, panelBox: main.clientWidth, edge: Math.round(edge), out }
+  })()`)
 }
 
 /**
