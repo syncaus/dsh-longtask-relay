@@ -1,9 +1,10 @@
 // U03: settings. Each case is named after the source item it proves (M26, L16, X10 of .relay/sets/review-1.15.0.md).
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
 import * as plugin from '../../index.js'
-import { DEFAULT_CONFIG, VOLATILE_KEYS } from '../../lib/config.js'
+import { DEFAULT_CONFIG, DEPRECATED_SETTINGS, VOLATILE_KEYS } from '../../lib/config.js'
 
 const BASE = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false }
 /** What cosmokit's updateVolatile does: the Loader writes a committed value into the running plugin's reference. */
@@ -165,4 +166,69 @@ test('M26 旧版存满默认值的配置行：只改数值项时其余项原样�
   // A save that changes a switch reloads the plugin anyway; it writes the changed settings only.
   await host.remote.saveConfig({ ...host.remote.getConfig().config, stallMinutes: 20, autoHandoff: false }, host.remote.getConfig().revision)
   assert.deepEqual(saved[1], { ...BASE, stallMinutes: 20, autoHandoff: false })
+})
+
+const repoFile = name => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8')
+
+test('X10 设置界面覆盖全部可配置项，不再显示已不读的旧设置', () => {
+  const client = repoFile('client.js')
+  const start = client.indexOf('const CONFIG_GROUPS = [')
+  const block = client.slice(start, client.indexOf('const CSS = ', start))
+  const shown = [...block.matchAll(/\{ key: '([A-Za-z]+)'/g)].map(match => match[1])
+  assert.ok(shown.length > 0, 'the settings groups were found')
+  assert.deepEqual([...new Set(shown)].sort(), Object.keys(DEFAULT_CONFIG).sort())
+  for (const key of DEPRECATED_SETTINGS) assert.equal(shown.includes(key), false, `${key} is not offered`)
+})
+
+test('X10 README 配置表与 lib/config.js 的项和默认值一致', () => {
+  const readme = repoFile('README.md')
+  const section = readme.slice(readme.indexOf('## 配置'), readme.indexOf('\n## ', readme.indexOf('## 配置') + 1))
+  const table = new Map()
+  for (const line of section.split(/\r?\n/).filter(row => /^\| `/.test(row))) {
+    const [keys, defaults] = line.split(' | ').map(cell => cell.replace(/^\| /, ''))
+    const names = [...keys.matchAll(/`([A-Za-z]+)`/g)].map(match => match[1])
+    const values = defaults.split(' / ')
+    names.forEach((name, index) => table.set(name, (values[index] ?? values[0]).trim()))
+  }
+  assert.ok(table.size > 0, 'the table was found')
+  assert.deepEqual([...table.keys()].sort(), Object.keys(DEFAULT_CONFIG).sort(), 'every setting has a row, and no row names a setting the code lacks')
+  for (const [name, written] of table) {
+    const value = DEFAULT_CONFIG[name]
+    const expected = value === '' ? '空' : `\`${value}\``
+    const same = written === expected || (typeof value === 'number' && written === `\`${written.slice(1, -1)}\`` && Number(written.slice(1, -1)) === value)
+    assert.ok(same, `${name}: README says ${written}, the code's default is ${JSON.stringify(value)}`)
+  }
+  for (const key of DEPRECATED_SETTINGS) assert.ok(section.includes(`\`${key}\``), `${key} is named among the settings no longer read`)
+})
+
+test('X10 已不再读取的旧设置：旧配置照常加载、读到忽略、保存不写回', async (t) => {
+  const old = { seedGoalOnHandoff: true, clusterGoals: true, autoUpdatePlugin: true, auth: 'subscription', headMode: 'hosted' }
+  const saved = []
+  const configEditor = { entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (_entry, fn) => { saved.push(fn({}, {})) } }
+  const { host } = hotHost(t, old, { configEditor })
+  for (const key of DEPRECATED_SETTINGS) assert.equal(key in host.engine.config, false, `${key} is ignored`)
+  await host.remote.saveConfig({ ...host.remote.getConfig().config, ...old, autoHandoff: false }, host.remote.getConfig().revision)
+  assert.deepEqual(saved[0], { ...BASE, autoHandoff: false })
+})
+
+test('X10 非法组合保存时给出能看懂的提示：收尾线、换棒线、宿主压缩线、跟进会话提示词', async (t) => {
+  let compaction
+  const entries = () => [{ options: { id: 'longtask-relay' } }, ...(compaction === undefined ? [] : [{ options: { id: 'compaction-basic', config: compaction } }])]
+  const configEditor = { entries, edit: async () => {} }
+  const { host } = hotHost(t, {}, { configEditor })
+  const save = change => host.remote.saveConfig({ ...host.remote.getConfig().config, ...change }, host.remote.getConfig().revision)
+  await assert.rejects(save({ wrapupRatio: 0.72, handoffRatio: 0.7 }), (error) => {
+    assert.equal(error.code, 'invalid')
+    assert.match(error.message, /收尾比例 wrapupRatio（0\.72）必须低于强制交接比例 handoffRatio（0\.7）/)
+    return true
+  })
+  compaction = {}
+  await assert.rejects(save({ handoffRatio: 0.85 }), /强制交接比例 handoffRatio（0\.85）必须低于 DSH 自动压缩阈值 0\.8/)
+  compaction = { thresholdRatio: 0.9 }
+  await save({ handoffRatio: 0.85 })
+  compaction = { thresholdRatio: 0.9, modelPolicies: [{ provider: 'deepseek', model: 'deepseek-chat', thresholdRatio: 0.75 }] }
+  await assert.rejects(save({ handoffRatio: 0.78 }), /自动压缩阈值 0\.75/)
+  compaction = { auto: false }
+  await save({ handoffRatio: 0.9 })
+  await assert.rejects(save({ handoffRatio: 0.7, aftercareEnabled: true }), /必须填提示词文件 aftercarePromptFile/)
 })
