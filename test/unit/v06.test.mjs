@@ -269,6 +269,11 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (line === 'acquire') say({ acquire: await locks.acquire(request) })
   if (line === 'release') say({ release: await locks.release(request) })
   if (line === 'status') say({ status: locks.status('chain-v06') })
+  if (line.startsWith('race ')) {
+    const [, at, name] = line.split(' ')
+    while (Date.now() < Number(at)) {}
+    say({ race: await locks.acquire({ ...request, name }) })
+  }
   if (line === 'exit') process.exit(0)
 }
 `
@@ -298,7 +303,7 @@ function locker(path, owners, session) {
     next,
     send: async (command) => {
       child.stdin.write(`${command}\n`)
-      return next(command)
+      return next(command.split(' ')[0])
     },
   }
 }
@@ -330,6 +335,23 @@ test('H15: relay_lock machine locks are one lock across DSH processes; the queue
   a.child.stdin.write('exit\n')
 })
 
+test('H15: two DSH processes asking for the same machine lock at the same moment: exactly one holds it, 40 times over', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-race-'))
+  const path = join(home, 'locks.json')
+  const owners = join(home, 'owners')
+  const a = locker(path, owners, 'session-a')
+  const b = locker(path, owners, 'session-b')
+  t.after(() => { for (const one of [a, b]) try { one.child.kill() } catch { /* gone */ } })
+  assert.equal((await a.send('status')).length, 0, 'both processes are up')
+  assert.equal((await b.send('status')).length, 0)
+  for (let round = 0; round < 40; round += 1) {
+    const line = `race ${Date.now() + 60} heavy-${round}`
+    const [first, second] = await Promise.all([a.send(line), b.send(line)])
+    assert.equal([first, second].filter(outcome => outcome?.held === true).length, 1, `round ${round}: ${JSON.stringify([first, second])}`)
+  }
+  for (const one of [a, b]) one.child.stdin.write('exit\n')
+})
+
 test('H15: a lease that runs out in one relayd passes the lock to the waiter of another, which reads the file before it acquires', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'relay-v06-lease-'))
   const { RelayLocks } = await import(lib('locks.js'))
@@ -358,4 +380,30 @@ test('H15: a lease that runs out in one relayd passes the lock to the waiter of 
   assert.equal(a.status('chain-v06')[0].holder, 'session-b')
   assert.equal((await b.release(request('session-b'))).released, true)
   assert.deepEqual(a.status('chain-v06'), [])
+})
+
+test('H15: a relayd that reloads in the same process keeps the locks its live sessions hold, and tells their waiters', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-reload-'))
+  const { RelayLocks } = await import(lib('locks.js'))
+  const { holderLive } = await import(lib('owner.js'))
+  const path = join(home, 'locks.json')
+  const told = []
+  const relayd = () => {
+    const claims = new ChainClaims(join(home, 'owners'))
+    const locks = new RelayLocks({ path, owner: () => ({ pid: process.pid, instance: claims.instance }), ownerLive: holderLive, alive: id => id.startsWith('session-'), grant: id => told.push(id) })
+    return { claims, locks }
+  }
+  const request = session => ({ sessionId: session, chainId: 'chain-v06', name: 'heavy', scope: 'machine' })
+  const before = relayd()
+  assert.equal((await before.locks.acquire(request('session-a'))).held, true)
+  assert.equal((await before.locks.acquire(request('session-b'))).position, 1)
+  // The plugin reloads (an upgrade, a saved setting): the relayd is new, the sessions live on in the host.
+  before.locks.dispose()
+  before.claims.releaseAll()
+  const after = relayd()
+  t.after(() => { after.locks.dispose(); after.claims.releaseAll() })
+  assert.equal(after.locks.status('chain-v06')[0].holder, 'session-a', 'the lock of a live session is not passed on')
+  await after.locks.queue
+  assert.equal((await after.locks.release(request('session-a'))).released, true)
+  assert.deepEqual(told, ['session-b'], 'the waiter recorded before the reload is told')
 })
