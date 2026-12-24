@@ -103,6 +103,21 @@ test('H14 链头的提问进待办（面板、飞书按钮），在待办里选�
   assert.ok(host.engine.audit(chainId).some(record => record.kind === 'question.answered'))
 })
 
+test('H14 插件在宿主的 user-questions/request 上挂了链头提问：宿主发出的提问进待办，待办里答了网页卡收回', async (t) => {
+  const { host, drive, chainId } = await chainHost(t)
+  let webSignal
+  const request = { agent: drive.agent, questions: [{ id: 'mode', question: 'Which mode?', options: [{ label: 'fast' }, { label: 'safe' }] }], signal: new AbortController().signal }
+  host.ctx.emit('user-questions/request', request, () => {
+    webSignal = request.signal
+    return new Promise(() => {})
+  })
+  await tick()
+  const [item] = questionItems(host, chainId)
+  assert.ok(item, 'the question the host sent through its waterfall is a to-do')
+  await host.remote.inboxAct(item.key, 'choose:0')
+  assert.equal(webSignal?.aborted, true, 'DSH\'s own card is taken back')
+})
+
 test('H14 链头的提问在网页先答了：待办消失，再在待办答会说已回答', async (t) => {
   const { host, drive, chainId } = await chainHost(t)
   let answerWeb
