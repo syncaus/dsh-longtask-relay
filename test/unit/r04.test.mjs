@@ -7,9 +7,16 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
 import * as plugin from '../../index.js'
-import { OUTSIDE_TOOLS, REVIEWER_TOOLS, RESULT_LIMIT, WORKER_TOOLS, registerTools } from '../../lib/tools.js'
+import * as tools from '../../lib/tools.js'
 import { DIFF_LIMIT } from '../../lib/worktree.js'
 import { tmpdir } from '../tmp.mjs'
+
+// The sets as written here, so a case still runs (and fails) against a lib/tools.js without them.
+const { registerTools } = tools
+const OUTSIDE_TOOLS = ['relay_start', 'relay_status']
+const WORKER_TOOLS = ['relay_checkpoint', 'relay_status', 'relay_recall', 'relay_audit', 'relay_diff', 'relay_lock']
+const REVIEWER_TOOLS = ['relay_review', 'relay_status', 'relay_recall', 'relay_audit', 'relay_diff']
+const RESULT_LIMIT = 40_000
 
 const ALL = ['relay_start', 'relay_status', 'relay_checkpoint', 'relay_finish', 'relay_review', 'relay_spawn', 'relay_propose', 'relay_audit', 'relay_recall', 'relay_diff', 'relay_lock', 'relay_control']
 
@@ -96,6 +103,10 @@ test('M49 a session in no chain sees relay_start and relay_status only, under 60
   const chars = JSON.stringify(offered.map(({ name, description, parameters }) => ({ name, description, parameters }))).length
   assert.ok(chars / 4 <= 600, `${chars} characters is about ${Math.round(chars / 4)} tokens`)
   assert.deepEqual(source.getAll().map(tool => tool.name).sort(), [...ALL].sort(), 'the unscoped view lists them all')
+})
+
+test('M49 the exported sets are the ones these cases check', () => {
+  assert.deepEqual([tools.OUTSIDE_TOOLS, tools.WORKER_TOOLS, tools.REVIEWER_TOOLS, tools.RESULT_LIMIT], [OUTSIDE_TOOLS, WORKER_TOOLS, REVIEWER_TOOLS, RESULT_LIMIT])
 })
 
 test('M49 the head gets every tool but relay_review; a worker and a reviewer get theirs', async (t) => {
