@@ -81,3 +81,88 @@ test('L16 旧版美元设置照旧换算成人民币（Loader 已填进全部默
   const { host } = hotHost(t, { maxChainCostUsd: 3 })
   assert.equal(host.engine.config.maxChainCostCny, 20)
 })
+
+/** A credential service as DSH's (dsh-credentials CredentialProvider): values under references, announced on change. */
+function fakeCredentials(initial = {}) {
+  const store = new Map(Object.entries(initial))
+  let host
+  const announce = ref => host?.ctx.emit('credentials/reference-updated', ref)
+  return {
+    store,
+    bind(value) { host = value },
+    async set(ref, value) { store.set(ref, value); announce(ref) },
+    async unset(ref) { store.delete(ref); announce(ref) },
+    async resolve(ref) { return store.has(ref) ? { value: store.get(ref), source: 'file' } : undefined },
+    async describe(ref) { return { configured: store.has(ref) } },
+  }
+}
+const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+const SECRET = 'feishu-secret-value'
+const HOOK = 'https://open.feishu.cn/open-apis/bot/v2/hook/token-value'
+
+test('L16 飞书密钥和 Webhook 地址存进宿主凭据服务，配置行里没有明文，读接口不返回它们', async (t) => {
+  const saved = []
+  const credentials = fakeCredentials()
+  const configEditor = { entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (_entry, fn) => { saved.push(fn({}, {})) } }
+  const { host } = hotHost(t, {}, { configEditor, credentials })
+  credentials.bind(host)
+  const { config, revision } = host.remote.getConfig()
+  const answer = await host.remote.saveConfig({ ...config, feishuAppId: 'cli_x', feishuAppSecret: SECRET, notifyWebhook: HOOK }, revision)
+  assert.equal(credentials.store.get('LONGTASK_RELAY_FEISHU_APP_SECRET'), SECRET)
+  assert.equal(credentials.store.get('LONGTASK_RELAY_NOTIFY_WEBHOOK'), HOOK)
+  assert.ok(!JSON.stringify(saved).includes(SECRET) && !JSON.stringify(saved).includes('token-value'), JSON.stringify(saved))
+  assert.equal(saved[0].feishuAppId, 'cli_x')
+  assert.equal(answer.config.feishuAppSecret, '(set)')
+  const read = host.remote.getConfig().config
+  assert.equal(read.feishuAppSecret, '(set)')
+  assert.equal(read.notifyWebhook, '(set)')
+  assert.equal(host.engine.config.feishuAppSecret, SECRET, 'the sender still has the value')
+  // Sent back as read, it stays; sent empty, it is removed.
+  await host.remote.saveConfig({ ...host.remote.getConfig().config, stallMinutes: 20 }, host.remote.getConfig().revision)
+  assert.equal(credentials.store.get('LONGTASK_RELAY_FEISHU_APP_SECRET'), SECRET)
+  await host.remote.saveConfig({ ...host.remote.getConfig().config, notifyWebhook: '' }, host.remote.getConfig().revision)
+  assert.equal(credentials.store.has('LONGTASK_RELAY_NOTIFY_WEBHOOK'), false)
+  assert.equal(host.engine.config.notifyWebhook, '')
+})
+
+test('L16 旧版写在配置里的明文自动迁进凭据服务，并从配置行删掉（连同旧版写进去的默认值）', async (t) => {
+  const row = { feishuAppSecret: SECRET, notifyWebhook: HOOK, truthDir: '.relay', autoHandoff: true, pluginVerify: false, stallMinutes: 20 }
+  const edits = []
+  const entry = { options: { id: 'longtask-relay', config: row } }
+  const configEditor = { entries: () => [entry], edit: async (_entry, fn) => { edits.push(fn(structuredClone(row), {})) } }
+  const credentials = fakeCredentials()
+  const { host } = hotHost(t, row, { configEditor, credentials })
+  await settle()
+  assert.equal(credentials.store.get('LONGTASK_RELAY_FEISHU_APP_SECRET'), SECRET)
+  assert.equal(credentials.store.get('LONGTASK_RELAY_NOTIFY_WEBHOOK'), HOOK)
+  assert.equal(edits.length, 1, 'the row was rewritten once')
+  assert.deepEqual(edits[0], { pluginVerify: false, stallMinutes: 20 })
+  assert.equal(host.remote.getConfig().config.feishuAppSecret, '(set)')
+})
+
+test('L16 启动时从凭据服务读回密钥；在别处改了凭据，插件读到新值', async (t) => {
+  const credentials = fakeCredentials({ LONGTASK_RELAY_FEISHU_APP_SECRET: SECRET })
+  const { host } = hotHost(t, {}, { credentials })
+  credentials.bind(host)
+  await settle()
+  assert.equal(host.engine.config.feishuAppSecret, SECRET)
+  assert.equal(host.engine.config.notifyWebhook, '')
+  await credentials.set('LONGTASK_RELAY_NOTIFY_WEBHOOK', HOOK)
+  await settle()
+  assert.equal(host.engine.config.notifyWebhook, HOOK)
+})
+
+test('M26 旧版存满默认值的配置行：只改数值项时其余项原样保留，Loader 只看到 volatile 变化', async (t) => {
+  const full = { ...DEFAULT_CONFIG, ...BASE }
+  const saved = []
+  const configEditor = { entries: () => [{ options: { id: 'longtask-relay', config: full } }], edit: async (_entry, fn) => { saved.push(fn(structuredClone(full), {})) } }
+  const { host } = hotHost(t, full, { configEditor })
+  await host.remote.saveConfig({ ...host.remote.getConfig().config, stallMinutes: 20 }, host.remote.getConfig().revision)
+  const written = saved[0]
+  for (const key of Object.keys(DEFAULT_CONFIG).filter(name => !VOLATILE_KEYS.includes(name))) assert.equal(written[key], full[key], `${key} is kept as stored`)
+  assert.equal(written.stallMinutes, 20)
+  assert.equal('cooldownMs' in written, false, 'a numeric default goes (a volatile change)')
+  // A save that changes a switch reloads the plugin anyway; it writes the changed settings only.
+  await host.remote.saveConfig({ ...host.remote.getConfig().config, stallMinutes: 20, autoHandoff: false }, host.remote.getConfig().revision)
+  assert.deepEqual(saved[1], { ...BASE, stallMinutes: 20, autoHandoff: false })
+})

@@ -15,6 +15,7 @@ import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
 import { handleApprovalRequest } from './lib/head-approval.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
+import { loadCredentials, watchCredentials } from './lib/secrets.js'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
 
@@ -57,6 +58,12 @@ export function apply(ctx, config) {
     engine.statusCache = null
     engine.info?.(`settings applied without a restart: ${names.join(', ')}`)
   })
+  // L16: the Feishu secret and the webhook address are kept in the Host's credential service (lib/secrets.js).
+  ctx.effect(() => {
+    const off = watchCredentials(ctx, engine)
+    void loadCredentials(ctx, engine).catch(error => engine.warn(`could not read the stored credentials: ${error instanceof Error ? error.message : String(error)}`))
+    return off
+  }, 'longtask-relay credentials')
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
   /** Read DSH's replay-aware cumulative token usage for one session, if available. */

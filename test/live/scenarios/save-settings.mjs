@@ -58,6 +58,18 @@ export default async function scenario(kit) {
   log('profile patch', patch)
   check(/stallMinutes: 33/.test(patch) && /verifyTimeoutSeconds: 600/.test(patch), 'L16: the changed settings are written', patch)
   check(!/truthDir|wrapupRatio|cooldownMs|feishuEnabled/.test(patch), 'L16: no default is written into the profile patch', patch)
+  // L16 (U03b): the Feishu secret and the webhook address go to the Host's credential service, not into the patch.
+  const secret = 'live-feishu-secret-4711'
+  const hook = 'http://127.0.0.1:9/hook?token=live-token-4711'
+  const current = await kit.panel('getConfig')
+  try { saved = await kit.panel('saveConfig', { ...current.config, feishuAppSecret: secret, notifyWebhook: hook }, current.revision) } catch (error) { saved = { error: error.message } }
+  check(saved?.error === undefined && saved.config.feishuAppSecret === '(set)' && saved.config.notifyWebhook === '(set)', 'the secrets were saved and read back masked', saved)
+  const credentials = kit.ctx.get('credentials')
+  check((await credentials?.resolve('LONGTASK_RELAY_FEISHU_APP_SECRET'))?.value === secret && (await credentials?.resolve('LONGTASK_RELAY_NOTIFY_WEBHOOK'))?.value === hook, 'the Host credential service holds both')
+  const patched = readFileSync(join(kit.run, 'home', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
+  check(!patched.includes(secret) && !patched.includes('live-token-4711'), 'no plaintext secret in the profile patch', patched)
+  check(kit.ctx.get('relay') === relay && engine.config.feishuAppSecret === secret, 'the plugin was not restarted and the sender has the value')
+  await kit.panel('saveConfig', { ...saved.config, notifyWebhook: '' }, saved.revision).catch(error => log('could not clear the webhook', error.message))
 
   // 2. The cap stops the final review; raising it from its to-do takes the budget item away without a restart.
   const stopped = await waitFor(() => chainOf(kit, chainId)?.pausedBy === 'review-failed', 'the final review stopped', 90000)
