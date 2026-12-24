@@ -4089,16 +4089,17 @@ check('headState survives a chain whose current session is not loaded', () => {
 
 // --- cluster mode: host half ---
 
-check('cluster config: maxClusterSessions and clusterGoals defaults and validation', () => {
+check('cluster config: maxClusterSessions defaults and validation; the deprecated clusterGoals is accepted and ignored', () => {
   const defaults = resolveConfig({})
   assert.equal(defaults.maxClusterSessions, 4)
-  assert.equal(defaults.clusterGoals, true)
   assert.equal(resolveConfig({ maxClusterSessions: 12 }).maxClusterSessions, 12)
-  assert.equal(resolveConfig({ clusterGoals: false }).clusterGoals, false)
   assert.throws(() => resolveConfig({ maxClusterSessions: 0 }), /maxClusterSessions must be an integer from 1 to 12/)
   assert.throws(() => resolveConfig({ maxClusterSessions: 13 }), /maxClusterSessions must be an integer from 1 to 12/)
   assert.throws(() => resolveConfig({ maxClusterSessions: 2.5 }), /maxClusterSessions/)
-  assert.throws(() => resolveConfig({ clusterGoals: 'yes' }), /clusterGoals must be a boolean/)
+  // X10 (U03c): clusterGoals is no longer read; an old profile that still holds it loads, whatever its value.
+  assert.equal('clusterGoals' in defaults, false)
+  assert.equal(resolveConfig({ clusterGoals: false }).clusterGoals, undefined)
+  assert.doesNotThrow(() => resolveConfig({ clusterGoals: 'yes' }))
 })
 
 check('store: files and dependsOn survive write, read and appendFeatures; malformed ones are dropped', () => {
