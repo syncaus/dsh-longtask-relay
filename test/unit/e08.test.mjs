@@ -5,8 +5,10 @@
 // before any reviewer opens.
 // E08a (M05): a chain that is done is no longer billed, and its cap no longer stops the user's chat in its session.
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
-import { chainWorld, settle, texts } from './relay-world.mjs'
+import { chainWorld, settle, texts, uncaught } from './relay-world.mjs'
 
 /** Wait for the trial verify run the freeze started, then run s1 until idle. */
 async function ready(world) {
@@ -150,4 +152,34 @@ test('M05: a done chain is not billed, and its cap does not stop the user chatti
   assert.equal(world.chain().tokens ?? 0, tokens, 'the chain is not billed after it is done')
   assert.equal(audit(world, 'chain.budget-stopped').length, 0)
   assert.equal(world.chain().blocker ?? null, null)
+})
+
+// E08b (P32): billing that cannot write (a tampered chain, a disk error) runs in microtasks and timers nobody waits for;
+// DSH exits on an uncaught error there, so it only warns, and the usage is not lost: the next sample after the human
+// resolves the tamper charges the growth (the plugin keeps the session's cumulative high-water mark).
+test('P32: features.json edited by hand while the head works, then its turn ends: no uncaught error, and the usage counts once the tamper is resolved', async (t) => {
+  const world = await chainWorld({ config: { cooldownMs: 0 } })
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const before = world.chain().tokens ?? 0
+  world.host.say('s1', 'go on')
+  world.meter.add('s1', 700)
+  world.drive.step({ text: 'working' })
+  const path = join(world.dir, 'features.json')
+  const doc = JSON.parse(readFileSync(path, 'utf8'))
+  doc.features[0].title = 'retitled by hand'
+  writeFileSync(path, JSON.stringify(doc, null, 2))
+  const seen = await uncaught(async () => {
+    world.meter.add('s1', 300)
+    world.drive.step({ text: 'still working' })
+    await world.drive.endTurn()
+    await settle(3)
+    world.engine.flushPendingUsage()
+  })
+  assert.deepEqual(seen.map(error => error.message), [], 'the host would have exited')
+  assert.deepEqual(world.engine.guard.tamperOf(world.chainId)?.files, ['features.json'], 'the panel shows the tamper')
+  world.engine.resolveTamper({ chainId: world.chainId, action: 'restore' })
+  world.meter.add('s1', 10)
+  world.engine.noteUsage('s1', { breakdown: world.meter.usage.get('s1') })
+  assert.equal((world.chain().tokens ?? 0) - before, 1010, 'what the session used while the chain was locked is charged after')
 })
