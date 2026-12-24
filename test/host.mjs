@@ -470,8 +470,8 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
     /** Publish a root service held back at the start (`hold`). */
     publish(name) { held.delete(name) },
     /** Make a session and load it, as opening it in the app does. */
-    open({ id = `session-${randomUUID()}`, cwd = process.cwd(), origin, preset } = {}) {
-      if (!stored.has(id)) stored.set(id, { header: { id, cwd, ...(origin === undefined ? {} : { origin }), ...(preset === undefined ? {} : { preset }) }, events: [], roundsStarted: 0, activation: 'disarmed' })
+    open({ id = `session-${randomUUID()}`, cwd = process.cwd(), origin, parentSession, preset } = {}) {
+      if (!stored.has(id)) stored.set(id, { header: { id, cwd, ...(origin === undefined ? {} : { origin }), ...(parentSession === undefined ? {} : { parentSession }), ...(preset === undefined ? {} : { preset }) }, events: [], roundsStarted: 0, activation: 'disarmed' })
       return load(id)
     },
     /** The test's handle on a loaded session; undefined when it is not loaded. */

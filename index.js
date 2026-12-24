@@ -10,6 +10,7 @@ import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
 import { relaySessionProjection, relayUsageProjection } from './lib/projection.js'
+import { unpricedCapIssue } from './lib/pricing.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
@@ -41,6 +42,9 @@ export function apply(ctx, config) {
   } catch { /* an installation without a readable manifest notes no version */ }
   const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  // M09: a profile edited by hand can still carry an unpriced CNY cap; say so in the log the host keeps.
+  const unpriced = unpricedCapIssue(resolved)
+  if (unpriced !== undefined) engine.warn(unpriced)
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
   /** Read DSH's replay-aware cumulative token usage for one session, if available. */
@@ -66,8 +70,8 @@ export function apply(ctx, config) {
     try {
       const report = readUsage(session)
       if (report === null) return
-      if (immediate) engine.noteUsage(session.id, report)
-      else engine.queueUsage(session.id, report)
+      if (immediate) engine.noteUsage(session.id, { ...report, session })
+      else engine.queueUsage(session.id, { ...report, session })
     } catch (error) {
       engine.warn(`could not record token usage for ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
     }

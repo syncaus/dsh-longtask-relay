@@ -9,6 +9,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { chainWorld, settle, texts, uncaught } from './relay-world.mjs'
+import { estimatedChainCostNano, isDeepSeekOffPeak, unpricedCapIssue } from '../../lib/pricing.js'
+import { relayUsageProjection } from '../../lib/projection.js'
 
 /** Wait for the trial verify run the freeze started, then run s1 until idle. */
 async function ready(world) {
@@ -182,4 +184,114 @@ test('P32: features.json edited by hand while the head works, then its turn ends
   world.meter.add('s1', 10)
   world.engine.noteUsage('s1', { breakdown: world.meter.usage.get('s1') })
   assert.equal((world.chain().tokens ?? 0) - before, 1010, 'what the session used while the chain was locked is charged after')
+})
+
+// E08b (M09): a CNY cap with every rate at 0 never stops anything (every estimate is ¥0); saving it is refused with why.
+test('M09: saving a CNY cap while all three rates are 0 is refused with the reason; a priced cap saves', async (t) => {
+  let edited = null
+  const configEditor = { entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (entry, build) => { edited = build(entry) } }
+  const world = await chainWorld({ services: { configEditor } })
+  t.after(() => world.host.dispose())
+  await assert.rejects(world.host.remote.saveConfig({ maxChainCostCny: 2 }), /maxChainCostCny[\s\S]*单价都是 0/)
+  assert.equal(edited, null, 'nothing was written to the profile')
+  const saved = await world.host.remote.saveConfig({ maxChainCostCny: 2, outputCnyPerMillion: 8 })
+  assert.equal(saved.config.maxChainCostCny, 2)
+  assert.equal(edited.maxChainCostCny, 2)
+  assert.equal(unpricedCapIssue({ maxChainCostCny: 0 }), undefined, 'no cap, nothing to say')
+})
+
+test('M09: a profile edited by hand to an unpriced CNY cap warns when the plugin starts', async (t) => {
+  const world = await chainWorld({ config: { maxChainCostCny: 2 } })
+  t.after(() => world.host.dispose())
+  assert.ok(world.host.warnings.some(line => /maxChainCostCny[\s\S]*单价都是 0/.test(line)), JSON.stringify(world.host.warnings))
+})
+
+// E08b (M10): a native subagent a chain session opens (DSH writes origin 'subagent' and parentSession into its header)
+// is billed to that chain, and stops with it at the cap.
+test('M10: a subagent the head opened is billed to the chain, and is cancelled with the head at the cap', async (t) => {
+  const world = await chainWorld({ config: { maxChainTokens: 1_000_000, cooldownMs: 0 } })
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const before = world.chain().tokens ?? 0
+  const sub = world.host.open({ id: 'sub1', cwd: world.cwd, origin: 'subagent', parentSession: 's1' })
+  const grand = world.host.open({ id: 'sub2', cwd: world.cwd, origin: 'subagent', parentSession: 'sub1' })
+  world.host.say('sub1', 'read the docs')
+  sub.step({ text: 'reading' })
+  world.meter.add('sub1', 4000)
+  await sub.endTurn()
+  await settle(3)
+  assert.equal((world.chain().tokens ?? 0) - before, 4000, 'the subagent turn is on the chain')
+  assert.equal(world.chain().tokenMarks?.sub1?.tokens, 4000)
+  // At the cap: the head, its subagent and the subagent's own subagent all stop.
+  raise(world, (world.chain().tokens ?? 0) + 1000)
+  world.host.say('s1', 'go on')
+  world.drive.step({ text: 'working' })
+  world.host.say('sub1', 'more')
+  sub.step({ text: 'more' })
+  world.host.say('sub2', 'deeper')
+  grand.step({ text: 'deeper' })
+  world.meter.add('sub2', 5000)
+  world.engine.noteUsage('sub2', { breakdown: world.meter.usage.get('sub2'), session: grand.agent.session })
+  await settle(3)
+  assert.deepEqual([world.drive, sub, grand].map(drive => drive.agent.status), ['idle', 'idle', 'idle'])
+  assert.deepEqual(audit(world, 'chain.budget-stopped').at(-1)?.detail.sessions.toSorted(), ['s1', 'sub1', 'sub2'])
+  assert.equal(world.chain().blocker?.budget, true)
+})
+
+test('M10: a subagent of a session outside every chain is not billed', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const before = world.chain().tokens ?? 0
+  world.host.open({ id: 'loose', cwd: world.cwd })
+  const sub = world.host.open({ id: 'sub9', cwd: world.cwd, origin: 'subagent', parentSession: 'loose' })
+  world.meter.add('sub9', 4000)
+  world.engine.noteUsage('sub9', { breakdown: world.meter.usage.get('sub9'), session: sub.agent.session })
+  assert.equal(world.chain().tokens ?? 0, before)
+})
+
+/** Beijing wall-clock time as epoch ms. */
+const beijing = text => Date.parse(`${text}+08:00`)
+
+/** Fold events through the plugin's relayUsage projection and return its wire view. */
+function relayUsageView(events) {
+  const projection = relayUsageProjection()
+  let state = projection.init()
+  for (const event of events) state = projection.apply(state, event)
+  return projection.wire.view(state)
+}
+
+// E08b (L15): the summary request of a context compaction (DSH logs its usage on compaction/summary; tokenUsage
+// folds only assistant settlements) is counted in tokens and cost.
+test('L15: a compaction summary request is counted in the chain tokens and priced at its time and route', async (t) => {
+  const usage = (inputTokens, outputTokens) => ({ inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 })
+  const view = relayUsageView([
+    { type: 'step/start', time: beijing('2026-12-28T10:00:00'), data: { turn: 1, step: 1 } },
+    { type: 'assistant/message', time: beijing('2026-12-28T10:00:05'), data: { turn: 1, step: 1, usage: usage(1000, 100), message: { source: { provider: 'deepseek-official' } } } },
+    { type: 'compaction/summary', time: beijing('2026-12-28T03:00:00'), data: { compactionId: 'c1', provider: 'deepseek-official', model: 'm', summary: [], usage: usage(20000, 2000) } },
+  ])
+  assert.deepEqual(view.full, { uncached: 1000, cached: 0, cacheWrite: 0, output: 100 })
+  assert.deepEqual(view.offPeak, { uncached: 20000, cached: 0, cacheWrite: 0, output: 2000 }, 'a night compaction on the official route is off-peak')
+  assert.deepEqual(view.compacted, { uncached: 20000, cached: 0, cacheWrite: 0, output: 2000 })
+  // The session's tokenUsage (DSH) has only the assistant settlement; the chain gets both.
+  const world = await chainWorld({ config: { cooldownMs: 0, outputCnyPerMillion: 1000, maxChainCostCny: 1000 } })
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const before = world.chain().tokens ?? 0
+  const mark = world.chain().tokenMarks?.s1 ?? {}
+  const breakdown = { uncachedInputTokens: (mark.uncached ?? 0) + 1000, outputTokens: (mark.output ?? 0) + 100, cacheReadTokens: mark.cached ?? 0, cacheWriteTokens: mark.cacheWrite ?? 0 }
+  world.engine.noteUsage('s1', { breakdown, billing: view })
+  assert.equal((world.chain().tokens ?? 0) - before, 1100 + 22000, 'the compaction tokens are on the chain')
+  // ¥1000 per million output tokens: 100 at full rate (¥0.10) and 2000 off-peak at half (¥1.00).
+  assert.equal(estimatedChainCostNano(world.chain(), world.engine.config), 1.1e9)
+})
+
+// E08b (L14): a year without a holiday table still follows the weekend and the working hours.
+test('L14: without a holiday table (2028) a weekday night is off-peak, its working hours peak, its weekend off-peak', () => {
+  assert.equal(isDeepSeekOffPeak(beijing('2028-03-01T03:00:00')), true, 'Wednesday 03:00')
+  assert.equal(isDeepSeekOffPeak(beijing('2028-03-01T12:30:00')), true, 'Wednesday lunch')
+  assert.equal(isDeepSeekOffPeak(beijing('2028-03-01T10:00:00')), false, 'Wednesday 10:00')
+  assert.equal(isDeepSeekOffPeak(beijing('2028-03-04T10:00:00')), true, 'Saturday 10:00')
+  assert.equal(isDeepSeekOffPeak(beijing('2026-10-01T10:00:00')), true, 'a listed holiday (2026) is off-peak all day')
+  assert.equal(isDeepSeekOffPeak(beijing('2026-12-28T10:00:00')), false, 'a 2026 working day at 10:00')
 })
