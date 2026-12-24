@@ -38,7 +38,7 @@ const WORKFLOW_SECTION = 'kadda-rules:workflow'
 const RULES_ORDER = 100
 const WORKFLOW_ORDER = 110
 
-const PREAMBLE = '以下为用户全局工作规则，适用于所有会话。项目自己的 AGENTS.md 等项目级指令文件与它冲突时以项目为准。'
+const PREAMBLE = '以下为用户全局工作规则，适用于所有会话。用户本轮明确要求优先于本规则与项目指令；项目自己的 AGENTS.md 等项目级指令文件与本规则冲突时以项目为准。'
 
 /** Tools that change files; `str_replace_editor` only when it is not viewing. */
 const MUTATING_TOOLS = new Set(['edit', 'write', 'apply_patch', 'str_replace_editor'])
@@ -109,8 +109,8 @@ function rulesText() {
 }
 
 /**
- * Read the workflow text once; it ships with the package and never changes
- * at runtime, which keeps the section byte-stable across requests.
+ * Read the workflow text for the current assembly. It is a small bundled
+ * file; re-reading keeps edits live without restarting the host.
  * @returns the workflow text, or a visible notice when the file is missing.
  */
 function readWorkflow() {
@@ -168,16 +168,19 @@ function isMutation(exec) {
   return !(exec.name === 'str_replace_editor' && exec.arguments?.command === 'view')
 }
 
-const KICKOFF = task => `按「开发流程」走完整六个阶段处理下面的任务。现在是阶段 1（探索）和阶段 2（计划）：只读代码，不改文件；计划每步带能独立跑的验证判据，用 exit_plan_mode 提交。
+const KICKOFF = (task, planMode) => `按「开发流程」走完整六个阶段处理下面的任务。现在是阶段 1（探索）和阶段 2（计划）：只读代码，不改文件；计划每步带能独立跑的验证判据。${planMode
+  ? '用 exit_plan_mode 提交完整 Markdown 计划（必须以 # 一级标题开头），等待批准后再动手。'
+  : '本会话没有计划模式：把计划写在回复里，写完直接按计划继续执行。'}
 
 任务：${task}`
 
 const VERIFY = extra => `进入「开发流程」阶段 4（验证）。针对本会话到目前为止的全部改动：
 1. 列出每一步的验证判据，逐条实际运行（编译、测试、从真实入口触发），贴关键输出。
 2. 报「测试通过」前核对用例真跑了：通过数、SKIP 数是否符合预期。
-3. 没跑通或跑不了的，写明卡在哪、缺什么，不写「完成」。${extra === '' ? '' : `\n\n补充要求：${extra}`}`
+3. 没跑通或跑不了的，写明卡在哪、缺什么，不写「完成」。
+4. 涉及代码行为或验证状态的结论标证据等级（实跑 / 替身实跑 / 仅单测 / 仅读码 / 未验证）。${extra === '' ? '' : `\n\n补充要求：${extra}`}`
 
-const REVIEW = extra => `进入「开发流程」阶段 5（审查）。先用 git diff 取得本次全部改动，然后做 3 轮逻辑审查，每轮各看一项：① 条件判断；② 边界处理；③ 数据流转。改动超过一两个文件时，交给 subagent 独立审：只给它 diff 和原始需求，不给你的结论。
+const REVIEW = extra => `进入「开发流程」阶段 5（审查）。先读 ${join(BUNDLED_GUIDES, 'review-checklist.md')} 全文，按清单逐项过并标证据等级。然后用 git diff 取得本次全部改动，做 3 轮逻辑审查，每轮各看一项：① 条件判断；② 边界处理；③ 数据流转。改动超过一两个文件时，交给 subagent 独立审：只给它 diff 和原始需求，不给你的结论。
 逐轮报告发现；有问题就修，修完重新验证被改到的部分。${extra === '' ? '' : `\n\n补充要求：${extra}`}`
 
 /**
@@ -198,12 +201,11 @@ export function apply(ctx, config = {}) {
     text: rulesText,
   })
   if (enabled('workflow')) {
-    const workflow = readWorkflow()
     ctx.systemPrompt.section({
       name: WORKFLOW_SECTION,
       order: WORKFLOW_ORDER,
       interpolate: false,
-      text: workflow,
+      text: readWorkflow,
     })
   }
 
@@ -224,7 +226,15 @@ export function apply(ctx, config = {}) {
   // resumed after a restart is unknown until its mode next changes; the plan
   // gate stays open for it.
   ctx.on('session/event', (session, event) => {
-    if (event?.type === 'plan/mode') stateOf(session).plan = event.data?.active === true
+    const state = stateOf(session)
+    if (event?.type === 'plan/mode') state.plan = event.data?.active === true
+    else if (event?.type === 'turn/start') {
+      state.openTodos = 0
+      state.dirty = false
+    }
+    else if (event?.type === 'todo/write' && Array.isArray(event.data?.todos)) {
+      state.openTodos = event.data.todos.filter(todo => todo?.status !== 'completed').length
+    }
   })
 
   ctx.on('tools/result', (exec, result) => {
@@ -236,9 +246,6 @@ export function apply(ctx, config = {}) {
     if (isMutation(exec)) {
       if (result?.isError !== true) state.dirty = true
     } else if (RUNNING_TOOLS.has(exec.name)) state.dirty = false
-    else if (exec.name === 'todo_write' && Array.isArray(exec.arguments?.todos)) {
-      state.openTodos = exec.arguments.todos.filter(todo => todo?.status !== 'completed').length
-    }
   })
 
   // ---- layer 3: gates ----
@@ -293,11 +300,11 @@ export function apply(ctx, config = {}) {
           if (task === '') return { kind: 'error', text: '用法：/dev <任务描述>' }
           const plan = commands.find(invocation.agent, 'plan')
           if (plan === undefined) {
-            invocation.agent.steer(message(KICKOFF(task)))
+            invocation.agent.steer(message(KICKOFF(task, false)))
             return { kind: 'success', text: '已按开发流程开始（本会话没有计划模式，计划以文字给出）。' }
           }
           // Reuse `/plan <message>`: it enters plan mode, then steers the message.
-          const result = await plan.handler({ ...invocation, rawInput: ` ${KICKOFF(task)}`, attachments: [] })
+          const result = await plan.handler({ ...invocation, rawInput: ` ${KICKOFF(task, true)}`, attachments: [] })
           return result.kind === 'error'
             ? result
             : { kind: 'success', text: '已进入计划模式，按开发流程开始：先探索，再提交计划。' }
