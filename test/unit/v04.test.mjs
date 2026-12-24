@@ -106,3 +106,48 @@ test('M31: a verify command that only reads file text is capped at smoke and the
   assert.deepEqual(result.coverageCapped, [{ id: 'F1', reason: 'text-only' }])
   assert.match(result.coverageCappedNote, /^text-only: /)
 })
+
+test('L11: the CI gap check reads every line of a multi-line run: and each part of a line', async () => {
+  const { ciGaps } = await import('../../lib/verify.js')
+  const cwd = tmp('relay-ci-')
+  fs.mkdirSync(join(cwd, '.github', 'workflows'), { recursive: true })
+  writeFileSync(join(cwd, '.github', 'workflows', 'ci.yml'), [
+    'on: push',
+    'jobs:',
+    '  test:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: actions/checkout@v4',
+    '      - name: lint after install',
+    '        run: |',
+    '          npm ci',
+    '          npm run lint',
+    '      - name: types',
+    '        run: npm ci && npm run typecheck',
+    '      - name: tests',
+    '        run: npm test',
+    '',
+  ].join('\n'))
+  const gaps = ciGaps(cwd, ['npm test'])
+  assert.deepEqual(gaps.map(gap => gap.step), ['lint after install', 'types'])
+})
+
+test('M30: relay_start with a relative cwd builds the chain under the session\'s folder', async () => {
+  const world = gitWorld({ files: { 'apps/web/index.js': '1\n' } })
+  const { registerTools } = await import('../../lib/tools.js')
+  const registered = new Map()
+  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  const agent = {
+    id: 'session-m30',
+    session: { id: 'session-m30', header: { cwd: world.root }, events: [] },
+    status: 'idle',
+    inbox: { nextTurn: [], nextStep: [] },
+    followup() {}, inject() {}, steer() {},
+  }
+  const started = await registered.get('relay_start').execute({ objective: 'web work', cwd: 'apps/web' }, { agent })
+  assert.equal(started.ok, true, JSON.stringify(started))
+  const chain = world.engine.chainIndex.entries().map(entry => world.engine.storeFor(entry.truthDir).readChain(started.chainId)).find(Boolean)
+  assert.equal(fs.realpathSync(chain.cwd), fs.realpathSync(join(world.root, 'apps', 'web')))
+  assert.ok(existsSync(join(world.root, 'apps', 'web', '.relay', started.chainId)), 'the truth directory is under the session\'s folder')
+  assert.ok(!existsSync(join(process.cwd(), 'apps', 'web')), 'nothing is built under the host process\'s folder')
+})
