@@ -42,8 +42,10 @@ class GoalError extends Error {
  * @param {Map} [options.store] - session data kept across {@link restart}.
  * @param {Array<string>} [options.hold] - root services DSH publishes only after the plugin started (the real host may
  *   publish sessionController and subagents late); `host.publish(name)` publishes one.
+ * @param {boolean} [options.strictStatus] - P43: also refuse a session append made while the agent's status change is
+ *   being published (as when DSH publishes it from inside one of the session's events).
  */
-export function createHost({ plugin, config, services: extra = {}, home, store, hold = [] } = {}) {
+export function createHost({ plugin, config, services: extra = {}, home, store, hold = [], strictStatus = false } = {}) {
   const held = new Set(hold)
   home ??= mkdtempSync(join(tmpdir(), 'relay-host-home-'))
   process.env.DSH_HOME = home
@@ -100,8 +102,10 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       id,
       header: data.header,
       events: data.events,
+      /** strictStatus: set while the agent's status change is published. */
+      statusPublishing: false,
       append(event) {
-        if (publishing) throw new Error(REENTER)
+        if (publishing || session.statusPublishing) throw new Error(REENTER)
         const entry = { seq: data.events.length + 1, at: new Date().toISOString(), ...event }
         data.events.push(entry)
         publishing = true
@@ -181,7 +185,12 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
     const setStatus = (next) => {
       if (status === next) return
       status = next
-      emit('agent/status', { agent, status })
+      if (strictStatus) session.statusPublishing = true
+      try {
+        emit('agent/status', { agent, status })
+      } finally {
+        session.statusPublishing = false
+      }
       if (next === 'idle') {
         const waiters = idleWaiters
         idleWaiters = []

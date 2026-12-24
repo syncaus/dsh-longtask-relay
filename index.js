@@ -173,9 +173,12 @@ export function apply(ctx, config) {
       if (status !== 'idle') return
       noteUsage(agent.session, { immediate: true })
       // Notices that arrived while the session was working are delivered together as one turn.
-      engine.flushNotices(agent.id)
-      void engine.evaluate(agent).catch((error) => {
-        engine.warn(`supervisor failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+      // P43: after the status change is published, not from inside it, so DSH does not refuse the delivery.
+      afterEvent(agent, () => {
+        engine.flushNotices(agent.id)
+        void engine.evaluate(agent).catch((error) => {
+          engine.warn(`supervisor failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+        })
       })
     })
 
