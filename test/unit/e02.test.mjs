@@ -49,6 +49,12 @@ test('H06: a wrap-up DSH refuses is not recorded as sent, spends no cooldown, an
   const world = await chainWorld()
   t.after(() => world.host.dispose())
   await drain(world)
+  // The trial verify run the freeze started tells the head its commands already pass and starts a turn; on a slow
+  // machine that lands inside the retry window below, where a running head is not judged until its next step.
+  for (const at = Date.now(); Date.now() - at < 30000 && world.chain().greenBeforeWork == null;) await new Promise(resolve => setTimeout(resolve, 50))
+  assert.notEqual(world.chain().greenBeforeWork ?? null, null, 'the trial verify run settled')
+  await settle(3)
+  await drain(world)
   const agent = world.drive.agent
   const followup = agent.followup
   let refused = 0
