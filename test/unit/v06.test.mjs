@@ -543,3 +543,18 @@ test('H15 (V06c): one Feishu connection and one card for two DSH processes; a pr
   const { store } = first.host.engine.findChain(first.chainId)
   assert.ok(store.readAudit(first.chainId, 1000).some(record => record.kind === 'approval.remote' && record.detail?.by === 'feishu:ou_owner'), 'the grant is not in the chain audit')
 })
+
+test('H15 P35: a DSH with Feishu off does not hold the Feishu duty; the DSH started later with Feishu set takes it and connects', async (t) => {
+  const sdk = fakeFeishu()
+  const first = await firstHost()
+  const second = secondHost(first.host)
+  const home = join(first.host.home, 'longtask-relay')
+  const set = engine => Object.assign(Object.create(engine), { config: { ...engine.config, feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' } })
+  // Started first, Feishu not set there.
+  const off = startFeishuWatch({}, first.host.engine, first.host.remote, home, { loadSdk: async () => sdk })
+  const on = startFeishuWatch({}, set(second.engine), second.remote, home, { loadSdk: async () => sdk })
+  t.after(() => { on.dispose(); off.dispose(); first.host.dispose(); second.dispose() })
+  await on.sync()
+  assert.equal(dutyHolder(first.host.home, 'feishu-'), second.engine.claims.instance, 'the DSH with Feishu set does not hold the duty')
+  assert.equal(sdk.started, 1, 'the DSH with Feishu set did not connect')
+})
