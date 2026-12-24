@@ -1,6 +1,8 @@
 // E03 (H02, M18): a head with nothing of its own to do pauses its goal instead of spending rounds, and goes on once what
 // it waits for comes; a session that pauses its own chain stops its goal too.
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { chainWorld, feature, settle } from './relay-world.mjs'
 
@@ -129,4 +131,49 @@ test('M18: a session that pauses its own chain stops its goal; resuming the chai
   const resumed = await world.host.callTool('s1', 'relay_control', { action: 'resume' })
   assert.notEqual(resumed.ok, false, JSON.stringify(resumed))
   assert.equal(goalOf(world).phase, 'active', 'the goal goes on with the chain')
+})
+
+/** The goal round driver runs s1 until DSH blocks its goal on the round limit. */
+async function spendRounds(world) {
+  for (let at = 0; at < 10 && world.host.goalRound('s1'); at += 1) await drain(world)
+  await settle(3)
+  assert.equal(goalOf(world).blockedReason?.code, 'round-limit', 'the goal ran out of rounds')
+}
+
+const fresh = world => writeFileSync(join(world.dir, 'HANDOFF.md'), '<!-- relay:state -->\nnext action: go on with F001\nverification commands: node check.js\n<!-- /relay:state -->\n')
+
+test('H02: a head out of goal rounds with work left is handed off at once, with no blocker and no false record', async (t) => {
+  const world = await chainWorld({ config: { goalRoundsPerHandoff: 2 } })
+  t.after(() => world.host.dispose())
+  await drain(world)
+  fresh(world)
+  await spendRounds(world)
+  for (let at = 0; at < 30 && world.chain().currentSessionId === 's1'; at += 1) await new Promise(resolve => setTimeout(resolve, 100))
+  assert.notEqual(world.chain().currentSessionId, 's1', 'the chain went to a successor')
+  assert.equal(world.chain().blocker ?? null, null, 'no blocker')
+  assert.notEqual(world.chain().status, 'paused')
+  assert.doesNotMatch(readFileSync(join(world.dir, 'decisions.md'), 'utf8'), /blocked \(external/, 'decisions.md holds no false record')
+  assert.equal(world.engine.audit(world.chainId, 200).filter(record => record.kind === 'supervisor.decision' && record.detail?.reason === 'goal-blocked').length, 0)
+})
+
+test('H02: with automatic handoff off, a head out of rounds leaves one to-do that says how to go on; a question to it hands nothing off', async (t) => {
+  const world = await chainWorld({ config: { goalRoundsPerHandoff: 2, autoHandoff: false } })
+  t.after(() => world.host.dispose())
+  await drain(world)
+  fresh(world)
+  await spendRounds(world)
+  await idleLook(world)
+  const blocker = world.chain().blocker
+  assert.match(blocker?.action ?? '', /立即交接/, 'the to-do names the panel action that moves the chain')
+  assert.doesNotMatch(blocker.action, /Resume or clear the goal/, 'not an action DSH refuses')
+  world.host.say('s1', 'what are you doing?')
+  await idleLook(world)
+  assert.equal(world.chain().currentSessionId, 's1', 'a question hands nothing off')
+  const handed = await world.engine.handoffNow({ chainId: world.chainId })
+  assert.notEqual(handed?.ok, false, JSON.stringify(handed))
+  assert.notEqual(world.chain().currentSessionId, 's1', 'doing what it says moves the chain')
+  const successor = world.host.drive(world.chain().currentSessionId)
+  await world.engine.evaluate(successor.agent)
+  await settle(2)
+  assert.equal(world.chain().blocker ?? null, null, 'the to-do went with the handoff')
 })
