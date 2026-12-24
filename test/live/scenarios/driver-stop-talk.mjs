@@ -57,7 +57,9 @@ export default async (kit) => {
   const pressed = kit.panel('continueWorker', chainId, workerId)
   log('continueWorker', JSON.stringify(pressed))
   check(pressed?.sent === true, 'the panel\'s 「继续」 reaches the worker', pressed)
-  check(await waitFor(() => resumed(workerId) > 0, 'the worker\'s goal goes on', 40000), 'once that turn is over the worker\'s goal goes on', kit.goal(worker))
+  // E04b: 「继续」 resumes the worker's goal at the press (why "continue"), not only after that turn (why "talk").
+  const goesOn = () => resumed(workerId) > 0 || auditLines(kit, chainId, 400).some(line => line.startsWith('goal.resumed') && line.includes(workerId) && line.includes('"why":"continue"'))
+  check(await waitFor(goesOn, 'the worker\'s goal goes on', 40000), 'the worker\'s goal goes on', kit.goal(worker))
   const later = Date.now()
   check(await waitFor(() => requests('worker', later).some(isRound), 'a goal round of the worker', 30000), 'the worker works on in goal rounds')
   log('done', chainOf(kit, chainId).status)
