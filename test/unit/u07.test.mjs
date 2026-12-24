@@ -296,7 +296,7 @@ function settingsTexts(lang) {
   dict = lang === 'en' ? client.ALL_STRINGS_EN : undefined
   client.cache().value = { wrapupRatio: 0.5, handoffRatio: 0.7, workerApproval: 'inherit' }
   client.cache().editable = true
-  return [...textsOf(client.rpSettingsPage({})), ...textsOf({ type: client.PluginConfigCard, props: {}, children: [] })]
+  return { page: textsOf(client.rpSettingsPage({})), card: textsOf({ type: client.PluginConfigCard, props: { view: 'page' }, children: [] }) }
 }
 
 test('L19 中英两套界面文案的键一致（含设置页每个分组、字段名和说明）', () => {
@@ -311,10 +311,14 @@ test('L19 中英两套界面文案的键一致（含设置页每个分组、字�
 
 test('L19 英文界面里设置页（设置页与插件页的设置卡）没有中文', () => {
   const english = settingsTexts('en')
-  assert.ok(english.includes('Wrap-up ratio') && english.includes('Budget and notifications'), 'the settings form was rendered in English')
-  assert.deepEqual(english.filter(text => CJK.test(text)), [])
+  for (const [where, texts] of Object.entries(english)) {
+    assert.ok(texts.includes('Wrap-up ratio') && texts.includes('Budget and notifications') && texts.includes('Check interval (ms)'), `the ${where} was rendered in English`)
+    assert.deepEqual(texts.filter(text => CJK.test(text)), [], `Chinese on the English ${where}`)
+  }
   const chinese = settingsTexts('zh')
-  assert.ok(chinese.includes('收尾比例') && chinese.includes('预算与通知'), 'the Chinese interface keeps its Chinese labels')
+  for (const [where, texts] of Object.entries(chinese)) {
+    assert.ok(texts.includes('收尾比例') && texts.includes('预算与通知'), `the Chinese ${where} keeps its Chinese labels`)
+  }
 })
 
 // ---- L20 ------------------------------------------------------------------------------------------------------------

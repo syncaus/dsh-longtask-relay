@@ -279,6 +279,7 @@ function boot(options = {}) {
     uiWorkspace: { openSession: sessionId => { env.opened = sessionId } },
     remote: undefined,
     get: () => undefined,
+    effect: (fn) => { fn() },
     inject: (_deps, callback) => { callback(context) },
   }
   const sandbox = {
