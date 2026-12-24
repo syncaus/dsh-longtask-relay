@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { brief, chainOf, feature, firstText, lastText, startChain } from '../lib.mjs'
+import { brief, chainOf, feature, firstText, startChain } from '../lib.mjs'
 
 export const sources = ['M11']
 export const config = { requireCommandApproval: false, featureReview: false, independentReview: false }
@@ -25,7 +25,9 @@ export default async (kit) => {
   const isSuccessor = body => /<relay_handoff>/.test(firstText(kit, body))
   const isHead = body => /HEAD-SESSION/.test(firstText(kit, body)) && !isSub(body) && !isWorker(body) && !isSuccessor(body)
   const results = {}
-  const keep = name => (body) => { results[name] = lastText(kit, body); log(name, results[name].replace(/\s+/g, ' ').slice(0, 240)) }
+  // Everything after the model's last step: a tool list change can append its own notices after the tool result.
+  const sinceStep = body => body.messages.slice(body.messages.findLastIndex(message => message.role === 'assistant') + 1).map(message => kit.textOf(message.content)).join('\n')
+  const keep = name => (body) => { results[name] = sinceStep(body); log(name, results[name].replace(/\s+/g, ' ').slice(0, 240)) }
   const done = { text: 'done for this turn' }
   model.fallback = () => done
   model.delay = 100
