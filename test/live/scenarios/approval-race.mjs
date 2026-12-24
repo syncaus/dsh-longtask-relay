@@ -40,7 +40,7 @@ function fakeFeishu() {
     WSClient: class { start() { return Promise.resolve() } close() {} getConnectionStatus() { return { state: box.state } } },
   }
   const buttons = card => card.body.elements.flatMap(element => element.tag === 'form' ? element.elements : [element]).filter(element => element.tag === 'button')
-  box.button = (index, label) => buttons(box.cards[index]).find(element => element.text?.content === label)
+  box.button = (index, label) => (box.cards[index] === undefined ? undefined : buttons(box.cards[index]).find(element => element.text?.content === label))
   box.cardOf = marker => box.cards.findIndex(card => JSON.stringify(card).includes(marker) && buttons(card).some(element => element.text?.content === '拒绝'))
   box.press = (index, label) => {
     const button = box.button(index, label)
