@@ -1,0 +1,95 @@
+// V04 (review of 1.15.0): approvals, seals and script reads hold up (L05, L07, L10, L11, M30, M31).
+import { gitWorld, tmp } from './verify-world.mjs'
+import assert from 'node:assert/strict'
+import fs, { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import { SealStore } from '../../lib/seals.js'
+import { ChainFingerprints } from '../../lib/fingerprints.js'
+import { dshHome } from '../../lib/home.js'
+
+const CHAIN = 'chain-11111111-2222-4333-8444-555555555555'
+
+test('L05: a corrupt seal is not sealed again silently: the tamper record and approvals stay, the chain waits for a human', () => {
+  const seals = new SealStore(tmp('relay-seals-'))
+  seals.update(CHAIN, (entry) => {
+    entry.approvedCommands = { 'npm test': ['F1'] }
+    entry.tamper = { detectedAt: '2026-12-01T00:00:00.000Z', files: ['features.json'] }
+  })
+  writeFileSync(seals.file(CHAIN), '{"version":1,"chainId":"chain-1111')
+  seals.cache.clear()
+  const entry = seals.get(CHAIN)
+  assert.ok(entry !== undefined, 'the seal is not read as missing')
+  assert.deepEqual(entry.approvedCommands, { 'npm test': ['F1'] }, 'approvals are kept')
+  assert.deepEqual(entry.tamper.files, ['features.json'], 'the tamper record is kept')
+  assert.equal(entry.tamper.sealDamaged.restored, true)
+  assert.ok(existsSync(entry.tamper.sealDamaged.kept), 'the damaged file is kept aside for a look')
+  assert.ok(readdirSync(seals.dir).some(name => name.includes('.corrupt-')))
+})
+
+test('L05: a corrupt seal with no good copy still holds the chain for a human', () => {
+  const seals = new SealStore(tmp('relay-seals-'))
+  fs.mkdirSync(seals.dir, { recursive: true })
+  writeFileSync(seals.file(CHAIN), 'not json')
+  const entry = seals.get(CHAIN)
+  assert.ok(entry?.tamper?.sealDamaged !== undefined, JSON.stringify(entry))
+  assert.equal(entry.tamper.sealDamaged.restored, false)
+})
+
+test('L05: a corrupt fingerprint list does not lose the other chains\' entries at the next write', () => {
+  const prints = new ChainFingerprints(tmp('relay-prints-'))
+  prints.set('chain-a', [{ id: 'F1', title: 'one' }])
+  prints.set('chain-b', [{ id: 'F2', title: 'two' }])
+  writeFileSync(prints.file, '{"version":1,"chains":{"chain-a"')
+  prints.set('chain-c', [{ id: 'F3', title: 'three' }])
+  assert.deepEqual(Object.keys(prints.read().chains).sort(), ['chain-a', 'chain-b', 'chain-c'])
+})
+
+test('L07: a verify script another program holds (EBUSY): the chain stays in relay_status and says why', async () => {
+  const world = gitWorld({
+    files: { 'check.mjs': '// runs the tests\nprocess.exit(0)\n' },
+    document: { features: [{ id: 'F1', title: 'one', verify: 'node check.mjs', files: ['src'] }] },
+    config: { requireCommandApproval: true },
+  })
+  world.approveAll()
+  const real = fs.readFileSync
+  const held = resolve(world.cwd, 'check.mjs')
+  fs.readFileSync = (path, ...rest) => {
+    if (typeof path === 'string' && resolve(path) === held) throw Object.assign(new Error(`EBUSY: resource busy or locked, open '${path}'`), { code: 'EBUSY', path })
+    return real(path, ...rest)
+  }
+  syncBuiltinESMExports()
+  try {
+    const status = await world.call('relay_status', {})
+    const chains = status.chains ?? []
+    const listed = chains.find(chain => chain.chainId === world.chainId)
+    assert.ok(listed !== undefined, `the chain is listed: ${JSON.stringify(status).slice(0, 400)}`)
+    assert.equal(listed.scriptsUnreadable?.[0]?.command, 'node check.mjs')
+    assert.match(listed.scriptsUnreadable[0].reason, /EBUSY/)
+    // Its command does not run while the seal cannot be checked, and says why.
+    assert.match(world.engine.unapprovedNow(world.local.readChain(world.chainId), 'node check.mjs') ?? '', /cannot be read now/)
+  } finally {
+    fs.readFileSync = real
+    syncBuiltinESMExports()
+  }
+})
+
+test('L10: DSH_HOME with ~ resolves as the host\'s resolveDshHome does', () => {
+  const before = process.env.DSH_HOME
+  try {
+    process.env.DSH_HOME = '~/dsh-work'
+    assert.equal(dshHome(), join(homedir(), 'dsh-work'))
+    process.env.DSH_HOME = '~\\dsh-work'
+    assert.equal(dshHome(), join(homedir(), 'dsh-work'))
+    process.env.DSH_HOME = '~'
+    assert.equal(dshHome(), homedir())
+    process.env.DSH_HOME = '   '
+    assert.equal(dshHome(), join(homedir(), '.dsh'))
+    process.env.DSH_HOME = 'rel/home'
+    assert.equal(dshHome(), resolve('rel/home'))
+  } finally {
+    process.env.DSH_HOME = before
+  }
+})
