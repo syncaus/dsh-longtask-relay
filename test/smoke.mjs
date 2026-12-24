@@ -2777,7 +2777,7 @@ await checkAsync('UI7: a worker whose features all passed is retired as done whe
   await world.engine.evaluate(world.child)
   assert.equal(closed, 1, 'once')
   world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
-  assert.equal(closed, 2, 'a worker retired earlier is closed again by the next checkpoint sweep (retire() itself is idempotent)')
+  assert.equal(closed, 1, 'M22: a worker retired earlier is not closed again by the next checkpoint sweep (a person may be talking in it)')
 })
 
 await checkAsync('UI7: an idle worker left with nothing is retired by the next checkpoint of the chain; a worker in a turn is not', async () => {
