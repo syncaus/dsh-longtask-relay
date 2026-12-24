@@ -1493,7 +1493,8 @@ check('relay_recall forwards the query to the engine', () => {
 check('GitHub #88: the blocker action names the panel\'s reopen of a group among the actions that exist', () => {
   const registered = new Map()
   registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { checkpoint: () => ({ ok: true }) })
-  const action = registered.get('relay_checkpoint').parameters.properties.blocker.properties.action.description
+  // M48: blocker is null or an object; the object branch carries the fields.
+  const action = registered.get('relay_checkpoint').parameters.properties.blocker.anyOf.find(branch => branch.type === 'object').properties.action.description
   assert.match(action, /「重开这一组」/)
 })
 
@@ -10822,7 +10823,8 @@ await checkAsync('native subagent hosts a feature reviewer under the live head, 
   assert.equal(entry?.featureReview, 'F001')
   assert.ok(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'feature-review.started' && record.detail?.sessionId === spec.childId))
   const child = { id: spec.childId, session: { id: spec.childId, header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
-  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met', readScope: 'full' }, { agent: child })
+  // readScope belongs to a verdict (engine-review reads item.readScope); M48 refuses it at the top.
+  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met' }, { agent: child })
   assert.equal(verdict.ok, true, JSON.stringify(verdict))
   const stranger = { id: 'session-other-subagent', session: { id: 'session-other-subagent', header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
   const refused = await world.tool('relay_status').execute({}, { agent: stranger })
@@ -11663,7 +11665,7 @@ await checkAsync('#120 1: problems are reported, deduplicated, decided by the he
   const checkpoint = args => world.tool('relay_checkpoint').execute(args, world.head)
   const missing = await checkpoint({ problems: [{ what: 'average off by one', where: 'src/util.js average' }] })
   assert.equal(missing.ok, false)
-  assert.match(missing.message, /lacks evidence/)
+  assert.match(missing.message, /problems\[0\]: evidence is required/) // M48: the schema check names the field
   const reported = await checkpoint({ problems: [{ what: 'average off by one', where: 'src/util.js average', evidence: 'n=3 returns 1' }] })
   assert.equal(reported.ok, true, JSON.stringify(reported))
   assert.deepEqual(reported.problemsReported, ['P1'])
