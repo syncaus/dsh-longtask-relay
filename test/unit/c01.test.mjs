@@ -4,10 +4,12 @@
 // reported as failed.
 import { git, gitWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 const { gitCounts } = await import(new URL('../../lib/git.js', import.meta.url).href)
+const { renderDelegationPrompt, renderReclaimNotice, renderReplanReclaimNotice, renderWorkerWrapupPrompt } = await import(new URL('../../lib/prompts.js', import.meta.url).href)
 
 const SCRIPT = 'test/check.mjs'
 const COMMAND = `node ${SCRIPT}`
@@ -189,4 +191,64 @@ test('H04 3 journey merge: the last feature a journey depends on passing merges 
   assert.equal(world.engine.flushNotices('session-old'), true)
   assert.match(world.calls.at(-1).text, /<relay_groups_merged>/)
   world.engine.clearChainTimers(world.local.readChain(world.chainId))
+})
+
+/** A delegated worker of the world's chain, working in the worktree of `result`. */
+function workerOf(world, result) {
+  const id = result.sessionId
+  world.local.update(world.chainId, (record) => {
+    record.sessions.push({ sessionId: id, role: 'worker', parentSessionId: 'session-old', index: record.sessions.length, joinedAt: new Date().toISOString() })
+  })
+  world.engine.members.set(id, { chainId: world.chainId, truthDir: world.local.truthDir })
+  return { id, session: { id, header: { cwd: result.worktree.path }, events: [] }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup() {}, inject() {}, steer() {} }
+}
+
+test('H04 4 ledgers: a worktree worker hands in its traps, decisions and progress through relay_checkpoint, and they land in the main workspace\'s truth directory', async () => {
+  const { world, results, open } = threeGroups()
+  open()
+  const worker = workerOf(world, results[0])
+  const paths = world.local.paths(world.chainId)
+  const handed = await world.call('relay_checkpoint', {
+    note: 'F1: half done, next run node test/check.mjs',
+    traps: ['git add in the worktree fails with index.lock: Permission denied\nthe host commits instead'],
+    decisions: ['F1 keeps one file — the source asks for one — wrong if a second module appears'],
+  }, worker)
+  assert.equal(handed.ok, true, JSON.stringify(handed))
+  const traps = readFileSync(paths.traps, 'utf8')
+  assert.match(traps, /\[\S+ worker-G1\] git add in the worktree fails with index\.lock: Permission denied\n  the host commits instead/)
+  assert.match(readFileSync(paths.decisions, 'utf8'), /\[\S+ worker-G1\] F1 keeps one file — the source asks for one/)
+  assert.match(readFileSync(paths.progress, 'utf8'), /F1: half done, next run node test\/check\.mjs/)
+  assert.equal(resolve(paths.traps).startsWith(resolve(world.root)), true, 'in the main workspace, not the worktree')
+  const refused = await world.call('relay_checkpoint', { traps: 'one trap' }, worker)
+  assert.equal(refused.code, 'invalid_arguments')
+  world.engine.clearChainTimers(world.local.readChain(world.chainId))
+})
+
+test('H04 4 prompt: a worktree worker\'s brief sends its progress, traps and decisions through relay_checkpoint and no longer tells it to write the main workspace\'s files or commit', () => {
+  const truthDir = '/ws/.relay/chain-x'
+  const prompt = renderDelegationPrompt({
+    chain: { chainId: 'chain-x', objective: 'o' },
+    truthDir,
+    parentSessionId: 'session-old',
+    features: [{ id: 'F1', title: 'F1', verify: COMMAND }],
+    note: '',
+    cluster: true,
+    worktree: { path: '/ws-G1', branch: 'relay/chain-x/G1', sessionCwd: '/ws-G1' },
+  })
+  const rules = prompt.slice(prompt.indexOf('Rules for this session:'))
+  assert.match(rules, /relay_checkpoint note/)
+  assert.match(rules, /relay_checkpoint traps/)
+  assert.match(rules, /relay_checkpoint decisions/)
+  assert.doesNotMatch(rules, /Update \S*PROGRESS\.md/, 'not told to write PROGRESS.md')
+  assert.doesNotMatch(rules, /Record every trap that cost you real time in/, 'not told to write traps.md')
+  assert.doesNotMatch(prompt, /Commit your work there/, 'not told to commit what the host commits')
+  assert.match(prompt, /the host commits your worktree's changes to the group branch/)
+  for (const text of [
+    renderWorkerWrapupPrompt({ truthDir, features: [{ id: 'F1' }] }),
+    renderReclaimNotice({ chainId: 'chain-x', features: ['F1'] }),
+    renderReplanReclaimNotice({ chainId: 'chain-x', featureId: 'F1', reviews: 3, verifies: 0, cause: 'x' }),
+  ]) {
+    assert.match(text, /relay_checkpoint note/)
+    assert.doesNotMatch(text, /(Append|write)[^.]*(traps\.md|PROGRESS\.md)/, text)
+  }
 })

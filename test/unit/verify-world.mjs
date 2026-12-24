@@ -98,7 +98,7 @@ export function gitWorld({ files = {}, document = {}, config: overrides = {}, su
   return {
     root, cwd, home, engine, local, chain, calls, warns, head, remote, config, ran, services,
     chainId: chain.chainId,
-    call: (name, input) => registered.get(name).execute(input, { agent: head }),
+    call: (name, input, agent = head) => registered.get(name).execute(input, { agent }),
     feature: id => local.readFeatures(chain.chainId).features.find(entry => entry.id === id),
     status: () => local.readChain(chain.chainId).status,
     audit: (kind, limit = 400) => local.readAudit(chain.chainId, limit).filter(record => kind === undefined || record.kind === kind),
