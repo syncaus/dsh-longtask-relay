@@ -73,7 +73,7 @@ export default async (kit) => {
   const merged = await waitFor(() => audit().filter(record => record.kind === 'cluster.merged').length >= 2 && audit(), 'both groups merged', 60000)
   check(merged !== undefined, 'both groups were merged before any finish', auditLines(kit, chainId, 800).slice(-30))
   // The goal is resumed once the merges and the checks after them are done.
-  await waitFor(() => audit().some(record => record.kind === 'goal.resumed' && record.detail?.sessionId === chainOf(kit, chainId)?.currentSessionId), 'the goal resumed', 60000)
+  await waitFor(() => { const all = audit(); const second = all.map(record => record.kind).lastIndexOf('cluster.merged'); return all.some((record, index) => index > second && record.kind === 'goal.resumed') }, 'the goal resumed', 60000)
   const records = audit()
   const at = kind => records.findIndex(record => kind(record))
   const passedAt = at(record => record.kind === 'feature.passed' && record.detail?.id === 'F002')
@@ -83,7 +83,10 @@ export default async (kit) => {
   check(pausedAt > passedAt && mergedAt.length >= 2 && pausedAt < mergedAt[0], 'the head\'s goal was paused after the last pass and before the merges', { passedAt, pausedAt, mergedAt })
   check(resumedAt > 0, 'the head\'s goal was resumed after the merges', { resumedAt })
   const seconds = (Date.parse(records[mergedAt[1]].at) - Date.parse(records[passedAt].at)) / 1000
-  check(seconds < 30, 'merged on the pass itself, not at some later idle', { seconds })
+  // On the pass itself: the goal paused within moments of it and the first merge seconds later (the 1.15.0 idle path, when
+  // it got through at all, came at some later idle of the head).
+  const since = index => (Date.parse(records[index].at) - Date.parse(records[passedAt].at)) / 1000
+  check(pausedAt > 0 && since(pausedAt) < 2 && since(mergedAt[0]) < 6, 'merged on the pass itself, not at some later idle', { paused: pausedAt > 0 ? since(pausedAt) : null, firstMerge: since(mergedAt[0]), seconds })
   check(records.slice(0, mergedAt[1]).every(record => record.kind !== 'chain.finish-requested'), 'no finish merged them')
   const told = await waitFor(() => toldMerged !== null, 'the head is told', 30000)
   check(told === true, 'the head received <relay_groups_merged>: merged, it can go on')
