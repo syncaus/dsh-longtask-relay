@@ -10,7 +10,7 @@ import { createHost } from '../host.mjs'
 import * as plugin from '../../index.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-const read = path => readFileSync(join(root, path), 'utf8')
+const read = path => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n')
 const SKILL = 'skills/relay-chain/SKILL.md'
 
 // ---- L24: the relay-chain skill the prompts point to ships with the plugin ------------------------------------------
