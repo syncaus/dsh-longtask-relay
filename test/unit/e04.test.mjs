@@ -2,7 +2,11 @@
 // person's stop, and queues no next round after that. The plugin resumes it (after the backoff for an error, at once for
 // max-tokens, after the person's next turn for a stop), or raises a blocker the panel and Feishu show as a to-do; a
 // stopped session is not woken by the plugin's notices.
+// E04b (H07): a goal the model marked complete while work is open is rebuilt; a worker's goal out of rounds gets more,
+// or its features go back to the head; 「继续」 puts a worker's goal back to work. The prompts say not to mark it complete.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { waitingItems } from '../../lib/inbox.js'
 import { chainWorld, settle, texts } from './relay-world.mjs'
@@ -244,4 +248,163 @@ test('M19: a stopped worker keeps its notices until 「继续」 is pressed for 
   await settle(3)
   await look(world, worker)
   assert.equal(goalOf(world, worker).activation, 'armed', 'and its goal goes on after that turn')
+})
+
+// ---- E04b -------------------------------------------------------------------------------------------------------
+
+/** A goal round in which the model marks its goal complete (update_goal action=complete), as DSH's goal tool does. */
+async function markedComplete(world, id = 's1') {
+  const drive = world.host.drive(id)
+  if (drive.agent.status === 'idle') assert.equal(world.host.goalRound(id), true, 'a goal round starts')
+  drive.step({ text: 'all done, I think' })
+  const view = goalOf(world, id)
+  world.host.services.goals.complete(drive.agent, { id: view.id, revision: view.revision })
+  await drive.endTurn()
+  await settle(3)
+}
+
+/** Open a worker for F001 and return its session id. */
+async function spawnWorker(world) {
+  const spawned = await world.host.callTool('s1', 'relay_spawn', { features: ['F001'] })
+  assert.notEqual(spawned.ok, false, JSON.stringify(spawned))
+  await settle(3)
+  const worker = world.chain().sessions.find(entry => entry.parentSessionId === 's1')?.sessionId
+  assert.equal(typeof worker, 'string', 'a worker was opened')
+  return worker
+}
+
+/** A worker's goal round, after whose idle DSH's round driver finds no round left and blocks the goal (round-limit). */
+async function outOfRounds(world, worker) {
+  const drive = world.host.drive(worker)
+  if (drive.agent.status === 'idle') assert.equal(world.host.goalRound(worker), true, 'a goal round starts')
+  drive.step({ text: 'working' })
+  await drive.endTurn()
+  await settle(3)
+  const view = goalOf(world, worker)
+  world.host.services.goals.edit(drive.agent, { id: view.id, revision: view.revision }, { maxGoalRounds: view.roundsStarted })
+  assert.equal(world.host.goalRound(worker), false, 'no round is left')
+  // The goal change asks for a look at the worker, on a timer of 0: nothing else would look at an idle worker again.
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await settle(3)
+}
+
+test('H07: the head marks its goal complete with features open: a fresh goal goes on; the third time in a row a human is asked', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const first = goalOf(world)
+  assert.match(first.objective, /Never mark this session's goal complete yourself/, 'the goal itself says not to')
+  assert.doesNotMatch(first.objective, /features pass\./, 'no progress count that reads as done')
+  await markedComplete(world)
+  await look(world)
+  const second = goalOf(world)
+  assert.notEqual(second.id, first.id, 'a fresh goal')
+  assert.equal(second.phase, 'active')
+  assert.equal(second.activation, 'armed', 'the chain goes on')
+  assert.equal(world.chain().sessions.find(entry => entry.sessionId === 's1').goalId, second.id, 'recorded as the plugin\'s')
+  const rebuilt = audit(world, 'goal.rebuilt').at(-1)
+  assert.equal(rebuilt?.detail?.why, 'marked-complete')
+  assert.deepEqual(rebuilt.detail.open, ['F001', 'F002'])
+  await markedComplete(world)
+  await look(world)
+  assert.equal(goalOf(world).activation, 'armed', 'the second time too')
+  await markedComplete(world)
+  await look(world)
+  assert.equal(goalOf(world).phase, 'complete', 'the third time in a row it is not rebuilt')
+  const blocker = world.chain().blocker
+  assert.equal(blocker?.kind, 'external', 'a human is asked')
+  assert.match(blocker.action, /连续 3 次把目标标成完成/)
+  assert.ok(todos(world).some(item => item.kind === 'blocker' && /标成完成/.test(item.text)), 'the panel and Feishu list it')
+  world.engine.clearBlocker({ chainId: world.chainId })
+  await settle(3)
+  await drain(world)
+  await look(world)
+  assert.equal(goalOf(world).phase, 'active')
+  assert.equal(goalOf(world).activation, 'armed', 'cleared, the goal is rebuilt')
+})
+
+test('H07: a worker marks its goal complete with its feature open: a fresh goal goes on', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const worker = await spawnWorker(world)
+  const first = goalOf(world, worker)
+  assert.match(first.objective, /Never mark this session's goal complete yourself/)
+  await markedComplete(world, worker)
+  await look(world, worker)
+  const second = goalOf(world, worker)
+  assert.notEqual(second.id, first.id, 'a fresh goal')
+  assert.equal(second.activation, 'armed', 'the worker goes on')
+  assert.equal(world.chain().sessions.find(entry => entry.sessionId === worker).goalId, second.id)
+  assert.equal(audit(world, 'goal.rebuilt').at(-1)?.detail?.sessionId, worker)
+})
+
+test('H07: the head and worker prompts say not to mark the goal complete', async () => {
+  const prompts = await import('../../lib/prompts.js')
+  const chain = { chainId: 'c1', objective: 'o', sessions: [], launchPlan: null }
+  const rendered = {
+    start: prompts.renderInitializerPrompt({ truthDir: '/t', objective: 'o' }),
+    handoff: prompts.renderHandoffPrompt({ truthDir: '/t', chain, features: { features: [] }, handoff: '', progress: '' }),
+    delegation: prompts.renderDelegationPrompt({ truthDir: '/t', chain, parentSessionId: 's1', features: [], note: '' }),
+    launched: prompts.renderClusterLaunchedNotice({ truthDir: '/t', chainId: 'c1', groups: [], kept: [] }),
+  }
+  for (const [name, text] of Object.entries(rendered)) assert.match(text, /Never mark this session's goal complete yourself \(update_goal action=complete\)/, name)
+})
+
+test('H07: a worker out of rounds gets more and goes on; after two extensions with nothing passing its feature goes back to the head', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const worker = await spawnWorker(world)
+  for (let extension = 1; extension <= 2; extension += 1) {
+    await outOfRounds(world, worker)
+    const view = goalOf(world, worker)
+    assert.equal(view.phase, 'active', `extension ${extension}: the goal is resumed by itself`)
+    assert.equal(view.activation, 'armed')
+    assert.equal(view.maxGoalRounds, view.roundsStarted + 16, 'goalRoundsPerHandoff more rounds')
+    assert.equal(audit(world, 'goal.resumed').at(-1)?.detail?.why, 'round-limit')
+  }
+  await outOfRounds(world, worker)
+  assert.equal(goalOf(world, worker).phase, 'blocked', 'no third extension')
+  const document = JSON.parse(readFileSync(join(world.dir, 'features.json'), 'utf8'))
+  assert.equal(document.features.find(feature => feature.id === 'F001').assignedSessionId ?? null, null, 'F001 is the head\'s again')
+  const returned = audit(world, 'delegation.returned').at(-1)
+  assert.equal(returned?.detail?.why, 'rounds')
+  assert.deepEqual(returned.detail.features, ['F001'])
+  assert.notEqual(world.chain().sessions.find(entry => entry.sessionId === worker).retiredAt ?? null, null, 'the worker is retired')
+  const told = world.drive.step({ text: 'reading' })
+  assert.match(texts(told), /relay_worker_out_of_rounds/, 'the head is told')
+})
+
+test('H07: 「继续」 on a worker out of rounds gives its goal more rounds, so it runs on round after round', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const worker = await spawnWorker(world)
+  const drive = world.host.drive(worker)
+  if (drive.agent.status === 'idle') world.host.goalRound(worker)
+  drive.step({ text: 'working' })
+  await drive.endTurn()
+  await settle(3)
+  // At the limit of extensions, out of rounds: by itself it would go back to the head; a person presses 「继续」 first.
+  const stats = world.engine.statsFor(worker)
+  stats.roundExtensions = 2
+  stats.extendMark = 0
+  const view = goalOf(world, worker)
+  world.host.services.goals.edit(drive.agent, { id: view.id, revision: view.revision }, { maxGoalRounds: view.roundsStarted })
+  assert.equal(world.host.goalRound(worker), false)
+  const pressed = world.engine.continueWorker({ chainId: world.chainId, sessionId: worker })
+  assert.equal(pressed.sent, true, JSON.stringify(pressed))
+  assert.equal(goalOf(world, worker).phase, 'active', 'the press resumes its goal')
+  assert.equal(goalOf(world, worker).activation, 'armed')
+  drive.step({ text: 'going on' })
+  await drive.endTurn()
+  await settle(3)
+  for (let round = 1; round <= 3; round += 1) {
+    assert.equal(world.host.goalRound(worker), true, `round ${round} after the press`)
+    drive.step({ text: `round ${round}` })
+    await drive.endTurn()
+    await settle(3)
+  }
+  assert.equal(world.chain().sessions.find(entry => entry.sessionId === worker).retiredAt ?? null, null, 'still the worker\'s')
 })
