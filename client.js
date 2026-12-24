@@ -7873,6 +7873,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return t('rpReviewEndDone')
         }
 
+        /** H18: the review gate of the acceptance page once delivered: a review that reached its limit did not pass, and says so. */
+        function rpReviewGateResult(review) {
+          if (review === null || review === undefined) return '✓ ' + t('rpGateReviewUnknown')
+          if (review.limitReached === true) return '⚠ ' + t('rpStatReviewLimit').replace('{n}', String(review.failedRounds ?? review.round ?? '?'))
+          if (review.skipped) return '✓ ' + (review.skipped === 'disabled' ? t('reviewSkippedDisabled') : t('reviewSkippedUnavailable'))
+          return '✓ ' + t('rpReviewPassedRound').replace('{n}', String(review.round ?? '?'))
+        }
+
         /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
         function rpChainStatus(chain, detail, chainItems) {
           const pendingAct = chainItems.filter(item => item.tier === 'act')
@@ -10383,7 +10391,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
           let gate2State = 'todo'
           let gate2Result = t('rpNotStarted')
-          if (doneStatus || awaiting) { gate2State = 'done'; gate2Result = '✓ ' + (review === null ? t('rpGateReviewUnknown') : review.skipped ? (review.skipped === 'disabled' ? t('reviewSkippedDisabled') : t('reviewSkippedUnavailable')) : t('rpReviewPassedRound').replace('{n}', String(review.round ?? '?'))) }
+          if (doneStatus || awaiting) { gate2State = 'done'; gate2Result = rpReviewGateResult(review) }
           else if (failedStart || review?.outcome === 'failed') { gate2State = 'fail'; gate2Result = t('rpReviewFailedShort') }
           else if (reviewing) { gate2State = afterReview || review?.outcome === 'passed' ? 'done' : 'doing'; gate2Result = afterReview || review?.outcome === 'passed' ? '✓ ' + t('rpReviewPassedShort') : t('rpReviewRunningShort') }
           else if (review !== null && review.outcome === 'passed' && !doneStatus) { gate2State = 'done'; gate2Result = '✓ ' + t('rpReviewPassedShort') }

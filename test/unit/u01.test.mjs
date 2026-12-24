@@ -2,7 +2,7 @@
 // Each case is named after the source item it proves (H18, M34, M36, M37, M38 of .relay/sets/review-1.15.0.md).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
@@ -373,4 +373,13 @@ test('H18 新动作都能经网关调用：每个 Remote 方法的参数是网�
     const body = source.slice(source.indexOf('(') + 1, source.indexOf(')')).trim()
     for (const part of body === '' ? [] : body.split(',').map(entry => entry.trim())) assert.match(part, /^[$A-Z_a-z][$\w]*$/, `${name}: ${part}`)
   }
+})
+
+test('H18 评审连续不通过到上限：验收页的评审关写最后一次没通过，不写「第 N 轮通过」', () => {
+  const { rpReviewGateResult } = loadClient(['rpReviewGateResult'])
+  const limited = rpReviewGateResult({ limitReached: true, failedRounds: 3, round: 3, outcome: 'failed' })
+  assert.ok(limited.includes('rpStatReviewLimit') && !limited.includes('rpReviewPassedRound'), limited)
+  assert.ok(rpReviewGateResult({ round: 2, outcome: 'passed' }).includes('rpReviewPassedRound'))
+  const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
+  assert.ok(source.includes('gate2Result = rpReviewGateResult(review)'), 'the acceptance tab uses it')
 })
