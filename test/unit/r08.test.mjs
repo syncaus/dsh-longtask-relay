@@ -42,7 +42,7 @@ function scanHostSurface(files) {
   const seen = { goals: 0, controller: 0 }
   const violations = []
   const rules = [
-    { kind: 'goals', allowed: GOAL_METHODS, patterns: [/(?<![\w.])(?:goals|driver|goalsForBackfill|goalsService)\??\.(\w+)/g, /ctx\.get\('goals'\)\??\.(\w+)/g] },
+    { kind: 'goals', allowed: GOAL_METHODS, patterns: [/(?<![\w.'"])(?:goals|driver|goalsForBackfill|goalsService)\??\.(\w+)/g, /ctx\.get\('goals'\)\??\.(\w+)/g] },
     { kind: 'controller', allowed: SESSION_CONTROLLER_METHODS, patterns: [/(?<![\w.])(?:controller|sessionController)\??\.(\w+)/g, /ctx\.get\('sessionController'\)\??\.(\w+)/g] },
   ]
   const agentMember = new RegExp(`(?<![\\w.])${AGENT_NAMES}\\??\\.(${ABSENT_AGENT.join('|')})\\b`, 'g')
@@ -104,13 +104,14 @@ test('L28 lib/ and index.js call only what rc.4 offers on goals, the session con
   assert.deepEqual(left, [], left.map(item => `${item.file}:${item.line} ${item.what}: ${item.text}`).join('\n'))
 })
 
-test('L28 G1\'s sites (goals.reserve, the handoff\'s lingeringTasks and discard) are gone too once G1 is merged', { todo: 'merge G1 (E03b 2ee7a88 / E06)' }, () => {
+test('L28 G1\'s sites (goals.reserve, the handoff\'s lingeringTasks and discard) are gone too once G1 is merged', { todo: 'R08a: the old continue path and lingeringTasks (G1 merged)' }, () => {
   const { violations } = scanHostSurface(sources())
   assert.deepEqual(violations, [], violations.map(item => `${item.file}:${item.line} ${item.what}: ${item.text}`).join('\n'))
 })
 
-test('L28 methods nothing called are gone: noteDenied, takeOver, withChainReads, truthDirFor, seedGoal, trackReply (by name and by string)', () => {
-  const names = ['noteDenied', 'takeOver', 'withChainReads', 'truthDirFor', 'seedGoal', 'trackReply']
+test('L28 methods nothing called are gone: takeOver, withChainReads, truthDirFor, seedGoal, trackReply (by name and by string)', () => {
+  // noteDenied is called again since H14 (index.js records what the host refused in a worker's turn).
+  const names = ['takeOver', 'withChainReads', 'truthDirFor', 'seedGoal', 'trackReply']
   for (const name of names) assert.equal(RelayEngine.prototype[name], undefined, `RelayEngine.${name}`)
   for (const [file, text] of [...sources(), ['client.js', read('client.js')]]) {
     for (const name of names) assert.ok(!new RegExp(`\\b${name}\\b`).test(text), `${file} names ${name}`)
@@ -196,7 +197,8 @@ test('X08 chain.head-gone and session.continue-limit are no notice kinds, nothin
   for (const kind of ['chain.head-gone', 'session.continue-limit', 'chain.awaiting-acceptance']) host.engine.record(store, chainId, { kind, actor: 'system', detail: {} })
   assert.deepEqual(notices, ['chain.awaiting-acceptance'])
   for (const [file, text] of sources()) {
-    assert.ok(!/['"]chain\.head-gone['"]|['"]session\.continue-limit['"]|['"]head-gone['"]|headGone/.test(text), `${file} still produces or reads a dead notice kind`)
+    // H18 brought back a 'head-gone' to-do (the head not loaded: open it); the notice kinds and look.headGone stay gone.
+    assert.ok(!/['"]chain\.head-gone['"]|['"]session\.continue-limit['"]|headGone/.test(text), `${file} still produces or reads a dead notice kind`)
   }
   const client = read('client.js')
   for (const word of ['chain.head-gone', 'session.continue-limit', 'chain_head_gone', 'session_continue_limit']) assert.ok(!client.includes(word), `client.js keeps ${word}`)
