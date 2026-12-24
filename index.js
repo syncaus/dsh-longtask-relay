@@ -5,7 +5,7 @@
  * model-facing tools, and the `relay` Remote namespace. The browser half
  * (client.js) adds the monitoring panel.
  */
-import { Config, resolveConfig } from './lib/config.js'
+import { Config, plainConfig, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
@@ -14,7 +14,9 @@ import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
 import { handleApprovalRequest } from './lib/head-approval.js'
+import { handleQuestionRequest } from './lib/head-questions.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
+import { loadCredentials, watchCredentials } from './lib/secrets.js'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
 
@@ -32,7 +34,8 @@ export { Config }
  * @param {object|undefined} config - row config, validated by {@link Config}.
  */
 export function apply(ctx, config) {
-  const resolved = resolveConfig(config)
+  // M26: the numeric settings arrive as volatile references (lib/config.js VOLATILE_KEYS); the engine reads plain values.
+  const resolved = resolveConfig(plainConfig(config))
   // #121 M1: the plugin version goes into each chain's audit (chain.context); read the package's own version, never change it here.
   let pluginVersion
   try {
@@ -41,6 +44,27 @@ export function apply(ctx, config) {
   } catch { /* an installation without a readable manifest notes no version */ }
   const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  // M26: a numeric setting saved from the panel is committed into the running plugin instead of restarting it (a verify
+  // command that runs goes on); the engine reads its settings where it uses them, so the new value applies from here on.
+  ctx.on('loader/volatile-update', (paths) => {
+    const names = paths.map(path => path[0]).filter(key => typeof key === 'string' && key in resolved)
+    let next
+    try {
+      next = resolveConfig(plainConfig(config))
+    } catch (error) {
+      engine.warn(`settings not applied, the running values stay: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    for (const key of names) engine.config[key] = next[key]
+    engine.statusCache = null
+    engine.info?.(`settings applied without a restart: ${names.join(', ')}`)
+  })
+  // L16: the Feishu secret and the webhook address are kept in the Host's credential service (lib/secrets.js).
+  ctx.effect(() => {
+    const off = watchCredentials(ctx, engine)
+    void loadCredentials(ctx, engine).catch(error => engine.warn(`could not read the stored credentials: ${error instanceof Error ? error.message : String(error)}`))
+    return off
+  }, 'longtask-relay credentials')
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
   /** Read DSH's replay-aware cumulative token usage for one session, if available. */
@@ -74,6 +98,8 @@ export function apply(ctx, config) {
     registerTools(ctx, engine)
     const offJobs = engine.observeJobs?.(ctx.get('jobs'))
     const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, () => next()), { prepend: true })
+    // H14: a head's ask_user_question also waits in the relay to-dos; the first answer counts.
+    const offQuestion = ctx.on('user-questions/request', (request, next) => handleQuestionRequest(engine, request, next), { prepend: true })
     const lookAfterFinished = () => {
       void engine.lookAfterFinishedChains().catch(error => engine.warn(`could not look after finished chains: ${error instanceof Error ? error.message : String(error)}`))
     }
@@ -132,7 +158,31 @@ export function apply(ctx, config) {
       })
     })
 
+    // H14 native-11: tool calls the host refused in a session's turn (dsh-user-approval's approval/asked + approval/decided
+    // pair, outcome rejected or unavailable), noted on the chain when the turn ends. Kept only for the turn under way.
+    const turnApprovals = new Map()
+    const noteApprovalEvent = (session, event) => {
+      if (event.type === 'turn/start') turnApprovals.set(session.id, { startedAt: new Date().toISOString(), calls: new Map(), asked: new Map(), denied: [] })
+      const turn = turnApprovals.get(session.id)
+      if (turn === undefined) return
+      const data = event.data ?? {}
+      if (event.type === 'tool/call' && typeof data.callId === 'string') turn.calls.set(data.callId, typeof data.arguments === 'string' ? data.arguments : '')
+      if (event.type === 'approval/asked' && typeof data.id === 'string') turn.asked.set(data.id, data)
+      if (event.type === 'approval/decided' && (data.outcome === 'rejected' || data.outcome === 'unavailable')) {
+        const asked = turn.asked.get(data.id)
+        if (asked !== undefined) turn.denied.push({ tool: asked.toolName, input: (turn.calls.get(asked.callId) ?? asked.reason ?? '').slice(0, 300) })
+      }
+      if (event.type !== 'turn/end') return
+      turnApprovals.delete(session.id)
+      if (turn.denied.length > 0) engine.noteDenied(session.id, turn.denied, turn.startedAt)
+    }
+
     const offEvent = ctx.on('session/event', (session, event) => {
+      try {
+        noteApprovalEvent(session, event)
+      } catch (error) {
+        engine.warn(`could not note the refused tool calls of ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
       try {
         engine.aftercare?.noteEvent(session, event)
       } catch (error) {
@@ -219,6 +269,7 @@ export function apply(ctx, config) {
     // A disposed session leaves no chain behind: drop its per-session caches
     // so a long-lived Host does not keep state for every session ever opened.
     const offDisposed = ctx.on('session/disposed', (session) => {
+      turnApprovals.delete(session.id)
       try {
         engine.reviewerStopped(session.id, 'its session was disposed')
       } catch (error) {
@@ -249,6 +300,7 @@ export function apply(ctx, config) {
     return () => {
       offJobs?.()
       offApproval?.()
+      offQuestion?.()
       clearInterval(cleanupTimer)
       offCreated()
       offStatus()

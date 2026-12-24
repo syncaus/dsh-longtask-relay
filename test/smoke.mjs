@@ -4089,16 +4089,17 @@ check('headState survives a chain whose current session is not loaded', () => {
 
 // --- cluster mode: host half ---
 
-check('cluster config: maxClusterSessions and clusterGoals defaults and validation', () => {
+check('cluster config: maxClusterSessions defaults and validation; the deprecated clusterGoals is accepted and ignored', () => {
   const defaults = resolveConfig({})
   assert.equal(defaults.maxClusterSessions, 4)
-  assert.equal(defaults.clusterGoals, true)
   assert.equal(resolveConfig({ maxClusterSessions: 12 }).maxClusterSessions, 12)
-  assert.equal(resolveConfig({ clusterGoals: false }).clusterGoals, false)
   assert.throws(() => resolveConfig({ maxClusterSessions: 0 }), /maxClusterSessions must be an integer from 1 to 12/)
   assert.throws(() => resolveConfig({ maxClusterSessions: 13 }), /maxClusterSessions must be an integer from 1 to 12/)
   assert.throws(() => resolveConfig({ maxClusterSessions: 2.5 }), /maxClusterSessions/)
-  assert.throws(() => resolveConfig({ clusterGoals: 'yes' }), /clusterGoals must be a boolean/)
+  // X10 (U03c): clusterGoals is no longer read; an old profile that still holds it loads, whatever its value.
+  assert.equal('clusterGoals' in defaults, false)
+  assert.equal(resolveConfig({ clusterGoals: false }).clusterGoals, undefined)
+  assert.doesNotThrow(() => resolveConfig({ clusterGoals: 'yes' }))
 })
 
 check('store: files and dependsOn survive write, read and appendFeatures; malformed ones are dropped', () => {
@@ -5954,8 +5955,8 @@ async function updateFixture() {
   const remoteDir = join(base, 'origin.git')
   const workDir = join(base, 'work')
   const peerDir = join(base, 'peer')
-  const pkgRel = 'dsh-longtask-relay-1.1.0/package'
-  const pkgDir = join(workDir, pkgRel)
+  // L21: the package is the repository itself; one inside another project's tree does not update.
+  const pkgDir = workDir
   mkdirSync(pkgDir, { recursive: true })
   writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0' }))
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', windowsHide: true })
@@ -5967,7 +5968,7 @@ async function updateFixture() {
   git(workDir, 'remote', 'add', 'origin', remoteDir)
   git(workDir, 'push', '-u', 'origin', 'main')
   git(base, 'clone', remoteDir, peerDir)
-  writeFileSync(join(peerDir, pkgRel, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.1.0' }))
+  writeFileSync(join(peerDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.1.0' }))
   git(peerDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A')
   git(peerDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'v1.1.0')
   git(peerDir, 'push')
@@ -7374,8 +7375,8 @@ await checkAsync('the head cannot cancel its own review; a cancelled review does
   assert.equal(world.status(), 'reviewing')
   for (let round = 0; round < 3; round += 1) {
     world.engine.setPaused({ chainId: world.chain.chainId, paused: true })
-    world.engine.setPaused({ chainId: world.chain.chainId, paused: false })
-    const again = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    // P52 (U06a): the resume opens the cancelled review again by itself.
+    const again = world.engine.setPaused({ chainId: world.chain.chainId, paused: false })
     assert.equal(again.status, 'reviewing', `cancelled rounds must not count (round ${round + 1}): ${JSON.stringify(again)}`)
   }
 })

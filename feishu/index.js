@@ -6,8 +6,8 @@
  * The sidecar renders relay waiting items as Feishu cards and intercepts DSH
  * native `approval/request` waterfall entries for relay sessions. A Feishu
  * approval is only a one-shot `allowed-once` grant from an allowlisted
- * approver; cancellation, timeout, disconnect and disposal fail closed or
- * delegate to the next native answerer.
+ * approver. The card races the next native answerers (lib/head-approval.js):
+ * whichever answers first counts and the other is taken back.
  */
 import { relayHome } from '../lib/home.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
@@ -24,11 +24,13 @@ export function apply(ctx) {
   if (engine === undefined) return
   ctx.effect(() => {
     const service = startFeishuWatch(ctx, engine, relay, relayHome())
-    const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, async () => {
-      const outcome = await service.authorize(request)
-      return outcome === undefined ? next() : outcome
-    }), { prepend: true })
+    // H14: the Feishu card and the rest of the waterfall (DSH's web card, the head) wait at once; the first answer counts.
+    const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, next, { remote: (pending, signal) => service.authorize(pending, signal) }), { prepend: true })
+    // L17: the settings page's 「发送测试卡片」 reaches this sidecar through the relay service (relay/feishuTest).
+    const tester = () => service.sendTest()
+    relay.feishuTester = tester
     return () => {
+      if (relay.feishuTester === tester) relay.feishuTester = null
       try { offApproval() } catch { /* already disposed */ }
       service.dispose()
     }
