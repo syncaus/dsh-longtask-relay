@@ -159,6 +159,38 @@ test('H18 任务文件目录不见了：出待办，按钮删掉这条链', asyn
   assert.equal(deleted, chainId)
 })
 
+test('H18 P14 工作区整个被删、宿主不重启：直接出「目录不见了」带删除按钮，不出「在插件外被改」', async (t) => {
+  const { host, drive, cwd, chainId } = await chainHost(t)
+  const goal = host.services.goals.get(drive.agent)
+  if (goal?.phase === 'active') host.services.goals.pause(drive.agent, { id: goal.id, revision: goal.revision })
+  for (let i = 0; i < 5; i += 1) {
+    const ended = await drive.endTurn()
+    if (ended.continued !== true && ended.nextTurn !== true) break
+    drive.step()
+  }
+  assert.equal(drive.agent.status, 'idle', 'the turn of the head is over (a chain is deleted only then)')
+  const { rmSync } = await import('node:fs')
+  rmSync(cwd, { recursive: true, force: true, maxRetries: 5 })
+  host.engine.statusCache = null
+  const items = scan(host, chainId)
+  assert.deepEqual(items.map(item => item.key), [`tamper:${chainId}:gone`], JSON.stringify(items))
+  assert.equal(items[0].action.type, 'delete-chain')
+  await press(host, items[0])
+  host.engine.statusCache = null
+  assert.equal(scan(host, chainId).length, 0, 'deleting it takes the item away')
+})
+
+test('H18 评审中预算到顶停掉了评审：出「调高上限」，不出必再停的「重新开评审」；调高后才出重开', async (t) => {
+  const { host, chainId, change } = await chainHost(t, { maxChainTokens: 100 })
+  change((record) => { record.status = 'paused'; record.pausedBy = 'review-failed'; record.tokens = 500; record.lastError = 'the review session ended without a verdict (aborted by a hook: maxChainTokens)' })
+  const items = scan(host, chainId)
+  assert.deepEqual(items.map(item => `${item.kind}:${item.action?.type}`), ['budget:raise-budget'], JSON.stringify(items))
+  assert.match(items[0].text, /评审中/)
+  host.engine.config.maxChainTokens = 1000
+  host.engine.statusCache = null
+  assert.deepEqual(scan(host, chainId).map(item => `${item.kind}:${item.action?.type}`), ['review:restart-review'])
+})
+
 test('H18 评审没开起来：写明怎么修，按钮是重开那次评审（不是必被拒的「重新审查」）', async (t) => {
   const { host, chainId, change } = await chainHost(t, { independentReview: true })
   change((record) => { record.reviewFault = { what: 'the mapping review', reason: 'no session place', at: new Date().toISOString(), count: 2 } })

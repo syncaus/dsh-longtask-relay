@@ -11,8 +11,9 @@
 // Written straight to the chain record (seeded): a failed handoff and a review that did not open; the plugin's own
 // writers for those need a session that does not open, which the host gives no way to cause.
 // Not pressed here: raise-budget (it saves the settings, which reloads the plugin and this driver with it until U03a
-// makes the caps hot) and retry-review (it reports 已重开 without reopening until U04a): U03a's save-settings and
-// U04a's tests press them.
+// makes the caps hot; U03a's save-settings presses it) and retry-review (the fault here is seeded, with feature reviews
+// off, so there is no review to reopen; test/unit/u01.test.mjs and u04.test.mjs press it on the reviews themselves).
+// A review the cap stopped lists the cap, not a restart (it would stop again).
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -227,6 +228,8 @@ export const phases = [
     await kit.say(sourcesHead.id, 'SOURCES-HEAD: please start the chain from the baseline')
     chainIds.SOURCES = (await waitFor(() => kit.engine.locate(sourcesHead.session)?.chain, 'the sources chain', 30000))?.chainId
     log(`SOURCES: chain ${chainIds.SOURCES}`)
+    // relay_start confirms the baseline as imported; the baseline changed afterwards waits for a person.
+    writeFileSync(join(kit.ws, '.relay', 'sets', 'demo.md'), '- [S1] cache store\n  pick a store for the cache\n  bar: the cache answers from the store\n- [S2] cache expiry\n  entries expire after an hour\n  bar: an entry an hour old is read again\n')
     const statusOf = tag => chainOf(kit, chainIds[tag])?.status
     check(await waitFor(() => ['BLOCKER', 'PAUSE', 'STALLED', 'HANDOFF', 'FAULT', 'GONE', 'SPAWN', 'ROUNDS', 'REVIEWING'].every(tag => statusOf(tag) !== 'initializing'), 'the lists frozen', 40000), 'the active chains froze their lists')
     // Seeded rows (see the header) and the directory that goes.
@@ -243,7 +246,7 @@ export const phases = [
     const worker = await waitFor(() => (chainOf(kit, chainIds.SPAWN)?.sessions ?? []).find(session => session.role !== 'head' && session.blocker != null), 'the worker blocker', 40000)
     check(worker !== undefined, 'SPAWN: the worker asked a person to act')
     // ROUNDS: its worker's goal gets no more rounds than it used: once its round ends, the goal stops (round limit).
-    const roundsWorker = await waitFor(() => (chainOf(kit, chainIds.ROUNDS)?.sessions ?? []).find(session => session.role !== 'head' && session.retiredAt == null && kit.ctx.agents.get(session.sessionId) !== undefined), 'the ROUNDS worker', 40000)
+    const roundsWorker = await waitFor(() => (chainOf(kit, chainIds.ROUNDS)?.sessions ?? []).find(session => session.role === 'worker' && session.retiredAt == null && kit.ctx.agents.get(session.sessionId) !== undefined), 'the ROUNDS worker', 40000)
     if (roundsWorker !== undefined) {
       const agent = kit.ctx.agents.get(roundsWorker.sessionId)
       const view = await waitFor(() => { const got = kit.ctx.goals.get(agent); return got?.roundsStarted > 0 && got }, 'the worker goal', 20000)
@@ -251,7 +254,8 @@ export const phases = [
       const stopped = await waitFor(() => { const got = kit.ctx.goals.get(agent); return got?.phase !== 'active' && agent.status === 'idle' && got }, 'the worker goal stops', 30000)
       check(stopped !== undefined, 'ROUNDS: the worker used up its goal rounds', kit.goal(agent))
     } else check(false, 'ROUNDS: the worker opened')
-    check(await waitFor(() => statusOf('REVIEWING') === 'reviewing', 'the final review', 40000), 'REVIEWING: the chain is under its final review', statusOf('REVIEWING'))
+    // The cap stops the reviewer (lib/engine.js noteUsage cancels it): the review ends without a verdict.
+    check(await waitFor(() => chainOf(kit, chainIds.REVIEWING)?.pausedBy === 'review-failed', 'the final review stopped', 40000), 'REVIEWING: the final review the cap stopped', statusOf('REVIEWING'))
     // States that are a person's only after a while: the grace is two minutes; it is taken as passed.
     const pastGrace = async () => {
       await kit.panel('listChains')
@@ -263,6 +267,8 @@ export const phases = [
     const seen = await agree(kit, fake, client, attentionItems, known, 'phase 1')
     const itemOf = (tag, kind) => seen.listed.inbox.find(item => item.chainId === chainIds[tag] && (kind === undefined || kind === 'any' || item.kind === kind))
     const rows = { BLOCKER: 'blocker', PAUSE: 'session-pause', PLANNING: 'planning-blocked', STALLED: 'stalled', HANDOFF: 'handoff-failed', FAULT: 'review-fault', GONE: 'any', BUDGET: 'budget', REVIEWING: 'budget', SOURCES: 'sources' }
+    check(seen.listed.inbox.some(item => item.key === `tamper:${chainIds.GONE}:gone` && item.action?.type === 'delete-chain'), 'GONE: before a restart the chain whose workspace went reads as gone, with its delete button (P14)', seen.listed.inbox.filter(item => item.chainId === chainIds.GONE))
+    check(!seen.listed.inbox.some(item => item.chainId === chainIds.REVIEWING && item.action?.type === 'restart-review'), 'REVIEWING: no restart of a review the cap would stop again')
     for (const [tag, kind] of Object.entries(rows)) check(itemOf(tag, kind) !== undefined, `${tag}: the panel lists a ${kind} item`, seen.listed.inbox.filter(item => item.chainId === chainIds[tag]).map(item => item.key))
     const workerItem = seen.listed.inbox.find(item => item.chainId === chainIds.SPAWN && item.kind === 'blocker' && item.action?.sessionId != null)
     check(workerItem !== undefined, 'SPAWN: the panel lists the worker\'s request')
@@ -288,13 +294,14 @@ export const phases = [
     await press(itemOf('PLANNING', 'planning-blocked'), 'planning-note', 'target v2')
     await press(itemOf('STALLED', 'stalled'), 'resume-goal')
     await press(itemOf('HANDOFF', 'handoff-failed'), 'resume')
-    // GONE: while the host runs, the chain it still holds reads as edited outside the plugin (restored in the panel);
-    // after a restart it reads as gone, with its delete button (phase 2).
+    // GONE: its delete button is pressed after the restart (phase 2), to see it listed the same way there.
     await press(workerItem, 'clear-blocker', 'the key is in')
+    const roundsBefore = roundsWorker === undefined ? undefined : kit.goal(kit.ctx.agents.get(roundsWorker.sessionId))
     await press(roundsItem, 'resume-goal')
     if (roundsWorker !== undefined) {
+      // The worker spends the raised rounds in seconds here (each answer ends its round): compare with the cap it stopped at.
       const goal = kit.goal(kit.ctx.agents.get(roundsWorker.sessionId))
-      check(goal?.maxGoalRounds > goal?.roundsStarted || goal?.phase === 'active', 'ROUNDS: resuming raised the worker\'s rounds first', goal)
+      check(goal?.maxGoalRounds > roundsBefore?.maxGoalRounds && goal?.roundsStarted > roundsBefore?.roundsStarted, 'ROUNDS: resuming raised the worker\'s rounds and it went on', { before: roundsBefore, after: goal })
     }
     await press(itemOf('SOURCES', 'sources'), 'confirm-sources')
     // One press on the Feishu card itself.
