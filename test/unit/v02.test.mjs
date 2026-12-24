@@ -2,7 +2,7 @@
 // finish of 12 features start no more synchronous git than those of one feature, the event loop is never held for
 // long, the workspace is hashed once per call (again only after a command really ran), and ignored files count by
 // path, size and time while a change to one is still seen.
-import { checkFile, git, gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
+import { git, gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
 import { rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,7 +15,7 @@ const { completeContentFingerprint, completeContentFingerprintAsync } = await im
 /** The pass bar of H16: the longest the host's event loop may be held at once. */
 const STALL_LIMIT_MS = 500
 
-// checkFile commands only read file text, capped at smoke since M31 (V04b): these cases are about the runs.
+// These cases are about the runs, not about coverage a human accepts.
 const gitWorld = (options = {}) => baseWorld({ ...options, config: { requireHumanAcceptedCoverage: false, ...(options.config ?? {}) } })
 
 /**
@@ -29,7 +29,8 @@ async function features(count) {
   const list = []
   for (let at = 0; at < count; at += 1) {
     files[`src/f${at}/a.js`] = 'ok\n'
-    list.push({ id: `F${at}`, title: `feature ${at}`, verify: at === 0 ? `node -e "process.exit(require('fs').existsSync('${flag}')?1:0)" F0` : `${checkFile(`src/f${at}/a.js`)} F${at}`, files: [`src/f${at}`] })
+    // Not a text-only check (M31 caps those and leaves them out of uncoveredChanges): the command looks for a file.
+    list.push({ id: `F${at}`, title: `feature ${at}`, verify: at === 0 ? `node -e "process.exit(require('fs').existsSync('${flag}')?1:0)" F0` : `node -e "process.exit(require('fs').existsSync('src/f${at}/a.js')?0:1)" F${at}`, files: [`src/f${at}`] })
   }
   const world = gitWorld({ files, document: { features: list } })
   // As a chain the host starts records it: what each pass's changes are compared with (uncoveredChanges).
@@ -90,6 +91,20 @@ test('H16: the finish of 12 features, run for real and with passes carried over,
     assert.ok(costs[12][kind].sync <= 2 * costs[1][kind].sync, `${kind} finish, synchronous git: ${costs[12][kind].sync} for 12 features, ${costs[1][kind].sync} for 1`)
     assert.ok(costs[12][kind].stallMs <= STALL_LIMIT_MS, `${kind} finish: the event loop was held ${costs[12][kind].stallMs} ms at once`)
   }
+})
+
+test('H16: a report still names the changed code a pass\'s command leaves out, from one diff computed without holding the host', async () => {
+  const { world, ids } = await features(3)
+  // F1 also owns lib/f1 and commits a file there its command does not name; F2 changes nothing.
+  const document = world.local.readFeatures(world.chainId)
+  world.local.writeFeatures(world.chainId, { ...document, features: document.features.map(item => (item.id === 'F1' ? { ...item, files: ['src/f1', 'lib/f1'] } : item)) })
+  write(world.root, 'lib/f1/c.js', 'more\n')
+  world.commit('F1 adds c.js')
+  const result = await measure(() => passAll(world, ids))
+  assert.equal(result.result.ok, true, JSON.stringify(result.result))
+  assert.deepEqual(result.result.verifyMissesChanges, [{ id: 'F1', files: ['lib/f1/c.js'] }])
+  assert.deepEqual(world.audit('verify.uncovered').map(record => record.detail), [{ id: 'F1', files: ['lib/f1/c.js'] }])
+  assert.equal(result.sync, 0, 'no synchronous git')
 })
 
 test('H16: one run of many commands hashes the workspace once, and again only after a command really ran', async () => {
