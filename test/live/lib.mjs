@@ -74,3 +74,42 @@ export function playChain(kit, getChain) {
     return done
   }
 }
+
+// Cluster chains (C01): who a request comes from, and a launch through relay_propose.
+const openingText = body => JSON.stringify(body.messages.slice(0, 6))
+export const isWorkerBody = body => /<relay_delegation>/.test(openingText(body))
+export const isReviewBody = body => /<relay_feature_review>|<relay_review>/.test(openingText(body))
+/** The working directory the host told a session it runs in. */
+export const sessionCwd = body => /Current working directory: \\*"(.+?)\\*"/.exec(openingText(body))?.[1]?.replace(/\\+/g, '\\')
+export const workersOf = (kit, chainId) => (chainOf(kit, chainId)?.sessions ?? []).filter(session => session.role === 'worker')
+
+/** A reviewer that answers match for the feature (or, at the final review, every feature). */
+export function reviewAnswer(kit, body, ids) {
+  if (/"ok":\s*true/.test(lastText(kit, body))) return { text: 'reviewed' }
+  const head = openingText(body)
+  const final = !/<relay_feature_review>/.test(head)
+  const id = /\b(F\d{3})\b/.exec(head)?.[1]
+  return { tool: 'relay_review', input: { verdicts: (final ? ids : [id]).map(item => ({ id: item, verdict: 'match', evidence: `src/${item}.js:1 read in this session`, ...(final ? {} : { setup: { data: 'real', peer: 'real' } }) })), ...(final ? { requirementsCheck: 'SPEC.md and PLAN.md: each demo file maps to its own feature of the list' } : {}), summary: 'matches' } }
+}
+
+/**
+ * Start a cluster chain, propose `groups` and wait for the plugin to launch them. `answer(role, body)` (role: head,
+ * worker or reviewer) scripts every later model step; undefined falls back to a short text (a reviewer: match).
+ * `before(chainId)` runs once the feature list is written, before the proposal (approve commands there).
+ */
+export async function launchCluster(kit, { features, groups, answer, before }) {
+  const { model, waitFor, log } = kit
+  const started = await startChain(kit, features, { cluster: true, tag: 'CLUSTER-HEAD' })
+  writeFileSync(join(started.dir, 'SPEC.md'), '# Spec\n\nDemo files, one feature each.\n')
+  model.fallback = (body) => {
+    if (isReviewBody(body)) return answer('reviewer', body) ?? reviewAnswer(kit, body, features.map(item => item.id))
+    if (isWorkerBody(body)) return answer('worker', body) ?? { text: 'worker: nothing more' }
+    return answer('head', body) ?? { text: 'waiting for the workers' }
+  }
+  await before?.(started.chainId)
+  model.play(started.isHead, [{ tool: 'relay_propose', input: { groups, workerMcp: 'relay' } }, { text: 'proposed' }])
+  await kit.say(started.agent.id, 'the plan is fine, propose the groups')
+  await waitFor(() => chainOf(kit, started.chainId)?.status === 'active' && chainOf(kit, started.chainId)?.launchPlan?.results?.length === groups.length, 'the automatic launch', 40000)
+  log('launched', chainOf(kit, started.chainId)?.launchPlan?.results?.map(item => `${item.id}:${item.launched === true ? 'open' : item.waiting === true ? 'waiting' : 'failed'}`))
+  return started
+}
