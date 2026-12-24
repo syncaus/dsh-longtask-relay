@@ -163,3 +163,14 @@
 - 交接后的费用记账（#122）：DSH 没有 Claude SDK 的 `maxBudgetUsd` 查询参数，`lib/engine.js::openingHeads` 记录提示已发出但尚未写进链记录的交接新链头，`membershipForSession` 据此把首轮用量和费用上限归属到链；登记完成或失败后清掉 `openingHeads`。
 - 收尾与 worktree（#124）：`finishVerified` 拒绝 `commands_changed`/`relayd_stopping`，整体验证已豁免时不再误判被重写的文件，未提交时通过的缓存提交后归到新提交；子模块内容计入 `lib/verify.js` 的 `contentMap`/`codeFingerprint`/`scopedFingerprint`/`filesChangedSince`/`workspacePaths`，`touchesPrefixes` 识别指向子模块内文件的 `files`；`lib/worktree.js::trackedChanges` 在按功能范围检查时计入未 `git add` 的新文件（验证产物不算），`cleanupGroupWorktree` 通过 `bringSubmoduleCommits` 把远端没有的子模块提交搬到工作区 `refs/relay/`。`lib/engine-cluster.js::mergeGroup` 在验证队列里合并并复查状态，`reopenMergedGroup` 处理合并后被重开的功能，`mergeForDependents` 在依赖都通过且功能评审结束后提前合并，清理时保留仍有原会话负责未通过功能的 worktree。
 - 面板、飞书与指标：`lib/inbox.js::waitingItems`、`client.js` 的 `rpBuildItems`/`rpChainStatus`/`rpAcceptCard`/`rp-review` 卡片按「评审结束」「到轮数上限未评审」「没有独立评审」区分验收说明；`modelsOwn` 把规划中链的链头阻塞放进待办；阻塞动作带 `blockerSeen`（`lib/remote.js::assertSeen`、`lib/engine.js::sayToSession`），看过后变了的阻塞拒绝执行；暂停评审中的链按钮为「取消评审并暂停」；链被手动/上限暂停时验收页说明不能直接结束。`scripts/relay-metrics.mjs::humanWaits` 按实际抵达验收的时间计等人，同一链的链头阻塞跨交接合并，`chainMetrics` 跳过 `reused` 的验证结果。`lib/notify.js::createNotifier` 超时时在 Windows 结束进程树。`relayd/server`、`sdk-host` 等 Claude 专用进程修复没有 DSH 对应物，不移植。
+
+## 测试
+
+- `npm test`：`test/run-smoke.mjs` 把 `test/smoke.mjs` 按 `RELAY_SMOKE_SHARD=k/n` 分片并行跑（片数 `RELAY_SMOKE_SHARDS`，默认 4），核对各片声明数一致、执行数加起来等于声明数，任一片失败或中途退出就非 0；之后跑 `test/client-boot.mjs`、`test/hooks-render.mjs`。
+- `npm run test:unit`（即 `node --test "test/unit/*.test.mjs"`）：`test/host.mjs` 是照 DSH 0.3.0-rc.4 源码约束写的假宿主（事件回调里同步投递或改 goal 抛重入错误、消息缺 `source.kind` 抛错、`restrictable` 是 `Set`、计划模式只在预设里、只给宿主真有的方法），方法白名单在 `test/host-surface.mjs`，设了 `DSH_LIVE_HOST` 时对照宿主源码核对。标 `todo` 的用例是 1.15.0 的已知问题，修好对应功能时去掉 `todo`。
+- 真宿主场景（`test/live`）：真的 DSH、真的插件、宿主进程里的假模型服务，不花钱，不碰 `~/.dsh`。
+  - 装宿主：`node test/live/install.mjs [目录]`，目录默认 `DSH_LIVE_HOST`，再默认 `test/live/.host`（不进 git）。装 `@deepseek-ai/dsh@0.3.0-rc.4`，本机 Node 不满足宿主的 engines 时下载对应版本放进 `<目录>/node`。
+  - 跑场景：`DSH_LIVE_HOST=<目录> node test/live/run.mjs <场景…>`，或 `--all`、`--list`。全部断言成立退出 0；有不成立的退出 1，打印 `live.log` 和宿主日志尾部，保留运行目录并打印路径；没装宿主退出 75 并说明原因。`LIVE_PLUGIN=<目录>` 换成别的插件源码（比如旧版本）跑同一场景，`LIVE_KEEP=1` 通过时也保留运行目录，`DSH_LIVE_NODE` 指定别的 Node。
+  - 每个场景一个临时目录，里面是独立的 `DSH_HOME` 和一个 git 工作区；宿主进程留下的子进程在结束时清掉。
+  - 写场景：`test/live/scenarios/<名字>.mjs` 导出 `default(kit)` 或 `phases: [...]`（每一段是同一个 `DSH_HOME` 上新起的宿主进程，即重启），可选 `hosts`（同时开几个宿主）、`config`（插件配置）、`timeout`（每段秒数）、`sources`（覆盖的审查编号）。`kit` 见 `test/live/driver/index.js`：`model.play` 给假模型排答案（含 `{ error }` 报错、`{ maxTokens: true }` 到输出上限），`requestsOf(sessionId)` 数每个会话的请求，`panel(method, …)` 调面板用的 `relay` 远程服务，`check`/`equal` 记断言，`save`/`load` 跨重启带数据，`signal`/`waitSignal` 让两个宿主互相等。共用的开链、按链记录扮演各角色的假模型在 `test/live/lib.mjs`。
+- CI：`.github/workflows/test.yml` 在 Windows 上装宿主后跑 `npm test`、全部单元测试和全部场景，另有一个 job 用 actionlint 检查工作流。
