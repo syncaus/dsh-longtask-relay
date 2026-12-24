@@ -274,9 +274,20 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
     emit('agent/created', { agent: drive.agent })
     return drive
   }
+  const initiators = []
   const agents = {
     get: id => loaded.get(id)?.agent,
     list: () => [...loaded.values()].map(drive => drive.agent),
+    // dsh-agent AgentRegistry: the agent an operation runs on behalf of (the round driver does not cancel its own pause).
+    currentInitiator: () => initiators.at(-1),
+    withInitiator(agent, operation) {
+      initiators.push(agent)
+      try {
+        return operation()
+      } finally {
+        initiators.pop()
+      }
+    },
   }
 
   // ---- goals -----------------------------------------------------------------------------------------------------
