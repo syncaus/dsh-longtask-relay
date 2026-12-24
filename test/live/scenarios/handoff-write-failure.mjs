@@ -24,16 +24,25 @@ export default async (kit) => {
   const dump = () => { for (const record of model.requests) log('request', (record.session ?? 'title').slice(8, 16), JSON.stringify(record.step ?? {}).slice(0, 90)) }
   const isLeg1 = body => mark('LEG-ONE')(body) && !mark('LEG-TWO')(body)
   const isLeg2 = body => mark('LEG-TWO')(body) && !mark('LEG-THREE')(body)
+  // A head with nothing to do answers slowly, or its goal rounds run out in seconds and hand the chain off on their own.
+  model.fallback = () => ({ text: 'ok, nothing more to do in this turn.', delay: 2500 })
+  // The real host's shell tool: pwsh on Windows, bash elsewhere.
+  const windows = process.platform === 'win32'
+  const shell = windows ? 'pwsh' : 'bash'
+  const commit = windows
+    ? "Start-Sleep -Seconds 4; git -c commit.gpgsign=false commit -q --allow-empty -m WRAP-COMMIT; if ($LASTEXITCODE -eq 0) { 'COMMITTED' }"
+    : 'sleep 4 && git -c commit.gpgsign=false commit -q --allow-empty -m WRAP-COMMIT && echo COMMITTED'
+  const slowJob = windows ? "Start-Sleep -Seconds 25; 'JOB-OUTPUT-END'" : 'sleep 25; echo JOB-OUTPUT-END'
 
   // (A) ready and a git commit in one batch.
   brief(dir, 'LEG-ONE: pass F001')
   model.play(isHead, [
-    { tools: [{ tool: 'relay_checkpoint', input: { ready: true, note: 'wrapping up' } }, { tool: 'bash', input: { command: 'sleep 4 && git -c commit.gpgsign=false commit -q --allow-empty -m WRAP-COMMIT && echo COMMITTED', description: 'Commit the wrap-up' } }] },
+    { tools: [{ tool: 'relay_checkpoint', input: { ready: true, note: 'wrapping up' } }, { tool: shell, input: { command: commit, description: 'Commit the wrap-up' } }] },
     { text: 'COMMIT-TURN-DONE' },
   ])
   // (B) the first successor leaves a background job running and reports ready.
   model.play(isLeg1, [
-    { tool: 'bash', input: { command: 'sleep 25; echo JOB-OUTPUT-END', run_in_background: true, description: 'Run the slow job' }, delay: 1500 },
+    { tool: shell, input: { command: slowJob, run_in_background: true, description: 'Run the slow job' }, delay: 1500 },
     { tool: 'relay_checkpoint', input: { ready: true, note: 'the job runs on' }, delay: 1500 },
     { text: 'LEG-ONE-DONE' },
   ])
@@ -50,12 +59,12 @@ export default async (kit) => {
   const second = await waitFor(() => (![agent.id, first].includes(chain()?.currentSessionId) ? chain().currentSessionId : undefined), 'the second handoff', 60000)
   if (!check(second !== undefined, 'the chain went to a second successor')) return dump()
   const started = model.requests.filter(record => record.session === first).flatMap(record => kit.toolResults(record.body)).join('\n')
-  const jobId = /\b(bash-[0-9a-z-]+)/i.exec(started)?.[1]
+  const jobId = /\b((?:bash|pwsh)-[0-9a-z-]+)/i.exec(started)?.[1]
   check(jobId !== undefined, 'the first successor started a background job', started.slice(-400))
   const read = await waitFor(() => model.requests.find(record => record.session === second && said(record, '<relay_background_jobs>')), 'the brief with the jobs', 20000)
   if (check(read !== undefined, 'the second successor\'s brief names the jobs left running')) {
     check(jobId !== undefined && said(read, jobId), 'with the job id', jobId)
-    check(said(read, 'sleep 25; echo JOB-OUTPUT-END'), 'with its command')
+    check(said(read, windows ? 'Start-Sleep -Seconds 25' : 'sleep 25; echo JOB-OUTPUT-END'), 'with its command')
     check(said(read, 'relay_job_settled'), 'and how its output reaches the new head')
   }
   const settled = await waitFor(() => model.requests.find(record => record.session === second && said(record, '<relay_job_settled>')), 'the job\'s end at the new head', 60000)
