@@ -151,3 +151,66 @@ test('M30: relay_start with a relative cwd builds the chain under the session\'s
   assert.ok(existsSync(join(world.root, 'apps', 'web', '.relay', started.chainId)), 'the truth directory is under the session\'s folder')
   assert.ok(!existsSync(join(process.cwd(), 'apps', 'web')), 'nothing is built under the host process\'s folder')
 })
+
+test('L05 (P10): a seal another program holds for a moment is not taken as damaged: nothing renamed, nothing held', () => {
+  const seals = new SealStore(tmp('relay-seals-'))
+  seals.update(CHAIN, (entry) => { entry.approvedCommands = { 'npm test': ['F1'] } })
+  const real = fs.readFileSync
+  const held = resolve(seals.file(CHAIN))
+  fs.readFileSync = (path, ...rest) => {
+    if (typeof path === 'string' && resolve(path) === held) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY', path })
+    return real(path, ...rest)
+  }
+  syncBuiltinESMExports()
+  try {
+    // Written again by another instance meanwhile (a new stamp), then held while this one reads it.
+    writeFileSync(seals.file(CHAIN), `${real(seals.file(CHAIN), 'utf8')} `)
+    const warm = seals.get(CHAIN)
+    assert.deepEqual(warm.approvedCommands, { 'npm test': ['F1'] }, 'what was read before stands')
+    seals.cache.clear()
+    const cold = seals.get(CHAIN)
+    assert.deepEqual(cold.approvedCommands, { 'npm test': ['F1'] }, 'the last good copy, read only')
+    assert.equal(cold.tamper, null, 'the chain is not held')
+    assert.ok(!readdirSync(seals.dir).some(name => name.includes('.corrupt-')), 'nothing is moved aside')
+  } finally {
+    fs.readFileSync = real
+    syncBuiltinESMExports()
+  }
+})
+
+test('L05 (P10): a damaged seal that cannot be copied aside still keeps the approvals of its last good copy and holds the chain', () => {
+  const seals = new SealStore(tmp('relay-seals-'))
+  seals.update(CHAIN, (entry) => { entry.approvedCommands = { 'npm test': ['F1'] } })
+  writeFileSync(seals.file(CHAIN), '{"broken')
+  seals.cache.clear()
+  const real = fs.copyFileSync
+  fs.copyFileSync = () => { throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }) }
+  syncBuiltinESMExports()
+  try {
+    const entry = seals.get(CHAIN)
+    assert.deepEqual(entry.approvedCommands, { 'npm test': ['F1'] })
+    assert.equal(entry.tamper?.sealDamaged?.restored, true)
+    assert.equal(entry.tamper.sealDamaged.kept, null)
+  } finally {
+    fs.copyFileSync = real
+    syncBuiltinESMExports()
+  }
+})
+
+test('L05 (P11): a damaged seal is audited as tampering once, and the tamper detail says where the bad file is', async () => {
+  const world = gitWorld({ document: { features: [{ id: 'F1', title: 'one', verify: 'node -e "process.exit(0)"', files: ['src'] }] } })
+  world.approveAll()
+  const seals = world.engine.seals
+  writeFileSync(seals.file(world.chainId), 'garbage')
+  seals.cache.clear()
+  world.local.readChain(world.chainId)
+  world.local.readChain(world.chainId)
+  const told = world.audit('truth.tampered')
+  assert.equal(told.length, 1, JSON.stringify(told))
+  assert.deepEqual(told[0].detail.files, ['seal'])
+  assert.ok(told[0].detail.sealDamaged?.kept, JSON.stringify(told[0].detail))
+  const detail = world.engine.guard.tamperDetail(world.chainId, world.local)
+  assert.equal(detail.sealDamaged.restored, true)
+  assert.ok(existsSync(detail.sealDamaged.kept))
+  assert.throws(() => world.engine.guard.assertWritable(world.chainId), /seal of .* could not be read/)
+})
