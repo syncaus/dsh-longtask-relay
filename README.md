@@ -200,8 +200,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `commitTruth` | `true` | 收尾/初始化提示里是否要求提交真理源；关掉只记录 sha256 |
 | `agentPreset` | 空 | 新会话使用的 preset；空表示继承当前会话 |
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
-| `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作直接失败并记为阻塞 |
-| `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；面板和飞书照旧可批，先到先算。DSH 下通过原生 `approval/request` 衔接 |
+| `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作直接失败并记为阻塞；开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 `ask`，否则宿主不发审批请求、链头和飞书都收不到 |
+| `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；面板和飞书照旧可批，先到先算。DSH 下通过原生 `approval/request` 衔接；`workerApproval` 为 `never` 时工作会话自动改用 `ask`，为 `inherit` 且链头是 `never` 时不生效，要改成 `ask` |
 | `autoPickRecommended` | `true` | 会话以 DSH 完全访问权限预设（沙箱 `danger-full-access` + 审批 `never`，不再询问审批）运行时，要人选的阻塞（带选项和推荐项）直接采用会话推荐的选项，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带 `acceptCoverage` / `waiveVerifyFull` 动作的选项仍等人 |
 | `pauseGoalOnRetire` | `true` | 交接后暂停旧会话的 goal |
 | `seedGoalOnHandoff` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时每个链头、worker 和交接后的新会话都会自动获得 goal |

@@ -3,12 +3,13 @@
 // after the review item it covers.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
 import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
+import { handleApprovalRequest } from '../../lib/head-approval.js'
 
 const workspace = () => {
   const cwd = mkdtempSync(join(tmpdir(), 'relay-r02-ws-'))
@@ -285,4 +286,76 @@ test('M16: what cannot be carried leaves a to-do for a person instead of only a 
   assert.equal(blocker?.who, 'human')
   assert.match(blocker?.action ?? '', /没能沿用.*沙箱和审批/)
   assert.ok(kindsOf(host, chainId).includes('session.permission-not-carried'))
+})
+
+// ---- M14 / X01: the worker approval policy follows who answers approvals --------------------------------------------
+
+const feishuConfig = { feishuAppId: 'cli_x', feishuAppSecret: 'secret', feishuApprovers: 'ou_1' }
+
+test('M14: with head approval on, a worker asks instead of the default never, so the head is asked at all', async (t) => {
+  const { services, knobs } = permissionServices()
+  const { host, chainId, store } = await servicedChain(services, { workerApproval: 'never', headApprovesWorkers: true })
+  t.after(() => host.dispose())
+  const spawned = await host.callTool('s1', 'relay_spawn', { features: ['F001'] })
+  assert.equal(spawned.ok, true, JSON.stringify(spawned))
+  assert.equal(knobs(host.ctx.agents.get(workerOf(store, chainId)).session).approval, 'ask')
+  // Head approval covers workers only: a successor of the head keeps never.
+  assert.equal(host.engine.workerApprovalPolicy('head'), 'never')
+  assert.equal(host.engine.workerApprovalPolicy('reviewer'), 'never')
+})
+
+test('M14: with head approval off and no Feishu approvers, a worker keeps never', async (t) => {
+  const { services, knobs } = permissionServices()
+  const { host, chainId, store } = await servicedChain(services, { workerApproval: 'never' })
+  t.after(() => host.dispose())
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
+  assert.equal(knobs(host.ctx.agents.get(workerOf(store, chainId)).session).approval, 'never')
+})
+
+test('X01: with Feishu approvers configured, every session the plugin opens asks, so the remote card is raised', async (t) => {
+  const { services, knobs } = permissionServices()
+  const { host, chainId, store } = await servicedChain(services, { workerApproval: 'never', ...feishuConfig })
+  t.after(() => host.dispose())
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
+  assert.equal(knobs(host.ctx.agents.get(workerOf(store, chainId)).session).approval, 'ask')
+  for (const role of ['head', 'reviewer']) assert.equal(host.engine.workerApprovalPolicy(role), 'ask', role)
+  // Feishu switched off, or no approver: the Host rejects before asking, so never stays.
+  host.engine.config.feishuEnabled = false
+  assert.equal(host.engine.workerApprovalPolicy('worker'), 'never')
+  host.engine.config.feishuEnabled = true
+  host.engine.config.feishuApprovers = ''
+  assert.equal(host.engine.workerApprovalPolicy('worker'), 'never')
+})
+
+test('X01: the settings page and README say when never would keep head approval and Feishu from being asked', () => {
+  const read = name => readFileSync(join(import.meta.dirname, '..', '..', name), 'utf8')
+  const client = read('client.js')
+  const hint = key => client.split('\n').find(line => line.includes(`key: '${key}'`)) ?? ''
+  assert.match(hint('workerApproval'), /配了飞书审批人时.*改用 ask/)
+  assert.match(hint('headApprovesWorkers'), /inherit 时跟链头，链头是 never 就不生效，要改成 ask/)
+  const readme = read('README.md')
+  const row = key => readme.split('\n').find(line => line.startsWith(`| \`${key}\``)) ?? ''
+  assert.match(row('workerApproval'), /配了飞书审批人时.*改用 `ask`/)
+  assert.match(row('headApprovesWorkers'), /为 `inherit` 且链头是 `never` 时不生效，要改成 `ask`/)
+})
+
+// ---- L02: the head answering first takes the Host's card back -----------------------------------------------------
+
+// R55: the take-back is G4 U02b's raceApproval; with G3's head-approval.js this case fails at the last assertion
+// (checked: G4's lib/head-approval.js copied in, it passes). The head drops the todo once G4 is merged.
+test('L02: once the head approves or refuses, the Host card the worker waits on is aborted', { todo: 'merge G4' }, async (t) => {
+  const { host, chainId, store } = await servicedChain({}, { headApprovesWorkers: true })
+  t.after(() => host.dispose())
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
+  const worker = host.ctx.agents.get(workerOf(store, chainId))
+  const request = { toolName: 'bash', reason: 'run it', agent: worker, signal: new AbortController().signal }
+  let card
+  const outcome = handleApprovalRequest(host.ctx, host.engine, request, () => { card = request.signal; return new Promise(() => {}) })
+  await new Promise(resolve => setImmediate(resolve))
+  const [offer] = host.engine.workerApprovals.pending()
+  assert.ok(offer, 'the head was offered the call')
+  assert.equal(host.engine.workerApprovals.decide(offer.id, false, 'not this one'), true)
+  assert.equal(await outcome, 'rejected')
+  assert.ok(card, 'the Host card was raised')
+  assert.equal(card.aborted, true, 'the Host card is taken back')
 })
