@@ -3418,47 +3418,42 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 
 
 .rp-app {
-  /* Dark palette mirrors DSH's own dark theme: neutral charcoal surfaces and translucent
-     borders, near-white primary actions with dark ink, blue kept as a foreground accent,
-     and state fills tinted from their own foreground (same recipe as DSH Tag tokens). */
-  color-scheme: dark;
-  /* DSH dark neutrals: bluish-950 / 900 / 875 / 850 / 800 */
-  --bg: #151517;
-  --rail: #1b1b1c;
-  --surface: #232324;
-  --surface-2: #2c2c2e;
-  --surface-3: #353638;
-  /* DSH dark borders: border-l2 / border-l4 (white at low alpha) */
-  --border: rgba(255, 255, 255, .12);
-  --border-2: rgba(255, 255, 255, .2);
-  /* DSH dark labels: bluish-50 / 300 / 400 */
-  --text: #f9fafb;
-  --text-2: #cfd3d6;
-  --text-3: #adb2b8;
-  /* DSH dark accent: deepseek-400; primary actions use brand-primary bluish-50 with dark ink. */
-  --accent: #7aaaff;
-  --accent-hover: #b7c8fe;
-  --accent-strong: #f9fafb;
-  --accent-strong-hover: #ebeef2;
-  --on-primary: #0f1115;
+  /* M46: the palette is the host's. Every color below is derived from DSH's --dsw-alias-* tokens, which the host
+     switches between its light and dark themes (body[data-ds-dark-theme]), and color-scheme is inherited from the host
+     (html { color-scheme }), so the panel follows whichever theme the person picked. Raised surfaces step from the layer
+     towards the label color, so they lift in both themes. */
+  --bg: var(--dsw-alias-bg-base);
+  --rail: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsw-alias-bg-base));
+  --surface: var(--dsw-alias-bg-layer-1);
+  --surface-2: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, var(--dsw-alias-bg-layer-1));
+  --surface-3: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, var(--dsw-alias-bg-layer-1));
+  --border: var(--dsw-alias-border-l2);
+  --border-2: var(--dsw-alias-border-l4);
+  --text: var(--dsw-alias-label-primary);
+  --text-2: var(--dsw-alias-label-secondary);
+  --text-3: var(--dsw-alias-label-tertiary);
+  --accent: var(--dsw-alias-link);
+  --accent-hover: color-mix(in srgb, var(--accent) 70%, var(--dsw-alias-label-primary));
+  --accent-strong: var(--dsw-alias-button-primary-fill);
+  --accent-strong-hover: var(--dsw-alias-button-primary-hover);
+  --on-primary: var(--dsw-alias-label-primary-foreground);
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-border: color-mix(in srgb, var(--accent) 30%, transparent);
-  /* DSH dark states: green-500, amber-500, red-400, violet-400. Red text is lifted from
-     red-400 (#f25a5a) to keep 4.5:1 on its own 10% tint over the surface. */
-  --green: #22c55e;
-  --green-strong: #22c55e;
-  --green-strong-hover: #4ed17e;
+  /* State colors: the host's state tokens. Red text is lifted towards the label color to keep 4.5:1 on its own tint. */
+  --green: var(--dsw-alias-state-success-primary);
+  --green-strong: var(--dsw-alias-state-success-primary);
+  --green-strong-hover: var(--dsw-alias-state-success-secondary);
   --green-soft: color-mix(in srgb, var(--green-strong) 10%, transparent);
   --green-border: color-mix(in srgb, var(--green-strong) 30%, transparent);
-  --amber: #f59e0b;
+  --amber: var(--dsw-alias-state-warn-primary);
   --amber-soft: color-mix(in srgb, var(--amber) 12%, transparent);
   --amber-border: color-mix(in srgb, var(--amber) 30%, transparent);
-  --red: #ff7676;
-  --red-strong: #f25a5a;
-  --red-strong-hover: #f76c6c;
+  --red: color-mix(in srgb, var(--dsw-alias-state-error-primary) 80%, var(--dsw-alias-label-primary));
+  --red-strong: var(--dsw-alias-state-error-primary);
+  --red-strong-hover: color-mix(in srgb, var(--red-strong) 88%, var(--dsw-alias-label-primary));
   --red-soft: color-mix(in srgb, var(--red-strong) 10%, transparent);
   --red-border: color-mix(in srgb, var(--red-strong) 30%, transparent);
-  --violet: #a78bfa;
+  --violet: var(--dsw-alias-state-done-primary);
   --violet-soft: color-mix(in srgb, var(--violet) 10%, transparent);
   --violet-border: color-mix(in srgb, var(--violet) 30%, transparent);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
@@ -3466,29 +3461,14 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
   --radius: 12px;
   --font: var(--dsw-font-family, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   --mono: var(--dsw-font-family-mono, "Cascadia Code", "JetBrains Mono", Consolas, monospace);
-  /* Legacy cards embedded in the panel (launch editor, tamper diff, verify settings, docs, audit)
-     inherit these overrides, so they follow the same dark palette. */
-  --dsw-alias-bg-base: var(--bg);
-  --dsw-alias-bg-layer-1: var(--surface);
-  --dsw-alias-bg-layer-2: var(--surface-2);
-  --dsw-alias-bg-layer-3: var(--surface-3);
-  --dsw-alias-bg-elevated: var(--surface-2);
-  --dsw-alias-label-primary: var(--text);
-  --dsw-alias-label-secondary: var(--text-2);
-  --dsw-alias-label-tertiary: var(--text-3);
-  --dsw-alias-label-primary-foreground: var(--on-primary);
-  --dsw-alias-border-l1: rgba(255, 255, 255, .06);
-  --dsw-alias-border-l2: var(--border);
-  --dsw-alias-border-l3: rgba(255, 255, 255, .16);
-  --dsw-alias-border-l4: var(--border-2);
-  --dsw-alias-brand-primary: var(--text);
-  --dsw-alias-state-success-primary: var(--green);
-  --dsw-alias-state-warn-primary: var(--amber);
-  --dsw-alias-state-error-primary: var(--red);
-  --dsw-alias-state-business-primary: var(--accent);
-  --dsw-alias-button-primary-fill: var(--accent-strong);
-  --dsw-alias-button-primary-hover: var(--accent-strong-hover);
-  --dsw-alias-interactive-bg-hover: var(--surface-3);
+}
+/* The light theme's tertiary label, link, green and amber are made for large or decorative marks and read below 4.5:1 as
+   small text on white; as text they are deepened towards the label color. */
+body:not([data-ds-dark-theme]) .rp-app {
+  --text-3: color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary));
+  --accent: color-mix(in srgb, var(--dsw-alias-link) 80%, var(--dsw-alias-label-primary));
+  --green: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-label-primary));
+  --amber: color-mix(in srgb, var(--dsw-alias-state-warn-label) 55%, var(--dsw-alias-label-primary));
 }
 .rp-app { position: relative; display: flex; height: 100%; min-height: 0; overflow: hidden; container: rp / inline-size; }
 .rp-shell { display: flex; width: 100%; height: 100%; min-height: 0; overflow: hidden; }
@@ -4123,7 +4103,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-set-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
 .rp-switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: none; }
 .rp-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-.rp-switch span { position: absolute; inset: 0; background: rgba(255, 255, 255, .16); border-radius: 999px; transition: background .15s; cursor: pointer; }
+.rp-switch span { position: absolute; inset: 0; background: var(--border-2); border-radius: 999px; transition: background .15s; cursor: pointer; }
 .rp-switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: var(--text-3); border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.35); transition: transform .15s; }
 .rp-switch input:checked + span { background: var(--accent-strong); box-shadow: none; }
 .rp-switch input:checked + span::after { transform: translateX(14px); background: var(--on-primary); }

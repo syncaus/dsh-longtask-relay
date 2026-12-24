@@ -163,7 +163,14 @@ async function runHost({ name, run, phase, index, timeout }) {
   writeFileSync(log, output)
   const left = descendants(child.pid, started)
   for (const row of left) killTree(row.pid)
-  const still = left.length > 0 ? descendants(child.pid, started) : []
+  // A killed process takes a moment to go (a browser's helpers several seconds): look again for up to 10 s before
+  // calling what is left a leftover.
+  let still = left.length > 0 ? descendants(child.pid, started) : []
+  for (const until = Date.now() + 10_000; still.length > 0 && Date.now() < until;) {
+    for (const row of still) killTree(row.pid)
+    await new Promise(done => setTimeout(done, 500))
+    still = descendants(child.pid, started)
+  }
   const resultFile = join(run, `result-${index}-${phase}.json`)
   const result = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, 'utf8')) : undefined
   const problems = []
