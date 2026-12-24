@@ -5,7 +5,7 @@
  * model-facing tools, and the `relay` Remote namespace. The browser half
  * (client.js) adds the monitoring panel.
  */
-import { Config, resolveConfig } from './lib/config.js'
+import { Config, plainConfig, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
@@ -32,7 +32,8 @@ export { Config }
  * @param {object|undefined} config - row config, validated by {@link Config}.
  */
 export function apply(ctx, config) {
-  const resolved = resolveConfig(config)
+  // M26: the numeric settings arrive as volatile references (lib/config.js VOLATILE_KEYS); the engine reads plain values.
+  const resolved = resolveConfig(plainConfig(config))
   // #121 M1: the plugin version goes into each chain's audit (chain.context); read the package's own version, never change it here.
   let pluginVersion
   try {
@@ -41,6 +42,21 @@ export function apply(ctx, config) {
   } catch { /* an installation without a readable manifest notes no version */ }
   const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  // M26: a numeric setting saved from the panel is committed into the running plugin instead of restarting it (a verify
+  // command that runs goes on); the engine reads its settings where it uses them, so the new value applies from here on.
+  ctx.on('loader/volatile-update', (paths) => {
+    const names = paths.map(path => path[0]).filter(key => typeof key === 'string' && key in resolved)
+    let next
+    try {
+      next = resolveConfig(plainConfig(config))
+    } catch (error) {
+      engine.warn(`settings not applied, the running values stay: ${error instanceof Error ? error.message : String(error)}`)
+      return
+    }
+    for (const key of names) engine.config[key] = next[key]
+    engine.statusCache = null
+    engine.info?.(`settings applied without a restart: ${names.join(', ')}`)
+  })
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
   /** Read DSH's replay-aware cumulative token usage for one session, if available. */
