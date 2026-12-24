@@ -10,6 +10,7 @@ import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
 import { relaySessionProjection, relayUsageProjection } from './lib/projection.js'
+import { unpricedCapIssue } from './lib/pricing.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
@@ -44,6 +45,9 @@ export function apply(ctx, config) {
   } catch { /* an installation without a readable manifest notes no version */ }
   const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  // M09: a profile edited by hand can still carry an unpriced CNY cap; say so in the log the host keeps.
+  const unpriced = unpricedCapIssue(resolved)
+  if (unpriced !== undefined) engine.warn(unpriced)
   // M26: a numeric setting saved from the panel is committed into the running plugin instead of restarting it (a verify
   // command that runs goes on); the engine reads its settings where it uses them, so the new value applies from here on.
   ctx.on('loader/volatile-update', (paths) => {
@@ -84,11 +88,28 @@ export function apply(ctx, config) {
     return null
   }
   /** Hot-path samples are buffered and written at most once per throttle window; durable boundaries flush at once. */
+  // H01: called from listeners and microtasks nobody waits for; DSH exits on an uncaught error, so a failed write
+  // (a tampered chain, a busy relay.json, a full disk) only warns here.
   const noteUsage = (session, { immediate = false } = {}) => {
-    const report = readUsage(session)
-    if (report === null) return
-    if (immediate) engine.noteUsage(session.id, report)
-    else engine.queueUsage(session.id, report)
+    try {
+      const report = readUsage(session)
+      if (report === null) return
+      if (immediate) engine.noteUsage(session.id, { ...report, session })
+      else engine.queueUsage(session.id, { ...report, session })
+    } catch (error) {
+      engine.warn(`could not record token usage for ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /** H06: run `work` once the session event being published is out, where DSH takes deliveries and goal changes again. */
+  const afterEvent = (session, work) => {
+    queueMicrotask(() => {
+      try {
+        work()
+      } catch (error) {
+        engine.warn(`could not supervise ${session.id} after its event: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
   }
 
   const remote = new RelayRemote(engine)
@@ -225,22 +246,27 @@ export function apply(ctx, config) {
       }
       // A head can stay in one turn for hundreds of tool steps; judge the context at step
       // boundaries too, so the wrap-up line is reached mid-turn instead of after the turn ends.
+      // H06: DSH refuses a delivery (steer, followup, inject) or a goal change made while one of the session's events is
+      // being published; the step's work runs right after the publication, before the next step claims its inbox.
       if ((event.type === 'assistant/message' || event.type === 'tool/result') && engine.members.has(session.id)) {
-        const live = ctx.get('agents')?.get?.(session.id)
-        if (live !== undefined && live.status !== 'idle') {
+        afterEvent(session, () => {
+          const live = ctx.get('agents')?.get?.(session.id)
+          if (live === undefined || live.status === 'idle') return
           // Deliver held notices at the next step boundary: actionable ones by steer, informational
           // ones by inject, instead of each waiting for (and waking) a separate follow-up turn.
           engine.flushNotices(session.id)
-          if (event.type === 'tool/result') queueMicrotask(() => engine.pruneToolResults(live, { blocks: event.data?.message?.content }))
           void engine.evaluate(live, { step: true }).catch((error) => {
             engine.warn(`step supervision failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
           })
-        }
+        })
       }
       if (event.type === 'user/message' && event.data?.source?.kind === 'user') engine.clearUserInterrupt(session.id)
+      if (event.type === 'turn/start' || (event.type === 'user/message' && ['user', 'relay'].includes(event.data?.source?.kind))) engine.noteTurnWords(session.id, event)
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
+        // H07: the look at the idle that follows decides whether the goal the driver stopped goes on.
+        engine.noteTurnEnd(session.id, reason)
         try {
           engine.reviewerTurnEnded(session.id, reason)
         } catch (error) {
@@ -253,12 +279,8 @@ export function apply(ctx, config) {
       }
       if (event.type === 'goal/change') {
         // Resuming or clearing a blocked goal must clear the chain's mirrored
-        // blocker at once; no idle event follows a goal change.
-        try {
-          engine.reconcileGoalBlockerForSession(session.id)
-        } catch (error) {
-          engine.warn(`could not reconcile the goal blocker of ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
-        }
+        // blocker at once; no idle event follows a goal change. Pausing the chain may pause the goal: after the event.
+        afterEvent(session, () => engine.reconcileGoalBlockerForSession(session.id))
         return
       }
       if (event.type !== 'compaction/end') return

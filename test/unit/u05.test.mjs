@@ -108,7 +108,7 @@ test('M40 链头 goal 被 block 计入「等人」时间，恢复后停止计时
   const goals = host.services.goals
   if (goals.get(drive.agent) == null) goals.create(drive.agent, { objective: 'work' })
   const view = goals.get(drive.agent)
-  goals.block(drive.agent, { id: view.id, revision: view.revision }, { code: 'round-limit', message: 'used 16 goal rounds' })
+  goals.block(drive.agent, { id: view.id, revision: view.revision }, { code: 'needs-input', message: 'the goal waits for the user' }) // H02: round-limit hands off, not a wait
   host.engine.syncGoalBlocker(host.engine.findChain(chainId).chain, store, drive.agent)
   const set = auditOf(host, chainId).filter(record => record.kind === 'blocker.set')
   assert.equal(set.length, 1, 'the goal blocker is in the audit')
@@ -128,7 +128,7 @@ test('M40 P16 目标恢复经 reconcileGoalBlocker：审计里只记一条 block
   const goals = host.services.goals
   if (goals.get(drive.agent) == null) goals.create(drive.agent, { objective: 'work' })
   const view = goals.get(drive.agent)
-  goals.block(drive.agent, { id: view.id, revision: view.revision }, { code: 'round-limit', message: 'used 16 goal rounds' })
+  goals.block(drive.agent, { id: view.id, revision: view.revision }, { code: 'needs-input', message: 'the goal waits for the user' }) // H02: round-limit hands off, not a wait
   host.engine.reconcileGoalBlocker(chainId, store)
   assert.match(store.readChain(chainId).blocker?.action ?? '', /^goal blocked:/)
   const blocked = goals.get(drive.agent)

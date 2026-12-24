@@ -199,11 +199,13 @@ async function chainHost() {
   return { host, drive, cwd, chainId: started.chainId }
 }
 
-test('H06: a notice held while the head works reaches it at the next step', { todo: 'E02' }, async (t) => {
+test('H06: a notice held while the head works reaches it at the next step', async (t) => {
   const { host, drive } = await chainHost()
   t.after(() => host.dispose())
   assert.equal(host.engine.notifySession('s1', 'held notice'), true)
   drive.step({ text: 'working' })
+  // DSH awaits between publishing one step's events and claiming the next step's inbox (the model call, the tools).
+  await new Promise(resolve => setImmediate(resolve))
   assert.match(texts(drive.step({ text: 'still working' })), /held notice/)
 })
 
@@ -225,7 +227,7 @@ async function waitingForWords() {
   return world
 }
 
-test('H08: the user\'s words sent from the panel start a turn that runs', { todo: 'E02' }, async (t) => {
+test('H08: the user\'s words sent from the panel start a turn that runs', async (t) => {
   const { host, drive, chainId } = await waitingForWords()
   t.after(() => host.dispose())
   host.engine.sayToSession({ chainId, text: '我授权部署' })

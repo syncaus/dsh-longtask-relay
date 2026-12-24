@@ -97,7 +97,6 @@ window.__ModuleLoader__.load({
       peak: '峰值',
       compactions: '压缩',
       contextMix: '构成 系统 {system} / 工具 {tools} / 消息 {messages}',
-      pruneSaved: '已裁剪 {chars} 字符',
       partialCoverage: '部分验证',
       acceptedByHuman: '人工接受',
       acceptedByReview: '评审接受',
@@ -488,7 +487,7 @@ window.__ModuleLoader__.load({
       noUsageRecord: '无记录',
       balanceLabel: 'DeepSeek账号余额',
       chainCostLabel: '当前任务链消耗',
-      costHint: '按 DSH 上报的 token 用量逐次请求估算（人民币）：DeepSeek 官方渠道（deepseek-account、官方 API key）按设置里的高峰单价计费，北京时间周一至周五 9:00–12:00、14:00–18:00（不含法定节假日）以外半价；其他渠道按高峰单价固定计费；改价只重算新算法下的记录，旧链保留原估算。不是账单金额，单价为 0 且无旧估算时费用不显示。内置 2026–2027 年法定节假日，其他年份按高峰计费。',
+      costHint: '按 DSH 上报的 token 用量逐次请求估算（人民币）：DeepSeek 官方渠道（deepseek-account、官方 API key）按设置里的高峰单价计费，北京时间周一至周五 9:00–12:00、14:00–18:00（不含法定节假日）以外半价；其他渠道按高峰单价固定计费；改价只重算新算法下的记录，旧链保留原估算。不是账单金额，单价为 0 且无旧估算时费用不显示。内置 2026–2027 年法定节假日；其他年份仍按周末与时段判断，只有落在工作时段的法定节假日因缺表按高峰计费。',
       statusDockEmpty: '未被长任务接力管理',
       statusDockOpen: '打开接力面板',
     }
@@ -552,7 +551,6 @@ window.__ModuleLoader__.load({
       peak: 'peak',
       compactions: 'Compactions',
       contextMix: 'Mix system {system} / tools {tools} / messages {messages}',
-      pruneSaved: 'Pruned {chars} chars',
       partialCoverage: 'Partial proof',
       acceptedByHuman: 'Accepted by human',
       acceptedByReview: 'Accepted by review',
@@ -963,7 +961,7 @@ window.__ModuleLoader__.load({
         title: '交接触发',
         fields: [
           { key: 'wrapupRatio', label: '收尾比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '上下文占用到这个比例时让会话开始收尾，必须低于强制交接比例' },
-          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接，必须低于 DSH 自动压缩的阈值（默认 0.8）' },
+          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接；宿主自动压缩线更低时（按窗口和输出预留算），插件自动把两条线压到它下面' },
           { key: 'handoffAfterCompactions', label: '压缩后收尾的次数', kind: 'int', min: 1, hint: '压缩过几次后，达到下面的比例也触发收尾' },
           { key: 'compactedRatioFloor', label: '压缩后收尾的比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '已压缩过的会话触发收尾的最低比例' },
           { key: 'hardCompactions', label: '直接交接的压缩次数', kind: 'int', min: 1, hint: '压缩达到几次后不等边界，直接交接' },
@@ -4010,7 +4008,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const pct = ratio => Math.round((Number.isFinite(ratio) ? ratio : 0) * 100)
 
         /** Colour tone for a context ratio, against the supervisor's lines. */
-        const toneOf = ratio => (ratio >= thresholds.handoff ? 'error' : ratio >= thresholds.wrapup ? 'warn' : 'success')
+        const toneOf = (ratio, lines = thresholds) => (ratio >= lines.handoff ? 'error' : ratio >= lines.wrapup ? 'warn' : 'success')
+
+        /** P37: a session's own lines as the plugin computed them (under the host's compaction line), else the configured ones. */
+        const linesOf = session => (typeof session?.wrapupRatio === 'number' && typeof session?.handoffRatio === 'number'
+          ? { wrapup: session.wrapupRatio, handoff: session.handoffRatio }
+          : thresholds)
 
         /** A session id short enough for a row; the full id stays in `title`. */
         const shortId = (id) => {
@@ -4385,13 +4388,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Context meter: the fill is the reading, the marker is the session's
          * peak, and the two cuts are the wrap-up and forced-handoff lines.
          */
-        function Gauge({ ratio, peak, muted = false }) {
+        function Gauge({ ratio, peak, muted = false, lines = thresholds }) {
           const value = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0))
           const top = Math.max(0, Math.min(1, Number.isFinite(peak) ? peak : 0))
-          return h('div', { className: `relay-gauge is-tone-${muted ? 'muted' : toneOf(value)}`, 'aria-hidden': true },
+          return h('div', { className: `relay-gauge is-tone-${muted ? 'muted' : toneOf(value, lines)}`, 'aria-hidden': true },
             h('div', { className: 'relay-gauge-fill', style: { width: `${value * 100}%` } }),
-            h('div', { className: 'relay-gauge-tick', style: { left: `${thresholds.wrapup * 100}%` } }),
-            h('div', { className: 'relay-gauge-tick', style: { left: `${thresholds.handoff * 100}%` } }),
+            h('div', { className: 'relay-gauge-tick', style: { left: `${lines.wrapup * 100}%` } }),
+            h('div', { className: 'relay-gauge-tick', style: { left: `${lines.handoff * 100}%` } }),
             top > value ? h('div', { className: 'relay-gauge-peak', style: { left: `${top * 100}%` } }) : null,
           )
         }
@@ -5341,7 +5344,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const reading = retired ? (session.peakRatio ?? 0) : (session.pressureRatio ?? 0)
           return h('div', { className: 'relay-gauge-row' },
             h('span', {}, retired ? t('peak') : t('pressure')),
-            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired }),
+            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired, lines: linesOf(session) }),
             h('span', {}, `${pct(reading)}%`),
           )
         }
@@ -8149,7 +8152,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 const mixLine = mix === null || mix === undefined
                   ? null
                   : t('contextMix').replace('{system}', mixText(mix.systemTokens)).replace('{tools}', mixText(mix.toolsTokens)).replace('{messages}', mixText(mix.messageTokens))
-                const pruneLine = session.pruneSavedChars ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars)) : null
                 const stats = [
                   [t('rpSessionGoal'), goalText],
                   [t('rpSessionContext'), loaded ? `${pct(session.pressureRatio)}%${usage}` : label('state', 'unloaded')],
@@ -8171,9 +8173,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('span', { className: 'rp-session-stat-k' }, name),
                     h('span', { className: 'rp-session-stat-v' }, value),
                   ))),
-                  mixLine === null && pruneLine === null
+                  mixLine === null
                     ? null
-                    : h('div', { className: 'rp-session-extra' }, mixLine === null ? null : h('span', {}, mixLine), pruneLine === null ? null : h('span', {}, pruneLine)),
+                    : h('div', { className: 'rp-session-extra' }, h('span', {}, mixLine)),
                 )
               })),
           )

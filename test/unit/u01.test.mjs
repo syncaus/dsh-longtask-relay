@@ -62,13 +62,15 @@ test('H18 链头一轮出错后停住：过了宽限才出待办，「恢复目�
 
 test('H18 重启后链头没加载：过了宽限出「链头不在」，「打开链头」后加载、待办消失', async (t) => {
   const world = await chainHost(t)
-  const host = world.host.restart()
+  // H05: the plugin loads the head itself once DSH publishes its session controller; until then the head is not loaded.
+  const host = world.host.restart({ hold: ['sessionController'] })
   t.after(() => host.dispose())
   assert.equal(ofKind(inboxScan(host.engine).filter(item => item.chainId === world.chainId), 'head-gone').length, 0, 'not before the grace')
   host.engine.inboxSince.clear()
   const [item] = ofKind(scan(host, world.chainId), 'head-gone')
   assert.ok(item, 'an unloaded head is a to-do after the grace')
   assert.equal(item.action.type, 'open-head')
+  host.publish('sessionController')
   await press(host, item)
   assert.ok(host.services.agents.get('s1'), 'the head is loaded')
   assert.equal(ofKind(scan(host, world.chainId), 'head-gone').length, 0)
@@ -99,7 +101,8 @@ test('H18 规划中、评审中预算到顶：出待办，「调高上限」写�
   const saved = []
   const configEditor = { entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (_entry, fn) => { saved.push(fn()) } }
   const { host, chainId, change } = await chainHost(t, { maxChainTokens: 100 }, { configEditor })
-  for (const status of ['planning', 'reviewing']) {
+  // Planning last: pressing the raise there puts the new cap into the running settings (P38), under which 500 is no longer at it.
+  for (const status of ['reviewing', 'planning']) {
     change((record) => { record.status = status; record.tokens = 500 })
     const [item] = ofKind(scan(host, chainId), 'budget')
     assert.ok(item, `${status}: the reached cap is a to-do`)
