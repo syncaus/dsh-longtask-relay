@@ -2,10 +2,19 @@
 
 /** Type into the chat box of the web app and send it, as a person does on the first screen. */
 export async function sendChat(kit, page, text) {
-  const ready = await page.waitFor(`document.querySelector('textarea') ? true : null`, 30000)
-  kit.check(ready === true, 'the web app shows a chat box', await page.evaluate('document.body.innerText.slice(0, 400)'))
-  await page.evaluate(`(() => { const box = document.querySelector('textarea'); box.focus() })()`)
+  // The first start shows a preview note with 「继续」; a person reads it and goes on.
+  const note = `[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '继续')`
+  if (await page.waitFor(`${note} ? true : null`, 20000) === true) {
+    await page.evaluate(`${note}.click()`)
+    await page.waitFor(`${note} ? null : true`, 10000)
+  }
+  kit.log('composer candidates', await page.evaluate(`[...document.querySelectorAll('textarea, input, [contenteditable], [role=textbox]')].map(node => node.outerHTML.slice(0, 160))`))
+  const composer = `([...document.querySelectorAll('[contenteditable=true]')].find(node => node.offsetParent !== null) ?? [...document.querySelectorAll('textarea')].find(node => node.offsetParent !== null))`
+  const ready = await page.waitFor(`${composer} ? true : null`, 30000)
+  kit.check(ready === true, 'the web app shows a chat box', await page.evaluate(`[...document.querySelectorAll('textarea, input, [contenteditable], [role=textbox]')].map(node => node.outerHTML.slice(0, 200)).join(' | ') || document.body.innerText.slice(0, 400)`))
+  await page.evaluate(`(() => { const box = ${composer}; box.focus(); box.click() })()`)
   await page.send('Input.insertText', { text })
+  await new Promise(done => setTimeout(done, 300))
   await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
   await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
 }
@@ -43,4 +52,22 @@ export async function typeModal(page, text) {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, ${JSON.stringify(text)})
     box.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
+}
+
+/**
+ * What a model request's session is on the chain, from the chain record (as the plugin opened it): the head, a
+ * worker, a feature reviewer (with its feature) or the final reviewer. A session the record does not list yet (its first
+ * request can come before the plugin writes it down) is waited for a few seconds.
+ */
+export async function roleOf(kit, getChain, sessionId) {
+  const find = () => {
+    const chain = getChain()
+    if (chain === undefined || typeof sessionId !== 'string') return undefined
+    if (chain.currentSessionId === sessionId) return { role: 'head' }
+    const entry = chain.sessions.find(session => session.sessionId === sessionId)
+    if (entry === undefined) return undefined
+    if (entry.role === 'reviewer') return typeof entry.featureReview === 'string' ? { role: 'feature-review', feature: entry.featureReview } : { role: 'final-review' }
+    return { role: entry.role }
+  }
+  return find() ?? await kit.waitFor(find, `the role of ${sessionId}`, 5000) ?? { role: 'unknown' }
 }

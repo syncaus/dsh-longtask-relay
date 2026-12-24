@@ -7,17 +7,18 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBrowser, loginUrl } from '../browser.mjs'
-import { auditLines, chainOf, featuresOf, firstText, lastText } from '../lib.mjs'
-import { cardWith, openInbox, openRelay, pressGate, rpText, sendChat, typeModal } from '../journey-kit.mjs'
+import { auditLines, chainOf, featuresOf, lastText } from '../lib.mjs'
+import { cardWith, openInbox, openRelay, pressGate, roleOf, rpText, sendChat, typeModal } from '../journey-kit.mjs'
 
 export const sources = []
 export const browser = true
+export const workspaceAsDefault = true
 export const timeout = 420
 
 const SENTENCE = '请开一条接力链：给 demo 加两个小功能 F001 和 F002'
 const QUESTION = 'F002 的输出用 JSON 还是纯文本？'
 const REASON = 'README.md 缺少「用法」一节，请补上再交付'
-const WAIT = { text: 'waiting for the person', delay: 1500 }
+const WAIT = { text: 'waiting for the person', delay: 3000 }
 
 export default async function scenario(kit) {
   const { model, check, waitFor, log } = kit
@@ -25,33 +26,32 @@ export default async function scenario(kit) {
   const chain = () => (state.chainId === undefined ? undefined : chainOf(kit, state.chainId))
   const audit = () => (state.chainId === undefined ? [] : auditLines(kit, state.chainId, 400))
   const answered = body => /"ok":\s*true/.test(lastText(kit, body)) && /tool_result/.test(lastText(kit, body))
-  const isFeatureReview = body => /<relay_feature_review>/.test(firstText(kit, body))
-  const isFinalReview = body => /<relay_review>/.test(firstText(kit, body)) && !isFeatureReview(body)
   const done = { text: 'done for this turn' }
 
   // The fake model: it plays every role from what the request says and what the chain record shows, as a model would
   // from its tool results.
-  model.fallback = (body, record) => {
-    if (isFeatureReview(body)) {
+  model.fallback = async (body, record) => {
+    const { role, feature } = state.chainId === undefined ? { role: 'none' } : await roleOf(kit, chain, record.session)
+    if (role === 'feature-review') {
       if (answered(body)) return done
-      const id = /\b(F\d{3})\b/.exec(firstText(kit, body))?.[1]
-      return { tool: 'relay_review', input: { verdicts: [{ id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session', setup: { data: 'real', peer: 'real' } }], summary: 'matches' } }
+      return { tool: 'relay_review', input: { verdicts: [{ id: feature, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session', setup: { data: 'real', peer: 'real' } }], summary: 'matches' } }
     }
-    if (isFinalReview(body)) {
+    if (role === 'final-review') {
       if (answered(body)) return done
       const ids = featuresOf(kit, state.chainId).features.map(item => item.id)
       return { tool: 'relay_review', input: { verdicts: ids.map(id => ({ id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session' })), requirementsCheck: 'PLAN.md: the two demo features map to the feature list', summary: 'the delivery matches the plan' } }
     }
     const text = JSON.stringify(body.messages)
+    if (state.chainId === undefined && state.head !== undefined) state.chainId = kit.engine.chainIndex.entries()[0]?.chainId
     if (state.chainId === undefined) {
       // The person's first sentence: the model starts a chain.
-      if (text.includes(SENTENCE) && !/relay_start/.test(lastText(kit, body))) {
+      if (text.includes(SENTENCE) && state.head === undefined) {
         state.head = record.session
         return { tool: 'relay_start', input: { objective: 'give demo two small features, F001 and F002' } }
       }
       return done
     }
-    if (record.session !== state.head) return done
+    if (role !== 'head') return done
     const now = chain()
     if (now === undefined) return done
     if (/"ok":\s*false/.test(lastText(kit, body))) log('refused', lastText(kit, body).replace(/\s+/g, ' ').slice(0, 400))

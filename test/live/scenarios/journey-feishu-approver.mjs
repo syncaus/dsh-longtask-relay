@@ -16,6 +16,7 @@ import { cardWith, openInbox, openRelay, rpText, sendChat } from '../journey-kit
 
 export const sources = []
 export const browser = true
+export const workspaceAsDefault = true
 export const timeout = 600
 
 const APPROVER = 'ou_live_owner'
@@ -126,8 +127,9 @@ export default async function scenario(kit) {
       }
     }
     const text = JSON.stringify(body.messages)
+    if (state.chainId === undefined && state.head !== undefined) state.chainId = kit.engine.chainIndex.entries()[0]?.chainId
     if (state.chainId === undefined) {
-      if (text.includes(SENTENCE) && !/relay_start/.test(lastText(kit, body))) {
+      if (text.includes(SENTENCE) && state.head === undefined) {
         state.head = record.session
         return { tool: 'relay_start', input: { objective: 'give demo three small features, F001 to F003' } }
       }

@@ -69,7 +69,7 @@ const freePort = () => new Promise((done, fail) => {
 })
 
 /** A throwaway DSH_HOME whose `web` profile mounts the plugin and the driver, and a small git workspace. */
-function setup(run, config) {
+function setup(run, config, { workspaceAsDefault = false } = {}) {
   const profile = join(run, 'home', 'profiles', 'web')
   const modules = join(profile, 'node_modules')
   mkdirSync(modules, { recursive: true })
@@ -85,7 +85,13 @@ function setup(run, config) {
     dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsh-longtask-relay', 'relay-live-driver'] } },
   }, null, 2))
   writeFileSync(join(profile, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n')
-  writeFileSync(join(profile, 'cordis.patch.yml'), Object.keys(config).length === 0 ? '[]\n' : `- id: longtask-relay\n  name: 'dsh-longtask-relay'\n  config: ${JSON.stringify(config)}\n`)
+  // The host's first-use workspace sits under the account's Documents folder; here it goes under the run directory, so
+  // no scenario writes into the real one.
+  const documents = join(run, 'documents')
+  mkdirSync(documents, { recursive: true })
+  const rows = [`- id: workspace-controller\n  name: '@deepseek-ai/dsh-api-workspace-controller'\n  config: ${JSON.stringify({ documentsDirectory: documents })}\n`]
+  if (Object.keys(config).length > 0) rows.unshift(`- id: longtask-relay\n  name: 'dsh-longtask-relay'\n  config: ${JSON.stringify(config)}\n`)
+  writeFileSync(join(profile, 'cordis.patch.yml'), rows.join(''))
   const ws = join(run, 'ws')
   mkdirSync(join(ws, 'src'), { recursive: true })
   writeFileSync(join(ws, 'package.json'), '{"name":"demo","version":"1.0.0"}\n')
@@ -98,6 +104,11 @@ function setup(run, config) {
   git('config', 'core.autocrlf', 'false')
   git('add', 'package.json', 'src', 'check.js')
   git('commit', '-q', '-m', 'init')
+  // A scenario that starts on the web app's first screen: the person's project is the workspace it offers first.
+  if (workspaceAsDefault) {
+    mkdirSync(join(documents, 'deepseek-harness'), { recursive: true })
+    symlinkSync(ws, join(documents, 'deepseek-harness', 'default-workspace'), 'junction')
+  }
 }
 
 /** Processes started by `pid` (and theirs), still alive. */
@@ -190,7 +201,7 @@ async function runScenario(name) {
   const timeout = scenario.timeout ?? 120
   const run = mkdtempSync(join(tmpdir(), `relay-live-${name}-`))
   const started = Date.now()
-  setup(run, scenario.config ?? {})
+  setup(run, scenario.config ?? {}, { workspaceAsDefault: scenario.workspaceAsDefault === true })
   const problems = []
   let cleaned = 0
   for (let phase = 1; phase <= phases && problems.length === 0; phase += 1) {
