@@ -60,11 +60,17 @@ export function apply(ctx, config) {
     return null
   }
   /** Hot-path samples are buffered and written at most once per throttle window; durable boundaries flush at once. */
+  // H01: called from listeners and microtasks nobody waits for; DSH exits on an uncaught error, so a failed write
+  // (a tampered chain, a busy relay.json, a full disk) only warns here.
   const noteUsage = (session, { immediate = false } = {}) => {
-    const report = readUsage(session)
-    if (report === null) return
-    if (immediate) engine.noteUsage(session.id, report)
-    else engine.queueUsage(session.id, report)
+    try {
+      const report = readUsage(session)
+      if (report === null) return
+      if (immediate) engine.noteUsage(session.id, report)
+      else engine.queueUsage(session.id, report)
+    } catch (error) {
+      engine.warn(`could not record token usage for ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   const remote = new RelayRemote(engine)
