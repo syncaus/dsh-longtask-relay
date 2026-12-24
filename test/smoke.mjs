@@ -826,6 +826,31 @@ function withPresets(world, initial) {
   return { current, switches }
 }
 
+/**
+ * M16: the sandbox mode and the approval policy of each session, folded from the `sandbox/mode` and `approval/policy`
+ * events as the Host's sandboxPolicy and approval services do. `session(id)` makes a session those events land on.
+ */
+function withKnobs(world, initial = {}) {
+  const knobs = new Map(Object.entries(initial))
+  const of = session => knobs.get(session.id) ?? { sandbox: 'workspace-write', approval: 'ask' }
+  const original = world.engine.ctx.get
+  world.engine.ctx.get = name => (name === 'sandboxPolicy'
+    ? { resolve: ({ session }) => ({ mode: of(session).sandbox }) }
+    : name === 'approval'
+      ? { config: { policy: 'ask' }, overrideOf: session => knobs.get(session.id)?.approval }
+      : original(name))
+  const session = id => ({
+    id,
+    append: (type, data) => {
+      const now = { ...of({ id }) }
+      if (type === 'sandbox/mode') now.sandbox = data.mode
+      if (type === 'approval/policy') now.approval = data.policy
+      knobs.set(id, now)
+    },
+  })
+  return { knobs, session }
+}
+
 /** Drive the fake world through one automatic handoff. */
 async function handOffOnce(world) {
   world.setRatio(0.7)
@@ -885,7 +910,7 @@ check('a session without a recorded brief keeps the time rule, with clock slack'
   assert.deepEqual(world.engine.handoffFreshness(chain, world.local, entryAt(60_000)), { fresh: false, reason: 'stale' })
 })
 
-await checkAsync('the preset survives a second hop after the worker policy made it custom', async () => {
+await checkAsync('a second hop after the worker policy made the successor custom carries its sandbox and approval (M16)', async () => {
   const world = fakeWorld()
   const presets = withPresets(world, { 'session-old': 'read-only' })
   await handOffOnce(world)
@@ -893,10 +918,14 @@ await checkAsync('the preset survives a second hop after the worker policy made 
   assert.equal(chain.sessions.find(session => session.sessionId === 'session-new').permissionPreset, 'read-only')
   // What `workerApproval` does to the successor: its bundle no longer matches a preset.
   presets.current.set('session-new', 'custom')
-  const third = { id: 'session-third', session: { id: 'session-third' } }
+  const knobs = withKnobs(world, { 'session-new': { sandbox: 'read-only', approval: 'never' } })
+  const switched = presets.switches.length
+  const third = { id: 'session-third', session: knobs.session('session-third') }
   const carried = world.engine.inheritPermission(chain, world.local, world.newAgent, third)
-  assert.equal(carried, 'read-only', 'the second hop fell back to the Host default preset')
-  assert.deepEqual(presets.switches.at(-1), { sessionId: 'session-third', preset: 'read-only' })
+  assert.equal(carried, undefined, 'a custom combination has no preset name to switch to')
+  assert.equal(presets.switches.length, switched, 'no preset was switched: the Host default would widen it')
+  assert.deepEqual(knobs.knobs.get('session-third'), { sandbox: 'read-only', approval: 'never' }, 'the second hop fell back to the Host default')
+  assert.equal(world.local.readChain(world.chain.chainId).blocker ?? null, null)
 })
 
 await checkAsync('a successor already on the same preset is not switched', async () => {
@@ -907,16 +936,21 @@ await checkAsync('a successor already on the same preset is not switched', async
   assert.equal(world.local.readChain(world.chain.chainId).currentSessionId, 'session-new')
 })
 
-await checkAsync('inheritPermission=false and a custom combination leave the successor alone', async () => {
+await checkAsync('inheritPermission=false leaves the successor alone; a custom combination that cannot be carried leaves a to-do (M16)', async () => {
   const off = fakeWorld({ inheritPermission: false })
   const offPresets = withPresets(off, { 'session-old': 'danger-full-access' })
   await handOffOnce(off)
   assert.deepEqual(offPresets.switches, [])
+  // No sandbox policy or approval service in this world: the custom combination cannot be carried.
   const custom = fakeWorld()
   const customPresets = withPresets(custom, { 'session-old': 'custom' })
   await handOffOnce(custom)
   assert.deepEqual(customPresets.switches, [])
-  assert.equal(custom.local.readChain(custom.chain.chainId).currentSessionId, 'session-new', 'the handoff itself must still complete')
+  const chain = custom.local.readChain(custom.chain.chainId)
+  assert.equal(chain.currentSessionId, 'session-new', 'the handoff itself must still complete')
+  assert.equal(chain.blocker?.kind, 'external', 'a custom combination that was not carried must stop for a person')
+  assert.match(chain.blocker?.action ?? '', /session-new/)
+  assert.ok(auditOf(custom, 'session.permission-not-carried').some(entry => entry.detail.sessionId === 'session-new'))
 })
 
 await checkAsync('a handoff seeds a goal on the successor when configured', async () => {
@@ -3924,25 +3958,24 @@ await checkAsync('with autoHandoff off a manual wrap-up still ends in its handof
   world.engine.dispose()
 })
 
-await checkAsync('a custom session falls back to the recorded preset only for the plugin approval override', async () => {
+await checkAsync('a custom session is carried knob by knob, never by falling back to a recorded preset (M16)', async () => {
   const run = (recorded, overrides) => {
     const world = fakeWorld(overrides)
     const presets = withPresets(world, { 'session-old': 'custom' })
+    const knobs = withKnobs(world, { 'session-old': { sandbox: 'read-only', approval: 'on-request' } })
     world.local.update(world.chain.chainId, record => {
       record.sessions.find(session => session.sessionId === 'session-old').permissionPreset = recorded
     })
     const chain = world.local.readChain(world.chain.chainId)
-    const third = { id: 'session-third', session: { id: 'session-third' } }
-    return { carried: world.engine.inheritPermission(chain, world.local, world.oldAgent, third), presets }
+    const third = { id: 'session-third', session: knobs.session('session-third') }
+    return { carried: world.engine.inheritPermission(chain, world.local, world.oldAgent, third), presets, knobs }
   }
-  const inherit = run('read-only', { workerApproval: 'inherit' })
-  assert.equal(inherit.carried, undefined, 'the user custom combination was undone under workerApproval=inherit')
-  assert.deepEqual(inherit.presets.switches, [])
-  const same = run('danger-full-access', { workerApproval: 'never' })
-  assert.equal(same.carried, undefined, 'the override changes nothing for this preset, so custom is the user choice')
-  assert.deepEqual(same.presets.switches, [])
-  const overridden = run('workspace-write', { workerApproval: 'never' })
-  assert.equal(overridden.carried, 'workspace-write')
+  for (const [recorded, overrides] of [['read-only', { workerApproval: 'inherit' }], ['danger-full-access', { workerApproval: 'never' }], ['workspace-write', { workerApproval: 'never' }]]) {
+    const result = run(recorded, overrides)
+    assert.equal(result.carried, undefined, `recorded ${recorded}`)
+    assert.deepEqual(result.presets.switches, [], `a recorded ${recorded} preset was switched to instead of the person's own combination`)
+    assert.deepEqual(result.knobs.knobs.get('session-third'), { sandbox: 'read-only', approval: 'on-request' }, `recorded ${recorded}`)
+  }
 })
 
 await checkAsync('plan mode is carried to the successor on handoff', async () => {
