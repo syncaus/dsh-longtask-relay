@@ -11356,15 +11356,16 @@ check('GitHub #116 8.9: autoPickRecommended is a boolean config with default tru
   assert.throws(() => resolveConfig({ autoPickRecommended: 'yes' }), /autoPickRecommended must be a boolean/)
 })
 
-check('no-baseline hold: backlog/todo/issue/notes documents are not design documents; design and PRD documents still are', () => {
+check('no-baseline hold: instruction files are not design documents; documents are, whatever words their file names hold (R05 M51)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-docs-'))
   try {
-    mkdirSync(join(dir, 'docs', 'backlog'), { recursive: true })
-    for (const file of ['docs/open-issues-backlog.md', 'docs/backlog/B-257.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md']) {
-      writeFileSync(join(dir, file), '# doc\n')
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    for (const file of ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md', 'CLAUDE.md', 'README.md']) {
+      writeFileSync(join(dir, file), '# doc
+')
     }
-    const text = '参照 docs/open-issues-backlog.md、docs/backlog/B-257.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md 完成'
-    assert.deepEqual(namedDocuments(dir, text), ['docs/design.md', 'PRD.md'])
+    const text = '参照 docs/open-issues-backlog.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md、CLAUDE.md、README.md 完成'
+    assert.deepEqual(namedDocuments(dir, text), ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
