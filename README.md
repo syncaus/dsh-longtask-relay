@@ -9,7 +9,7 @@
 | 插件 | 做什么 | 发布仓库 | 文档 |
 |---|---|---|---|
 | 长任务接力 `dsh-longtask-relay` | 把一个长任务变成一条会话链：真理源落在工作区文件里，上下文逼近上限时自动收尾、开新会话并交接，新会话沿用权限预设、目标和计划模式。真理源在宿主侧封存，直接改文件会被写前守卫拦下；功能是否通过由插件亲自跑验证命令判定，结束前由独立评审会话对照设计核验，最后由人确认。支持集群模式：先规划、再由你确认分组，多组会话并行执行，需要隔离的在独立 git worktree 里做。带监控和操作每条链的面板，可设 token 与估算费用预算，待办和远程授权可推送到飞书。 | [syncaus/dsh-longtask-relay](https://github.com/syncaus/dsh-longtask-relay) | [README](dsh-longtask-relay-1.15.0/package/README.md) · [详细说明](dsh-longtask-relay-1.15.0/package/docs/DETAIL.md) · [设计方案](dsh-longtask-relay-1.15.0/DESIGN.md) |
-| 工作规则与开发流程 `@local/kadda-rules` | 把一份工作规则和六阶段开发流程注入系统提示词，提供 `/dev`、`/verify`、`/review` 命令，并用代码强制两条门禁：计划模式下不能改文件，改完没验证不让回合结束。 | [syncaus/local-kadda-rules](https://github.com/syncaus/local-kadda-rules) | [README](local-kadda-rules-2.0.0/package/README.md) |
+| 工作规则与开发流程 `@local/kadda-rules` | 把一份工作规则和六阶段开发流程注入系统提示词，提供 `/dev`、`/verify`、`/review` 命令，并用代码强制两条门禁：计划模式下不能改文件，改完没验证不让回合结束。 | [syncaus/local-kadda-rules](https://github.com/syncaus/local-kadda-rules) | [README](local-kadda-rules-2.0.1/package/README.md) |
 | Playwright 浏览器 `@local/dsh-mcp-playwright` | 把 Playwright MCP 服务接进 DSH，用于网页端到端测试、截图和断言。只有一份配置，没有代码。 | [syncaus/dsh-mcp-playwright](https://github.com/syncaus/dsh-mcp-playwright) | [配置](dsh-mcp-playwright-1.0.0/package/cordis.patch.yml) |
 | 操作纪律守卫 `dsh-dev-guard` | 在 `bash` / `pwsh` 命令执行前按规则表拦下踩过坑的写法（推送接管道、整目录暂存、跳过钩子、CI 整轮重跑等），并在拒绝时告诉模型规则 id 和改法；拒绝记录写到 `~/.dev-guard/denials.log`。另带 `harvest-rules` 技能，把本机规则整理成新守卫。 | [syncaus/dsh-dev-guard](https://github.com/syncaus/dsh-dev-guard) | [README](dsh-dev-guard-0.6.0/package/README.md) |
 
@@ -38,7 +38,7 @@
 
 ```sh
 dsh plugin --profile <profile 名> add file:D:/path/to/dsh-longtask-relay/dsh-longtask-relay-1.15.0/package
-dsh plugin --profile <profile 名> add file:D:/path/to/dsh-longtask-relay/local-kadda-rules-2.0.0/package
+dsh plugin --profile <profile 名> add file:D:/path/to/dsh-longtask-relay/local-kadda-rules-2.0.1/package
 dsh plugin --profile <profile 名> add file:D:/path/to/dsh-longtask-relay/dsh-mcp-playwright-1.0.0/package
 dsh plugin --profile <profile 名> add file:D:/path/to/dsh-longtask-relay/dsh-dev-guard-0.6.0/package
 ```
@@ -62,7 +62,7 @@ dsh-longtask-relay-1.15.0/      长任务接力（发布到 syncaus/dsh-longtask
     ├── locale/                插件列表里显示的标题和描述
     ├── docs/DETAIL.md         插件页里的详细说明
     └── test/                  测试
-local-kadda-rules-2.0.0/package/   工作规则（发布到 syncaus/local-kadda-rules）
+local-kadda-rules-2.0.1/package/   工作规则（发布到 syncaus/local-kadda-rules）
 ├── index.js                   注入规则、注册命令和门禁
 └── rules/  flow/  guides/     规则正文、流程表、按需必读的指南
 dsh-mcp-playwright-1.0.0/package/  Playwright MCP（发布到 syncaus/dsh-mcp-playwright）
