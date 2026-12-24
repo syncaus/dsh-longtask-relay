@@ -41,7 +41,7 @@ test('every scenario exports what the runner reads', async () => {
     assert.ok(phases.length > 0 && phases.every(phase => typeof phase === 'function'), `${name}: default or phases`)
     if (scenario.hosts !== undefined) assert.ok(Number.isInteger(scenario.hosts) && scenario.hosts >= 1, `${name}: hosts`)
     if (scenario.timeout !== undefined) assert.ok(scenario.timeout > 0, `${name}: timeout`)
-    for (const id of scenario.sources ?? []) assert.match(id, /^[HMLN]\d{2}$/, `${name}: source ${id}`)
+    for (const id of scenario.sources ?? []) assert.match(id, /^[HLMNPTX]\d{2}$/, `${name}: source ${id}`)
   }
 })
 
