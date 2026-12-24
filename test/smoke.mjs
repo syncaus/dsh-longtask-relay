@@ -4562,7 +4562,9 @@ await checkAsync('launchCluster seeds native goals regardless of the deprecated 
 })
 
 await checkAsync('launchCluster leaves a worktree group to the planning session', async () => {
-  const world = clusterWorld()
+  // The disk gate (reserve + one group's budget) runs first and reads this machine's temp disk: keep it out of the way so
+  // the check reaches the "not a git repository" refusal it is about on a nearly full disk too.
+  const world = clusterWorld({ worktreeReserveGiB: 0, worktreeBudgetGiB: 0.1 })
   world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('fast', ['F002']), clusterGroup('heavy', ['F003'], 'worktree')] })
   const result = await world.engine.launchCluster({ chainId: world.chain.chainId })
   assert.equal(result.results[0].launched, true)
