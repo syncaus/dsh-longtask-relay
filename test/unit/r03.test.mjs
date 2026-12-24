@@ -205,3 +205,15 @@ test('M53: mappingHash changes with dependsOn and keepWhole of a feature that is
     host.dispose()
   }
 })
+
+test('H11: before the freeze a checkpoint that refuses the list (a page no journey walks) says to fix features.json, and the fix freezes it', async (t) => {
+  const world = await started()
+  t.after(() => world.host.dispose())
+  await world.writeList([feature('F001', { files: ['src/pages/home.vue'] })], COMMANDS)
+  const refused = await world.host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F001', notes: 'ready' }] })
+  assert.equal(refused.code, 'journeys_missing', JSON.stringify(refused))
+  assert.ok(refused.message.includes(world.path) && /write or edit tool/.test(refused.message), refused.message)
+  assert.equal((await world.writeList([feature('F001', { files: ['src/pages/home.vue'], noJourney: 'a wording fix no user walks to' })], COMMANDS)).denied, undefined)
+  assert.equal((await world.host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F001', notes: 'ready' }] })).ok, true)
+  assert.ok(frozen(world.host, world.chainId), 'the fixed list froze')
+})
