@@ -171,6 +171,8 @@ test('H03-b: uncommitted changes in a submodule no feature owns void the pass', 
     before: root => git(root, 'submodule', 'add', '-q', slash(library), 'vendor/lib'),
   })
   assert.ok(existsSync(join(world.root, 'vendor/lib/x.js')))
+  // verify-4: the submodule already holds uncommitted work when F1 passes; a further change inside it went unseen.
+  write(world.root, 'vendor/lib/x.js', 'ok, edited\n')
   world.approveAll()
   await pass(world, 'F1')
   assert.equal(world.feature('F1').passes, true)
