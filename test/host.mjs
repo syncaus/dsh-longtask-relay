@@ -7,6 +7,7 @@
 //   and every goal change, called straight from a `session/event` listener, throw.
 // - a message without `source.kind` throws when it is handed in (the real host throws when its turn reads it).
 // - `tools.names(scope).restrictable` is a Set; `restrict` only works on an agent's own tools service.
+// - a tools.guard() registered at the root is checked for every agent's calls (dsh-tools checkGuards: global layer).
 // - plan mode lives in the preset: neither the root context nor `agent.ctx` has it; only `agentPresets.serviceFor`.
 // - goals, sessionController and agents offer exactly the methods in ./host-surface.mjs.
 // - a session that is not loaded is not in `agents.get`; `sessionController.resolveAgent` loads it, except a native
@@ -42,8 +43,10 @@ class GoalError extends Error {
  * @param {Map} [options.store] - session data kept across {@link restart}.
  * @param {Array<string>} [options.hold] - root services DSH publishes only after the plugin started (the real host may
  *   publish sessionController and subagents late); `host.publish(name)` publishes one.
+ * @param {boolean} [options.strictStatus] - P43: also refuse a session append made while the agent's status change is
+ *   being published (as when DSH publishes it from inside one of the session's events).
  */
-export function createHost({ plugin, config, services: extra = {}, home, store, hold = [] } = {}) {
+export function createHost({ plugin, config, services: extra = {}, home, store, hold = [], strictStatus = false } = {}) {
   const held = new Set(hold)
   home ??= mkdtempSync(join(tmpdir(), 'relay-host-home-'))
   process.env.DSH_HOME = home
@@ -56,6 +59,15 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
   const loaded = new Map()
   const disposers = []
   const registeredTools = new Map()
+  // As dsh-tools: an included registry is asked with the viewing Agent as scope; its unscoped view lists every tool.
+  const includedRegistries = []
+  const includedFor = (name, agent) => {
+    for (const registry of includedRegistries) {
+      const definition = registry.get(name, agent)
+      if (definition !== undefined) return definition
+    }
+    return undefined
+  }
 
   const on = (name, fn, { prepend = false } = {}) => {
     const list = listeners.get(name) ?? []
@@ -100,8 +112,12 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       id,
       header: data.header,
       events: data.events,
-      append(event) {
-        if (publishing) throw new Error(REENTER)
+      /** strictStatus: set while the agent's status change is published. */
+      statusPublishing: false,
+      /** append(type, data) as dsh-session Session.append; the fake's own callers pass one { type, data } object. */
+      append(event, payload) {
+        if (typeof event === 'string') event = { type: event, data: payload }
+        if (publishing || session.statusPublishing) throw new Error(REENTER)
         const entry = { seq: data.events.length + 1, at: new Date().toISOString(), ...event }
         data.events.push(entry)
         publishing = true
@@ -127,6 +143,10 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
         registeredTools.set(definition.name, definition)
         return () => registeredTools.delete(definition.name)
       },
+      include(registry) {
+        includedRegistries.push(registry)
+        return () => includedRegistries.splice(includedRegistries.indexOf(registry), 1)
+      },
       getAll() {
         if (ptc) return [{ name: 'run_code' }]
         return [...BASE_TOOLS.map(name => ({ name })), ...registeredTools.values()].filter(tool => admitted(tool.name))
@@ -135,7 +155,7 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
         return registeredTools.get(name) ?? (BASE_TOOLS.includes(name) ? { name } : undefined)
       },
       names() {
-        const restrictable = new Set([...BASE_TOOLS, ...registeredTools.keys()])
+        const restrictable = new Set([...BASE_TOOLS, ...registeredTools.keys(), ...includedRegistries.flatMap(registry => registry.getAll().map(tool => tool.name))])
         return { restrictable, known: new Set(restrictable) }
       },
       restrict(filter) {
@@ -155,15 +175,18 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
         guards.push(fn)
         return () => guards.splice(guards.indexOf(fn), 1)
       },
+      /** Root guards first: as dsh-tools checkGuards, a guard registered at the root is checked for every agent. */
       checkGuards(execution) {
-        for (const fn of guards) {
+        for (const fn of [...(agent === undefined ? [] : rootTools.guards), ...guards]) {
           const denied = fn(execution)
           if (typeof denied === 'string') return denied
         }
         return undefined
       },
+      guards,
     }
-    const admitted = name => restrictions.every(allow => allow.has(name))
+    // run_code is a PTC root's program entry: restrict() cannot name it, so no restriction hides it.
+    const admitted = name => (ptc && name === 'run_code') || restrictions.every(allow => allow.has(name))
     service.admitted = admitted
     return service
   }
@@ -181,7 +204,12 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
     const setStatus = (next) => {
       if (status === next) return
       status = next
-      emit('agent/status', { agent, status })
+      if (strictStatus) session.statusPublishing = true
+      try {
+        emit('agent/status', { agent, status })
+      } finally {
+        session.statusPublishing = false
+      }
       if (next === 'idle') {
         const waiters = idleWaiters
         idleWaiters = []
@@ -200,7 +228,14 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       id,
       options: { preset },
       session,
-      model: { current: () => ({ model: 'fake-model', provider: 'fake' }) },
+      // As dsh-agent AgentModel: a recorded `model/selection` wins over the session's options.
+      model: {
+        current: () => {
+          const selected = session.events.filter(event => event.type === 'model/selection').at(-1)?.data
+          return selected === undefined ? { model: 'fake-model', provider: 'fake' } : { ...selected }
+        },
+        select: (selection) => { session.append('model/selection', { ...selection }) },
+      },
       inbox,
       get status() { return status },
       ctx: agentCtx,
@@ -407,7 +442,15 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
     const key = `${agent.id}:planMode`
     if (!presetServices.has(key)) {
       let on = false
-      presetServices.set(key, { get: () => on, set: (_agent, value) => { on = value === true } })
+      // As dsh-plan-mode PlanModeController: get answers { active }, set answers what happened.
+      presetServices.set(key, {
+        get: () => ({ active: on }),
+        set: (_agent, value) => {
+          if (on === (value === true)) return 'noop'
+          on = value === true
+          return 'committed'
+        },
+      })
     }
     return presetServices.get(key)
   }
@@ -502,14 +545,22 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       drive.agent.followup({ id: `goal-${randomUUID()}`, role: 'user', content: [{ type: 'text', text: data.goal.objective }], source: { kind: 'goal' } })
       return true
     },
+    /** The relay tool names an Agent's requests carry: registered ones plus what included registries show it. */
+    toolsOf(id) {
+      const agent = loaded.get(id).agent
+      return [...registeredTools.keys(), ...includedRegistries.flatMap(registry => registry.getAll(agent).map(tool => tool.name))].filter(name => name.startsWith('relay_'))
+    },
     /** Run a tool as a model call would, guards first; `signal` is the call's cancellation (DSH's exec.signal). */
     async callTool(id, name, input = {}, { signal = new AbortController().signal } = {}) {
       const drive = loaded.get(id)
-      const execution = { agent: drive.agent, name, input, parent: null, signal }
+      const execution = { agent: drive.agent, name, arguments: input, input, parent: null, signal }
       if (!drive.tools.admitted(name)) return { denied: `${name} is not offered to this session` }
+      // An included tool this Agent does not see is unknown to it, as dsh-tools answers.
+      const included = includedFor(name, drive.agent)
+      if (included === undefined && registeredTools.get(name) === undefined && includedRegistries.some(registry => registry.get(name) !== undefined)) return { error: `unknown tool "${name}"` }
       const denied = drive.tools.checkGuards(execution)
       if (denied !== undefined) return { denied }
-      const definition = registeredTools.get(name)
+      const definition = registeredTools.get(name) ?? included
       if (definition === undefined) return { ok: true }
       return definition.execute(input, execution)
     },
@@ -517,6 +568,17 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
     restart(options = {}) {
       host.dispose()
       return createHost({ plugin, config, services: extra, home, store: stored, ...options })
+    },
+    /** The plugin reloads with `next` (saving the settings does this) while the Host and its loaded agents keep running. */
+    reload(next) {
+      for (const dispose of disposers.splice(0).reverse()) {
+        try { dispose() } catch (error) { contained.push({ event: 'dispose', error }) }
+      }
+      config = next
+      plugin.apply(root, config)
+      host.remote = services.relay
+      host.engine = services.relay?.engine
+      return host
     },
     dispose() {
       for (const dispose of disposers.splice(0).reverse()) {

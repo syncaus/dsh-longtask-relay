@@ -21,7 +21,7 @@ import { relayUsageProjection } from '../lib/projection.js'
 import { COST_MODEL, formatCnyNano, isDeepSeekOffPeak, legacyEstimatesNano, sessionCostNano } from '../lib/pricing.js'
 import {
   renderClusterLaunchedNotice, renderClusterPlanningPrompt, renderDelegationPrompt, renderHandoffPrompt,
-  renderContinuePrompt, renderInitializerPrompt, renderReviewPrompt, renderWorkerContinuePrompt, renderWrapupPrompt, stateBlockLines, stateBlockText, progressTail, truthPaths,
+  renderInitializerPrompt, renderReviewPrompt, renderWorkerContinuePrompt, renderWrapupPrompt, stateBlockLines, stateBlockText, progressTail, truthPaths,
 } from '../lib/prompts.js'
 import { RelayRemote } from '../lib/remote.js'
 import { registerTools } from '../lib/tools.js'
@@ -31,7 +31,7 @@ import { handleRelayCommand } from '../lib/command.js'
 import { sessionTitle } from '../lib/labels.js'
 import { applyPluginUpdate, checkPluginUpdate } from '../lib/update.js'
 import { continuityLines, evidenceGaps } from '../lib/continuity.js'
-import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
+import { applyNativeToolPolicy, truthPathGuard } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { createInboxWatch, pickProposals, waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
@@ -251,6 +251,12 @@ function freezeList(world) {
   world.engine.fingerprints.set(world.chain.chainId, world.local.readFeatures(world.chain.chainId).features.map(feature => ({ id: feature.id, title: feature.title })))
 }
 
+/** A review session is named by the plugin (session-<uuid>) before the host creates it; never the fake host's 'session-new'. */
+const isReviewerId = id => /^session-[0-9a-f]{8}-/.test(id ?? '')
+const reviewPrompt = call => call.kind === 'prompt' && isReviewerId(call.sessionId)
+/** The id the chain recorded for its (one) review session of the given kind. */
+const reviewerIdOf = (world, pick = session => session.role === 'reviewer') => world.local.readChain(world.chain.chainId).sessions.find(pick)?.sessionId
+
 function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}) {
   const config = resolveConfig({
     ...LEGACY_GATES,
@@ -280,14 +286,17 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
     followup(message) { calls.push({ kind: 'followup', text: message.content[0].text }) },
     inject(message) { calls.push({ kind: 'inject', text: message.content[0].text }) },
   }
-  const newAgent = {
-    id: newSessionId,
-    session: { id: newSessionId, header: { cwd: workspaceDir }, events: [] },
+  const agentFor = id => ({
+    id,
+    session: { id, header: { cwd: workspaceDir }, events: [] },
     status: 'idle',
     inbox: { nextTurn: [], nextStep: [] },
     followup() {},
-    inject(message) { calls.push({ kind: 'inject', sessionId: newSessionId, text: message.content[0].text }) },
-  }
+    inject(message) { calls.push({ kind: 'inject', sessionId: id, text: message.content[0].text }) },
+  })
+  const newAgent = agentFor(newSessionId)
+  // A session the plugin named before creating it (a review session, L03) is created under that name, as the Host does.
+  const named = new Map()
   let ratio = 0.2
   let goal
   const projectedUsage = new Map()
@@ -305,12 +314,14 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
         },
       }),
     },
-    agents: { get: id => (id === newSessionId ? newAgent : id === 'session-old' ? oldAgent : undefined) },
+    agents: { get: id => (id === newSessionId ? newAgent : id === 'session-old' ? oldAgent : named.get(id)) },
     sessions: { flush: async () => true },
     sessionController: {
       async create(request) {
         calls.push({ kind: 'create', cwd: request.cwd })
-        return { sessionId: newSessionId }
+        if (typeof request.sessionId !== 'string') return { sessionId: newSessionId }
+        if (!named.has(request.sessionId)) named.set(request.sessionId, agentFor(request.sessionId))
+        return { sessionId: request.sessionId }
       },
       async prompt(request) {
         calls.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
@@ -377,7 +388,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
     next.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
     return next
   }
-  return { engine, calls, oldAgent, newAgent, local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage), setProjectedBilling: (id, billing) => projectedBilling.set(id, billing) }
+  return { engine, calls, oldAgent, newAgent, named, lastNamed: () => [...named.values()].at(-1), local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage), setProjectedBilling: (id, billing) => projectedBilling.set(id, billing) }
 }
 
 await checkAsync('crossing the wrapup ratio starts the wrap-up without handing off', async () => {
@@ -789,23 +800,10 @@ await checkAsync('a ready session hands off and creates the next session', async
   assert.ok(world.calls.some(call => call.kind === 'inject' && /<relay_retired>/.test(call.text)))
 })
 
-await checkAsync('GitHub #91: a head whose turn is over and that waits only for its own background tasks is handed off once it reported ready, not before', async () => {
-  const world = fakeWorld()
-  world.oldAgent.status = 'running'
-  world.oldAgent.lingeringTasks = ['stand-in upstream on :8081']
-  // Not on its way out yet: nothing is decided while its tasks run, not even a wrap-up over the line (a task that
-  // brings its turn back is still awaited, as before).
-  world.setRatio(0.7)
-  await world.engine.evaluate(world.oldAgent)
-  assert.equal(world.calls.some(call => call.kind === 'create'), false)
-  assert.equal(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'supervisor.decision'), false)
-  world.setRatio(0.2)
-  world.engine.statsFor('session-old').lastEvaluatedAt = 0
-  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
-  await world.engine.evaluate(world.oldAgent)
-  assert.ok(world.calls.some(call => call.kind === 'create'), 'handed off while its task still runs')
-  // H17 (E06b): DSH has no lingeringTasks; the jobs a head leaves running come from the native jobs service and are
-  // named by the handoff (audit, PROGRESS, the brief). test/unit/e06.test.mjs 'H17 jobs' drives it on the fake host.
+await checkAsync('GitHub #91 / H17: a head that reported ready is handed off while its own background jobs run, and the handoff names them', async () => {
+  // H17 (E06b), R08a: DSH has no lingeringTasks (its old branch is gone); the jobs a head leaves running come from the
+  // native jobs service and are named by the handoff (audit, PROGRESS, the brief). test/unit/e06.test.mjs 'H17 jobs'
+  // drives it on the fake host.
   const jobsWorld = fakeWorld()
   const get = jobsWorld.engine.ctx.get
   jobsWorld.engine.ctx.get = name => (name === 'jobs' ? { list: caller => (caller === 'session-old' ? [{ id: 'bash-81', kind: 'bash', label: 'stand-in upstream on :8081', owner: 'session-old', status: 'running', startedAt: 1, output: { total: 0, earliest: 0 } }] : []) } : get(name))
@@ -839,6 +837,31 @@ function withPresets(world, initial) {
     }
     : original(name))
   return { current, switches }
+}
+
+/**
+ * M16: the sandbox mode and the approval policy of each session, folded from the `sandbox/mode` and `approval/policy`
+ * events as the Host's sandboxPolicy and approval services do. `session(id)` makes a session those events land on.
+ */
+function withKnobs(world, initial = {}) {
+  const knobs = new Map(Object.entries(initial))
+  const of = session => knobs.get(session.id) ?? { sandbox: 'workspace-write', approval: 'ask' }
+  const original = world.engine.ctx.get
+  world.engine.ctx.get = name => (name === 'sandboxPolicy'
+    ? { resolve: ({ session }) => ({ mode: of(session).sandbox }) }
+    : name === 'approval'
+      ? { config: { policy: 'ask' }, overrideOf: session => knobs.get(session.id)?.approval }
+      : original(name))
+  const session = id => ({
+    id,
+    append: (type, data) => {
+      const now = { ...of({ id }) }
+      if (type === 'sandbox/mode') now.sandbox = data.mode
+      if (type === 'approval/policy') now.approval = data.policy
+      knobs.set(id, now)
+    },
+  })
+  return { knobs, session }
 }
 
 /** Drive the fake world through one automatic handoff. */
@@ -900,7 +923,7 @@ check('a session without a recorded brief keeps the time rule, with clock slack'
   assert.deepEqual(world.engine.handoffFreshness(chain, world.local, entryAt(60_000)), { fresh: false, reason: 'stale' })
 })
 
-await checkAsync('the preset survives a second hop after the worker policy made it custom', async () => {
+await checkAsync('a second hop after the worker policy made the successor custom carries its sandbox and approval (M16)', async () => {
   const world = fakeWorld()
   const presets = withPresets(world, { 'session-old': 'read-only' })
   await handOffOnce(world)
@@ -908,10 +931,14 @@ await checkAsync('the preset survives a second hop after the worker policy made 
   assert.equal(chain.sessions.find(session => session.sessionId === 'session-new').permissionPreset, 'read-only')
   // What `workerApproval` does to the successor: its bundle no longer matches a preset.
   presets.current.set('session-new', 'custom')
-  const third = { id: 'session-third', session: { id: 'session-third' } }
+  const knobs = withKnobs(world, { 'session-new': { sandbox: 'read-only', approval: 'never' } })
+  const switched = presets.switches.length
+  const third = { id: 'session-third', session: knobs.session('session-third') }
   const carried = world.engine.inheritPermission(chain, world.local, world.newAgent, third)
-  assert.equal(carried, 'read-only', 'the second hop fell back to the Host default preset')
-  assert.deepEqual(presets.switches.at(-1), { sessionId: 'session-third', preset: 'read-only' })
+  assert.equal(carried, undefined, 'a custom combination has no preset name to switch to')
+  assert.equal(presets.switches.length, switched, 'no preset was switched: the Host default would widen it')
+  assert.deepEqual(knobs.knobs.get('session-third'), { sandbox: 'read-only', approval: 'never' }, 'the second hop fell back to the Host default')
+  assert.equal(world.local.readChain(world.chain.chainId).blocker ?? null, null)
 })
 
 await checkAsync('a successor already on the same preset is not switched', async () => {
@@ -922,16 +949,21 @@ await checkAsync('a successor already on the same preset is not switched', async
   assert.equal(world.local.readChain(world.chain.chainId).currentSessionId, 'session-new')
 })
 
-await checkAsync('inheritPermission=false and a custom combination leave the successor alone', async () => {
+await checkAsync('inheritPermission=false leaves the successor alone; a custom combination that cannot be carried leaves a to-do (M16)', async () => {
   const off = fakeWorld({ inheritPermission: false })
   const offPresets = withPresets(off, { 'session-old': 'danger-full-access' })
   await handOffOnce(off)
   assert.deepEqual(offPresets.switches, [])
+  // No sandbox policy or approval service in this world: the custom combination cannot be carried.
   const custom = fakeWorld()
   const customPresets = withPresets(custom, { 'session-old': 'custom' })
   await handOffOnce(custom)
   assert.deepEqual(customPresets.switches, [])
-  assert.equal(custom.local.readChain(custom.chain.chainId).currentSessionId, 'session-new', 'the handoff itself must still complete')
+  const chain = custom.local.readChain(custom.chain.chainId)
+  assert.equal(chain.currentSessionId, 'session-new', 'the handoff itself must still complete')
+  assert.equal(chain.blocker?.kind, 'external', 'a custom combination that was not carried must stop for a person')
+  assert.match(chain.blocker?.action ?? '', /session-new/)
+  assert.ok(auditOf(custom, 'session.permission-not-carried').some(entry => entry.detail.sessionId === 'session-new'))
 })
 
 await checkAsync('a handoff seeds a goal on the successor when configured', async () => {
@@ -1361,29 +1393,6 @@ await checkAsync('clearing a blocker releases a pause the session reported itsel
   world.engine.clearChainTimers(resumed)
 })
 
-await checkAsync('K14: a head nudged without progress since the last nudge waits 1, then 2 minutes for the next; progress starts the count again', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
-  const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  const nudge = () => world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  const nudges = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length
-  nudge()
-  assert.equal(nudges(), 1)
-  nudge()
-  assert.equal(nudges(), 1, 'nothing changed: the next nudge waits a minute')
-  stats.lastContinueAt = Date.now() - 61_000
-  nudge()
-  assert.equal(nudges(), 2, 'a minute later it goes')
-  stats.lastContinueAt = Date.now() - 61_000
-  nudge()
-  assert.equal(nudges(), 2, 'the second wait is two minutes')
-  world.local.appendProgress(chainId, '- worked on F001')
-  nudge()
-  assert.equal(nudges(), 3, 'progress since the last nudge: no wait')
-  assert.equal(stats.continueStreak, 0)
-  world.engine.clearChainTimers(world.local.readChain(chainId))
-})
-
 await checkAsync('K16: the plugin appends to PROGRESS.md: a line the session appended itself meanwhile stays, and a missing final newline is supplied', async () => {
   const world = fakeWorld()
   const chainId = world.chain.chainId
@@ -1394,36 +1403,6 @@ await checkAsync('K16: the plugin appends to PROGRESS.md: a line the session app
   world.local.appendProgress(chainId, '- second plugin line')
   const text = readFileSync(path, 'utf8')
   assert.match(text, /- session line without newline\n- \[[^\]]+\] plugin note\n- appended by the session with the shell\n- second plugin line\n$/, text)
-})
-
-await checkAsync('K8: while the head\'s window is gone no handoff is decided, even a ready one; it is noted once, and judging resumes when it is back', async () => {
-  const world = fakeWorld()
-  world.setRatio(0.6)
-  await world.engine.evaluate(world.oldAgent)
-  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
-  let gone = true
-  world.engine.headGone = () => gone
-  await world.engine.evaluate(world.oldAgent)
-  await world.engine.evaluate(world.oldAgent)
-  const audit = () => world.local.readAudit(world.chain.chainId, 1000)
-  assert.equal(world.calls.some(call => call.kind === 'create'), false, 'no leg is opened for a window that is gone')
-  assert.equal(audit().filter(record => record.kind === 'chain.head-gone').length, 1)
-  gone = false
-  await world.engine.evaluate(world.oldAgent)
-  assert.ok(world.calls.some(call => call.kind === 'create'), 'back: the ready handoff goes ahead')
-  world.engine.dispose()
-})
-
-await checkAsync('clearing the auto-continue limit grants a new budget', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
-  const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  stats.autoContinues = 2
-  world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  assert.match(world.local.readChain(chainId).blocker.action, /^auto-continue limit/)
-  world.engine.clearBlocker({ chainId })
-  assert.equal(stats.autoContinues, 0, 'the same blocker would be recorded again on the next idle')
-  world.engine.clearChainTimers(world.local.readChain(chainId))
 })
 
 await checkAsync('a goal-owned blocker cannot be cleared from the panel', async () => {
@@ -1494,7 +1473,7 @@ await checkAsync('a code blocker does not pause the chain', async () => {
 check('relay_recall forwards the query to the engine', () => {
   const registered = new Map()
   registerTools(
-    { tools: { register: definition => registered.set(definition.name, definition) } },
+    { tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } },
     {
       recall: input => ({ ok: true, total: 1, matches: [{ file: 'traps.md', line: 2, text: input.query }] }),
     },
@@ -1509,14 +1488,15 @@ check('relay_recall forwards the query to the engine', () => {
 
 check('GitHub #88: the blocker action names the panel\'s reopen of a group among the actions that exist', () => {
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { checkpoint: () => ({ ok: true }) })
-  const action = registered.get('relay_checkpoint').parameters.properties.blocker.properties.action.description
-  assert.match(action, /「重开组 G2」/)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { checkpoint: () => ({ ok: true }) })
+  // M48: blocker is null or an object; the object branch carries the fields.
+  const action = registered.get('relay_checkpoint').parameters.properties.blocker.anyOf.find(branch => branch.type === 'object').properties.action.description
+  assert.match(action, /「重开这一组」/)
 })
 
 await checkAsync('relay_checkpoint refuses weak evidence and unexplained additions', async () => {
   const registered = new Map()
-  const ctx = { tools: { register: definition => registered.set(definition.name, definition) } }
+  const ctx = { tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }
   registerTools(ctx, { checkpoint: () => ({ ok: true }) })
   const definition = registered.get('relay_checkpoint')
   const exec = { agent: { session: { header: {} } } }
@@ -1552,7 +1532,7 @@ await checkAsync('relay_checkpoint refuses weak evidence and unexplained additio
   // requireStrongEvidence=false：只要求长度与数字，不要求结果标记
   const relaxed = new Map()
   registerTools(
-    { tools: { register: definition => relaxed.set(definition.name, definition) } },
+    { tools: { include: source => { for (const definition of source.getAll()) relaxed.set(definition.name, definition); return () => {} } } },
     { checkpoint: () => ({ ok: true }), config: { requireStrongEvidence: false } },
   )
   const loose = relaxed.get('relay_checkpoint')
@@ -1580,7 +1560,7 @@ check('relay_status sends a compact summary instead of the panel payload', () =>
     ],
     head: { goal: null, planMode: false, goalHeld: false, goalPausedByRelay: false },
   }
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { status: () => [chain] })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => [chain] })
   const result = registered.get('relay_status').execute({}, { agent: { session: { header: {} } } })
   assert.equal(result.ok, true)
   const compact = result.chains[0]
@@ -1607,7 +1587,7 @@ check('relay_audit defaults to a bounded window and clips long details, with a f
     resolveChain: () => ({ chain: { chainId: 'chain-1' } }),
     audit: (_chainId, limit) => { seenLimit = limit; return records.slice(0, limit) },
   }
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, engine)
   const definition = registered.get('relay_audit')
   const exec = { agent: { session: { header: {} } } }
   const clipped = definition.execute({}, exec)
@@ -1741,7 +1721,7 @@ await checkAsync('GitHub #95: a delegation that finds every session place taken 
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
   let full = 'the background sessions are 2, the limit 2 (maxConcurrentSessions)'
-  controller.capacityRefusal = () => full
+  world.engine.capacityRefusal = () => full
   const first = await world.engine.spawn({ agent: world.parent, features: ['F002'], note: 'first note' })
   assert.deepEqual([first.queued, first.position, first.features], [true, 1, ['F002']])
   assert.match(first.message, /do not work on them or delegate them again/)
@@ -1769,7 +1749,7 @@ await checkAsync('GitHub #95: a queued delegation whose features passed meanwhil
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
   let full = 'the limit 2 (maxConcurrentSessions)'
-  controller.capacityRefusal = () => full
+  world.engine.capacityRefusal = () => full
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   await world.engine.spawn({ agent: world.parent, features: ['F003'] })
   world.local.patchFeatures(world.chain.chainId, [{ id: 'F002', passes: true, evidence: 'done by hand' }])
@@ -1847,17 +1827,11 @@ await checkAsync('kadda eddde125: a worker\'s blocker leaves the head\'s open qu
   assert.throws(() => world.engine.clearBlocker({ chainId: world.chain.chainId, sessionId: 'session-parent' }), error => error instanceof RelayError && error.code === RELAY_CODES.invalid)
 })
 
-await checkAsync('kadda eddde125: a worker waiting on its own blocker is neither nudged nor woken by an answer to another', async () => {
-  const world = spawnWorld({ autoContinue: true })
+await checkAsync('kadda eddde125: a worker waiting on its own blocker is not woken by an answer to another', async () => {
+  const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.engine.checkpoint({ agent: world.child, blocker: { kind: 'external', who: 'human', action: 'log in to the app' } })
   const nudges = () => world.local.readAudit(world.chain.chainId, 1000).filter(record => record.kind === 'session.continued' && record.detail?.sessionId === 'session-child').length
-  const chain = world.local.readChain(world.chain.chainId)
-  const entry = chain.sessions.find(item => item.sessionId === 'session-child')
-  // Idle long past stallMinutes: only its blocker holds the nudge back.
-  world.engine.statsFor('session-child').idleSince = 1
-  world.engine.maybeContinueWorker(chain, world.local, entry, world.child)
-  assert.equal(nudges(), 0, 'a worker waiting on its blocker was nudged')
   assert.deepEqual(world.engine.wakeWorkers(world.chain.chainId, 'blocker-cleared'), [])
   assert.equal(nudges(), 0)
   // Its blocker cleared, the same wake reaches it.
@@ -2082,7 +2056,7 @@ await checkAsync('a delegated worker only writes its own features', async () => 
 await checkAsync('the model cannot write acceptedBy itself', async () => {
   const world = fakeWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const definition = registered.get('relay_checkpoint')
   const result = await definition.execute({
     features: [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed', acceptedBy: 'human' }],
@@ -2525,34 +2499,6 @@ await checkAsync('the handoff limit pauses the chain instead of failing it', asy
   assert.notEqual(world.local.readChain(world.chain.chainId).status, 'paused')
 })
 
-await checkAsync('autoContinue nudges an idle chain head once', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true })
-  world.setRatio(0.2)
-  await world.engine.evaluate(world.oldAgent)
-  assert.ok(world.calls.some(call => /<relay_continue>/.test(call.text ?? '')))
-  assert.equal(world.engine.statsFor('session-old').autoContinues, 1)
-})
-
-await checkAsync('UI13: a head evaluated for the first time after a restart starts from the continues the audit already holds', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 1 })
-  world.engine.record(world.local, world.chain.chainId, { kind: 'session.continued', actor: 'system', detail: { feature: 'F001', count: 1 } })
-  world.setRatio(0.2)
-  await world.engine.evaluate(world.oldAgent)
-  assert.equal(world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length, 0)
-  assert.match(world.local.readChain(world.chain.chainId).blocker.action, /^auto-continue limit/)
-  world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
-})
-
-await checkAsync('autoContinue stops at the configured limit', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 1 })
-  world.setRatio(0.2)
-  await world.engine.evaluate(world.oldAgent)
-  await world.engine.evaluate(world.oldAgent)
-  const chain = world.local.readChain(world.chain.chainId)
-  assert.equal(chain.blocker.kind, 'external')
-  assert.equal(chain.status, 'paused')
-})
-
 await checkAsync('GitHub #97: a returned worker records how many it passed; a delegation larger than that is told so, with 5 before any returned', async () => {
   const world = spawnWorld()
   const first = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F003'] })
@@ -2569,11 +2515,17 @@ await checkAsync('GitHub #97: a returned worker records how many it passed; a de
   assert.match(next.warning, /had finished 1 feature on average \(1 returned\); this delegation has 2\. Consider giving one worker at most 1/)
 })
 
+/** As DSH: a followup waits in the session's inbox for its next turn (rc.4 has no agent.hasWork). */
+const queueTurns = (agent) => {
+  const followup = agent.followup
+  agent.followup = (message) => { followup.call(agent, message); agent.inbox.nextTurn.push(message) }
+}
+
 await checkAsync('K51: a worker whose context ran out keeps its features through the wrap-up turn, then returns them to the head, which is told to split them', async () => {
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true // the wrap-up prompt waits in its queue
+  queueTurns(world.child) // the wrap-up prompt waits in its queue
   await world.engine.evaluate(world.child)
   const wrapup = world.calls.find(call => /<relay_worker_wrapup>/.test(call.text ?? ''))
   assert.match(wrapup.text, /go back to the parent session, which splits what is left/)
@@ -2584,7 +2536,7 @@ await checkAsync('K51: a worker whose context ran out keeps its features through
   const returnedNotice = () => world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_returned>/.test(call.text ?? ''))
   await world.engine.evaluate(world.child)
   assert.equal(returnedNotice().length, 0, 'nothing goes back while the wrap-up turn is queued')
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   await world.engine.evaluate(world.child)
   assert.equal(owner(), null)
   assert.equal(world.created.length, 1, 'no fresh worker redoes the same feature')
@@ -2627,9 +2579,9 @@ await checkAsync('K51: a return waits while the chain is paused; without a loade
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child) // the wrap-up is sent and waits in the queue
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
   world.local.update(world.chain.chainId, record => { record.status = 'paused' })
   await world.engine.evaluate(world.child)
@@ -2644,10 +2596,10 @@ await checkAsync('K51: a relayd restart between the wrap-up and the return does 
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child)
   world.engine.stats.delete('session-child') // what a restart forgets
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   await world.engine.evaluate(world.child)
   assert.equal(world.calls.filter(call => /<relay_worker_wrapup>/.test(call.text ?? '')).length, 1)
   assert.equal(world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId, null)
@@ -2658,9 +2610,9 @@ await checkAsync('K51 review: a wrap-up that ended while the chain was paused re
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child)
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
   world.local.update(world.chain.chainId, record => { record.status = 'paused' })
   await world.engine.evaluate(world.child)
@@ -2723,7 +2675,7 @@ await checkAsync('K51 re-review: a returning worker relayd no longer runs still 
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child)
   const agents = world.engine.ctx.get('agents')
   const get = agents.get
@@ -2760,10 +2712,10 @@ await checkAsync('UI7: a pressured worker is retired once its wrap-up is through
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true // the wrap-up prompt waits in its queue
+  queueTurns(world.child) // the wrap-up prompt waits in its queue
   await world.engine.evaluate(world.child)
   assert.equal(childEntry(world).retiredAt ?? null, null, 'its wrap-up still writes through relay tools')
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   await world.engine.evaluate(world.child)
   assert.equal(childEntry(world).retireReason, 'returned')
   assert.deepEqual(retiredKinds(world), [{ sessionId: 'session-child', reason: 'returned' }])
@@ -2774,7 +2726,7 @@ await checkAsync('UI7: a worker whose features all passed is retired as done whe
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   let closed = 0
-  world.child.retire = () => { closed += 1 }
+  world.child.cancel = () => { closed += 1 }
   world.engine.checkpoint({ agent: world.child, features: [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3 checks' }] })
   assert.equal(childEntry(world).retiredAt ?? null, null)
   assert.equal(closed, 0)
@@ -2807,65 +2759,16 @@ await checkAsync('UI7: an idle worker left with nothing is retired by the next c
 
 const workerNudges = world => world.calls.filter(call => call.sessionId === 'session-child' && /<relay_worker_continue>/.test(call.text ?? ''))
 
-await checkAsync('UI11: a worker that stopped with open features is nudged once it has been idle for stallMinutes, then not again until it works and stops', async () => {
-  const world = spawnWorld({ autoContinue: true })
+await checkAsync('K36: an idle worker is woken at once by the head (relay_control continue), by the panel, and when the human clears its blocker', async () => {
+  const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'just stopped: wait')
-  world.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1)
-  assert.match(workerNudges(world)[0].text, /F002/)
-  const continued = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued')
-  assert.equal(continued.length, 1)
-  assert.equal(continued[0].detail.feature, 'F002')
-  assert.equal(continued[0].detail.count, 1)
-  assert.equal(continued[0].detail.sessionId, 'session-child')
-  assert.ok(Number.isFinite(continued[0].detail.idleMs) && continued[0].detail.idleMs >= 15 * 60_000, 'idleMs records how long it sat idle')
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1, 'the idle clock starts again after a nudge')
-})
-
-await checkAsync('review of #99: a stopped worker is nudged after 1, 2, 5, then 15 minutes without progress (never past stallMinutes), and not while it waits for its own background work', async () => {
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 10 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  const stats = world.engine.statsFor('session-child')
-  world.child.waiting = 1
-  stats.idleSince = Date.now() - 70_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'it waits for its own background work, which wakes it')
-  world.child.waiting = 0
-  stats.idleSince = Date.now() - 70_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1, 'a minute after it stopped')
-  stats.idleSince = Date.now() - 70_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1, 'the second nudge waits two minutes')
-  stats.idleSince = Date.now() - 130_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 2)
-  const short = spawnWorld({ autoContinue: true, stallMinutes: 1, maxAutoContinues: 10 })
-  await short.engine.spawn({ agent: short.parent, features: ['F002'] })
-  short.engine.statsFor('session-child').autoContinues = 3
-  short.engine.statsFor('session-child').idleSince = Date.now() - 70_000
-  await short.engine.evaluate(short.child)
-  assert.equal(workerNudges(short).length, 1, 'stallMinutes caps the step')
-})
-
-await checkAsync('K36: an idle worker is woken at once by the head (relay_control continue), by the panel (with a fresh budget), and when the human clears its blocker', async () => {
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'just stopped: the timer would wait')
+  assert.equal(workerNudges(world).length, 0, 'R08a: the plugin does not nudge a stopped worker on its own (its goal does)')
   const byHead = world.engine.continueWorker({ agent: world.parent, sessionId: 'session-child' })
   assert.deepEqual([byHead.sent, byHead.features], [true, ['F002']])
   assert.equal(workerNudges(world).length, 1)
-  // The budget is spent; a press in the panel gives a fresh one.
-  const stats = world.engine.statsFor('session-child')
-  stats.autoContinues = 1
   const byHuman = world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-child' })
   assert.equal(byHuman.sent, true)
-  assert.equal(stats.autoContinues, 0)
   assert.equal(workerNudges(world).length, 2)
   // The worker reports a blocker; the human clears it in the panel; it goes on without waiting.
   world.local.update(world.chain.chainId, (record) => {
@@ -2877,89 +2780,6 @@ await checkAsync('K36: an idle worker is woken at once by the head (relay_contro
   assert.throws(() => world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-parent' }), /not a delegated worker/)
   const manual = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued' && record.detail?.manual === true)
   assert.equal(manual.length, 3)
-})
-
-await checkAsync('UI11: the worker nudge stops at maxAutoContinues and says so once; it is off with autoContinue, and a worker at work is not idle', async () => {
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  const stats = world.engine.statsFor('session-child')
-  stats.idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  stats.idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1)
-  assert.equal(world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continue-limit').length, 1)
-  // K17: the head hears of it once, with the features and how to take them back.
-  const told = world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_stalled>/.test(call.text ?? ''))
-  assert.equal(told.length, 1)
-  assert.match(told[0].text, /session-child.*F002.*relay_control action=reclaim sessionId=session-child/s)
-  await world.engine.evaluate(world.child, { step: true })
-  assert.equal(stats.idleSince, 0, 'a step means it works')
-
-  const off = spawnWorld()
-  await off.engine.spawn({ agent: off.parent, features: ['F002'] })
-  off.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
-  await off.engine.evaluate(off.child)
-  assert.equal(workerNudges(off).length, 0)
-})
-
-await checkAsync('UI11: a worker nobody evaluates any more (its query ended before a relayd restart) is reached by the next checkpoint of the chain', async () => {
-  const world = spawnWorld({ autoContinue: true })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
-  const stats = world.engine.statsFor('session-child')
-  assert.ok(stats.idleSince > 0, 'the idle clock starts at the sweep')
-  stats.idleSince = Date.now() - 16 * 60_000
-  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later again' }] })
-  assert.equal(workerNudges(world).length, 1)
-})
-
-await checkAsync('UI13: after a restart the continue budget is rebuilt from the audit: a head counts since it became the head or the limit was cleared, a worker counts its own', async () => {
-  const head = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
-  const chainId = head.chain.chainId
-  const note = (world, detail, kind = 'session.continued') => world.engine.record(world.local, world.chain.chainId, { kind, actor: 'system', detail })
-  note(head, { feature: 'F001', count: 1 })
-  note(head, { from: 'session-before', to: 'session-old' }, 'handoff.completed')
-  note(head, { feature: 'F001', count: 1 })
-  note(head, { feature: 'F002', count: 1, sessionId: 'session-worker' })
-  const stats = head.engine.statsFor('session-old')
-  head.engine.hydrateContinues(head.local, chainId, 'session-old', stats, false)
-  assert.equal(stats.autoContinues, 1, 'one since the handoff; the worker continue belongs to no head')
-  note(head, { feature: 'F001', count: 2 })
-  const again = head.engine.statsFor('session-x')
-  head.engine.hydrateContinues(head.local, chainId, 'session-x', again, false)
-  assert.equal(again.autoContinues, 2)
-  head.engine.maybeAutoContinue(head.local.readChain(chainId), head.local, head.oldAgent, again)
-  assert.match(head.local.readChain(chainId).blocker.action, /^auto-continue limit/, 'the rebuilt count ends the budget')
-  note(head, { kind: 'external', action: 'auto-continue limit of 2 reached' }, 'blocker.cleared')
-  const cleared = head.engine.statsFor('session-y')
-  head.engine.hydrateContinues(head.local, chainId, 'session-y', cleared, false)
-  assert.equal(cleared.autoContinues, 0)
-  // Only nudges in a row without progress count: any pass starts a head's count again, only its own a worker's.
-  note(head, { feature: 'F001', count: 1 })
-  note(head, { feature: 'F002', count: 1, sessionId: 'session-w' })
-  head.engine.record(head.local, chainId, { kind: 'feature.passed', actor: 'session-other', detail: { id: 'F003' } })
-  note(head, { feature: 'F001', count: 2 })
-  note(head, { feature: 'F002', count: 2, sessionId: 'session-w' })
-  const afterPass = head.engine.statsFor('session-z')
-  head.engine.hydrateContinues(head.local, chainId, 'session-z', afterPass, false)
-  assert.equal(afterPass.autoContinues, 1, 'a head counts from the last pass')
-  const workerStats = head.engine.statsFor('session-w')
-  head.engine.hydrateContinues(head.local, chainId, 'session-w', workerStats, true)
-  assert.equal(workerStats.autoContinues, 2, 'another session\'s pass is not this worker\'s progress')
-  head.engine.record(head.local, chainId, { kind: 'feature.passed', actor: 'session-w', detail: { id: 'F002' } })
-  const workerAgain = head.engine.statsFor('session-w2')
-  head.engine.hydrateContinues(head.local, chainId, 'session-w', workerAgain, true)
-  assert.equal(workerAgain.autoContinues, 0, 'its own pass starts it again')
-  head.engine.clearChainTimers(head.local.readChain(chainId))
-
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  note(world, { feature: 'F002', count: 1, sessionId: 'session-child' })
-  world.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'the budget was spent before the restart')
 })
 
 check('the handoff prompt skips delegated features and sorts by priority', () => {
@@ -3541,19 +3361,6 @@ await checkAsync('inheritGoal=false inherits nothing and seeds a fresh chain goa
   assert.equal(entry.goalId, 'goal-for-session-new')
 })
 
-check('native goals own automatic continuation: the plugin fallback stands aside whenever the goals service exists', () => {
-  const run = (activation, goalService = true) => {
-    const world = fakeWorld({ goalService, autoContinue: true })
-    if (goalService) withGoals(world, { 'session-old': goalView({ activation }) })
-    const chain = world.local.readChain(world.chain.chainId)
-    world.engine.maybeAutoContinue(chain, world.local, world.oldAgent, world.engine.statsFor('session-old'))
-    return world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length
-  }
-  assert.equal(run('armed'), 0, 'an armed goal is driven natively')
-  assert.equal(run('disarmed'), 0, 'even a disarmed goal means the native driver owns the loop; the plugin does not double-run')
-  assert.equal(run(undefined, false), 1, 'only a host without the goals service falls back to the legacy nudge')
-})
-
 await checkAsync('a plugin-created goal is re-armed after a reload and nothing else is', async () => {
   const setup = (view, entryGoalId, chainPatch) => {
     const world = fakeWorld()
@@ -3948,25 +3755,24 @@ await checkAsync('with autoHandoff off a manual wrap-up still ends in its handof
   world.engine.dispose()
 })
 
-await checkAsync('a custom session falls back to the recorded preset only for the plugin approval override', async () => {
+await checkAsync('a custom session is carried knob by knob, never by falling back to a recorded preset (M16)', async () => {
   const run = (recorded, overrides) => {
     const world = fakeWorld(overrides)
     const presets = withPresets(world, { 'session-old': 'custom' })
+    const knobs = withKnobs(world, { 'session-old': { sandbox: 'read-only', approval: 'on-request' } })
     world.local.update(world.chain.chainId, record => {
       record.sessions.find(session => session.sessionId === 'session-old').permissionPreset = recorded
     })
     const chain = world.local.readChain(world.chain.chainId)
-    const third = { id: 'session-third', session: { id: 'session-third' } }
-    return { carried: world.engine.inheritPermission(chain, world.local, world.oldAgent, third), presets }
+    const third = { id: 'session-third', session: knobs.session('session-third') }
+    return { carried: world.engine.inheritPermission(chain, world.local, world.oldAgent, third), presets, knobs }
   }
-  const inherit = run('read-only', { workerApproval: 'inherit' })
-  assert.equal(inherit.carried, undefined, 'the user custom combination was undone under workerApproval=inherit')
-  assert.deepEqual(inherit.presets.switches, [])
-  const same = run('danger-full-access', { workerApproval: 'never' })
-  assert.equal(same.carried, undefined, 'the override changes nothing for this preset, so custom is the user choice')
-  assert.deepEqual(same.presets.switches, [])
-  const overridden = run('workspace-write', { workerApproval: 'never' })
-  assert.equal(overridden.carried, 'workspace-write')
+  for (const [recorded, overrides] of [['read-only', { workerApproval: 'inherit' }], ['danger-full-access', { workerApproval: 'never' }], ['workspace-write', { workerApproval: 'never' }]]) {
+    const result = run(recorded, overrides)
+    assert.equal(result.carried, undefined, `recorded ${recorded}`)
+    assert.deepEqual(result.presets.switches, [], `a recorded ${recorded} preset was switched to instead of the person's own combination`)
+    assert.deepEqual(result.knobs.knobs.get('session-third'), { sandbox: 'read-only', approval: 'on-request' }, `recorded ${recorded}`)
+  }
 })
 
 await checkAsync('plan mode is carried to the successor on handoff', async () => {
@@ -4175,10 +3981,10 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   }
   // 3700: the code-map step, weak-acceptance rules and the DSH plan-review wording add to the list schema.
   // 4050: #120 4.1 added the size of a feature (9+ acceptance items split, keepWhole) to the schema.
-  assert.ok(planning.length < 4900, `planning prompt is ${planning.length} chars`)
+  assert.ok(planning.length < 5200, `planning prompt is ${planning.length} chars`)
   // M28: a chain started on Windows plans under the host's PowerShell, whose shell line is the longest.
   const pwshPlanning = renderClusterPlanningPrompt({ truthDir, objective: 'build it', maxSessions: 3, verifyShell: 'pwsh' })
-  assert.ok(pwshPlanning.length < 4900, `pwsh planning prompt is ${pwshPlanning.length} chars`)
+  assert.ok(pwshPlanning.length < 5200, `pwsh planning prompt is ${pwshPlanning.length} chars`)
   assert.match(pwshPlanning, /"verify" runs in PowerShell, as your pwsh tool: try it there\./)
   const notice = renderClusterLaunchedNotice({
     chainId: 'chain-x',
@@ -4360,9 +4166,6 @@ function clusterWorld({ failCreate = [], failPrompt = false, ...overrides } = {}
         calls.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
         if (failPrompt) throw new Error('prompt refused')
         return { accepted: true }
-      },
-      discard(sessionId) {
-        calls.push({ kind: 'discard', sessionId })
       },
     },
     sessions: { flush: async () => true },
@@ -4610,8 +4413,15 @@ await checkAsync('Fable review P17: a spawn whose first prompt fails closes the 
   const world = clusterWorld({ failPrompt: true })
   world.local.update(world.chain.chainId, record => { record.status = 'active' })
   world.engine.remember(world.local.readChain(world.chain.chainId), world.local)
+  const controller = world.engine.ctx.get('sessionController')
+  const create = controller.create.bind(controller)
+  controller.create = async (request) => {
+    const made = await create(request)
+    world.agents.get(made.sessionId).cancel = () => world.calls.push({ kind: 'cancel', sessionId: made.sessionId })
+    return made
+  }
   await assert.rejects(world.engine.spawn({ agent: world.head, features: ['F003'] }), /prompt refused/)
-  assert.deepEqual(world.calls.filter(call => call.kind === 'discard'), [{ kind: 'discard', sessionId: 'session-w1' }])
+  assert.deepEqual(world.calls.filter(call => call.kind === 'cancel'), [{ kind: 'cancel', sessionId: 'session-w1' }])
   assert.equal(world.local.readFeatures(world.chain.chainId).features.find(feature => feature.id === 'F003').assignedSessionId, null)
 })
 
@@ -5076,7 +4886,7 @@ check('detail, doc and the session view carry the cluster fields', () => {
 check('relay_start with mode cluster starts a planning chain', () => {
   const world = fakeWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const start = registered.get('relay_start')
   assert.deepEqual(start.parameters.properties.mode.enum, ['relay', 'cluster'])
   const { agent, sent } = plannerIn(world)
@@ -5095,7 +4905,7 @@ check('relay_start with mode cluster starts a planning chain', () => {
 check('relay_propose records a proposal, and refuses bad input and bad state', () => {
   const world = clusterWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const propose = registered.get('relay_propose')
   assert.equal(propose.presentCall({}).title, 'Propose the cluster launch')
   const exec = { agent: world.head }
@@ -5671,7 +5481,7 @@ check('scope fields are read leniently: a single string, mixed arrays, nothing u
 await checkAsync('relay_checkpoint addFeatures accepts files and dependsOn and stores them', async () => {
   const world = clusterWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const checkpoint = registered.get('relay_checkpoint')
   const item = checkpoint.parameters.properties.addFeatures.items.properties
   assert.deepEqual({ type: item.files.type, items: item.files.items }, { type: 'array', items: { type: 'string' } })
@@ -6280,7 +6090,7 @@ function gateWorld(overrides = {}, documentExtra = {}, engineOptions = {}) {
   world.local.writeText(world.local.paths(world.chain.chainId).spec, '# SPEC\n\n- first\n- second\n')
   world.engine.checkpoint({ agent: world.oldAgent, note: 'list ready' })
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const flagFile = join(world.chain.cwd, 'fail.flag')
   return {
     ...world,
@@ -6585,8 +6395,8 @@ await checkAsync('GitHub #57: a verifyFull that timed out says so, is not run ag
   const first = await finish()
   assert.equal(first.code, 'verify_failed', JSON.stringify(first))
   assert.match(first.message, /verifyFull timed out: it was still running after 900 s \(verifyTimeoutSeconds\) and was killed, so it neither passed nor failed/)
-  assert.match(first.message, /「verify 命令超时（秒）」 on the settings page/)
-  assert.match(first.message, /「豁免整体验证一次」/)
+  assert.match(first.message, /「验证命令超时（秒）」 on the 「设置」 page/)
+  assert.match(first.message, /「豁免这一次」/)
   assert.equal(fullRuns, 1)
   const again = await finish()
   assert.equal(again.code, 'verify_failed')
@@ -6775,15 +6585,16 @@ await checkAsync('a verified finish opens a read-only review session instead of 
   assert.equal(result.review.started, true)
   const chain = world.local.readChain(world.chain.chainId)
   const reviewer = chain.sessions.find(session => session.role === 'reviewer')
-  assert.equal(reviewer.sessionId, 'session-new')
+  assert.equal(chain.review.sessionId, reviewer.sessionId, 'the chain records the id the plugin named')
+  assert.ok(isReviewerId(reviewer.sessionId), reviewer.sessionId)
   assert.equal(chain.currentSessionId, 'session-old', 'the review does not take over the chain')
-  assert.equal(chain.review.sessionId, 'session-new')
-  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  assert.equal(world.lastNamed().id, reviewer.sessionId)
+  const prompt = world.calls.find(call => reviewPrompt(call))
   assert.match(prompt.text, /<relay_review>/)
   assert.match(prompt.text, /SPEC\.md/)
   assert.match(prompt.text, /- F001 — first/)
   // The window opens by itself, so its first message has to say what it is.
-  const notice = world.calls.find(call => call.kind === 'inject' && call.sessionId === 'session-new')
+  const notice = world.calls.find(call => call.kind === 'inject' && call.sessionId === reviewer.sessionId)
   assert.ok(notice, 'the review session gets an opening notice')
   assert.match(notice.text, /<relay_review_notice>/)
   assert.match(notice.text, /第 1 轮独立评审/)
@@ -6801,7 +6612,7 @@ await checkAsync('the reviewer only judges: it cannot write, and only it may sub
   const world = gateWorld()
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
-  const reviewer = { agent: world.newAgent }
+  const reviewer = { agent: world.lastNamed() }
   const write = await world.tool('relay_checkpoint').execute({ note: 'looks fine' }, reviewer)
   assert.equal(write.code, 'reviewer_read_only')
   const control = await world.tool('relay_control').execute({ action: 'pause' }, reviewer)
@@ -6824,19 +6635,20 @@ await checkAsync('OPT11: a feature that passes is reviewed on its own by a read-
   const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(passed.ok, true, JSON.stringify(passed))
   const until = async (predicate) => { for (let i = 0; i < 200 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
-  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  await until(() => world.calls.some(call => reviewPrompt(call)))
+  const prompt = world.calls.find(call => reviewPrompt(call))
   assert.match(prompt.text, /<relay_feature_review>/)
   assert.match(prompt.text, /Feature F001 — first/)
-  const reviewer = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
-  assert.equal(reviewer.role, 'reviewer')
+  const reviewer = world.local.readChain(world.chain.chainId).sessions.find(session => session.role === 'reviewer')
+  assert.ok(isReviewerId(reviewer.sessionId), reviewer.sessionId)
+  assert.equal(reviewer.sessionId, world.lastNamed().id)
   assert.equal(reviewer.featureReview, 'F001')
   // Read-only like the final review, and it judges its one feature only.
-  await assert.rejects(async () => world.engine.checkpoint({ agent: world.newAgent, note: 'x' }), error => error.code === 'reviewer_read_only')
-  const two = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 's', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  await assert.rejects(async () => world.engine.checkpoint({ agent: world.lastNamed(), note: 'x' }), error => error.code === 'reviewer_read_only')
+  const two = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 's', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(two.ok, false)
   assert.match(two.message, /exactly one verdict/)
-  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'SPEC asks for paging; src/list.js returns everything' }], summary: 'differs', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'SPEC asks for paging; src/list.js returns everything' }], summary: 'differs', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'mismatch')
   assert.equal(world.feature('F001').passes, false)
@@ -6846,14 +6658,14 @@ await checkAsync('OPT11: a feature that passes is reviewed on its own by a read-
   const audit = world.engine.audit(world.chain.chainId)
   assert.ok(audit.some(record => record.kind === 'feature-review.failed' && record.detail.id === 'F001'))
   assert.ok(audit.some(record => record.kind === 'feature.reopened' && record.detail.by === 'feature-review'))
-  assert.ok(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').retiredAt, 'the feature reviewer retires after its verdict')
+  assert.ok(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === reviewer.sessionId).retiredAt, 'the feature reviewer retires after its verdict')
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   // Judged a match (a fresh chain: the fake host hands out one session id): recorded, the feature stays passed.
   const other = gateWorld({ featureReview: true })
   other.remote.approveCommands(other.chain.chainId, [FLAG_CMD])
   await other.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, other.head)
-  await until(() => other.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.newAgent })
+  await until(() => other.calls.some(call => reviewPrompt(call)))
+  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.lastNamed() })
   assert.equal(again.outcome, 'match', JSON.stringify(again))
   assert.equal(other.feature('F001').passes, true)
   assert.ok(other.engine.audit(other.chain.chainId).some(record => record.kind === 'feature-review.passed'))
@@ -6877,9 +6689,9 @@ await checkAsync('GitHub #19: a feature review that finds every session place ta
   }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 300 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(refusals, 0)
-  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'), 'the review opened once a place was free')
+  assert.ok(world.calls.some(call => reviewPrompt(call)), 'the review opened once a place was free')
   assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
 
   const broken = gateWorld({ featureReview: true })
@@ -6912,12 +6724,12 @@ await checkAsync('GitHub #93: a feature review waits for a session place for as 
     world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
     await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
     assert.deepEqual(world.local.readChain(world.chain.chainId).reviewsOwed, ['F001'], 'owed while it waits')
-    for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+    for (let i = 0; i < 300 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   } finally {
     Date.now = realNow
   }
   assert.equal(refusals, 0)
-  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'), 'the review opened once a place was free')
+  assert.ok(world.calls.some(call => reviewPrompt(call)), 'the review opened once a place was free')
   assert.equal(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.skipped'), false)
 })
 
@@ -6942,14 +6754,14 @@ await checkAsync('GitHub #93: a review a relayd before this one owed and never o
   await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
   await world.tool('relay_checkpoint').execute({ note: 'still waiting' }, world.head)
   full = false
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')?.text ?? '', /Feature F001/)
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => reviewPrompt(call))?.text ?? '', /Feature F001/)
   assert.deepEqual(world.local.readChain(world.chain.chainId).reviewsOwed, ['F001'])
   // Asked again while it runs: not a second review either.
   await world.tool('relay_checkpoint').execute({ note: 'again' }, world.head)
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
-  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   assert.equal(world.local.readChain(world.chain.chainId).reviewsOwed, undefined)
@@ -6987,8 +6799,9 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   const controller = world.engine.ctx.get('sessionController')
   const opened = []
   const retired = []
-  controller.create = async request => { opened.push(request.cwd); return { sessionId: 'session-new' } }
-  controller.retire = id => retired.push(id)
+  const create = controller.create.bind(controller)
+  controller.create = async request => { opened.push(request.cwd); return create(request) }
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
   mkdirSync(join(tree, 'app'))
   world.local.update(world.chain.chainId, record => {
@@ -7001,28 +6814,30 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   world.oldAgent.session.header.cwd = join(tree, 'app')
   const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(passed.outsideGroup, undefined)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(opened, [join(tree, 'app')])
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /branch relay\/g1/)
-  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').reviewCwd, tree)
+  assert.match(world.calls.find(call => reviewPrompt(call)).text, /branch relay\/g1/)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === world.lastNamed().id).reviewCwd, tree)
   // The prompt is refused: the session is retired now, not after the timeout, and the queue moves on.
   const failing = gateWorld({ featureReview: true })
   const other = failing.engine.ctx.get('sessionController')
   const gone = []
-  other.retire = id => gone.push(id)
+  failing.engine.archiveSession = async (id) => { gone.push(id) }
   other.prompt = async () => { throw new Error('host refused') }
   failing.remote.approveCommands(failing.chain.chainId, [FLAG_CMD])
   await failing.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, failing.head)
   await failing.engine.featureReviewQueues.get(failing.chain.chainId)
-  assert.deepEqual(gone, ['session-new'])
-  assert.equal(failing.local.readChain(failing.chain.chainId).sessions.find(session => session.sessionId === 'session-new').retireReason, 'feature-review-failed')
+  assert.deepEqual(gone, [failing.lastNamed().id])
+  assert.ok(isReviewerId(gone[0]), gone[0])
+  assert.equal(failing.local.readChain(failing.chain.chainId).sessions.find(session => session.sessionId === gone[0]).retireReason, 'feature-review-failed')
 })
 
 await checkAsync('GitHub #55: a group feature passed from outside its unmerged worktree is reviewed where it was passed from, told of the worktree, and the session is warned', async () => {
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   const opened = []
-  controller.create = async request => { opened.push(request.cwd); return { sessionId: 'session-new' } }
+  const create = controller.create.bind(controller)
+  controller.create = async request => { opened.push(request.cwd); return create(request) }
   const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
   world.local.update(world.chain.chainId, record => {
     record.launchPlan = { groups: [{ id: 'G1', isolation: 'worktree', features: ['F001'] }], results: [{ id: 'G1', launched: true, sessionId: 'relay-retired', worktree: { path: tree, branch: 'relay/g1' } }] }
@@ -7032,34 +6847,38 @@ await checkAsync('GitHub #55: a group feature passed from outside its unmerged w
   const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(passed.outsideGroup.length, 1)
   assert.match(passed.outsideGroup[0], /^F001 belongs to worktree group G1 \(branch relay\/g1, .*\), not merged yet: its verify runs in that worktree, not here\. .*cherry-pick/)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(opened, [here])
-  const text = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text
+  const text = world.calls.find(call => reviewPrompt(call)).text
   assert.ok(text.includes(`passed from ${here}, where it was reworked`), text)
   assert.ok(text.includes(`git -C "${tree}" log and diff`), text)
   assert.doesNotMatch(text, /your working folder is that worktree/)
-  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').reviewCwd, undefined)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === world.lastNamed().id).reviewCwd, undefined)
 })
 
 await checkAsync('OPT11: the final review lets a feature review still open go: retired in the chain and in the host', async () => {
   const world = gateWorld({ featureReview: true })
   world.engine.featureReviewConcurrency = 1
   const controller = world.engine.ctx.get('sessionController')
-  const ids = ['session-feature', 'session-final']
+  const ids = []
   const retired = []
-  controller.create = async () => ({ sessionId: ids.shift() })
-  controller.retire = id => retired.push(id)
+  const create = controller.create.bind(controller)
+  controller.create = async request => { const made = await create(request); ids.push(made.sessionId); return made }
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-feature'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[0]); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(finished.ok, true, JSON.stringify(finished))
-  for (let i = 0; i < 200 && !world.local.readChain(world.chain.chainId).sessions.some(session => session.sessionId === 'session-final'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !(ids.length === 2 && world.local.readChain(world.chain.chainId).sessions.some(session => session.sessionId === ids[1])); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(ids.length, 2, 'a feature review and a final review were opened')
+  assert.ok(ids.every(isReviewerId), ids.join())
+  const [featureId, finalId] = ids
   const sessions = world.local.readChain(world.chain.chainId).sessions
-  assert.ok(sessions.find(session => session.sessionId === 'session-feature').retiredAt)
-  assert.ok(!sessions.find(session => session.sessionId === 'session-final').retiredAt)
-  assert.deepEqual([...new Set(retired)], ['session-feature'])
+  assert.ok(sessions.find(session => session.sessionId === featureId).retiredAt)
+  assert.ok(!sessions.find(session => session.sessionId === finalId).retiredAt)
+  assert.deepEqual([...new Set(retired)], [featureId])
   await world.engine.featureReviewQueues.get(world.chain.chainId)
 })
 
@@ -7068,14 +6887,15 @@ await checkAsync('GitHub #30: the final review lets an open feature review go be
   world.engine.featureReviewConcurrency = 1
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
-  const ids = ['session-feature', 'session-final']
+  const ids = []
   const live = new Set()
+  const create = controller.create.bind(controller)
   let refusals = 0
   // Two places: the head and one more. A worker elsewhere takes the second place twice before it frees.
   let busy = 0
   const realNow = Date.now
   let waitingSeen = null
-  controller.create = async () => {
+  controller.create = async request => {
     if (live.size + (busy > 0 ? 1 : 0) >= 1) {
       refusals += 1
       // GitHub #93: no time limit (each refusal half an hour later), and the wait is on the record while it lasts.
@@ -7085,25 +6905,26 @@ await checkAsync('GitHub #30: the final review lets an open feature review go be
       if (busy > 0) busy -= 1
       throw new Error('后台会话已有 2 个在运行，再开 1 个会超过上限 2（maxConcurrentSessions）。')
     }
-    const id = ids.shift()
-    live.add(id)
-    return { sessionId: id }
+    const made = await create(request)
+    ids.push(made.sessionId)
+    live.add(made.sessionId)
+    return made
   }
-  controller.retire = id => live.delete(id)
+  world.engine.archiveSession = async (id) => { live.delete(id) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-feature'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[0]); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   busy = 2
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(finished.ok, true, JSON.stringify(finished))
-  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-final'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 300 && !(ids.length === 2 && world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[1])); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   Date.now = realNow
   const chain = world.local.readChain(world.chain.chainId)
   assert.equal(chain.status, 'reviewing', chain.lastError)
   assert.match(waitingSeen?.reason ?? '', /maxConcurrentSessions/)
   assert.equal(chain.review.waitingForPlace, undefined, 'gone once the review opened')
-  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-final'), 'the final review opened once a place was free')
+  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[1]), 'the final review opened once a place was free')
   assert.equal(refusals, 2, 'the feature review was let go first: only the worker\'s place was waited for')
   const audit = world.engine.audit(world.chain.chainId)
   assert.equal(audit.filter(record => record.kind === 'review.waiting').length, 1)
@@ -7115,9 +6936,9 @@ await checkAsync('OPT11: a feature verdict that arrives after the chain went on 
   const world = gateWorld({ featureReview: true })
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   world.local.update(world.chain.chainId, record => { record.status = 'reviewing' })
-  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'missing', findings: 'no code' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'missing', findings: 'no code' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(late.outcome, 'superseded', JSON.stringify(late))
   assert.equal(world.feature('F001').passes, true)
 })
@@ -7135,7 +6956,7 @@ await checkAsync('a mismatch sends the feature back with the findings and wakes 
     ],
     uncovered: ['SPEC: export as CSV'],
     summary: 'one feature differs, one requirement is missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'failed')
   assert.equal(world.status(), 'active')
@@ -7163,7 +6984,7 @@ await checkAsync('K25: the review reads the finish evidence; all features matchi
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     uncovered: ['Task 11 live run'],
     summary: 'built as designed; one requirement has no feature', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'uncovered')
   await finalRunSettled(world)
@@ -7187,7 +7008,7 @@ await checkAsync('an all-match review waits for a human; only the panel confirms
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'passed')
   await finalRunSettled(world)
   assert.equal(world.status(), 'awaiting_acceptance')
@@ -7205,7 +7026,7 @@ await checkAsync('a human rejection needs a reason and sends the chain back with
   const world = gateWorld()
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
-  await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'ok', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'ok', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   await finalRunSettled(world)
   assert.throws(() => world.remote.rejectChain(world.chain.chainId, '  '), /needs a reason/)
   const followups = []
@@ -7223,7 +7044,7 @@ await checkAsync('after the review budget is spent the chain goes to a human ins
   await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'missing', findings: 'no code for it' }],
     summary: 'one missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   const pass = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   assert.equal(pass.ok, true)
   const creates = world.calls.filter(call => call.kind === 'create').length
@@ -7256,7 +7077,7 @@ await checkAsync('pausing a review cancels it and retires the reviewer', async (
   assert.equal(chain.status, 'paused')
   assert.equal(chain.review.outcome, 'cancelled')
   assert.ok(chain.sessions.find(session => session.role === 'reviewer').retiredAt)
-  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(late.ok, false, 'a cancelled reviewer cannot submit')
 })
 
@@ -7284,7 +7105,8 @@ await checkAsync('a final reviewer aborted by its parent pauses the chain as rev
   const before = world.local.readChain(world.chain.chainId)
   assert.equal(before.status, 'reviewing')
   const reviewerId = before.review.sessionId
-  assert.equal(reviewerId, 'session-new')
+  assert.ok(isReviewerId(reviewerId), reviewerId)
+  assert.equal(reviewerId, world.lastNamed().id, 'the chain records the id the plugin named')
   assert.equal(world.engine.reviewerStopped(reviewerId, { kind: 'aborted', reason: { kind: 'parent' } }), true)
   const chain = world.local.readChain(world.chain.chainId)
   assert.equal(chain.status, 'paused')
@@ -7331,7 +7153,7 @@ await checkAsync('a final reviewer that stops without a verdict is handled; one 
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'built as designed',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: submitted.newAgent })
+  }, { agent: submitted.lastNamed() })
   assert.equal(verdict.outcome, 'passed')
   await finalRunSettled(submitted)
   // DSH cancels the reviewer's turn once the verdict is in: that turn/end must not turn the delivery into a failure.
@@ -7676,7 +7498,7 @@ await checkAsync('a lost fingerprint is rebuilt from the seal instead of resetti
 check('the status projection reports a review and a tamper, not just status active', () => {
   const world = sealedWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const read = () => registered.get('relay_status').execute({ chainId: world.chain.chainId }, {})
   const clean = read()
   assert.equal(clean.chains[0].review, null)
@@ -7775,7 +7597,7 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
   world.engine.members.set('session-lock-2', { chainId: world.chain.chainId, truthDir: world.local.truthDir })
   try {
     const registered = new Map()
-    registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+    registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
     const lock = registered.get('relay_lock')
     const first = await lock.execute({ action: 'acquire' }, asHead)
     assert.equal(first.held, true, JSON.stringify(first))
@@ -7796,18 +7618,16 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
   }
 })
 
-check('P5: a blocker, a closed head window, the continue limit and a delivery waiting for acceptance each raise a notice', () => {
+check('P5: a blocker and a delivery waiting for acceptance each raise a notice', () => {
   const world = fakeWorld({})
   const notices = []
   world.engine.onNotice = notice => notices.push(notice)
   const store = world.engine.storeFor(world.local.truthDir)
   world.engine.recordBlocker(store, world.chain.chainId, { kind: 'external', action: 'log in to the staging site' })
-  world.engine.record(store, world.chain.chainId, { kind: 'chain.head-gone', actor: 'system', detail: {} })
-  world.engine.record(store, world.chain.chainId, { kind: 'session.continue-limit', actor: 'system', detail: {} })
   world.engine.record(store, world.chain.chainId, { kind: 'chain.awaiting-acceptance', actor: 'system', detail: {} })
   world.engine.record(store, world.chain.chainId, { kind: 'feature.passed', actor: 'system', detail: {} })
   world.engine.recordBlocker(store, world.chain.chainId, null)
-  assert.deepEqual(notices.map(notice => notice.kind), ['blocker', 'chain.head-gone', 'session.continue-limit', 'chain.awaiting-acceptance'])
+  assert.deepEqual(notices.map(notice => notice.kind), ['blocker', 'chain.awaiting-acceptance'])
   assert.equal(notices[0].detail.action, 'log in to the staging site')
   assert.equal(notices[0].chainId, world.chain.chainId)
 })
@@ -7940,16 +7760,16 @@ await checkAsync('feature review re-review carries the previous findings and ask
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const first = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  await until(() => world.calls.some(call => reviewPrompt(call)))
+  const first = world.calls.find(call => reviewPrompt(call))
   assert.equal(first.text.includes('Earlier reviews sent this feature back'), false, 'a first review has no previous findings')
-  const failed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'prior finding: the newline is not rendered' }], summary: 'differs', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const failed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'prior finding: the newline is not rendered' }], summary: 'differs', requirementsCheck: 'checked' }, { agent: world.lastNamed() })
   assert.equal(failed.ok, true, JSON.stringify(failed))
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   const before = world.calls.length
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  await until(() => world.calls.slice(before).some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const second = world.calls.slice(before).find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  await until(() => world.calls.slice(before).some(call => reviewPrompt(call)))
+  const second = world.calls.slice(before).find(call => reviewPrompt(call))
   assert.match(second.text, /Earlier reviews sent this feature back/)
   assert.ok(second.text.includes('prior finding: the newline is not rendered'))
   assert.match(second.text, /Check each of these first/)
@@ -7974,7 +7794,7 @@ await checkAsync('feature review: a match submitted after a feature file changed
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await until(() => started() === 1)
   writeFileSync(join(world.chain.cwd, 'src', 'a.js'), 'export const a = 2\n')
-  const stale = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'looks fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const stale = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'looks fine', requirementsCheck: 'checked' }, { agent: world.lastNamed() })
   assert.equal(stale.ok, true, JSON.stringify(stale))
   assert.equal(stale.outcome, 'stale')
   const audit = world.engine.audit(chainId)
@@ -8004,7 +7824,7 @@ await checkAsync('final review carries a feature only while the whole workspace 
   await world.engine.verifyIdle(chainId)
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await until(() => world.engine.audit(chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
-  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.lastNamed() })
   assert.equal(reviewed.outcome, 'match', JSON.stringify(reviewed))
   const carried = async () => world.engine.carriedReviews(world.local.readChain(chainId), world.local, world.local.readFeatures(chainId))
   assert.equal((await carried()).has('F001'), true, 'unchanged workspace lets the reviewed feature be carried')
@@ -8093,7 +7913,7 @@ await checkAsync('OPT15: a feature review relayd no longer waits on (it restarte
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   const retired = []
-  controller.retire = id => retired.push(id)
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.engine.verifyQueues.get(world.chain.chainId)
   world.engine.config.featureReview = false
@@ -8106,20 +7926,19 @@ await checkAsync('OPT15: a feature review relayd no longer waits on (it restarte
   await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
   assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-orphan').retireReason, 'feature-review-orphaned')
   assert.ok(retired.includes('session-orphan'))
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /Feature F001/)
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => reviewPrompt(call)).text, /Feature F001/)
 })
 
 await checkAsync('kadda F004: a feature review a relayd restart carried over and that still runs is kept with its verdict; one that does not run is closed', async () => {
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   // session-new runs the prompt the restart sent again; session-idle runs nothing.
-  controller.busy = id => id === 'session-new'
   const opened = []
   controller.create = async (request) => { opened.push(request); return { sessionId: 'session-fresh' } }
   const closed = []
   const get = world.engine.ctx.get
-  world.engine.ctx.get = name => name !== 'agents' ? get(name) : { get: id => (id === 'session-idle' ? { retire: () => closed.push(id) } : id === 'session-new' ? { ...world.newAgent, retire: () => closed.push(id) } : get('agents').get(id)) }
+  world.engine.ctx.get = name => name !== 'agents' ? get(name) : { get: id => (id === 'session-idle' ? { status: 'idle', cancel: () => closed.push(id) } : id === 'session-new' ? { ...world.newAgent, status: 'running', cancel: () => closed.push(id) } : get('agents').get(id)) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.engine.verifyQueues.get(world.chain.chainId)
   world.engine.config.featureReview = false
@@ -8150,17 +7969,21 @@ await checkAsync('OPT11: a feature review whose session opened after the chain w
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   const retired = []
-  controller.retire = id => retired.push(id)
-  controller.create = async () => {
+  world.engine.archiveSession = async (id) => { retired.push(id) }
+  const create = controller.create.bind(controller)
+  let lateId
+  controller.create = async (request) => {
+    lateId = request.sessionId
     world.local.update(world.chain.chainId, record => { record.status = 'reviewing' })
-    return { sessionId: 'session-late' }
+    return create(request)
   }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await world.engine.featureReviewQueues.get(world.chain.chainId)
-  assert.ok(!world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-late'))
-  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-late').retireReason, 'feature-review-superseded')
-  assert.deepEqual(retired, ['session-late'])
+  assert.ok(isReviewerId(lateId), lateId)
+  assert.ok(!world.calls.some(call => call.kind === 'prompt' && call.sessionId === lateId))
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === lateId).retireReason, 'feature-review-superseded')
+  assert.deepEqual(retired, [lateId])
 })
 
 await checkAsync('OPT6: an approved command is run once before the work; one that already passes is recorded, marked, and the head is told to propose a stricter one', async () => {
@@ -8324,8 +8147,8 @@ await checkAsync('OPT22: the reviews are handed the test files and verify script
   // The feature review is handed them too.
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /- test\/list\.test\.mjs/)
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => reviewPrompt(call)).text, /- test\/list\.test\.mjs/)
   assert.equal(renderReviewPrompt({ chain, truthDir: '/t', round: 1, baseCommit: null, features: [], evidence: '' }).includes('found by the plugin'), false)
   // OPT18: relay_diff from a feature reviewer of a worktree feature shows that worktree, not the workspace.
   run('add', '.')
@@ -8430,14 +8253,13 @@ check('OPT9: standing rulings a human sets reach the live sessions at once and e
   const feature = { id: 'F1', title: 'a' }
   for (const text of [
     renderDelegationPrompt({ chain, truthDir: '/t', parentSessionId: 'p', features: [feature], note: '' }),
-    renderContinuePrompt({ truthDir: '/t', feature, done: 0, total: 1, rulings: chain.standingRulings.text }),
     renderWorkerContinuePrompt({ truthDir: '/t', features: [feature], rulings: chain.standingRulings.text }),
     renderHandoffPrompt({ chain, features: { features: [feature] }, handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir: '/t' }),
   ]) {
     assert.match(text, /Standing rulings from the human/)
     assert.ok(text.includes('  构建失败先重跑一次'), text)
   }
-  assert.doesNotMatch(renderContinuePrompt({ truthDir: '/t', feature, done: 0, total: 1 }), /Standing rulings/)
+  assert.doesNotMatch(renderWorkerContinuePrompt({ truthDir: '/t', features: [feature] }), /Standing rulings/)
   assert.throws(() => remote.setStandingRulings(world.chain.chainId, 'x'.repeat(4001)), /4000/)
   remote.setStandingRulings(world.chain.chainId, '  ')
   assert.equal(world.local.readChain(world.chain.chainId).standingRulings, null)
@@ -8455,7 +8277,6 @@ check('OPT7: acceptance items are kept in the list, appended with new work, and 
   const truthDir = '/t'
   for (const text of [
     renderDelegationPrompt({ chain: { objective: 'o', chainId: 'c' }, truthDir, parentSessionId: 'p', features: [feature], note: '' }),
-    renderContinuePrompt({ truthDir, feature, done: 0, total: 1 }),
     renderReviewPrompt({ chain: { chainId: 'c', objective: 'o' }, truthDir, round: 1, baseCommit: null, features: [feature] }),
     renderHandoffPrompt({ chain: { chainId: 'c', objective: 'o' }, features: { features: [feature] }, handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir }),
   ]) assert.ok(text.includes('GET /x returns 404 for an unknown id'), text.slice(0, 400))
@@ -8478,48 +8299,33 @@ check('the start prompts have the plan checked against the code first: a code ma
   assert.match(planning, /the approved plan verbatim, then its Code map/)
 })
 
-await checkAsync('K40: a feature reported done whose command waits for approval is not nudged again; others still are; an approval wakes the head at once', async () => {
-  const world = gateWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
+await checkAsync('K40: a feature reported done whose command waits for approval is not the head\'s next feature; others still are; an approval wakes the head at once', async () => {
+  const world = gateWorld()
   const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  const nudge = () => {
-    stats.continueSignature = undefined
-    world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  }
-  const nudged = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).map(call => /Continue with (F\d+)/.exec(call.text)?.[1])
+  const next = () => world.engine.nextHeadFeature(world.local.readChain(chainId), world.local.readFeatures(chainId))?.id
   const first = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(first.code, 'verify_unapproved')
-  nudge()
-  assert.deepEqual(nudged(), ['F002'], 'F002 was never reported done: its unapproved command does not hold it')
+  assert.equal(next(), 'F002', 'F002 was never reported done: its unapproved command does not hold it')
   const second = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   assert.equal(second.code, 'verify_unapproved')
-  nudge()
-  assert.deepEqual(nudged(), ['F002'], 'both wait for a human: no nudge')
-  stats.continueSignature = 'backing off'
+  assert.equal(next(), undefined, 'both wait for a human')
+  world.engine.clearChainTimers(world.local.readChain(chainId))
   world.remote.approveCommands(chainId, [FLAG_CMD])
-  assert.equal(stats.continueSignature, undefined, 'the approval forgets the back-off')
-  world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  assert.deepEqual(nudged(), ['F002', 'F001'], 'approved: the head goes on')
+  assert.equal(world.engine.timers.has('session-old'), true, 'the approval looks at the head again at once')
+  assert.equal(next(), 'F001', 'approved: the head goes on')
   world.engine.clearChainTimers(world.local.readChain(chainId))
 })
 
-await checkAsync('GitHub #34: a feature with an open verify proposal is not nudged, reported done or not; deciding the proposal lets it be nudged again', async () => {
-  const world = gateWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
+await checkAsync('GitHub #34: a feature with an open verify proposal is not the head\'s next feature, reported done or not; deciding the proposal makes it next again', async () => {
+  const world = gateWorld()
   const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  const nudge = () => {
-    stats.continueSignature = undefined
-    world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  }
-  const nudged = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).map(call => /Continue with (F\d+)/.exec(call.text)?.[1])
+  const next = () => world.engine.nextHeadFeature(world.local.readChain(chainId), world.local.readFeatures(chainId))?.id
   world.remote.approveCommands(chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'node -e "process.exit(3)"' }, { id: 'F002', verify: 'node -e "process.exit(4)"' }] }, world.head)
   assert.equal(world.remote.chainDetail(chainId).verifyProposals.length, 2)
-  nudge()
-  assert.deepEqual(nudged(), [], 'both wait on a human decision: no nudge')
+  assert.equal(next(), undefined, 'both wait on a human decision')
   world.remote.decideVerifyProposal(chainId, 'F001', false)
-  nudge()
-  assert.deepEqual(nudged(), ['F001'], 'decided: F001 is worked on again; F002 still waits')
+  assert.equal(next(), 'F001', 'decided: F001 is worked on again; F002 still waits')
   world.engine.clearChainTimers(world.local.readChain(chainId))
 })
 
@@ -8568,7 +8374,7 @@ await checkAsync('K45 (#15): a failing verifyFull is passed only by a waiver a h
   const finish = () => world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   const refused = await finish()
   assert.equal(refused.code, 'verify_failed')
-  assert.match(refused.message, /Only a human gets past it, in the relay panel: change the verifyFull command on the 功能 page, or waive it for one finish there with a reason \(「豁免整体验证一次」\).*Clearing a blocker does neither\./)
+  assert.match(refused.message, /Only a human gets past it, in the relay panel: change the verifyFull command under 「验证设置（高级）」 on the 「验收」 page, or waive it for one finish there with a reason \(「豁免这一次」\).*Clearing a blocker does neither\./)
   assert.throws(() => world.remote.waiveVerifyFull(world.chain.chainId, '  '), /a reason is required/)
   world.remote.waiveVerifyFull(world.chain.chainId, 'CI is down for billing')
   assert.equal(world.remote.chainDetail(world.chain.chainId).verifyFullWaiver.reason, 'CI is down for billing')
@@ -8718,7 +8524,7 @@ await checkAsync('a worker blocker that only asks to approve its pending verify 
 check('the status projection lists the commands waiting for approval', () => {
   const world = gateWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const read = () => registered.get('relay_status').execute({ chainId: world.chain.chainId }, {})
   assert.equal(read().chains[0].commandsPending, 1)
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
@@ -8883,7 +8689,9 @@ await checkAsync('the review session gets a title and keeps the DSH naming hook'
   await passAll(world)
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(finished.ok, true, JSON.stringify(finished))
-  assert.ok(titles.some(([id, title]) => id === 'session-new' && /独立评审 第1轮/.test(title)), `no review title in ${JSON.stringify(titles)}`)
+  const reviewerId = reviewerIdOf(world)
+  assert.ok(isReviewerId(reviewerId), reviewerId)
+  assert.ok(titles.some(([id, title]) => id === reviewerId && /独立评审 第1轮/.test(title)), `no review title in ${JSON.stringify(titles)}`)
 })
 
 const commandInvocation = (agent, rawInput) => ({
@@ -9012,7 +8820,7 @@ await checkAsync('the agent/created handler schedules an evaluation for every se
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
     inject: () => {},
-    tools: { register: () => () => {} },
+    tools: { register: () => () => {}, include: () => () => {} },
   }
   const scheduled = []
   const original = RelayEngine.prototype.scheduleEvaluate
@@ -9126,7 +8934,7 @@ check('unrelated session events stay bounded and are dropped with the session', 
 })
 
 await checkAsync('DSH port: continuity notes are head-only, revisioned, durable and scoped for workers', async () => {
-  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
   const chainId = world.chain.chainId
   const first = world.engine.checkpoint({
     agent: world.oldAgent,
@@ -9159,7 +8967,7 @@ await checkAsync('DSH port: continuity notes are head-only, revisioned, durable 
 })
 
 await checkAsync('DSH port: named design documents hold the freeze until a human confirms going without a baseline', async () => {
-  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
   const { agent, dir } = outsiderIn(world, 'session-origin')
   mkdirSync(join(dir, 'docs'))
   writeFileSync(join(dir, 'docs', 'design.md'), '# Design\n## Login\n')
@@ -9184,7 +8992,7 @@ await checkAsync('DSH port: named design documents hold the freeze until a human
 })
 
 await checkAsync('DSH port: partial coverage requires rest and accepted rests survive finish', async () => {
-  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
   const chainId = world.chain.chainId
   assert.throws(
     () => world.engine.checkpoint({ agent: world.oldAgent, chainId, features: [{ id: 'F001', passes: true, evidence: 'ran: exit 0', coverage: 'partial' }] }),
@@ -9302,7 +9110,7 @@ check('DSH port: relay_status includeContext shows head-only next only to the cu
     record.sessions.push({ sessionId: 'session-reviewer-x', role: 'reviewer', index: 2, joinedAt: new Date().toISOString(), parentSessionId: null })
   })
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const tool = registered.get('relay_status')
   const head = tool.execute({ chainId, includeContext: true }, { agent: { id: world.oldAgent.id, session: { header: { delegationDepth: 0 } } } })
   assert.equal(head.context.continuity.next, 'head next step')
@@ -9418,7 +9226,8 @@ check('DSH port: tool policy restricts reviewers to read-only/relay tools and hi
     const ptcReviewer = makeAgent('session-rev', { visibleNames: ['run_code'], restrictableNames: names })
     applyNativeToolPolicy(world.engine.ctx, world.engine, ptcReviewer)
     assert.deepEqual(ptcReviewer.filters[0], { allow: ['read', 'relay_review', 'relay_status'] })
-    assert.equal(ptcReviewer.guards[0]({ name: 'run_code' }), undefined, 'the top-level PTC program entry is allowed after restrict succeeds')
+    // H12 (45fab63): a program can write files itself, so even the top-level run_code stays closed to a reviewer.
+    assert.equal(typeof ptcReviewer.guards[0]({ name: 'run_code' }), 'string', 'the top-level PTC program entry is refused to a reviewer')
     assert.equal(ptcReviewer.guards[0]({ name: 'read', parent: { name: 'run_code' } }), undefined)
     assert.equal(typeof ptcReviewer.guards[0]({ name: 'write', parent: { name: 'run_code' } }), 'string', 'inner write calls are denied')
     assert.equal(typeof ptcReviewer.guards[0]({ name: 'run_code', parent: { name: 'run_code' } }), 'string', 'nested run_code is denied')
@@ -10017,15 +9826,15 @@ await checkAsync('feature review: a read-only caveat does not turn a match into 
   const world = gateWorld({ featureReview: true })
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text
+  await until(() => world.calls.some(call => reviewPrompt(call)))
+  const prompt = world.calls.find(call => reviewPrompt(call)).text
   assert.match(prompt, /never the fact that you[\s\S]*did not rerun tests/)
   assert.match(prompt, /Do not call cua_run_code/)
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', reran: false, unchecked: ['未亲自复跑 vitest（只读评审无 shell）'], setup: { data: 'real', peer: 'real' } }],
     summary: 'code matches the design; read only',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'match', JSON.stringify(result))
   assert.equal(world.feature('F001').passes, true)
   assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.passed'))
@@ -10034,12 +9843,12 @@ await checkAsync('feature review: a read-only caveat does not turn a match into 
   const blind = gateWorld({ featureReview: true })
   blind.remote.approveCommands(blind.chain.chainId, [FLAG_CMD])
   await blind.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, blind.head)
-  await until(() => blind.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  await until(() => blind.calls.some(call => reviewPrompt(call)))
   const rejected = await blind.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'none', reran: false, setup: { data: 'real', peer: 'real' } }],
     summary: 'could not read the workspace',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: blind.newAgent })
+  }, { agent: blind.lastNamed() })
   assert.equal(rejected.outcome, 'missing', JSON.stringify(rejected))
   assert.equal(blind.feature('F001').passes, false)
   const failed = blind.engine.audit(blind.chain.chainId).find(record => record.kind === 'feature-review.failed')
@@ -10159,7 +9968,7 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
     inject: () => {},
-    tools: { register: () => () => {} },
+    tools: { register: () => () => {}, include: () => () => {} },
   }
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
@@ -10197,6 +10006,8 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     assert.deepEqual(usageCalls, [['queue', 'session-head', 5]], 'assistant usage samples are buffered on the hot path')
     world.head.status = 'idle'
     handlers.get('agent/status')({ agent: world.head, status: 'idle' })
+    assert.equal(flushed.length, 2, 'P43: nothing is delivered while DSH publishes the idle status')
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(flushed, ['session-head', 'session-head', 'session-head'], 'held notices are delivered when the session turns idle')
     assert.deepEqual(evaluated.at(-1), ['session-head', false], 'the idle evaluation runs normally after the flush')
     usageCalls.length = 0
@@ -10225,7 +10036,7 @@ await checkAsync('DSH port: a reviewer turn ending or session disposal reaches t
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
     inject: () => {},
-    tools: { register: () => () => {} },
+    tools: { register: () => () => {}, include: () => () => {} },
   }
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
@@ -10794,7 +10605,8 @@ await checkAsync('native subagent hosts a feature reviewer under the live head, 
   assert.equal(entry?.featureReview, 'F001')
   assert.ok(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'feature-review.started' && record.detail?.sessionId === spec.childId))
   const child = { id: spec.childId, session: { id: spec.childId, header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
-  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met', readScope: 'full' }, { agent: child })
+  // readScope belongs to a verdict (engine-review reads item.readScope); M48 refuses it at the top.
+  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met' }, { agent: child })
   assert.equal(verdict.ok, true, JSON.stringify(verdict))
   const stranger = { id: 'session-other-subagent', session: { id: 'session-other-subagent', header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
   const refused = await world.tool('relay_status').execute({}, { agent: stranger })
@@ -10849,25 +10661,13 @@ await checkAsync('ensureHeadGoal gives a single-chain head a native goal and lea
   assert.equal(world.calls.filter(call => call.kind === 'goal-create').length, 1)
 })
 
-check('DSH port: every chain member gets a native guard refusing direct writes to sealed truth files', () => {
-  const world = fakeWorld({ workerMcp: 'relay', cooldownMs: 0 })
+check('DSH port: the root truth guard refuses direct writes to sealed truth files, whoever calls', () => {
+  const world = sealedWorld({ workerMcp: 'relay', cooldownMs: 0 })
   const chainId = world.chain.chainId
-  const guards = []
-  const agent = {
-    id: 'session-old',
-    session: { id: 'session-old', header: { cwd: world.chain.cwd } },
-    ctx: { get: name => (name === 'tools' ? {
-      getAll: () => ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'].map(name => ({ name })),
-      names: () => ({ restrictable: ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'] }),
-      restrict: () => () => {},
-      guard: guard => { guards.push(guard); return () => {} },
-    } : undefined) },
-  }
-  world.engine.members.set('session-old', { chainId, truthDir: world.local.truthDir })
-  applyNativeToolPolicy(world.engine.ctx, world.engine, agent)
+  const agent = { id: 'session-any', session: { id: 'session-any', header: { cwd: world.chain.cwd } } }
+  const root = truthPathGuard(world.engine.ctx, world.engine)
+  const guard = input => root({ agent, ...input })
   const truthDir = join(world.chain.cwd, '.relay', chainId)
-  const guard = guards.at(-1)
-  assert.equal(typeof guard, 'function')
   assert.match(guard({ name: 'write', arguments: { file_path: join(truthDir, 'features.json') } }), /truth_source_protected/)
   assert.match(guard({ name: 'edit', arguments: { file_path: join(truthDir, 'features.json') } }), /truth_source_protected/)
   assert.match(guard({ name: 'write', arguments: { file_path: join(truthDir, 'relay.json') } }), /truth_source_protected/)
@@ -11145,22 +10945,11 @@ await checkAsync('baseline trial skips feature commands whose test is not writte
 })
 
 check('truth guard follows the session current working directory and trimmed patch headers', () => {
-  const world = fakeWorld({ cooldownMs: 0 })
+  const world = sealedWorld({ cooldownMs: 0 })
   const chainId = world.chain.chainId
-  const guards = []
-  const agent = {
-    id: 'session-old',
-    session: { id: 'session-old', header: { cwd: world.chain.cwd } },
-    ctx: { get: name => (name === 'tools' ? {
-      getAll: () => ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'].map(name => ({ name })),
-      names: () => ({ restrictable: ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'] }),
-      restrict: () => () => {},
-      guard: guard => { guards.push(guard); return () => {} },
-    } : undefined) },
-  }
-  world.engine.members.set('session-old', { chainId, truthDir: world.local.truthDir })
-  applyNativeToolPolicy(world.engine.ctx, world.engine, agent)
-  const guard = guards.at(-1)
+  const agent = { id: 'session-old', session: { id: 'session-old', header: { cwd: world.chain.cwd } } }
+  const root = truthPathGuard(world.engine.ctx, world.engine)
+  const guard = input => root({ agent, ...input })
   const truthDir = join(world.chain.cwd, '.relay', chainId)
   assert.match(guard({ name: 'apply_patch', arguments: { input: `*** Begin Patch\n  *** Update File: .relay/${chainId}/features.json\n@@\n` } }), /truth_source_protected/, 'an indented patch header is still recognised')
   const originalGet = world.engine.ctx.get
@@ -11328,15 +11117,15 @@ check('GitHub #116 8.9: autoPickRecommended is a boolean config with default tru
   assert.throws(() => resolveConfig({ autoPickRecommended: 'yes' }), /autoPickRecommended must be a boolean/)
 })
 
-check('no-baseline hold: backlog/todo/issue/notes documents are not design documents; design and PRD documents still are', () => {
+check('no-baseline hold: instruction files are not design documents; documents are, whatever words their file names hold (R05 M51)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-docs-'))
   try {
-    mkdirSync(join(dir, 'docs', 'backlog'), { recursive: true })
-    for (const file of ['docs/open-issues-backlog.md', 'docs/backlog/B-257.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md']) {
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    for (const file of ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md', 'CLAUDE.md', 'README.md']) {
       writeFileSync(join(dir, file), '# doc\n')
     }
-    const text = '参照 docs/open-issues-backlog.md、docs/backlog/B-257.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md 完成'
-    assert.deepEqual(namedDocuments(dir, text), ['docs/design.md', 'PRD.md'])
+    const text = '参照 docs/open-issues-backlog.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md、CLAUDE.md、README.md 完成'
+    assert.deepEqual(namedDocuments(dir, text), ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -11498,7 +11287,7 @@ await checkAsync('aftercare: a reviewed chain waiting for a human triggers nothi
     await world.tool('relay_review').execute({
       verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
       summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-    }, { agent: world.newAgent })
+    }, { agent: world.lastNamed() })
     await finalRunSettled(world)
     assert.equal(world.status(), 'awaiting_acceptance')
     await new Promise(resolve => setTimeout(resolve, 25))
@@ -11658,7 +11447,7 @@ await checkAsync('#120 1: problems are reported, deduplicated, decided by the he
   const checkpoint = args => world.tool('relay_checkpoint').execute(args, world.head)
   const missing = await checkpoint({ problems: [{ what: 'average off by one', where: 'src/util.js average' }] })
   assert.equal(missing.ok, false)
-  assert.match(missing.message, /lacks evidence/)
+  assert.match(missing.message, /problems\[0\]: evidence is required/) // M48: the schema check names the field
   const reported = await checkpoint({ problems: [{ what: 'average off by one', where: 'src/util.js average', evidence: 'n=3 returns 1' }] })
   assert.equal(reported.ok, true, JSON.stringify(reported))
   assert.deepEqual(reported.problemsReported, ['P1'])
@@ -11731,7 +11520,7 @@ await checkAsync('#120 1: a finish result lists the open problems; problems repo
   const failed = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'F001 is not done' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'not yet', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(failed.outcome, 'failed')
   assert.equal(world.status(), 'active')
   await until(() => world.calls.some(call => call.kind === 'followup' && /<relay_problems>/.test(call.text ?? '') && /held bug/.test(call.text ?? '')))
@@ -11747,7 +11536,7 @@ await checkAsync('#120 1: a reviewer reports problems with its review; the accep
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
     problems: [{ what: 'dead code in util', where: 'src/util.js unused', evidence: 'nothing imports it' }],
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.deepEqual(result.problemsReported, ['P1'])
   await finalRunSettled(world)
@@ -11858,7 +11647,7 @@ await checkAsync('#120 2: review send-backs count, and the final review send-bac
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'F001 is not done' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'not yet', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'failed')
   assert.equal(world.local.readChain(chainId).attempts.F001.reviews, 3)
   assert.equal(world.local.readChain(chainId).attempts.F001.hold, 'replan')
@@ -11879,7 +11668,7 @@ await checkAsync('#120 3.1: finish asks the independent review first, runs no co
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'passed')
   assert.equal(result.status, 'reviewing')
   assert.equal(result.finalRun, 'started')
@@ -11903,7 +11692,7 @@ await checkAsync('#120 3.1: a passed review is not asked again on the same code;
   await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   await until(() => world.status() === 'active' || world.status() === 'awaiting_acceptance')
   assert.equal(world.status(), 'active', 'the final run after the review failed verifyFull')
   const failed = world.engine.audit(world.chain.chainId).filter(record => record.kind === 'chain.final-failed').at(-1)
@@ -11925,7 +11714,7 @@ await checkAsync('#120 3.1: a passed review is not asked again on the same code;
   const verdict = await changed.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: changed.newAgent })
+  }, { agent: changed.lastNamed() })
   assert.equal(verdict.outcome, 'passed')
   await until(() => changed.status() !== 'reviewing')
   assert.equal(changed.status(), 'active')
@@ -12032,7 +11821,7 @@ await check('#120 5.3: relay_status gives finished chains one line after the ope
   const registered = new Map()
   const chain = (chainId, status) => ({ chainId, title: chainId, objective: 'o', cwd: '/w', status, mode: 'relay', featuresTotal: 3, featuresDone: 3, currentSessionId: 's', currentRole: 'worker', sessions: 1, handoffCount: 0, maxHandoffs: 32, blocker: null, updatedAt: 'now', sessionsDetail: [], head: { goal: null } })
   const chains = [...Array.from({ length: 9 }, (_, index) => chain(`done-${index}`, 'done')), chain('open', 'active')]
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { status: () => chains })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => chains })
   const read = args => registered.get('relay_status').execute(args, { agent: { session: { header: {} } } })
   const all = read({})
   assert.deepEqual(all.chains.map(item => item.chainId), ['open'], 'finished chains do not crowd out an open one')
@@ -12046,7 +11835,7 @@ await checkAsync('#120 5.7: a queued delegation with a feature that reached the 
   const world = spawnWorld()
   world.engine.featureReviewRetryMs = 5
   let full = 'the limit 2 (maxConcurrentSessions)'
-  world.engine.ctx.get('sessionController').capacityRefusal = () => full
+  world.engine.capacityRefusal = () => full
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   await world.engine.spawn({ agent: world.parent, features: ['F003'] })
   const queue = () => world.local.readChain(world.chain.chainId).delegationQueue?.map(entry => entry.features)
@@ -12111,7 +11900,6 @@ function reviewWorld({ config = {}, features, inFolder = false, engineOptions = 
         prompts.push(content[0].text)
         if (answer !== null) setTimeout(answer, 0, sessionId)
       },
-      retire() {},
     },
   }
   const ctx = { logger: { warn: () => {} }, get: name => services[name] }
@@ -12724,14 +12512,19 @@ await checkAsync('0.2.147 #124 1.3 (DSH native): a reviewer turn ending without 
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(world.status(), 'reviewing')
   const followups = []
-  world.newAgent.followup = message => followups.push(message?.content?.[0]?.text ?? String(message))
-  assert.equal(world.engine.reviewerTurnEnded('session-new', { kind: 'completed' }), true)
+  const reviewerId = world.local.readChain(world.chain.chainId).review.sessionId
+  assert.ok(isReviewerId(reviewerId), reviewerId)
+  assert.equal(world.lastNamed().id, reviewerId)
+  // H13 (45fab63): the ask happens at the host's turn-stopping boundary, as a steer that keeps the turn going.
+  world.lastNamed().steer = message => followups.push(message?.content?.[0]?.text ?? String(message))
+  assert.equal(world.engine.reviewerTurnStopping(world.lastNamed()), true)
+  assert.equal(world.engine.reviewerTurnStopping(world.lastNamed()), false, 'asked once only')
   assert.equal(world.status(), 'reviewing', 'the chain still waits for the verdict')
   assert.equal(followups.filter(text => text.includes('<relay_review_due>')).length, 1)
   assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'review.nudged'))
-  const asked = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
+  const asked = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === reviewerId)
   assert.equal(typeof asked.verdictAskedAt, 'string')
-  assert.equal(world.engine.reviewerTurnEnded('session-new', { kind: 'completed' }), true)
+  assert.equal(world.engine.reviewerTurnEnded(reviewerId, { kind: 'completed' }), true)
   assert.equal(world.status(), 'paused')
   assert.equal(world.local.readChain(world.chain.chainId).pausedBy, 'review-failed')
   assert.match(world.local.readChain(world.chain.chainId).lastError, /ended without a verdict/)

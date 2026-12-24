@@ -9,11 +9,11 @@ import { Config, plainConfig, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
-import { relaySessionProjection, relayUsageProjection } from './lib/projection.js'
+import { relayUsageProjection } from './lib/projection.js'
 import { unpricedCapIssue } from './lib/pricing.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
-import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
+import { applyNativeToolPolicy, installTruthGuard } from './lib/dsh-tool-policy.js'
 import { handleApprovalRequest } from './lib/head-approval.js'
 import { handleQuestionRequest } from './lib/head-questions.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
@@ -45,6 +45,7 @@ export function apply(ctx, config) {
   } catch { /* an installation without a readable manifest notes no version */ }
   const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  ctx.effect(() => installTruthGuard(ctx, engine), 'longtask-relay truth guard')
   // M09: a profile edited by hand can still carry an unpriced CNY cap; say so in the log the host keeps.
   const unpriced = unpricedCapIssue(resolved)
   if (unpriced !== undefined) engine.warn(unpriced)
@@ -164,6 +165,16 @@ export function apply(ctx, config) {
       }
     })
 
+    // H13 / M13: a reviewer about to close its turn without a verdict is asked here; steering at this boundary makes the
+    // host run another step of the same turn (a follow-up from turn/end would throw: that event is still publishing).
+    const offStopping = ctx.on('agent/turn-stopping', ({ agent }) => {
+      try {
+        engine.reviewerTurnStopping(agent)
+      } catch (error) {
+        engine.warn(`could not ask reviewer ${agent?.id} for its verdict: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+
     const offStatus = ctx.on('agent/status', ({ agent, status }) => {
       try {
         engine.aftercare?.noteStatus(agent, status)
@@ -173,9 +184,12 @@ export function apply(ctx, config) {
       if (status !== 'idle') return
       noteUsage(agent.session, { immediate: true })
       // Notices that arrived while the session was working are delivered together as one turn.
-      engine.flushNotices(agent.id)
-      void engine.evaluate(agent).catch((error) => {
-        engine.warn(`supervisor failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+      // P43: after the status change is published, not from inside it, so DSH does not refuse the delivery.
+      afterEvent(agent, () => {
+        engine.flushNotices(agent.id)
+        void engine.evaluate(agent).catch((error) => {
+          engine.warn(`supervisor failed for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+        })
       })
     })
 
@@ -318,6 +332,12 @@ export function apply(ctx, config) {
       } catch (error) {
         engine.warn(`could not re-apply the tool policy for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
+      // M14/X01: a settings change reloads the plugin; a running session it opened takes the new approval policy.
+      try {
+        engine.reapplyApprovalPolicy(agent)
+      } catch (error) {
+        engine.warn(`could not re-apply the approval policy for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
 
     return () => {
@@ -326,6 +346,7 @@ export function apply(ctx, config) {
       offQuestion?.()
       clearInterval(cleanupTimer)
       offCreated()
+      offStopping()
       offStatus()
       offEvent()
       offDisposed()
@@ -348,28 +369,38 @@ export function apply(ctx, config) {
     }, 'longtask-relay command')
   })
 
+  // The prompts send sessions to the `relay-chain` skill; it ships in the package (skills/relay-chain/SKILL.md) and is
+  // registered as a runtime skill, so every session sees it in its skill list. Optional like the command above.
+  ctx.inject(['skills'], (scope) => {
+    scope.effect(() => {
+      try {
+        const raw = readFileSync(new URL('./skills/relay-chain/SKILL.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+        const parts = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw)
+        const description = /^description: (.+)$/m.exec(parts?.[1] ?? '')?.[1]
+        if (parts === null || description === undefined) throw new Error('SKILL.md has no front matter with a description')
+        return scope.skills.register({ name: 'relay-chain', description, source: 'runtime', provider: 'longtask-relay', content: parts[2].trimEnd() })
+      } catch (error) {
+        engine.warn(`could not register the relay-chain skill: ${error instanceof Error ? error.message : String(error)}`)
+        return undefined
+      }
+    }, 'longtask-relay skill')
+  })
+
   // An idle chain head emits no idle event after a reload, so a chain that was
   // already ready (or wrapped up) would sit still until someone typed again.
   engine.resumeEvaluations()
 
-  // The panel needs per-session compaction counts on every list row; the
-  // projection is optional so a composition without projections still runs.
+  // The cost estimate folds each attempt's usage; the projection is optional so a composition without projections
+  // still runs.
   ctx.inject(['sessionProjections'], (scope) => {
-    let handle
     let usageHandle
     scope.effect(() => {
-      void Promise.resolve(scope.sessionProjections.register(relaySessionProjection()))
-        .then((registered) => { handle = registered })
-        .catch((error) => {
-          engine.warn(`projection registration failed: ${error instanceof Error ? error.message : String(error)}`)
-        })
       void Promise.resolve(scope.sessionProjections.register(relayUsageProjection()))
         .then((registered) => { usageHandle = registered })
         .catch((error) => {
           engine.warn(`usage projection registration failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       return () => {
-        handle?.dispose?.()
         usageHandle?.dispose?.()
       }
     }, 'longtask-relay projection')

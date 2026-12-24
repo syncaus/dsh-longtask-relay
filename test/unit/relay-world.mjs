@@ -59,10 +59,10 @@ export function pressureService(window = 100_000) {
  * A host with the plugin and a chain started by s1; `frozen` writes two features and freezes the list.
  * The head's first turn is left open (s1 is running) unless `idle`.
  */
-export async function chainWorld({ config = {}, services = {}, features = [feature('F001'), feature('F002')], frozen = true, idle = true, cluster = false } = {}) {
+export async function chainWorld({ config = {}, services = {}, features = [feature('F001'), feature('F002')], frozen = true, idle = true, cluster = false, strictStatus = false } = {}) {
   const meter = usageService()
   const pressure = pressureService()
-  const host = createHost({ plugin, config: { ...BASE_CONFIG, ...config }, services: { sessionProjections: meter.service, tokenMeter: pressure.service, ...services } })
+  const host = createHost({ plugin, config: { ...BASE_CONFIG, ...config }, services: { sessionProjections: meter.service, tokenMeter: pressure.service, ...services }, strictStatus })
   const cwd = workspace()
   const drive = host.open({ id: 's1', cwd })
   host.say('s1', 'start a chain')
