@@ -160,3 +160,19 @@ test('M20: words of the human queued for the next step still come first', async 
   await world.engine.evaluate(agent)
   assert.equal(world.chain().wrapupAt ?? null, null, 'nothing goes ahead of the human')
 })
+
+test('P43: notices held while the head worked reach it when it goes idle, even if DSH refuses a delivery while it publishes the idle status', async (t) => {
+  const world = await chainWorld({ strictStatus: true })
+  t.after(() => world.host.dispose())
+  await drain(world)
+  world.host.say('s1', 'work on F001')
+  world.drive.step({ text: 'working' })
+  await settle() // the step boundary has passed: what arrives now waits for the idle
+  assert.equal(world.engine.notifySession('s1', 'a worker reported back while the head worked'), true)
+  await world.drive.endTurn()
+  await settle()
+  assert.deepEqual(world.host.warnings.filter(line => /held notice|could not queue/.test(line)), [])
+  assert.deepEqual(world.host.contained.filter(item => /reenter/.test(item.error.message)).map(item => item.error.message), [])
+  assert.equal(world.drive.agent.status, 'running', 'the held notice opened the next turn')
+  assert.match(texts(world.drive.step({ text: 'reading it' })), /a worker reported back while the head worked/)
+})

@@ -20,23 +20,26 @@ const log = (...parts) => {
 const sleep = ms => new Promise(done => setTimeout(done, ms))
 const textOf = content => typeof content === 'string' ? content : (content ?? []).map(block => block.type === 'text' ? block.text : block.type === 'tool_result' ? `[tool_result ${textOf(block.content)}]` : block.type === 'tool_use' ? `[tool_use ${block.name}]` : `[${block.type}]`).join('\n')
 
+// What outlives a reload of this plugin inside one host process: saving a setting that is not hot (the Feishu app, say)
+// restarts the relay plugin, and this driver with it (it injects relay). The scenario keeps running on the first apply;
+// a later apply only serves the fake model again and points kit at the new plugin instance.
+const shared = globalThis.__relayLiveDriver ??= { requests: [], scripts: [], usage: { input_tokens: 1000, output_tokens: 20 }, ids: 0, events: [], warnings: [], printed: [], failures: [], kit: undefined, applies: 0 }
+
 export function apply(ctx) {
-  const requests = []
+  shared.applies += 1
+  const { requests, scripts } = shared
   // Each entry: { when: body => boolean, steps: [...] }. A step is {tool,input} | {tools:[..]} | {text} | fn(body) => step,
   // plus { error: { status, type, message } } to answer with an API error, { maxTokens: true } to stop at the output limit,
   // { delay } to answer late and { usage } to report other token counts.
-  const scripts = []
-  let usage = { input_tokens: 1000, output_tokens: 20 }
-  const model = {
+  const model = shared.kit?.model ?? {
     play(when, steps) { const entry = { when, steps: [...steps] }; scripts.push(entry); return entry },
-    setUsage(value) { usage = { ...usage, ...value } },
+    setUsage(value) { shared.usage = { ...shared.usage, ...value } },
     requests,
     fallback: () => ({ text: 'ok, nothing more to do in this turn.' }),
     delay: 0,
   }
   // Which session sent a request: the host appends `request/header` right before it builds each call.
-  let lastHeaderSession
-  let ids = 0
+  let lastHeaderSession = shared.lastHeaderSession
   const server = createServer((req, res) => {
     const chunks = []
     req.on('data', chunk => chunks.push(chunk))
@@ -67,8 +70,8 @@ export function apply(ctx) {
       const calls = step.tools ?? (step.tool === undefined ? [] : [{ tool: step.tool, input: step.input ?? {} }])
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const send = event => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-      const use = { ...usage, ...(step.usage ?? {}) }
-      send({ type: 'message_start', message: { id: `msg_${++ids}`, role: 'assistant', content: [], model: body.model, usage: { input_tokens: use.input_tokens, output_tokens: 1 } } })
+      const use = { ...shared.usage, ...(step.usage ?? {}) }
+      send({ type: 'message_start', message: { id: `msg_${++shared.ids}`, role: 'assistant', content: [], model: body.model, usage: { input_tokens: use.input_tokens, output_tokens: 1 } } })
       let index = 0
       if (step.text !== undefined || calls.length === 0) {
         send({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } })
@@ -76,7 +79,7 @@ export function apply(ctx) {
         send({ type: 'content_block_stop', index }); index += 1
       }
       for (const call of calls) {
-        send({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: `toolu_${++ids}`, name: call.tool, input: {} } })
+        send({ type: 'content_block_start', index, content_block: { type: 'tool_use', id: `toolu_${++shared.ids}`, name: call.tool, input: {} } })
         send({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: JSON.stringify(call.input ?? {}) } })
         send({ type: 'content_block_stop', index }); index += 1
       }
@@ -91,24 +94,27 @@ export function apply(ctx) {
 
   const relay = ctx.get('relay')
   const engine = relay.engine
-  const warnings = []
+  const { warnings, events, printed, failures } = shared
   const warn = engine.warn.bind(engine)
   engine.warn = (message) => { warnings.push(message); log('WARN', message); warn(message) }
-  const events = []
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'request/header') lastHeaderSession = session.id
+    if (event.type === 'request/header') lastHeaderSession = shared.lastHeaderSession = session.id
     if (['turn/start', 'turn/end', 'goal/change', 'user/message', 'compaction/end'].includes(event.type)) {
       events.push({ at: Date.now(), session: session.id, type: event.type, data: event.data })
     }
   })
   // What the host prints on its console (the login URL among it): test/live/browser.mjs loginUrl reads it.
-  const printed = []
   const print = console.log
   console.log = (...parts) => { printed.push(parts.map(String).join(' ')); return print.apply(console, parts) }
   ctx.effect(() => () => { console.log = print }, 'printed lines')
-  const failures = []
+  if (shared.kit !== undefined) {
+    // A reload: the scenario already runs; it reaches the new plugin through kit.relay, kit.engine and kit.ctx.
+    Object.assign(shared.kit, { ctx, relay, engine })
+    log('driver applied again (the relay plugin was reloaded)', shared.applies)
+    return
+  }
   const statePath = join(RUN, 'state.json')
-  const kit = {
+  const kit = shared.kit = {
     ctx, relay, engine, model, log, sleep, events, warnings, textOf, printed,
     ws: join(RUN, 'ws'), run: RUN, phase: PHASE, hostIndex: HOST,
     /** Record a failed expectation; the scenario goes on, and the run fails. */
@@ -137,15 +143,15 @@ export function apply(ctx) {
     /** Model requests per session (title requests left out). */
     requestsOf(sessionId) { return requests.filter(record => record.session === sessionId).length },
     /** The panel's Remote namespace `relay`: the same service the web panel calls. */
-    panel(method, ...args) { return relay[method](...args) },
+    panel(method, ...args) { return kit.relay[method](...args) },
     async open(cwd = join(RUN, 'ws'), preset) {
-      const { sessionId } = await ctx.get('sessionController').create({ cwd, ...(preset === undefined ? {} : { agentPreset: preset }) })
-      return ctx.agents.get(sessionId)
+      const { sessionId } = await kit.ctx.get('sessionController').create({ cwd, ...(preset === undefined ? {} : { agentPreset: preset }) })
+      return kit.ctx.agents.get(sessionId)
     },
     async say(sessionId, text) {
-      return ctx.get('sessionController').prompt({ requestId: `live-${Date.now()}-${Math.random()}`, sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
+      return kit.ctx.get('sessionController').prompt({ requestId: `live-${Date.now()}-${Math.random()}`, sessionId, mode: 'queue', content: [{ type: 'text', text }] }, new AbortController().signal)
     },
-    goal: (agent) => { try { return ctx.goals.get(agent) } catch (error) { return { error: error.message } } },
+    goal: (agent) => { try { return kit.ctx.goals.get(agent) } catch (error) { return { error: error.message } } },
     toolResults(body) { return body.messages.flatMap(message => Array.isArray(message.content) ? message.content.filter(block => block.type === 'tool_result') : []).map(block => textOf(block.content)) },
   }
   void (async () => {
