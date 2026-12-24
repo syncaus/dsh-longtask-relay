@@ -122,7 +122,32 @@ test('M06: stopping a checkpoint whose verify runs long ends its process tree wi
   assert.notEqual(document.features.find(item => item.id === 'F001').passes, true, 'F001 is not recorded as passing')
   assert.equal(world.engine.attemptsOf(world.chain(), 'F001').verifies ?? 0, 0, 'no failed verify is counted')
   assert.equal(audit(world, 'verify.stopped').length, 1, 'the audit says the run was stopped')
+  assert.match(audit(world, 'verify.stopped')[0].detail.result, /被停止，未判定/)
+  assert.match(readFileSync(join(world.dir, 'PROGRESS.md'), 'utf8'), /F001: verify 被停止，未判定/, 'PROGRESS.md says it, as DSH shows the model only "tool call aborted"')
   assert.equal(audit(world, 'feature.passed').length, 0, 'no pass is audited')
+})
+
+test('M06: a checkpoint stopped while its verify waits behind other verify work returns at once, and the command never runs', async () => {
+  const marker = join(tmpdir(), `relay-e09-queued-${process.pid}-${Date.now()}.txt`)
+  const world = await frozenWorld({ features: [feature('F001', { verify: 'node mark.js' })], files: { 'mark.js': 'process.exit(0)\n' } })
+  writeFileSync(join(world.cwd, 'mark.js'), `require('fs').appendFileSync(${JSON.stringify(marker)}, 'ran\\n')\n`)
+  commit(world.cwd, ['mark.js'], 'mark verify')
+  // Other verify work of the chain holds the queue (a worker's run, say).
+  let release
+  const holding = world.engine.runSerialized(world.chainId, () => new Promise((resolve) => { release = resolve }))
+  const stop = new AbortController()
+  const call = world.host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F001', passes: true, evidence: 'ran node mark.js', coverage: 'full' }] }, { signal: stop.signal })
+  await settle(5)
+  const stoppedAt = Date.now()
+  stop.abort()
+  const result = await call
+  assert.ok(Date.now() - stoppedAt < 1000, `the call does not wait for the queue (${Date.now() - stoppedAt} ms)`)
+  assert.equal(result.code, 'verify_stopped', JSON.stringify(result))
+  release()
+  await holding
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.equal(existsSync(marker), false, 'the queued command did not run once its turn came')
+  assert.notEqual(world.store.readFeatures(world.chainId).features[0].passes, true)
 })
 
 test('M06: stopping relay_finish ends the wait at once; the final run goes on and reports by message', async () => {
