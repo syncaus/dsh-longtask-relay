@@ -14,10 +14,10 @@ const COMMAND = `node ${SCRIPT}`
 const IDS = ['F1', 'F2', 'F3']
 
 /** Three features, one per worktree group, all judged by the one command over one script. */
-function threeGroups({ approve = true } = {}) {
+function threeGroups({ approve = true, extra = [] } = {}) {
   const world = gitWorld({
     files: { [SCRIPT]: 'process.exit(0)\n', 'src/a.js': 'a\n' },
-    document: { features: IDS.map(id => ({ id, title: id, verify: COMMAND, files: [`src/${id}`] })) },
+    document: { features: [...IDS.map(id => ({ id, title: id, verify: COMMAND, files: [`src/${id}`] })), ...extra] },
     config: { requireCommandApproval: true, requireHumanAcceptedCoverage: false },
   })
   world.local.update(world.chainId, (record) => { record.baseCommit = git(world.root, 'rev-parse', 'HEAD').trim() })
@@ -139,5 +139,54 @@ test('H04 1 host commit: a group whose worktree is clean (its worker could commi
   assert.equal(passed.ok, true, JSON.stringify(passed))
   assert.equal(passed.groupCommits, undefined)
   assert.equal(world.audit('cluster.work-committed').length, 0)
+  world.engine.clearChainTimers(world.local.readChain(world.chainId))
+})
+
+/** A host goal the head runs under: paused and resumed by the plugin, each call logged. */
+function headGoal(world) {
+  const log = []
+  const view = { id: 'goal-1', revision: 1, phase: 'active', activation: 'armed', roundsStarted: 1, maxGoalRounds: 50 }
+  world.services.goals = {
+    get: agent => (agent.id === 'session-old' ? { ...view } : undefined),
+    pause: () => { view.phase = 'paused'; view.revision += 1; log.push('pause') },
+    resume: () => { view.phase = 'active'; view.revision += 1; log.push('resume') },
+  }
+  return { log, view }
+}
+
+const waitUntil = async (predicate, ms = 30000) => {
+  const until = Date.now() + ms
+  while (!predicate() && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 100))
+  return predicate()
+}
+
+test('H04 3 journey merge: the last feature a journey depends on passing merges its groups at once, with the head busy in its goal; the goal is paused around the merge and the head is told it can go on', async () => {
+  const journey = { id: 'J1', title: 'J1 walks F1 and F2', journey: 'a new user', verify: COMMAND, dependsOn: ['F1', 'F2'] }
+  const { world, results, open } = threeGroups({ extra: [journey] })
+  await world.engine.verifyIdle(world.chainId)
+  open()
+  const goal = headGoal(world)
+  // The head is in a goal round, as it is on the host a few milliseconds after every idle: no idle evaluation runs here.
+  world.head.status = 'running'
+  for (const [at, id] of [[0, 'F1'], [1, 'F2']]) write(results[at].worktree.path, `src/${id}/a.js`, `${id}\n`)
+  const first = await world.call('relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence: 'node test/check.mjs exit 0' }] })
+  assert.equal(first.ok, true, JSON.stringify(first))
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.equal(world.audit('cluster.merged').length, 0, 'F2 still open: nothing merged')
+  assert.deepEqual(goal.log, [])
+  const last = await world.call('relay_checkpoint', { features: [{ id: 'F2', passes: true, evidence: 'node test/check.mjs exit 0' }] })
+  assert.equal(last.ok, true, JSON.stringify(last))
+  assert.equal(await waitUntil(() => world.audit('cluster.merged').length === 2 && goal.log.includes('resume')), true, `merged on the pass: ${JSON.stringify(world.audit().map(record => record.kind))}`)
+  assert.deepEqual(world.audit('cluster.merged').map(record => record.detail.id).sort(), ['G1', 'G2'], 'G3, which no journey needs, waits for the finish')
+  for (const id of ['F1', 'F2']) assert.equal(git(world.root, 'show', `HEAD:src/${id}/a.js`), `${id}\n`, `${id}'s work is in the workspace`)
+  const kinds = world.audit().map(record => record.kind === 'goal.paused' ? `paused:${record.detail.why}` : record.kind).filter(kind => /^(paused:|goal\.resumed|cluster\.merged)/.test(kind))
+  assert.deepEqual(kinds, ['paused:merge', 'cluster.merged', 'cluster.merged', 'goal.resumed'], 'the goal is paused before the merges and resumed after')
+  assert.deepEqual(goal.log, ['pause', 'resume'])
+  const held = (world.engine.pendingNotices.get('session-old') ?? []).map(item => item.text).join('\n')
+  assert.match(held, /<relay_groups_merged>[\s\S]*G1, G2 merged[\s\S]*You can work these now[\s\S]*J1/, 'the busy head gets the notice at its next step')
+  assert.equal(world.calls.some(call => /relay_groups_not_merged/.test(call.text ?? '')), false, 'not reported as not merged')
+  world.head.status = 'idle'
+  assert.equal(world.engine.flushNotices('session-old'), true)
+  assert.match(world.calls.at(-1).text, /<relay_groups_merged>/)
   world.engine.clearChainTimers(world.local.readChain(world.chainId))
 })
