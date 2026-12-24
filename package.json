@@ -20,7 +20,8 @@
     "dsh": "^0.3.0-rc.4"
   },
   "scripts": {
-    "test": "node test/smoke.mjs && node test/client-boot.mjs && node test/hooks-render.mjs"
+    "test": "node test/run-smoke.mjs && node test/client-boot.mjs && node test/hooks-render.mjs",
+    "test:unit": "node --test \"test/unit/*.test.mjs\""
   },
   "exports": {
     ".": "./index.js",

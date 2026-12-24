@@ -62,8 +62,24 @@ const LEGACY_GATES = Object.freeze({ pluginVerify: false, independentReview: fal
 const failures = []
 let checks = 0
 
+// RELAY_SMOKE_SHARD=k/n (set by test/run-smoke.mjs) runs every n-th check only. The checks before `prefixEnd` share the
+// top-level store and depend on each other, so they all run in shard 1.
+const shard = /^(\d+)\/(\d+)$/.exec(process.env.RELAY_SMOKE_SHARD ?? '')
+const shardIndex = shard === null ? 1 : Number(shard[1])
+const shardCount = shard === null ? 1 : Number(shard[2])
+if (shardIndex < 1 || shardIndex > shardCount) throw new Error(`RELAY_SMOKE_SHARD=${process.env.RELAY_SMOKE_SHARD} is not k/n with 1 <= k <= n`)
+let declared = 0
+let prefixEnd = Infinity
+/** Whether the next declared check belongs to this shard. */
+function inShard() {
+  declared += 1
+  if (declared <= prefixEnd) return shardIndex === 1
+  return declared % shardCount === shardIndex - 1
+}
+
 /** Run one named check. */
 function check(name, fn) {
+  if (!inShard()) return
   checks += 1
   try {
     fn()
@@ -76,6 +92,7 @@ function check(name, fn) {
 
 /** Run one async named check. */
 async function checkAsync(name, fn) {
+  if (!inShard()) return
   checks += 1
   try {
     await fn()
@@ -221,6 +238,7 @@ check('the panel list after a restart still shows the chain when the host index 
   assert.equal(JSON.parse(readFileSync(indexFile, 'utf8')).chains.length, 1)
   restarted.dispose()
 })
+prefixEnd = declared
 
 /** Build a fake agent and the services the engine reads. */
 /** GitHub #82 V1: freeze a fake world's list, as its first checkpoint would. */
@@ -3371,7 +3389,8 @@ check('package metadata exposes the test script and version', () => {
   // A semver, not one pinned release: the market index records the exact version
   // a build belongs to, and this check must not fail on every bump.
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/u)
-  assert.match(pkg.scripts.test, /node test\/smoke\.mjs/)
+  // test/run-smoke.mjs runs this file in shards.
+  assert.match(pkg.scripts.test, /node test\/run-smoke\.mjs/)
 })
 
 // --- goal and plan mode carried across sessions ---
@@ -12898,4 +12917,5 @@ await checkAsync('0.2.147 #124 2.1: commits made in a submodule of a group\'s wo
 rmSync(workspace, { recursive: true, force: true })
 
 console.log(`\n${checks - failures.length}/${checks} checks passed`)
+if (shard !== null) console.log(`smoke shard ${shardIndex}/${shardCount}: declared=${declared} ran=${checks} failed=${failures.length}`)
 if (failures.length > 0) process.exitCode = 1
