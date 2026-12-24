@@ -44,8 +44,9 @@ function clusterGit({ status = 'active', config = {} } = {}) {
       if (hold.prompt) await new Promise(() => {})
       return { accepted: true }
     },
-    discard(id) { calls.push({ kind: 'discard', id }) },
   }
+  // L12: DSH has no session delete; a session a failed opening made leaves the list through the workspace archive.
+  world.services.workspaceRegistry = { async archiveSession(id, options) { calls.push({ kind: 'archive', id, stopActivity: options?.stopActivity === true }) } }
   world.local.update(world.chainId, (record) => {
     record.mode = 'cluster'
     record.status = status
@@ -139,7 +140,7 @@ test('M23: a launch cut off after the worker got its brief keeps that worker whe
   assert.equal(opened.launched, true, JSON.stringify(opened))
   assert.equal(opened.sessionId, 'session-w1', 'the briefed worker keeps the group')
   assert.equal(c.calls.filter(call => call.kind === 'create').length, 1, 'no second session')
-  assert.equal(c.calls.filter(call => call.kind === 'discard').length, 0)
+  assert.equal(c.calls.filter(call => call.kind === 'archive').length, 0)
   assert.equal(c.worktrees(), 2)
   assert.equal(c.world.feature('F1').assignedSessionId, 'session-w1')
   assert.deepEqual(c.workers(), ['session-w1'])
@@ -162,7 +163,7 @@ test('M23: a launch cut off while the worker waited for its brief closes that se
   assert.equal(opened.launched, true, JSON.stringify(opened))
   assert.equal(opened.sessionId, 'session-w2')
   assert.equal(opened.worktree.path, path)
-  assert.deepEqual(c.calls.filter(call => call.kind === 'discard').map(call => call.id), ['session-w1'], 'the unbriefed session is closed')
+  assert.deepEqual(c.calls.filter(call => call.kind === 'archive').map(call => call.id), ['session-w1'], 'the unbriefed session is closed')
   assert.equal(c.world.feature('F1').assignedSessionId, 'session-w2')
   assert.deepEqual(c.workers(), ['session-w2'], 'the closed session is no worker of the chain')
   assert.equal(c.worktrees(), 2)

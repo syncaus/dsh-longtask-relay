@@ -144,9 +144,9 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
    评审会话所有写工具都被拒（`reviewer_read_only`）；原生 subagent 评审员在评审结束、超时或被替换时随 activation 一起释放，不再留在侧栏。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来，或评审回合结束没交结论时，插件先催它一次；第二次仍没交（或评审被父会话中止、被用户取消、出错、用完成本上限）时链暂停为 `review-failed`，面板和待办列表会提示原因，可以「重新评审」。最终复跑途中验证命令被改过时这次不算结束（`commands_changed`），什么都不重开，重新收尾即可；复跑途中 Host 被停止也不再误判功能。Host 不能新建会话且没有原生 subagent 服务时跳过评审直接待验收，面板标「未经独立评审」。
 4. **人工终验**。「待验收」的链只能由人在面板点「确认完成」变成已完成（这时才完成链头 goal），或「驳回」（必填理由，发给链头会话，评审轮数清零）回到进行中。
 
-这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`），改配置本身会写进宿主侧审计。
+这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`）。在面板里保存设置会写进宿主侧审计（`config.saved`）；直接改 profile 的 `cordis.patch.yml` 不经过插件，没有审计。
 
-**保留的 DSH 边界**：独立的 Codex relayd / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下保留为兼容字段但不参与调度，因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。
+**保留的 DSH 边界**：独立的 Codex relayd / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下已不再读取（见下文「已不再读取的旧设置」），因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。
 
 ## 部分验证的人工接受
 
@@ -186,7 +186,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `truthDir` | `.relay` | 真理源目录，相对工作区 |
 | `autoHandoff` | `true` | 是否允许自动交接 |
 | `wrapupRatio` | `0.50` | 进入收尾的上下文比例（留一半窗口给收尾本身） |
-| `handoffRatio` | `0.70` | 收尾后仍到这个比例就强制交接；**必须低于 `compaction-basic` 的 `thresholdRatio`** |
+| `handoffRatio` | `0.70` | 收尾后仍到这个比例就强制交接；宿主压缩线更低时插件自动下调（见下文「收尾线、换棒线与宿主压缩线」） |
 | `handoffAfterCompactions` | `1` | 压缩过几次后，低比例也触发收尾 |
 | `compactedRatioFloor` | `0.50` | 配合上一项的比例下限 |
 | `hardCompactions` | `2` | 压缩达到几次后不等边界直接交接 |
@@ -196,8 +196,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `wrapupTimeoutMinutes` | `10` | 收尾后空闲多久仍然强制交接 |
 | `staleHandoffMinutes` | `5` | 收尾后多久内必须写出新鲜的 HANDOFF；到期仍陈旧就带着警告交接 |
 | `stallMinutes` | `15` | 链头一直在跑，却这么久既没写真理源、也没有任何会话动作（消息、工具调用、后台作业事件）时，面板和 `relay_status` 标出「N 分钟无进展」（多半卡在一条长命令或后台作业里）；只做提示，不暂停、不交接 |
-| `autoContinue` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时由 `goal-round-driver` 独占自动续行；仅无 goals 服务的旧宿主把它当回退开关 |
-| `maxAutoContinues` | `20` | 已废弃，仅与旧宿主回退 `autoContinue` 配套的续跑次数上限 |
+| `autoContinue` | `false` | 只在宿主没有原生 goals 服务时生效：链头空闲且还有活时由插件提醒它继续；有 goals 服务时由 `goal-round-driver` 独占自动续行，这个开关不起作用 |
+| `maxAutoContinues` | `20` | 配合 `autoContinue`：每条链最多由插件提醒续跑几次（同样只在没有 goals 服务的宿主上生效） |
 | `commitTruth` | `true` | 收尾/初始化提示里是否要求提交真理源；关掉只记录 sha256 |
 | `agentPreset` | 空 | 新会话使用的 preset；空表示继承当前会话 |
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
@@ -205,7 +205,6 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；面板和飞书照旧可批，先到先算。DSH 下通过原生 `approval/request` 衔接 |
 | `autoPickRecommended` | `true` | 会话以 DSH 完全访问权限预设（沙箱 `danger-full-access` + 审批 `never`，不再询问审批）运行时，要人选的阻塞（带选项和推荐项）直接采用会话推荐的选项，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带 `acceptCoverage` / `waiveVerifyFull` 动作的选项仍等人 |
 | `pauseGoalOnRetire` | `true` | 交接后暂停旧会话的 goal |
-| `seedGoalOnHandoff` | `false` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时每个链头、worker 和交接后的新会话都会自动获得 goal |
 | `goalRoundsPerHandoff` | `16` | 给链头、worker 和交接后的新会话分配的 goal 续轮上限 |
 | `inheritGoal` | `true` | 交接时新会话沿用你自己建的 goal，轮次只给剩余部分（上限减已用轮次）；插件建的 goal 不继承，每次交接新建；关掉后统一新建 |
 | `rearmGoalOnReload` | `true` | Host 重启或插件重载后，恢复本插件建的 goal 的自动续行；用户自己建的 goal 不动 |
@@ -216,7 +215,6 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `worktreeReserveGiB` | `5` | 工作树所在卷保留的空闲空间 |
 | `worktreeBudgetGiB` | `2` | 每个工作树的估算预算，用于计算可用并发 |
 | `worktreeConcurrency` | `3` | 每条链同时活跃的独立工作树组上限 |
-| `clusterGoals` | `true` | 已废弃，旧配置仍接受但忽略：有原生 goals 服务时集群启动总会给主会话和子会话建 goal |
 | `inheritPlanMode` | `true` | 旧会话处于计划模式时，接力会话和子会话也以计划模式启动 |
 | `notifyOldSession` | `true` | 交接后给旧会话留一条退役说明 |
 | `pauseOnExternalBlocker` | `true` | 遇到「只有人能解」的阻塞（`kind=external`）时暂停该链 |
@@ -225,6 +223,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `pluginVerify` | `true` | 标通过时由插件执行 verify 命令、finish 时重跑全部命令；关掉后回到「看证据文本」的旧规则 |
 | `requireCommandApproval` | `true` | 每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令） |
 | `verifyTimeoutSeconds` | `900` | 单条 verify 命令的超时，超时杀掉进程树并按失败处理 |
+| `baselineTrialTimeoutSeconds` | `120` | 命令刚批准、功能开工前插件先试跑一次 verify 命令（看它在开工前是不是已经能过、能不能跑起来），这是试跑的时限；测试文件还没写好的命令直接跳过试跑。`verifyFull` 计时仍用 `verifyTimeoutSeconds` |
 | `finishMinFreeGiB` | `5` | 结束链前工作区所在盘至少要剩这么多 GiB，不够就不跑复验、直接说明原因；`0` 不检查 |
 | `finishStopEarly` | `true` | 结束链复验时先跑上一轮失败的命令；仍失败就停在那里，其余命令这轮不跑、对应功能不重开（反正要先修） |
 | `verifyLanePerWorktree` | `false` | worktree 组的验证在该组自己的目录里并行跑，不再排在整条链的验证队列后面；项目测试占固定端口或共用数据库时可能互相干扰，所以默认关 |
@@ -241,18 +240,39 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `maxChainTokens` | `0` | 单链累计 token 上限（来自 DSH `tokenUsage` 投影），0 不限 |
 | `maxChainCostCny` | `0` | 单链估算费用上限（人民币元）；按 DSH 原生 token 用量、下面配置的高峰单价与 DeepSeek 官方渠道闲时半价估算，不是账单金额 |
 | `inputCnyPerMillion` / `cachedCnyPerMillion` / `outputCnyPerMillion` | `0` | 估算费用用的每百万 token 高峰单价（人民币元） |
-| `notifyEnabled` | `true` | 是否启用 Webhook / 本机命令 / 飞书外部通知开关（站内面板不受影响） |
-| `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送 |
-| `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，`RELAY_NOTICE_*` 环境变量带内容 |
-| `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | 关闭 / 空 | 自建飞书应用长连接待办卡片；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
+| `notifyEnabled` | `true` | Webhook 与本机命令两种外部通知的开关；飞书不看它，由 `feishuEnabled` 单独开关（站内面板不受影响） |
+| `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送。地址带令牌，存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_WEBHOOK`），配置文件里没有明文 |
+| `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。不要在命令行里写 `%RELAY_NOTICE_TEXT%`：Windows 的 cmd 先把变量展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；保存这种写法时设置页给警告，Windows 上插件不执行它 |
+| `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
 | `aftercareEnabled` | `false` | 链变为 `done` 后自动开一个跟进会话，见「链完成后的跟进会话」 |
 | `aftercarePromptFile` | 空 | 跟进会话的提示词文件（UTF-8）；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`；开启时必填 |
 | `aftercareCwd` | 空 | 跟进会话的工作目录（绝对路径）；留空用刚结束链的工作区 |
 | `aftercareAgentPreset` | 空 | 跟进会话的 agent preset；留空用宿主默认 |
 
-**费用估算口径**：DSH 只上报 token 用量，金额是插件估算，不是账单。`relayUsage` 会话投影按每次模型调用（同一 turn/step 的重试尝试替换一次，`llm/retry-started` 关闭旧尝试）归集用量，并用请求发起时刻（`step/start` 或重试开始）判定高峰/闲时。DeepSeek 官方渠道（`deepseek-account`、`deepseek-official`）适用官方峰谷规则：北京时间周一至周五（不含中国法定节假日）9:00–12:00、14:00–18:00 为高峰；其余时段以及周末、法定节假日全天为闲时，按配置单价的一半计费。其他渠道、拿不到时间或渠道的用量按配置的高峰单价固定计费。国家法定节假日表内置 2026–2027 年（国办发明电〔2025〕7号、〔2026〕10号），其他年份的工作日按高峰计费，每年国务院通知发布后在 `lib/pricing.js` 补表。金额内部是整数纳元（1e-9 元）。旧版本按 USD 单价估算的链保留原估算（按 1 CNY = 0.15 USD 折成人民币），只有升级后的新用量走新算法和当前单价；旧 USD 配置字段（`maxChainCostUsd`、`inputUsdPerMillion`、`cachedUsdPerMillion`、`outputUsdPerMillion`）仍可读，旧单价按“原值视为闲时价”换算成人民币高峰价（`× 2 / 0.15`），旧上限按 `÷ 0.15` 折算成人民币。
+**保存设置**：面板保存时只把和默认值不同的项写进 profile 的 `cordis.patch.yml`。数值项（比例、上限、超时、预算、单价）是热配置，保存后立即生效、插件不重启，正在跑的验证命令照常跑完；改开关或文字项会让宿主重载插件。旧版本写在配置里的 `feishuAppSecret`、`notifyWebhook` 明文，插件启动时自动迁进 DSH 凭据服务并从配置里删掉（这一次插件会重载）；没有凭据服务的宿主仍存在配置里。面板读回的密钥只显示 `(set)`。
 
-**重要**：两个比例分工不同 —— `wrapupRatio`（默认 0.50）开始收尾，`handoffRatio`（默认 0.70）在收尾之后仍然到点就强制交接；前者必须小于后者，配置校验会拒绝反过来的组合。`compaction-basic` 默认在上下文窗口的 0.8 处压缩，如果它先压缩，压力会被降到很低，本插件就不会触发。请保证 `handoffRatio < compaction.thresholdRatio`（默认 0.70 < 0.80），或者把压缩阈值调到 0.9、把 `handoffRatio` 调到 0.78。
+**不合法的组合保存时被拒绝，并说明原因**：`wrapupRatio` 不低于 `handoffRatio`；`handoffRatio` 不低于宿主 `compaction-basic` 的 `thresholdRatio`（含 `modelPolicies` 里各模型的阈值，宿主关了自动压缩 `auto: false` 时不查）；打开 `aftercareEnabled` 却没填 `aftercarePromptFile`。
+
+**已不再读取的旧设置**：`autoUpdatePlugin`（Claude 版面板的自动更新）、`auth`、`headMode`（Claude 版 relayd 的会话凭据与链头托管方式）、`seedGoalOnHandoff`、`clusterGoals`（有原生 goals 服务后每个会话都会建 goal）。旧配置里写着它们也照常加载，读到即忽略，设置页不显示，保存时不再写回。
+
+**费用估算口径**：DSH 只上报 token 用量，金额是插件估算，不是账单。`relayUsage` 会话投影按每次模型调用（同一 turn/step 的重试尝试替换一次，`llm/retry-started` 关闭旧尝试）归集用量，并用请求发起时刻（`step/start` 或重试开始）判定高峰/闲时。DeepSeek 官方渠道（`deepseek-account`、`deepseek-official`）适用官方峰谷规则：北京时间周一至周五（不含中国法定节假日）9:00–12:00、14:00–18:00 为高峰；其余时段以及周末、法定节假日全天为闲时，按配置单价的一半计费。其他渠道、拿不到时间或渠道的用量按配置的高峰单价固定计费。国家法定节假日表内置 2026–2027 年（国办发明电〔2025〕7号、〔2026〕10号），没有节假日表的年份（2028 年起，直到补表）仍按周末和上面的时段判断，工作日夜间照样半价，只有当年法定节假日落在工作日的 9:00–12:00、14:00–18:00 因无法得知而按高峰计费；每年国务院通知发布后在 `lib/pricing.js` 的 `WEEKDAY_HOLIDAYS` 补表。上下文压缩时的摘要请求（`compaction/summary` 的用量）同样计入用量和费用；链上会话开的 DSH 原生子代理，用量计入所属链的上限，到顶时一并取消。金额内部是整数纳元（1e-9 元）。旧版本按 USD 单价估算的链保留原估算（按 1 CNY = 0.15 USD 折成人民币），只有升级后的新用量走新算法和当前单价；旧 USD 配置字段（`maxChainCostUsd`、`inputUsdPerMillion`、`cachedUsdPerMillion`、`outputUsdPerMillion`）仍可读，旧单价按“原值视为闲时价”换算成人民币高峰价（`× 2 / 0.15`），旧上限按 `÷ 0.15` 折算成人民币。
+
+**重要**：两个比例分工不同 —— `wrapupRatio`（默认 0.50）开始收尾，`handoffRatio`（默认 0.70）在收尾之后仍然到点就强制交接；前者必须小于后者，配置校验会拒绝反过来的组合。
+
+**收尾线、换棒线与宿主压缩线**：三条线必须是「收尾线 < 换棒线 < 宿主压缩线」——宿主先压缩的话，压力被降下去，插件就不再收尾、换棒。宿主 `compaction-basic` 的压缩线不是固定的 0.8，而是 `min(窗口 × thresholdRatio, 窗口 − 输出预留 − headroomTokens)`（默认 `thresholdRatio` 0.8、`headroomTokens` 65,536，输出预留是这次请求的 `maxTokens`），按它自己估的 token 数判断。插件每次评估时按同一公式、同一会话当前的模型路由（含 `modelPolicies` 里该模型的覆盖）算出宿主压缩线，并取宿主估数与上次请求用量中较大的一个作压力：
+
+- 换棒线 = `min(handoffRatio, 宿主压缩线 × 0.9)`（留一成给一步里突然变大的工具结果）；
+- 收尾线 = `min(wrapupRatio, 换棒线 × wrapupRatio / handoffRatio)`（保持配置的比例，默认 5/7）。
+
+默认配置下：
+
+| 窗口 / 输出预留 | 宿主压缩线 | 换棒线 | 收尾线 |
+|---|---|---|---|
+| 1,048,576 / 256,000 | 69.3 % | 62.4 % | 44.6 % |
+| 200,000 / 32,000 | 51.2 % | 46.1 % | 32.9 % |
+| 128,000 / 8,000 | 42.6 % | 38.3 % | 27.4 % |
+
+宿主关掉自动压缩（`auto: false`）或拿不到它的设置时，按配置的两个比例。`compactTokenLimit` 再把窗口压小时，两条线按压小后的窗口算，仍不高于宿主压缩线。
 
 ## 证据与阻塞的规矩
 
@@ -287,6 +307,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
+- 「只有人能做」的面板动作（批准、验收、采纳、确认裁定、暂停、保存设置等，`relay/*` 里除读取以外的全部方法）在宿主端按调用者把关：插件读 DSH 网关给这次调用的调用者（`principalOf(ctx.invocation)`），不是本机主人的调用者（例如 LiveShare 的旁观者）一律拒绝，并记一条 `remote.refused` 审计，写明调用者；主人做的动作审计记 `human`；飞书侧挂代人按的按钮在宿主进程内调用、不经网关，按主人处理（`feishuApprovers` 管谁能按）。这条边界管不到：会话的 shell 以你的系统用户身份运行，能读 `<DSH_HOME>/.credentials.yaml` 自己签出登录 Cookie，用它发的调用在宿主看来就是主人本人，插件分不出来（宿主文档也写明这是约定不是边界）；同一个宿主进程里的其他插件直接调用 `relay` 服务也不经过网关，不带调用者。要防这两种，只能不给链会话完全访问权限或在沙箱里跑。
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
 - 验证命令在 Host 进程里执行，默认不受会话沙箱约束（`verifySandbox` 打开后受链头会话的沙箱约束，见下）：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
 
@@ -307,8 +328,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 一个 Host 进程内的运行态不跨进程共享：峰值压力、判定冷却、交接中的忙标记。压缩次数、收尾时间、`ready` 和链结构都持久化在链文件里，重启或重载后恢复，不会重复收尾。
 - 委派给 subagent 的调用会被工具拒绝。
 - worktree 组要求工作区是 git 仓库、它起步要用的文件都已提交（未 `git add` 的新文件也算，验证产物不算）；合并后的 worktree 和分支会在 worker 空闲、没有评审会话占用且原会话不再负责被重开的功能时自动清理（有新提交、未提交改动、子模块提交搬不走或清理失败时保留并在审计说明）。规划会话上下文吃紧时会交接给新的规划会话；子会话上下文吃紧时把未完成的功能交回链头。
-- 独立 Codex relayd / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
-- 飞书侧挂需要配置自建飞书应用并安装 SDK，并确保 bundle 的 `longtask-relay-feishu` 行已加载；未配置时只走站内面板与 Webhook / 命令通知。真实飞书长连接与按钮回传仍需在配置后实机验证。DSH 原生审批中只有接力链会话的 `approval/request` 会进入飞书远程授权卡片，审批人以外的用户、过期卡片和断开连接的请求都不会被放行；普通问答 `user-questions/request` 仍留在 DSH 原生界面。
+- 独立 Codex relayd / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 已不再读取（旧配置里写着也照常加载，读到即忽略）。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
+- 飞书侧挂需要配置自建飞书应用并安装 SDK，并确保 bundle 的 `longtask-relay-feishu` 行已加载；未配置时只走站内面板与 Webhook / 命令通知。真实飞书长连接与按钮回传仍需在配置后实机验证。DSH 原生审批中只有接力链会话的 `approval/request` 会进入飞书远程授权卡片，审批人以外的用户、过期卡片和断开连接的请求都不会被放行；问答 `user-questions/request` 只有链头会话的会进接力待办（面板、飞书卡片，人在任一处答都算），其余会话的仍留在 DSH 原生界面；工作会话和评审员没有提问工具（工作会话改提带选项的阻塞）。
 
 **跨链报告（0.2.141–0.2.144 移植补充）**：`node scripts/relay-report.mjs [--split <版本>] [--json] [--home <dir>]` 读取 DSH 自己的 host audit（`<home>/longtask-relay/audit/<chainId>.jsonl` 或 `--home` 指向的 relay home）和各链的 `chain.context`（插件版本、去敏设置）以及 `session.model`（DSH 原生 `agent.model.current()` 与 `request/context`），按版本对比耗时、等人、评审打回、验证失败和事后缺陷。DSH 没有 Claude 的 `relayd.log`，也没有 USD 费用字段：没有 `chain.context` 的老链版本显示「未知」，费用不进入报告；等人的口径只算必须等人处理才能继续的时间（code blocker、partial coverage 待接受不计）。同理 `relay-metrics.mjs` 只读 DSH host audit。
 

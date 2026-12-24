@@ -40,7 +40,7 @@ import { handleApprovalRequest } from '../lib/head-approval.js'
 import { chainMetrics, humanWaits } from '../scripts/relay-metrics.mjs'
 import { readChains, relayReport, reportText } from '../scripts/relay-report.mjs'
 import { namedDocuments } from '../lib/engine-origin.js'
-import { renderFeatureReviewPrompt, renderTrialTimedOutNotice, renderUpkeepNotice } from '../lib/prompts.js'
+import { GOAL_KEEP_RULE, renderFeatureReviewPrompt, renderTrialTimedOutNotice, renderUpkeepNotice } from '../lib/prompts.js'
 import { ANSWER_MS, buttonsOf, createFeishu, itemCard, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
@@ -155,7 +155,8 @@ check('truth keys are absolute paths under the chain directory', () => {
   // directory pushed a prompt whose own text had not grown past the limit.
   const text = prompt.replaceAll(store.paths(chainId).dir, '<truth>').replaceAll(workspace, '<workspace>')
   // 2100: the panel-wait rule (PANEL_ACTION_RULE) keeps its full sentence here so a head does not hold a question popup.
-  assert.ok(text.length < 2100, `handoff prompt is ${text.length} chars without its paths`)
+  // +130 (H07, E04b): the line telling the head not to mark its goal complete, which stops the chain's goal rounds.
+  assert.ok(text.length < 2230, `handoff prompt is ${text.length} chars without its paths`)
 })
 
 check('wrapup prompt names the progress and forbids new features', () => {
@@ -675,11 +676,11 @@ await checkAsync('a blocked report without a blocker entry still pauses the head
   assert.ok(auditOf(world, 'goal.paused').some(record => record.detail.why === 'blocked'))
 })
 
-await checkAsync('deleting a paused chain pauses a goal that was left active by a session pause', async () => {
+await checkAsync('deleting a chain a session paused keeps the goal its pause stopped (M18), and resuming the restored chain releases it', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   world.engine.setPaused({ agent: world.oldAgent, chainId: world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
-  assert.equal(goals.views.get('session-old').phase, 'active', 'a session pause intentionally leaves its goal alone')
+  assert.equal(goals.views.get('session-old').phase, 'paused', 'M18: a session pause stops its goal too')
   world.engine.deleteChain(world.chain.chainId)
   assert.equal(goals.views.get('session-old').phase, 'paused')
   const trashed = JSON.parse(readFileSync(join(world.local.trashPaths(world.chain.chainId).dir, 'relay.json'), 'utf8'))
@@ -803,9 +804,16 @@ await checkAsync('GitHub #91: a head whose turn is over and that waits only for 
   world.engine.checkpoint({ agent: world.oldAgent, ready: true })
   await world.engine.evaluate(world.oldAgent)
   assert.ok(world.calls.some(call => call.kind === 'create'), 'handed off while its task still runs')
-  const decision = world.local.readAudit(world.chain.chainId, 50).filter(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff').at(-1)
-  assert.deepEqual(decision.detail.lingeringTasks, ['stand-in upstream on :8081'])
-  assert.match(world.local.readProgress(world.chain.chainId), /background tasks of its own still running, stopped with its session: stand-in upstream on :8081/)
+  // H17 (E06b): DSH has no lingeringTasks; the jobs a head leaves running come from the native jobs service and are
+  // named by the handoff (audit, PROGRESS, the brief). test/unit/e06.test.mjs 'H17 jobs' drives it on the fake host.
+  const jobsWorld = fakeWorld()
+  const get = jobsWorld.engine.ctx.get
+  jobsWorld.engine.ctx.get = name => (name === 'jobs' ? { list: caller => (caller === 'session-old' ? [{ id: 'bash-81', kind: 'bash', label: 'stand-in upstream on :8081', owner: 'session-old', status: 'running', startedAt: 1, output: { total: 0, earliest: 0 } }] : []) } : get(name))
+  jobsWorld.engine.checkpoint({ agent: jobsWorld.oldAgent, ready: true })
+  await jobsWorld.engine.evaluate(jobsWorld.oldAgent)
+  assert.ok(jobsWorld.local.readAudit(jobsWorld.chain.chainId, 50).some(record => record.kind === 'handoff.jobs' && record.detail.jobs[0].id === 'bash-81'))
+  assert.match(jobsWorld.local.readProgress(jobsWorld.chain.chainId), /left background jobs of session-old running: bash-81 \(stand-in upstream on :8081\)/)
+  assert.match(jobsWorld.calls.find(call => call.kind === 'prompt').text, /<relay_background_jobs>[\s\S]*bash-81/)
   // A session in the middle of a turn (no lingering tasks) is still left alone.
   const busy = fakeWorld()
   busy.oldAgent.status = 'running'
@@ -937,7 +945,9 @@ await checkAsync('a handoff seeds a goal on the successor when configured', asyn
   assert.equal(seeded.agentId, 'session-new')
   assert.equal(seeded.maxGoalRounds, 9)
   assert.match(seeded.objective, /engine objective/)
-  assert.match(seeded.objective, /0\/1 features pass/)
+  // H07 (E04b): no progress count (it read as done), and the rule not to mark the goal complete.
+  assert.doesNotMatch(seeded.objective, /features pass\./)
+  assert.match(seeded.objective, /Never mark this session's goal complete yourself/)
   assert.ok(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'goal.seeded'))
 })
 
@@ -2705,7 +2715,8 @@ await checkAsync('K51 review: a finish result that cannot be delivered after the
   assert.equal(early.status, 'finishing')
   assert.match(early.message, /if it shows false and no result has arrived/)
   for (let end = Date.now() + 2000; Date.now() < end && warned.length === 0;) await new Promise(resolve => setTimeout(resolve, 20))
-  assert.match(warned.join('\n'), /could not send the finish result to session-old: no open background session/)
+  // P22: the result goes through notifyAgent (the M19 guard), which logs a refused delivery as its own.
+  assert.match(warned.join('\n'), /could not queue notice for session-old: no open background session/)
 })
 
 await checkAsync('K51 re-review: a returning worker relayd no longer runs still returns its features; two parallel spawns into one worktree group do not both pass', async () => {
@@ -2773,7 +2784,7 @@ await checkAsync('UI7: a worker whose features all passed is retired as done whe
   await world.engine.evaluate(world.child)
   assert.equal(closed, 1, 'once')
   world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
-  assert.equal(closed, 2, 'a worker retired earlier is closed again by the next checkpoint sweep (retire() itself is idempotent)')
+  assert.equal(closed, 1, 'M22: a worker retired earlier is not closed again by the next checkpoint sweep (a person may be talking in it)')
 })
 
 await checkAsync('UI7: an idle worker left with nothing is retired by the next checkpoint of the chain; a worker in a turn is not', async () => {
@@ -3645,17 +3656,24 @@ await checkAsync('a Host pause pauses the goal and a resume restores it', async 
   world.engine.dispose()
 })
 
-await checkAsync('a pause the session asks for leaves its goal alone, and a resume does not touch a goal the user paused', async () => {
+await checkAsync('M18: a pause the session asks for pauses its goal and its resume resumes it; a goal the user paused is left alone', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   const chainId = world.chain.chainId
   world.engine.setPaused({ agent: world.oldAgent, chainId, paused: true, reason: 'waiting on a deploy' })
-  assert.equal(goals.ops('pause').length, 0)
-  assert.equal(world.local.readChain(chainId).goalPausedByRelay ?? null, null)
-  goals.views.get('session-old').phase = 'paused'
+  assert.equal(goals.ops('pause').length, 1, 'the goal stops with the chain')
+  assert.deepEqual(world.local.readChain(chainId).goalPausedByRelay, { sessionId: 'session-old', goalId: 'goal-old' })
   world.engine.setPaused({ agent: world.oldAgent, chainId, paused: false })
-  assert.equal(goals.ops('resume').length, 0, 'the plugin did not pause this goal')
+  assert.equal(goals.ops('resume').length, 1, 'the goal goes on with the chain')
   world.engine.dispose()
+  const user = fakeWorld()
+  const userGoals = withGoals(user, { 'session-old': goalView() })
+  userGoals.views.get('session-old').phase = 'paused'
+  user.engine.setPaused({ agent: user.oldAgent, chainId: user.chain.chainId, paused: true, reason: 'waiting on a deploy' })
+  assert.equal(user.local.readChain(user.chain.chainId).goalPausedByRelay ?? null, null)
+  user.engine.setPaused({ agent: user.oldAgent, chainId: user.chain.chainId, paused: false })
+  assert.equal(userGoals.ops('resume').length, 0, 'the plugin did not pause this goal')
+  user.engine.dispose()
 })
 
 await checkAsync('the retired session ends with a paused goal even though the handoff disarmed it first', async () => {
@@ -4096,16 +4114,17 @@ check('headState survives a chain whose current session is not loaded', () => {
 
 // --- cluster mode: host half ---
 
-check('cluster config: maxClusterSessions and clusterGoals defaults and validation', () => {
+check('cluster config: maxClusterSessions defaults and validation; the deprecated clusterGoals is accepted and ignored', () => {
   const defaults = resolveConfig({})
   assert.equal(defaults.maxClusterSessions, 4)
-  assert.equal(defaults.clusterGoals, true)
   assert.equal(resolveConfig({ maxClusterSessions: 12 }).maxClusterSessions, 12)
-  assert.equal(resolveConfig({ clusterGoals: false }).clusterGoals, false)
   assert.throws(() => resolveConfig({ maxClusterSessions: 0 }), /maxClusterSessions must be an integer from 1 to 12/)
   assert.throws(() => resolveConfig({ maxClusterSessions: 13 }), /maxClusterSessions must be an integer from 1 to 12/)
   assert.throws(() => resolveConfig({ maxClusterSessions: 2.5 }), /maxClusterSessions/)
-  assert.throws(() => resolveConfig({ clusterGoals: 'yes' }), /clusterGoals must be a boolean/)
+  // X10 (U03c): clusterGoals is no longer read; an old profile that still holds it loads, whatever its value.
+  assert.equal('clusterGoals' in defaults, false)
+  assert.equal(resolveConfig({ clusterGoals: false }).clusterGoals, undefined)
+  assert.doesNotThrow(() => resolveConfig({ clusterGoals: 'yes' }))
 })
 
 check('store: files and dependsOn survive write, read and appendFeatures; malformed ones are dropped', () => {
@@ -4286,7 +4305,8 @@ check('start still refuses in plan mode when the cluster entry exists', () => {
  * `failCreate` lists the 1-based create calls that must throw.
  */
 function clusterWorld({ failCreate = [], failPrompt = false, ...overrides } = {}) {
-  const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0, ...overrides })
+  // The worktree disk guard reads the real volume of tmpdir(): a small reserve keeps these checks independent of its free space.
+  const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0, worktreeReserveGiB: 0, worktreeBudgetGiB: 0.1, ...overrides })
   const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-cluster-'))
   const indexHome = mkdtempSync(join(tmpdir(), 'relay-cluster-home-'))
   const local = ChainStore.forCwd(workspaceDir)
@@ -4529,7 +4549,7 @@ await checkAsync('launchCluster opens one worker per shared group and activates 
   assert.ok(notice.text.includes('session-w1') && notice.text.includes('F002, F004') && notice.text.includes('F005'))
   // goals: one for the head and one per worker, each recorded as the plugin's own
   assert.deepEqual(goals.ops('create').map(op => op.agentId), ['session-w1', 'session-w2', 'session-head'])
-  assert.equal(goals.ops('create')[0].objective, 'cluster objective — cluster group left: features F002, F004')
+  assert.equal(goals.ops('create')[0].objective, `cluster objective — cluster group left: features F002, F004. ${GOAL_KEEP_RULE}`)
   assert.equal(goals.ops('create')[0].maxGoalRounds, 16)
   const entry = id => chain.sessions.find(session => session.sessionId === id)
   assert.equal(entry('session-w1').goalId, 'goal-for-session-w1')
@@ -5700,7 +5720,7 @@ await checkAsync('the chain pausing, by the panel, by a session itself or by an 
 
   const own = await launchedWithGoals()
   own.world.engine.setPaused({ agent: own.world.head, chainId: own.world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
-  assert.deepEqual(own.goals.ops('pause').map(op => op.agentId).sort(), ['session-w1', 'session-w2'], 'a session pausing its own chain leaves its own goal alone')
+  assert.deepEqual(own.goals.ops('pause').map(op => op.agentId).sort(), ['session-head', 'session-w1', 'session-w2'], 'M18: a session pausing its own chain stops its own goal too')
 
   const blocked = await launchedWithGoals()
   blocked.world.engine.checkpoint({ agent: blocked.world.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
@@ -5967,8 +5987,8 @@ async function updateFixture() {
   const remoteDir = join(base, 'origin.git')
   const workDir = join(base, 'work')
   const peerDir = join(base, 'peer')
-  const pkgRel = 'dsh-longtask-relay-1.1.0/package'
-  const pkgDir = join(workDir, pkgRel)
+  // L21: the package is the repository itself; one inside another project's tree does not update.
+  const pkgDir = workDir
   mkdirSync(pkgDir, { recursive: true })
   writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0' }))
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', windowsHide: true })
@@ -5980,7 +6000,7 @@ async function updateFixture() {
   git(workDir, 'remote', 'add', 'origin', remoteDir)
   git(workDir, 'push', '-u', 'origin', 'main')
   git(base, 'clone', remoteDir, peerDir)
-  writeFileSync(join(peerDir, pkgRel, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.1.0' }))
+  writeFileSync(join(peerDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.1.0' }))
   git(peerDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A')
   git(peerDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'v1.1.0')
   git(peerDir, 'push')
@@ -7388,8 +7408,8 @@ await checkAsync('the head cannot cancel its own review; a cancelled review does
   assert.equal(world.status(), 'reviewing')
   for (let round = 0; round < 3; round += 1) {
     world.engine.setPaused({ chainId: world.chain.chainId, paused: true })
-    world.engine.setPaused({ chainId: world.chain.chainId, paused: false })
-    const again = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    // P52 (U06a): the resume opens the cancelled review again by itself.
+    const again = world.engine.setPaused({ chainId: world.chain.chainId, paused: false })
     assert.equal(again.status, 'reviewing', `cancelled rounds must not count (round ${round + 1}): ${JSON.stringify(again)}`)
   }
 })
@@ -8778,7 +8798,7 @@ check('a chain from before the host audit keeps its older workspace history', ()
   engine.dispose()
 })
 
-check('tampering pauses every live goal of the chain, and a decision after a reload resumes them', () => {
+await checkAsync('tampering pauses every live goal of the chain, and a decision after a reload resumes them', async () => {
   const world = sealedWorld()
   const goals = world.engine.ctx.get('goals')
   const states = new Map([['session-old', 'active'], ['session-new', 'active']])
@@ -8791,6 +8811,8 @@ check('tampering pauses every live goal of the chain, and a decision after a rel
   })
   handEditFeatures(world, (document) => { document.features[0].passes = true })
   world.local.readFeatures(world.chain.chainId)
+  // H06: found while DSH may be publishing an event, the goals are paused once that is over.
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(states.get('session-old'), 'paused', 'the head goal must stop')
   assert.equal(states.get('session-new'), 'paused', 'a worker goal must stop too')
   const home = world.engine.seals.dir.replace(/[\\/]seals$/, '')
@@ -8930,13 +8952,13 @@ await checkAsync('/relay start begins a new chain from a session whose chain is 
   assert.notEqual(world.engine.locate(world.oldAgent.session).chain.chainId, chainId)
 })
 
-await checkAsync('/relay pause acts as the human: the goal pauses and the audit actor is the host', async () => {
+await checkAsync('/relay pause acts as the human: the goal pauses and the audit actor is the human (P44)', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'pause'))
   assert.equal(result.kind, 'success', result.text)
   assert.equal(goals.views.get('session-old').phase, 'paused')
-  assert.equal(auditOf(world, 'chain.paused')[0].actor, 'host')
+  assert.equal(auditOf(world, 'chain.paused')[0].actor, 'human')
   world.engine.dispose()
 })
 
@@ -10143,16 +10165,15 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
   const evaluated = []
   const flushed = []
-  const pruned = []
   const usageCalls = []
   const originalEvaluate = RelayEngine.prototype.evaluate
   const originalFlush = RelayEngine.prototype.flushNotices
-  const originalPrune = RelayEngine.prototype.pruneToolResults
   const originalQueueUsage = RelayEngine.prototype.queueUsage
   const originalNoteUsage = RelayEngine.prototype.noteUsage
-  RelayEngine.prototype.evaluate = function record(agent, options) { evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
+  // Only this world's head counts: an earlier check's engine can still have an evaluation timer due (a wrap-up deadline)
+  // that fires while the prototype is stubbed.
+  RelayEngine.prototype.evaluate = function record(agent, options) { if (agent === world.head) evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
   RelayEngine.prototype.flushNotices = function record(sessionId) { flushed.push(sessionId); return false }
-  RelayEngine.prototype.pruneToolResults = function record(agent) { pruned.push(agent.id); return 0 }
   RelayEngine.prototype.queueUsage = function record(sessionId, report) { usageCalls.push(['queue', sessionId, report?.breakdown?.outputTokens]) }
   RelayEngine.prototype.noteUsage = function record(sessionId, report) { usageCalls.push(['immediate', sessionId, report?.breakdown?.outputTokens]) }
   try {
@@ -10162,15 +10183,15 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     world.head.status = 'running'
     const onEvent = handlers.get('session/event')
     onEvent(world.head.session, { type: 'assistant/message', data: { turn: 1, step: 1 } })
+    // H06: the step's work runs once DSH has published the event.
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(evaluated.at(-1), ['session-head', true], 'an assistant message of a running relay head is judged as a step')
     assert.deepEqual(flushed, ['session-head'], 'held notices are flushed at the step boundary')
-    assert.equal(pruned.length, 0, 'no tool result has landed yet')
     const before = evaluated.length
     onEvent(world.head.session, { type: 'tool/call', data: { name: 'pwsh' } })
     assert.equal(evaluated.length, before, 'the step judgment runs once at its boundary, not on every event')
     onEvent(world.head.session, { type: 'tool/result', data: { turn: 1, step: 1 } })
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(pruned, ['session-head'], 'an oversized tool result is pruned through the native pruner')
     assert.equal(flushed.length, 2)
     assert.equal(evaluated.length, before + 1)
     assert.deepEqual(usageCalls, [['queue', 'session-head', 5]], 'assistant usage samples are buffered on the hot path')
@@ -10185,7 +10206,6 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   } finally {
     RelayEngine.prototype.evaluate = originalEvaluate
     RelayEngine.prototype.flushNotices = originalFlush
-    RelayEngine.prototype.pruneToolResults = originalPrune
     RelayEngine.prototype.queueUsage = originalQueueUsage
     RelayEngine.prototype.noteUsage = originalNoteUsage
     if (previousHome === undefined) delete process.env.DSH_HOME
@@ -10323,24 +10343,6 @@ await checkAsync('retiring sessions cancels their active turn through DSH Agent.
   assert.equal(revCalls.length, 1)
   assert.equal(revCalls[0].cause.kind, 'hook')
   assert.match(revCalls[0].cause.reason, /feature-review-timeout/)
-})
-
-check('DSH native toolResultPruner is called for relay sessions and failures stay contained', () => {
-  const world = fakeWorld()
-  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  const seen = []
-  world.engine.ctx.get = name => name === 'toolResultPruner'
-    ? { pruneSession: session => { seen.push(session.id); return { charsRemoved: 123 } } }
-    : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 123)
-  assert.deepEqual(seen, ['session-old'])
-  const warned = []
-  world.engine.warn = message => warned.push(message)
-  world.engine.ctx.get = name => name === 'toolResultPruner'
-    ? { pruneSession: () => { throw new Error('prune failed') } }
-    : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 0)
-  assert.match(warned.join('\n'), /could not prune tool results for session-old: prune failed/)
 })
 
 check('cost config: legacy USD settings migrate to CNY peak rates; new fields win; bad values rejected', () => {
@@ -10642,31 +10644,33 @@ check('native jobs events keep chain job status incremental and wake an idle own
   assert.equal(world.engine.jobsObserved, false)
 })
 
-await checkAsync('native compaction fallback: /relay compact runs through agent.runMaintenance and reports a no-op', async () => {
+await checkAsync('native compaction fallback: /relay compact calls the host compactNow directly (it opens its own maintenance) and reports a no-op', async () => {
   const world = fakeWorld()
   const calls = []
   const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
   world.engine.ctx.get = name => name === 'compaction'
-    ? { async compactNow(agent, signal) { calls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { summary: [{ type: 'text', text: 'summary' }] } } }
+    ? { async compactNow(agent, signal, commandId) { calls.push({ agent: agent.id, aborted: signal?.aborted === true, commandId }); return { shadowedSeqs: [1, 2], shadowedTokenCount: 10, summarySeq: 3 } } }
     : originalGet(name)
   let maintenance = 0
   world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
   const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
   assert.equal(result.kind, 'success')
   assert.match(result.text, /Compacted session-old/)
-  assert.equal(maintenance, 1)
-  assert.deepEqual(calls, [{ agent: 'session-old', aborted: false }])
+  assert.equal(maintenance, 0, 'the plugin does not open a maintenance transaction around the host one')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].agent, 'session-old')
+  assert.equal(calls[0].aborted, false)
   world.engine.ctx.get = name => name === 'compaction' ? { async compactNow() { return null } } : originalGet(name)
   const none = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
   assert.equal(none.kind, 'success')
   assert.match(none.text, /Nothing to compact/)
-  world.oldAgent.runMaintenance = async () => { throw new Error('session is active') }
+  world.engine.ctx.get = name => name === 'compaction' ? { async compactNow() { throw new Error('session is active') } } : originalGet(name)
   const failed = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
   assert.equal(failed.kind, 'error')
   assert.match(failed.text, /native compaction did not run: session is active/)
 })
 
-await checkAsync('retiring a session drops held notices and inbox; pruner skips small results and records savings', async () => {
+await checkAsync('retiring a session drops held notices and inbox', async () => {
   const world = fakeWorld()
   let inboxCleared = 0
   world.oldAgent.inbox.clear = () => { inboxCleared += 1 }
@@ -10677,100 +10681,53 @@ await checkAsync('retiring a session drops held notices and inbox; pruner skips 
   world.engine.cancelAgent('session-old', 'test retire')
   assert.equal(world.engine.pendingNotices.has('session-old'), false)
   assert.equal(inboxCleared, 1)
-
-  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  let pruneCalls = 0
-  const pruner = {
-    config: { thresholdChars: 100, headChars: 50, tailChars: 20 },
-    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
-    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 500 } },
-  }
-  world.engine.ctx.get = name => name === 'toolResultPruner' ? pruner : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
-  assert.equal(pruneCalls, 0, 'a small result does not scan the whole surface')
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(200) }] }), 500)
-  assert.equal(pruneCalls, 1)
-  assert.deepEqual(world.engine.pruneStats.get('session-old'), { runs: 1, charsRemoved: 500 })
-  const snapshot = world.engine.sessionSnapshot({ sessionId: 'session-old', index: 0, role: 'initializer', joinedAt: new Date().toISOString() })
-  assert.equal(snapshot.pruneSavedChars, 500)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 500, 'a legacy call without blocks still scans')
-  assert.equal(pruneCalls, 2)
 })
 
-await checkAsync('scoped native services: pruner and compaction resolve from the agent preset context when the plugin root has none', async () => {
+await checkAsync('scoped native services: compaction resolves from the agent preset context when the plugin root has none', async () => {
   const world = fakeWorld()
   const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  world.engine.ctx.get = name => (name === 'toolResultPruner' || name === 'compaction') ? undefined : originalGet(name)
-  let pruneCalls = 0
-  const pruner = {
-    config: { thresholdChars: 10, headChars: 6, tailChars: 2 },
-    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
-    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 20 } },
-  }
+  world.engine.ctx.get = name => name === 'compaction' ? undefined : originalGet(name)
   const compactionCalls = []
   world.oldAgent.ctx = {
-    get: name => name === 'toolResultPruner'
-      ? pruner
-      : name === 'compaction'
-        ? { async compactNow(agent, signal) { compactionCalls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { summary: [] } } }
-        : undefined,
+    get: name => name === 'compaction'
+      ? { async compactNow(agent, signal) { compactionCalls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { shadowedSeqs: [] } } }
+      : undefined,
   }
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
-  assert.equal(pruneCalls, 0, 'a small result skips the scoped pruner too')
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(20) }] }), 20)
-  assert.equal(pruneCalls, 1, 'the pruner comes from the agent preset scope, not the disabled root')
-  assert.deepEqual(world.engine.pruneStats.get('session-old'), { runs: 1, charsRemoved: 20 })
-  let maintenance = 0
-  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
   const compacted = await world.engine.compactNow({ agent: world.oldAgent })
   assert.equal(compacted.compacted, true)
   assert.equal(compacted.chainId, world.chain.chainId)
-  assert.equal(maintenance, 1)
   assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
   world.oldAgent.ctx = { get: () => { throw new Error('scope is torn down') } }
-  world.engine.ctx.get = originalGet
-  world.engine.ctx.get = name => name === 'toolResultPruner'
-    ? { ...pruner, pruneSession: () => ({ charsRemoved: 7 }) }
+  const rootCalls = []
+  world.engine.ctx.get = name => name === 'compaction'
+    ? { async compactNow(agent) { rootCalls.push(agent.id); return null } }
     : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 7, 'a failing scoped lookup falls back to the root service')
+  assert.equal((await world.engine.compactNow({ agent: world.oldAgent })).compacted, false)
+  assert.deepEqual(rootCalls, ['session-old'], 'a failing scoped lookup falls back to the root service')
   world.engine.dispose()
 })
 
-await checkAsync('preset-isolated services: native agentPresets.serviceFor bridges the isolate realm to toolResultPruner and compaction', async () => {
+await checkAsync('preset-isolated services: native agentPresets.serviceFor bridges the isolate realm to compaction', async () => {
   const world = fakeWorld()
   const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  let pruneCalls = 0
-  const pruner = {
-    config: { thresholdChars: 10, headChars: 6, tailChars: 2 },
-    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
-    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 20 } },
-  }
   const compactionCalls = []
   const agentPresets = {
     serviceFor(agent, name) {
       assert.equal(agent, world.oldAgent)
-      if (name === 'toolResultPruner') return pruner
       if (name === 'compaction') {
-        return { async compactNow(target, signal) { compactionCalls.push({ agent: target.id, aborted: signal?.aborted === true }); return { summary: [] } } }
+        return { async compactNow(target, signal) { compactionCalls.push({ agent: target.id, aborted: signal?.aborted === true }); return { shadowedSeqs: [] } } }
       }
       return undefined
     },
   }
   world.engine.ctx.get = name => name === 'agentPresets'
     ? agentPresets
-    : (name === 'toolResultPruner' || name === 'compaction') ? undefined : originalGet(name)
+    : name === 'compaction' ? undefined : originalGet(name)
   // The agent context is inside the preset scope's child chain and cannot reach an
   // isolated sibling service; the native registry's serviceFor is the bridge.
   world.oldAgent.ctx = { get: () => undefined }
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(20) }] }), 20)
-  assert.equal(pruneCalls, 1)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
-  assert.equal(pruneCalls, 1)
-  let maintenance = 0
-  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
   const compacted = await world.engine.compactNow({ agent: world.oldAgent })
   assert.equal(compacted.compacted, true)
-  assert.equal(maintenance, 1)
   assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
   world.engine.dispose()
 })

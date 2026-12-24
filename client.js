@@ -44,29 +44,22 @@ window.__ModuleLoader__.load({
       updateNow: '更新到 v{version}',
       updating: '更新中…',
       updateDone: '已更新，正在重载…',
-      updateManual: '已更新，请到插件页重载一次',
+      updateManual: '已更新（旧提交 {commit}），请到插件页重载一次',
       updateDirty: '工作区有未提交改动，先提交再更新',
       updateFailed: '更新失败',
+      updateFailedWhy: '更新失败：{reason}',
+      updateUpToDate: '已是最新，不用重载',
+      updateRestart: '已拉取新代码（旧提交 {commit}），这个宿主不能热重载，重启 DSH 后生效',
+      updateReloadFailed: '已拉取新代码，但重载失败：{reason}。旧提交是 {commit}；要回退，运行 git -C "{root}" reset --hard {commit}，再到插件页启用一次',
+      updateForeign: '插件放在另一个 git 项目（{root}）里，「更新」不会去拉那个项目。请在插件页重新安装新版本，或把插件目录换成插件自己的 git 克隆',
       updateHint: '从 git 上游拉取最新提交',
       updateBanner: '插件有新版本 v{latest}（当前 v{current}），更新后会自动重载',
       checkingUpdate: '检查更新…',
       openPluginPage: '插件设置',
-      emptyTitle: '还没有接力任务',
-      emptyBody: '长任务跑久了上下文会满。开一条链后，接近上限时先让当前会话收尾，再开一个干净的会话接手。',
-      step1Title: '让模型开始一条链',
-      step1Body: '在任意会话里说一句，或者直接调用工具。',
-      step2Title: '模型写真理源',
-      step2Body: '功能清单、进度、交接说明写进工作区的 .relay/ 目录。',
-      step3Title: '自动收尾与交接',
-      step3Body: '到阈值时收尾，下一次空闲创建新会话并交接；这里可以暂停或手动交接。',
-      copyExample: '复制示例',
       copy: '复制',
-      copyPath: '复制路径',
       copied: '已复制',
-      example: '用 relay_start 开始这个长任务：把订单导出从 CSV 改成流式 XLSX，覆盖 3 个入口，全部要有测试',
       statActive: '进行中',
       statDone: '已完成',
-      statPassed: '已通过',
       statSessions: '会话',
       statHandoffs: '交接',
       statChains: '任务链',
@@ -77,10 +70,6 @@ window.__ModuleLoader__.load({
       statBlocked: '被阻塞',
       statAttention: '待处理',
       statRunning: '运行中',
-      rowRunning: '运行中',
-      rowIdle: '空闲',
-      rowParallel: '并行',
-      rowBusy: '后台运行',
       jobChip: '后台作业 {n}',
       jobNote: '链头这一轮已经结束，但它起的后台作业还在跑：{labels}。这不是空闲，作业结束或你去看它的输出都行。',
       stallChip: '{n} 分钟无进展',
@@ -88,16 +77,12 @@ window.__ModuleLoader__.load({
       conflictChip: '跨链冲突',
       conflictNote: '这条链和「{title}」都在改这些路径：{paths}。先暂停其中一条链，别让两个会话同时改同一批文件。',
       chains: '任务链',
-      filterAll: '全部',
-      acceptAllPartial: '接受全部 {count} 条部分验证',
-      filterPending: '未完成',
       filterEmpty: '这个筛选下没有内容',
       loading: '加载中…',
       failed: '读取失败',
       selectChain: '从列表选择一条链',
       selectChainBody: '这里显示它的接力轨道、功能清单、真理源文档和审计记录。',
       loadingDetail: '正在读取这条链的详情…',
-      initializingHint: '功能清单还没冻结：模型调一次 relay_checkpoint 之后，这条链才会转入进行中。',
       objective: '目标',
       progress: '进度',
       sessions: '会话',
@@ -105,31 +90,19 @@ window.__ModuleLoader__.load({
       handoff: '交接说明',
       pause: '暂停',
       resume: '恢复',
-      handoffNow: '立即交接',
       confirmHandoff: '确认交接',
-      handoffDone: '已完成的链不需要交接',
-      handoffUnloaded: '当前会话未加载，先打开它再交接',
-      handoffReviewing: '评审中或待验收的链不能交接',
-      handoffFinishing: '这条链正在结束：验证命令跑完才能交接',
-      pauseDone: '已完成的链不能暂停',
-      pauseAwaiting: '待验收的链只能确认完成或驳回',
-      pauseFinishing: '这条链正在结束：验证命令跑完才能暂停',
       cancel: '取消',
       none: '无',
       pressure: '上下文',
       peak: '峰值',
       compactions: '压缩',
       contextMix: '构成 系统 {system} / 工具 {tools} / 消息 {messages}',
-      pruneSaved: '已裁剪 {chars} 字符',
-      noFeatures: '还没有功能清单',
       partialCoverage: '部分验证',
       acceptedByHuman: '人工接受',
       acceptedByReview: '评审接受',
       acceptCoverage: '接受',
       revokeCoverage: '撤销接受',
-      raiseHandoffLimit: '调高交接上限',
       raiseHandoffHint: '把这条链的交接次数上限提高 8 次；上限在链启动时确定，随时可以调高',
-      docSpec: '需求',
       launchTitle: '启动方案',
       launchPlanning: '主会话正在规划：谈需求、交计划、写 SPEC.md 和 PLAN.md。计划批准后它会提交启动方案，由你在这里确认。',
       launchSessions: '个并行会话',
@@ -169,14 +142,11 @@ window.__ModuleLoader__.load({
       issuePasses: '功能已经通过',
       issueDuplicate: '功能出现在两个组里',
       issueUnknownFeature: '功能不在清单里',
-      attnLaunch: '等你确认启动',
       attnLaunchGo: '去启动',
       launchWaitingTitle: '待启动的组',
       launchWaitingSub: '前置功能通过后自动开会话',
       launchWaitsFor: '等',
       launchWaitsNote: '通过后才开会话',
-      pausePlanning: '规划中的链不能暂停；要取消就删除这条链',
-      handoffPlanning: '规划中的链还没有可交接的工作',
       paused_manual: '手动暂停',
       paused_blocker: '因阻塞暂停',
       paused_handoff_failed: '交接失败后暂停',
@@ -187,14 +157,7 @@ window.__ModuleLoader__.load({
       reclaim: '收回',
       confirmReclaim: '确认收回',
       reclaimNote: '未完成的功能交还主线，子会话会收到停止通知。',
-      finishChain: '结束这条链',
-      finishReady: '功能已全部通过，可以结束这条链。',
-      finishEvidence: '整体是怎么验证的（一段话）',
       search: '搜索',
-      searchPlaceholder: '在交接、进度、决策、踩坑、审计里搜索',
-      searchNone: '没有匹配的内容',
-      searchCount: '{n} 处匹配',
-      searchClear: '清除',
       handoffStale: '交接说明还是上一棒写的，当前会话没有更新过。',
       handoffMissing: '交接说明里没有状态块，交接前会先让会话收尾补写。',
       filterChains: '筛选任务链',
@@ -205,6 +168,8 @@ window.__ModuleLoader__.load({
       save: '保存',
       reset: '还原',
       saved: '已保存，插件正在用新配置重载',
+      rpFeishuTest: '发送测试卡片',
+      rpFeishuTestHint: '按当前已保存的飞书设置发一张测试卡片到飞书会话；没发出去会写明原因',
       readonlyHost: '当前 Host 不能编辑 profile 配置',
       ratioOrder: '收尾比例必须低于强制交接比例',
       zoneWork: '正常工作',
@@ -217,8 +182,6 @@ window.__ModuleLoader__.load({
       deletedChainTitle: '原任务链已删除',
       deletedChainBody: '「{title}」已于 {when} 移入最近删除。会话和目标保留；在面板里恢复后，链仍处于暂停状态。',
       openPanel: '打开长任务接力',
-      noLiveChainsTitle: '没有进行中的任务链',
-      noLiveChainsBody: '最近删除里还有 {count} 条；恢复后会以暂停状态回来。',
       noChildrenTitle: '还没有派发过子会话',
       noChildrenBody: '用 relay_spawn 把一部分功能交给新的子会话并行执行，这里会显示它们的执行情况。',
       noChildrenNotCurrent: '只有链的当前会话可以派发子会话，本会话已不是当前会话。',
@@ -233,14 +196,10 @@ window.__ModuleLoader__.load({
       posCurrent: '当前接力会话',
       posSuccessor: '已交接给',
       open: '打开',
-      openSession: '打开会话',
       viewInPanel: '在面板中查看',
       viewChain: '查看这条链',
       childCount: '子会话',
-      childrenShort: '子',
       audit: '审计',
-      auditKey: '关键',
-      auditIssues: '异常',
       noAudit: '还没有审计记录',
       auditMaxHandoffs: '交接上限',
       unassigned: '未分派',
@@ -252,7 +211,6 @@ window.__ModuleLoader__.load({
       navAttentionAria: '{n} 项需要你处理',
       attnApproval: '等待审批',
       attnQuestion: '等待回答',
-      attnError: '出错',
       confirm: '确认',
       status_reviewing: '评审中',
       status_awaiting_acceptance: '待验收',
@@ -268,17 +226,11 @@ window.__ModuleLoader__.load({
       tamperRestore: '恢复封存版本',
       tamperAdopt: '采纳磁盘改动',
       tamperReason: '为什么采纳这些改动（必填，写进审计）',
-      tamperChip: '真理源被改动',
       attnTamper: '真理源被改动',
-      commandsTitle: '验证命令',
-      commandsNote: '插件会在会话沙箱之外直接执行这些命令，用退出码判定功能是否通过。批准前逐条看清命令内容。',
-      commandsApprove: '批准 {count} 条待批命令',
       commandsTrust: '信任所选命令到本链结束：本链内测试或脚本改动不再重新批准',
       commandsTrusted: '已全链信任',
       commandsMissing: '没有验证命令的功能',
-      commandApproved: '已批准',
         commandPending: '待批准',
-        commandDeferred: '脚本已变，运行前再确认',
       attnCommands: '验证命令待批准',
       attnCommandsCount: '{count} 条命令',
       attnSources: '来源基线待确认',
@@ -297,24 +249,15 @@ window.__ModuleLoader__.load({
       defaultsNote: '工作区里的 {file} 要你批准才生效（会话也能改它）；批准前清单不会冻结。',
       defaultsApprove: '批准并采用',
       defaultsIgnore: '这条链不用',
-      proposalsTitle: '会话提议',
-      verifyProposalNote: '会话提议把 {label} 的验证命令换成下面这条（旧命令保留作对照）；批准后原来的通过会重开。',
       verifyProposalApprove: '批准新命令',
       verifyProposalApproveAll: '批准全部 {count} 条提议',
       verifyProposalDeny: '拒绝',
-      sourceReleaseNote: '会话提议把来源 {id} 从功能 {feature} 移出并列入「本链不做」：{reason}',
       sourceReleaseApprove: '批准移出',
       sourceReleaseDeny: '拒绝',
-      disputeTitle: '评审与人已接受的部分覆盖有分歧',
       disputeReopen: '打回重开',
       disputeKeep: '维持通过',
-      rulingsTitle: '待确认的裁定',
-      rulingsNote: '会话自己做的决定（记录在 decisions.md）。确认或写明替代做法驳回。',
       rulingsConfirm: '确认',
       rulingsConfirmAll: '全部确认',
-      rulingsOverturn: '驳回',
-      rulingsOverturnNote: '驳回时写替代做法（会发给链头会话）',
-      workerBlockersTitle: '工作会话的阻塞',
       answerOption: '选择',
       recommended: '推荐',
       sayWords: '发送原话',
@@ -322,26 +265,18 @@ window.__ModuleLoader__.load({
       sayWordsPlaceholder: '要发送的原话',
       clearBlockerNote: '解除阻塞并转告会话（可选说明）',
       clearBlockerSend: '解除并转告',
-      standingTitle: '常设裁定与整体验证',
-      standingNote: '整条链有效的裁定（保存即通知在跑的会话）。verifyFull 卡住时可以写明理由豁免一次。',
-      standingSave: '保存裁定',
-      standingPlaceholder: '例如：测试全绿可直接推 main',
-      waiverPlaceholder: '豁免 verifyFull 一次的理由',
       waiverButton: '豁免一次',
       mergeGroup: '合并到工作区',
       relaunchGroup: '重开这一组',
       featureReviewPending: '功能评审中',
-      reviewTitle: '独立评审',
       reviewRunning: '评审会话正在对照 SPEC.md / PLAN.md 核验交付，结论出来前链不会推进。',
       reviewRestart: '重新评审',
       reviewRound: '第 {n} 轮',
-      reviewPassed: '独立评审认为交付与设计一致。',
       reviewFailedNote: '上一轮评审没有通过，不一致的功能已重开，链头会话会继续修。',
       textOnlyVerifyTitle: '以下功能的验证只读取文件文本（不执行代码或测试），只能证明文件这么写，不能证明能运行：',
       reviewSkippedUnavailable: '未经独立评审：这个 Host 不能新建会话。',
       reviewSkippedDisabled: '独立评审已在配置里关闭，没有做设计核验。',
       reviewLimit: '评审已连续 {n} 轮未通过，需要你决定确认还是驳回。',
-      acceptTitle: '待你验收',
       acceptChain: '确认完成',
       rejectChain: '驳回',
       problemsTitle: '发现的问题',
@@ -367,7 +302,6 @@ window.__ModuleLoader__.load({
       attemptsAsk: '等你定',
       finishVerifying: '收尾复验中',
       finishFailed: '已有 {n} 项没过：{names}',
-      rejectReason: '驳回理由（会发给链头会话）',
       attnAccept: '待你验收',
       attnReview: '评审会话未能启动',
       attnWriteFault: '写盘失败',
@@ -389,10 +323,6 @@ window.__ModuleLoader__.load({
       goalPausedWithChain: '随链暂停',
       goalBudget: '本会话的轮次额度',
       planModeChip: '计划模式',
-      planModeNote: '当前会话在计划模式：先规划、不执行。计划批准后才会拆出功能清单。',
-      emptyPlanNote: '在计划模式下，先让计划获得批准，再启动链；批准的计划会写进 PLAN.md。',
-      dangerZone: '危险操作',
-      dangerZoneNote: '删除会把链移入最近删除；进行中的链和正在运行的会话不能删除。',
       delete: '删除',
       confirmDelete: '移入最近删除',
       deleteBlocked: '先暂停这条链才能删除',
@@ -402,37 +332,15 @@ window.__ModuleLoader__.load({
       deleteGoalNote: '删除后这些会话不再受接力监管；恢复链后目标仍是暂停的。',
       deleteGitNote: '已提交的真理源会在工作区显示为删除；恢复后回来。',
       deleteTrashNote: '移入最近删除后可以恢复；永久删除不能从面板恢复。',
-      deleteDoneNote: '这条链已完成；删除会同时移走它的验收证据。',
       deletedNotice: '已移入最近删除：「{title}」 · 保留 {count} 个会话',
-      restoredNotice: '已恢复「{title}」；链仍是暂停状态',
-      purgedNotice: '已永久删除「{title}」',
-      undo: '撤销',
-      recentlyDeleted: '最近删除',
-      viewTrash: '查看最近删除',
-      emptyTrashTitle: '最近删除是空的',
-      emptyTrashBody: '删除任务链后，它会出现在这里；恢复后保持暂停，永久删除不能从面板恢复。',
       restore: '恢复',
       purge: '永久删除',
-      confirmPurge: '确认永久删除',
-      purgeNote: '链目录和审计会一起删除；不能从面板恢复。',
       deletedChainTag: '原链已删除',
-      deletedAt: '删除于',
-      trashLiveHint: '恢复后保持暂停，不会自动继续',
-      track: '接力轨道',
-      leg: '第 {n} 棒',
       legs: '棒',
-      thresholds: '收尾 {w}%，强制交接 {h}%',
       unloadedNote: '未加载，没有实时数值',
       current: '当前',
       docs: '真理源',
-      docPlan: '计划',
-      docProgress: '进度',
-      docHistory: '交接历史',
-      docDecisions: '决策',
-      docTraps: '踩坑',
-      docEmpty: '这份文档还没有内容',
       docTruncated: '内容较长，只显示最新的部分',
-      docLocation: '文件位置',
       workspace: '工作区',
       createdAt: '创建',
       updatedAt: '更新',
@@ -460,33 +368,6 @@ window.__ModuleLoader__.load({
       modeClusterNote: '集群：先规划，再由你确认并行开多个会话',
       status_done: '已完成',
       status_failed: '失败',
-      execDoing: '正在执行',
-      execDoingHint: '会话正在推进任务',
-      execWaiting: '空闲，等待继续',
-      execWaitingHint: '当前没有会话在生成；可打开会话继续，或在需要时交接',
-      execUnloaded: '当前会话未加载',
-      execUnloadedHint: '打开当前会话后可继续推进',
-      execWorkers: '后台会话执行中',
-      execWorkersHint: '{n} 个后台会话正在并行推进',
-      execReviewing: '独立评审中',
-      execReviewingHint: '评审会话正在对照设计核验交付物',
-      execVerifying: '收尾复验中',
-      execVerifyingHint: '独立评审已通过，插件正在重跑验证命令',
-      execAccept: '等待你验收',
-      execAcceptHint: '评审已完成，确认后这条链才会真正结束',
-      execPlanning: '规划中',
-      execPlanningHint: '规划会话正在拆解需求，提交启动方案后由你确认',
-      execPaused: '已暂停',
-      execPausedHint: '暂停期间不会自动交接或推进',
-      execBlocked: '等待处理',
-      execBlockedHint: '需要先解除阻塞才能继续',
-      execDone: '任务已完成',
-      execDoneHint: '全部功能已通过、复验和验收',
-      execFailed: '任务失败',
-      execFailedHint: '这条链已失败，请查看错误信息',
-      execRunningSessions: '{n} 个会话运行中',
-      settingsFoldTitle: '验证命令与常设裁定（点击展开）',
-      quickActionsLabel: '待你处理',
       role_initializer: '初始化',
       role_worker: '执行',
       role_reviewer: '复核',
@@ -568,13 +449,9 @@ window.__ModuleLoader__.load({
       originTitle: '来源文档与基线',
       noBaselineNote: '链头点名了这些设计文档，但没有来源基线：{documents}。确认不带基线后才能冻结清单。',
       noBaselineConfirm: '确认不带基线',
-      originGapsNote: '来源文档里有基线未收录的需求 {count} 条（另 {more} 条）：{items}',
       originGapsHand: '交给链头纳入',
       originGapsDismiss: '不纳入本链',
-      originGapsReason: '不纳入的理由（必填）',
       remoteGateLabel: '完成前远程门禁',
-      verifyCardTitle: '验证命令',
-      verifyCardNote: '你在这里改的命令直接视为已批准；改已通过功能的命令会重开该功能。',
       verifyFullLabel: '整体验证 verifyFull',
       verifyFastLabel: '快速验证 verifyFast',
       verifyStatusLabel: '状态检查 statusCheck',
@@ -593,10 +470,8 @@ window.__ModuleLoader__.load({
       commandSealedNone: '无',
       continueWorker: '继续这个工作会话',
       continueWorkerTitle: '让空闲的工作会话立刻继续做它手上的功能',
-      acceptedRestsTitle: '已接受的部分覆盖，没验到的部分去向：',
       restMissing: '（没写没验到部分的去向）',
       ciGapsTitle: '只在 CI 跑的检查',
-      ciGapsNote: '这些 CI 步骤没有对应的本地验证命令，结束时请人工核对。',
       flakyTitle: '收尾复验时第一次失败、单独重跑通过的命令（按偶发算通过，没重开功能）：',
       writeFaultTitle: '写盘失败',
       writeFaultUnknown: '未保存的记录',
@@ -618,11 +493,10 @@ window.__ModuleLoader__.load({
       groupCandidateCommit: '确认提交候选',
       groupCandidateVerify: '提交后复验',
       tokensLabel: 'Tokens',
-      estimatedCostLabel: '估算费用',
       noUsageRecord: '无记录',
       balanceLabel: 'DeepSeek账号余额',
       chainCostLabel: '当前任务链消耗',
-      costHint: '按 DSH 上报的 token 用量逐次请求估算（人民币）：DeepSeek 官方渠道（deepseek-account、官方 API key）按设置里的高峰单价计费，北京时间周一至周五 9:00–12:00、14:00–18:00（不含法定节假日）以外半价；其他渠道按高峰单价固定计费；改价只重算新算法下的记录，旧链保留原估算。不是账单金额，单价为 0 且无旧估算时费用不显示。内置 2026–2027 年法定节假日，其他年份按高峰计费。',
+      costHint: '按 DSH 上报的 token 用量逐次请求估算（人民币）：DeepSeek 官方渠道（deepseek-account、官方 API key）按设置里的高峰单价计费，北京时间周一至周五 9:00–12:00、14:00–18:00（不含法定节假日）以外半价；其他渠道按高峰单价固定计费；改价只重算新算法下的记录，旧链保留原估算。不是账单金额，单价为 0 且无旧估算时费用不显示。内置 2026–2027 年法定节假日；其他年份仍按周末与时段判断，只有落在工作时段的法定节假日因缺表按高峰计费。',
       statusDockEmpty: '未被长任务接力管理',
       statusDockOpen: '打开接力面板',
     }
@@ -633,29 +507,22 @@ window.__ModuleLoader__.load({
       updateNow: 'Update to v{version}',
       updating: 'Updating…',
       updateDone: 'Updated; reloading…',
-      updateManual: 'Updated; reload the plugin from its page once',
+      updateManual: 'Updated (previous commit {commit}); reload the plugin from its page once',
       updateDirty: 'The working tree has uncommitted changes; commit them first',
       updateFailed: 'Update failed',
+      updateFailedWhy: 'Update failed: {reason}',
+      updateUpToDate: 'Already up to date; nothing to reload',
+      updateRestart: 'Pulled the new code (previous commit {commit}); this host cannot reload plugins live, so it applies after DSH restarts',
+      updateReloadFailed: 'Pulled the new code, but the reload failed: {reason}. The previous commit is {commit}; to go back, run git -C "{root}" reset --hard {commit} and enable the plugin once on its page',
+      updateForeign: 'The plugin sits inside another git project ({root}); updating will not pull that project. Reinstall the new version from the plugin page, or make the plugin directory its own git clone',
       updateHint: 'Pull the newest commits from the git upstream',
       updateBanner: 'A newer plugin build is available: v{latest} (current v{current}); updating reloads it',
       checkingUpdate: 'Checking for updates…',
       openPluginPage: 'Plugin settings',
-      emptyTitle: 'No relay chain yet',
-      emptyBody: 'Long tasks fill their context window. Start a chain and the plugin closes the current session at the limit, then opens a clean one.',
-      step1Title: 'Start a chain from a session',
-      step1Body: 'Ask the model in any session, or have it call the tool directly.',
-      step2Title: 'The model writes the truth source',
-      step2Body: 'Features, progress, and the handoff brief land in the workspace .relay/ directory.',
-      step3Title: 'Wrap up and hand off automatically',
-      step3Body: 'The session wraps up at the threshold; the next idle opens a fresh session and hands over.',
-      copyExample: 'Copy example',
       copy: 'Copy',
-      copyPath: 'Copy path',
       copied: 'Copied',
-      example: 'Use relay_start for this long task: convert the order export from CSV to streaming XLSX across three entry points, with tests',
       statActive: 'active',
       statDone: 'done',
-      statPassed: 'Passed',
       statSessions: 'Sessions',
       statHandoffs: 'Handoffs',
       statChains: 'Chains',
@@ -666,10 +533,6 @@ window.__ModuleLoader__.load({
       statBlocked: 'blocked',
       statAttention: 'Needs you',
       statRunning: 'running',
-      rowRunning: 'running',
-      rowIdle: 'idle',
-      rowParallel: 'parallel',
-      rowBusy: 'background',
       jobChip: '{n} background job(s)',
       jobNote: 'The head finished its turn but the background job it started still runs: {labels}. This is not idle; wait for the job or read its output.',
       stallChip: 'no progress {n} min',
@@ -677,16 +540,12 @@ window.__ModuleLoader__.load({
       conflictChip: 'cross-chain conflict',
       conflictNote: 'This chain and "{title}" both work on {paths}. Pause one of them so two sessions do not edit the same files at once.',
       chains: 'Chains',
-      filterAll: 'All',
-      acceptAllPartial: 'Accept all {count} partial',
-      filterPending: 'Pending',
       filterEmpty: 'Nothing matches this filter',
       loading: 'Loading…',
       failed: 'Read failed',
       selectChain: 'Select a chain from the list',
       selectChainBody: 'Its relay track, feature list, truth-source documents, and audit log appear here.',
       loadingDetail: 'Reading this chain…',
-      initializingHint: 'The feature list is not frozen yet: the chain turns active after the model calls relay_checkpoint once.',
       objective: 'Objective',
       progress: 'Progress',
       sessions: 'Sessions',
@@ -694,31 +553,19 @@ window.__ModuleLoader__.load({
       handoff: 'Handoff brief',
       pause: 'Pause',
       resume: 'Resume',
-      handoffNow: 'Hand off now',
       confirmHandoff: 'Confirm handoff',
-      handoffDone: 'A finished chain needs no handoff',
-      handoffUnloaded: 'The current session is not loaded; open it first',
-      handoffReviewing: 'A chain under review or waiting for acceptance cannot be handed off',
-      handoffFinishing: 'This chain is finishing: wait for the verify commands to settle',
-      pauseDone: 'A finished chain cannot be paused',
-      pauseAwaiting: 'A delivered chain can only be confirmed or rejected',
-      pauseFinishing: 'This chain is finishing: wait for the verify commands to settle',
       cancel: 'Cancel',
       none: 'none',
       pressure: 'Context',
       peak: 'peak',
       compactions: 'Compactions',
       contextMix: 'Mix system {system} / tools {tools} / messages {messages}',
-      pruneSaved: 'Pruned {chars} chars',
-      noFeatures: 'No features recorded yet',
       partialCoverage: 'Partial proof',
       acceptedByHuman: 'Accepted by human',
       acceptedByReview: 'Accepted by review',
       acceptCoverage: 'Accept',
       revokeCoverage: 'Revoke',
-      raiseHandoffLimit: 'Raise handoff limit',
       raiseHandoffHint: 'Raise the handoff cap of this chain by 8; the cap is set when the chain starts and can be raised at any time',
-      docSpec: 'Spec',
       launchTitle: 'Launch plan',
       launchPlanning: 'The main session is planning: requirements, the plan, SPEC.md and PLAN.md. Once the plan is approved it proposes a launch for you to confirm here.',
       launchSessions: 'parallel sessions',
@@ -758,14 +605,11 @@ window.__ModuleLoader__.load({
       issuePasses: 'already passes',
       issueDuplicate: 'appears in two groups',
       issueUnknownFeature: 'is not in the feature list',
-      attnLaunch: 'Waiting for you to launch',
       attnLaunchGo: 'Go start',
       launchWaitingTitle: 'Groups not opened yet',
       launchWaitingSub: 'Opened automatically once their dependencies pass',
       launchWaitsFor: 'waits for',
       launchWaitsNote: 'to pass before its session opens',
-      pausePlanning: 'A planning chain cannot be paused; delete it to cancel',
-      handoffPlanning: 'A planning chain has no work to hand off yet',
       paused_manual: 'Paused by hand',
       paused_blocker: 'Paused by a blocker',
       paused_handoff_failed: 'Paused after a failed handoff',
@@ -776,14 +620,7 @@ window.__ModuleLoader__.load({
       reclaim: 'Reclaim',
       confirmReclaim: 'Confirm reclaim',
       reclaimNote: 'Unfinished features return to the main line and the child is told to stop.',
-      finishChain: 'Finish this chain',
-      finishReady: 'Every feature passes; the chain can be finished.',
-      finishEvidence: 'How the whole objective was verified (one paragraph)',
       search: 'Search',
-      searchPlaceholder: 'Search handoffs, progress, decisions, traps, and the audit log',
-      searchNone: 'Nothing matches',
-      searchCount: '{n} matches',
-      searchClear: 'Clear',
       handoffStale: 'The handoff brief was written by the previous leg; the current session has not updated it.',
       handoffMissing: 'The handoff brief has no state block; the session is asked to wrap up before a handoff.',
       filterChains: 'Filter chains',
@@ -794,6 +631,8 @@ window.__ModuleLoader__.load({
       save: 'Save',
       reset: 'Reset',
       saved: 'Saved; the plugin is reloading with the new configuration',
+      rpFeishuTest: 'Send test card',
+      rpFeishuTestHint: 'Sends a test card to the Feishu chat with the saved Feishu settings; says why when it does not go out',
       readonlyHost: 'This Host cannot edit profile configuration',
       ratioOrder: 'The wrap-up ratio must be lower than the forced handoff ratio',
       zoneWork: 'Working',
@@ -806,8 +645,6 @@ window.__ModuleLoader__.load({
       deletedChainTitle: 'Its relay chain was deleted',
       deletedChainBody: '"{title}" was moved to deleted on {when}. The session and its goal stay; restoring it in the panel brings the chain back paused.',
       openPanel: 'Open long-task relay',
-      noLiveChainsTitle: 'No live relay chain',
-      noLiveChainsBody: 'There are {count} deleted chains to restore; a restored chain comes back paused.',
       noChildrenTitle: 'Nothing delegated yet',
       noChildrenBody: 'Use relay_spawn to hand part of the work to a fresh child session; its progress appears here.',
       noChildrenNotCurrent: 'Only the chain\'s current session can delegate, and this session is no longer current.',
@@ -822,14 +659,10 @@ window.__ModuleLoader__.load({
       posCurrent: 'Current relay session',
       posSuccessor: 'Handed over to',
       open: 'Open',
-      openSession: 'Open session',
       viewInPanel: 'View in panel',
       viewChain: 'View chain',
       childCount: 'Children',
-      childrenShort: 'child',
       audit: 'Audit',
-      auditKey: 'Key',
-      auditIssues: 'Issues',
       noAudit: 'No audit records yet',
       auditMaxHandoffs: 'handoff cap',
       unassigned: 'unassigned',
@@ -841,7 +674,6 @@ window.__ModuleLoader__.load({
       navAttentionAria: '{n} items need your attention',
       attnApproval: 'Approval',
       attnQuestion: 'Question',
-      attnError: 'Error',
       confirm: 'Confirm',
       status_reviewing: 'In review',
       status_awaiting_acceptance: 'Awaiting acceptance',
@@ -857,17 +689,11 @@ window.__ModuleLoader__.load({
       tamperRestore: 'Restore sealed copy',
       tamperAdopt: 'Adopt the change',
       tamperReason: 'Why the change is accepted (required, audited)',
-      tamperChip: 'Truth source changed',
       attnTamper: 'Truth source changed',
-      commandsTitle: 'Verify commands',
-      commandsNote: 'The plugin runs these commands outside the session sandbox and decides a pass by the exit code. Read each one before approving.',
-      commandsApprove: 'Approve {count} pending',
       commandsTrust: 'Trust these commands until this chain ends: test or script changes in this chain will not ask for approval again',
       commandsTrusted: 'Trusted for this chain',
       commandsMissing: 'Features without a verify command',
-      commandApproved: 'Approved',
         commandPending: 'Pending',
-        commandDeferred: 'Script changed; confirm when it runs',
       attnCommands: 'Verify commands to approve',
       attnCommandsCount: '{count} commands',
       attnSources: 'Source baseline needs confirmation',
@@ -886,24 +712,15 @@ window.__ModuleLoader__.load({
       defaultsNote: 'The workspace file {file} takes effect only with your approval (sessions can edit it too); the feature list is not frozen before that.',
       defaultsApprove: 'Approve and use',
       defaultsIgnore: 'Do not use for this chain',
-      proposalsTitle: 'Proposals from sessions',
-      verifyProposalNote: 'A session proposes changing the verify command of {label} to the one below (the old command stays for comparison); approving reopens a pass decided under the old command.',
       verifyProposalApprove: 'Approve new command',
       verifyProposalApproveAll: 'Approve all {count} proposals',
       verifyProposalDeny: 'Reject',
-      sourceReleaseNote: 'A session proposes moving source {id} off feature {feature} into "not in this chain": {reason}',
       sourceReleaseApprove: 'Approve release',
       sourceReleaseDeny: 'Reject',
-      disputeTitle: 'Review disputes a partial coverage you accepted',
       disputeReopen: 'Reopen the feature',
       disputeKeep: 'Keep it passed',
-      rulingsTitle: 'Rulings to confirm',
-      rulingsNote: 'Decisions sessions made on their own (recorded in decisions.md). Confirm them, or overturn with what to do instead.',
       rulingsConfirm: 'Confirm',
       rulingsConfirmAll: 'Confirm all',
-      rulingsOverturn: 'Overturn',
-      rulingsOverturnNote: 'What to do instead (sent to the chain head)',
-      workerBlockersTitle: 'Worker blockers',
       answerOption: 'Choose',
       recommended: 'Recommended',
       sayWords: 'Send the words',
@@ -911,26 +728,18 @@ window.__ModuleLoader__.load({
       sayWordsPlaceholder: 'The words to send',
       clearBlockerNote: 'Clear and tell the session what you did (optional note)',
       clearBlockerSend: 'Clear and tell',
-      standingTitle: 'Standing rulings and full verification',
-      standingNote: 'Rulings for the whole chain (saving tells the live sessions). A stuck verifyFull can be waived once with a reason.',
-      standingSave: 'Save rulings',
-      standingPlaceholder: 'e.g. push to main when all tests pass',
-      waiverPlaceholder: 'Why waive verifyFull once',
       waiverButton: 'Waive once',
       mergeGroup: 'Merge into workspace',
       relaunchGroup: 'Reopen this group',
       featureReviewPending: 'In feature review',
-      reviewTitle: 'Independent review',
       reviewRunning: 'A review session is checking the delivery against SPEC.md / PLAN.md; the chain waits for its verdict.',
       reviewRestart: 'Restart review',
       reviewRound: 'Round {n}',
-      reviewPassed: 'The independent review found the delivery matches the design.',
       reviewFailedNote: 'The last review did not pass; mismatched features were reopened and the head keeps working.',
       textOnlyVerifyTitle: 'These features passed on a verify that only reads file text (it runs no code or tests): it proves what the file says, not that it works:',
       reviewSkippedUnavailable: 'Not independently reviewed: this Host cannot open sessions.',
       reviewSkippedDisabled: 'Independent review is turned off in the settings; the design was not checked.',
       reviewLimit: 'The review failed {n} rounds in a row; confirm or reject it.',
-      acceptTitle: 'Waiting for your acceptance',
       acceptChain: 'Confirm done',
       rejectChain: 'Reject',
       problemsTitle: 'Reported problems',
@@ -956,7 +765,6 @@ window.__ModuleLoader__.load({
       attemptsAsk: 'waits for you',
       finishVerifying: 'Final run after review',
       finishFailed: '{n} failed so far: {names}',
-      rejectReason: 'Why (sent to the chain head)',
       attnAccept: 'Waiting for your acceptance',
       attnReview: 'Review session failed to start',
       attnWriteFault: 'Write failed',
@@ -978,10 +786,6 @@ window.__ModuleLoader__.load({
       goalPausedWithChain: 'Paused with the chain',
       goalBudget: "This session's round budget",
       planModeChip: 'Plan mode',
-      planModeNote: 'This session is in plan mode: it plans and does not execute. The feature list is created once the plan is approved.',
-      emptyPlanNote: 'In plan mode, get the plan approved before starting a chain; the approved plan is written to PLAN.md.',
-      dangerZone: 'Danger zone',
-      dangerZoneNote: 'Deleting moves the chain to deleted; an active chain or a running session cannot be deleted.',
       delete: 'Delete',
       confirmDelete: 'Move to deleted',
       deleteBlocked: 'Pause the chain before deleting it',
@@ -991,37 +795,15 @@ window.__ModuleLoader__.load({
       deleteGoalNote: 'After this, those sessions are no longer supervised; a restored chain still has its goals paused.',
       deleteGitNote: 'A committed truth source shows as a working-tree delete; restoring brings it back.',
       deleteTrashNote: 'It can be restored from deleted; a permanent delete cannot be undone from the panel.',
-      deleteDoneNote: 'This chain is finished; deleting it also moves its acceptance evidence away.',
       deletedNotice: 'Moved to deleted: "{title}" · kept {count} sessions',
-      restoredNotice: 'Restored "{title}"; the chain is still paused',
-      purgedNotice: 'Permanently deleted "{title}"',
-      undo: 'Undo',
-      recentlyDeleted: 'Deleted',
-      viewTrash: 'View deleted',
-      emptyTrashTitle: 'Nothing deleted',
-      emptyTrashBody: 'Deleted relay chains appear here; a restore brings the chain back paused, while a permanent delete cannot be undone from the panel.',
       restore: 'Restore',
       purge: 'Delete forever',
-      confirmPurge: 'Confirm permanent delete',
-      purgeNote: 'The chain directory and audit go with it; the panel cannot restore them.',
       deletedChainTag: 'chain deleted',
-      deletedAt: 'Deleted',
-      trashLiveHint: 'Restores paused and does not resume on its own',
-      track: 'Relay track',
-      leg: 'Leg {n}',
       legs: 'legs',
-      thresholds: 'wrap-up {w}%, forced handoff {h}%',
       unloadedNote: 'Not loaded; no live reading',
       current: 'current',
       docs: 'Truth source',
-      docPlan: 'Plan',
-      docProgress: 'Progress',
-      docHistory: 'Handoff history',
-      docDecisions: 'Decisions',
-      docTraps: 'Traps',
-      docEmpty: 'This document is still empty',
       docTruncated: 'Long document; only the newest part is shown',
-      docLocation: 'Location',
       workspace: 'Workspace',
       createdAt: 'Created',
       updatedAt: 'Updated',
@@ -1049,33 +831,6 @@ window.__ModuleLoader__.load({
       modeClusterNote: 'Cluster: plan first, then open several sessions in parallel',
       status_done: 'Done',
       status_failed: 'Failed',
-      execDoing: 'Running',
-      execDoingHint: 'A session is actively working on the task',
-      execWaiting: 'Idle, waiting to continue',
-      execWaitingHint: 'No session is generating right now; open the session to resume, or hand off when needed',
-      execUnloaded: 'Current session is not loaded',
-      execUnloadedHint: 'Open the current session to continue',
-      execWorkers: 'Background sessions running',
-      execWorkersHint: '{n} background sessions are working in parallel',
-      execReviewing: 'In independent review',
-      execReviewingHint: 'The reviewer is checking the delivery against the design',
-      execVerifying: 'Final verification',
-      execVerifyingHint: 'Review passed; the plugin is re-running the verify commands',
-      execAccept: 'Waiting for your acceptance',
-      execAcceptHint: 'Review is done; the chain finishes only after you confirm',
-      execPlanning: 'Planning',
-      execPlanningHint: 'The planning session is breaking down the request; you confirm the launch plan',
-      execPaused: 'Paused',
-      execPausedHint: 'No automatic handoff or progress while paused',
-      execBlocked: 'Needs attention',
-      execBlockedHint: 'Resolve the blocker to continue',
-      execDone: 'Completed',
-      execDoneHint: 'All features passed, re-verified and accepted',
-      execFailed: 'Failed',
-      execFailedHint: 'This chain failed; see the error details',
-      execRunningSessions: '{n} running sessions',
-      settingsFoldTitle: 'Verify commands and standing rulings (click to expand)',
-      quickActionsLabel: 'Needs you',
       role_initializer: 'Initializer',
       role_worker: 'Worker',
       role_reviewer: 'Reviewer',
@@ -1157,13 +912,9 @@ window.__ModuleLoader__.load({
       originTitle: 'Source documents and baseline',
       noBaselineNote: 'The chain names design documents but has no source baseline: {documents}. Confirm going without one before the list freezes.',
       noBaselineConfirm: 'Confirm no baseline',
-      originGapsNote: 'The origin documents hold {count} requirements the baseline lacks ({more} more): {items}',
       originGapsHand: 'Hand to the head',
       originGapsDismiss: 'Leave out of this chain',
-      originGapsReason: 'Reason for leaving them out (required)',
       remoteGateLabel: 'Remote gate before finish',
-      verifyCardTitle: 'Verify commands',
-      verifyCardNote: 'A command you change here counts as approved; changing a passing feature\'s command reopens it.',
       verifyFullLabel: 'Whole-project verifyFull',
       verifyFastLabel: 'Quick verifyFast',
       verifyStatusLabel: 'Status check statusCheck',
@@ -1182,10 +933,8 @@ window.__ModuleLoader__.load({
       commandSealedNone: 'none',
       continueWorker: 'Continue this worker',
       continueWorkerTitle: 'Wake an idle worker to go on with the features it holds right now',
-      acceptedRestsTitle: 'Accepted reduced coverage, and where each unverified part goes:',
       restMissing: '(no rest written for the unverified part)',
       ciGapsTitle: 'Checks that only run in CI',
-      ciGapsNote: 'These CI steps have no local verify command; review them by hand at delivery.',
       flakyTitle: 'Commands that failed once in the final run and passed when run again alone (counted as passed, not reopened):',
       writeFaultTitle: 'Write failed',
       writeFaultUnknown: 'record not saved',
@@ -1207,7 +956,6 @@ window.__ModuleLoader__.load({
       groupCandidateCommit: 'Commit candidate',
       groupCandidateVerify: 'Verify after commit',
       tokensLabel: 'Tokens',
-      estimatedCostLabel: 'Estimated cost',
       noUsageRecord: 'No record',
       balanceLabel: 'DeepSeek account balance',
       chainCostLabel: 'Current chain cost',
@@ -1224,28 +972,14 @@ window.__ModuleLoader__.load({
       complete: 'done',
     }
 
-    /**
-     * Documents the reader offers. Only the handoff brief arrives with the chain
-     * detail: it is rewritten whole and stays short. The others are append-only
-     * and are fetched on demand so the reader gets their newest part.
-     */
-    const DOCS = [
-      { id: 'handoff', label: 'handoff', inline: true },
-      { id: 'spec', label: 'docSpec', inline: false, cluster: true },
-      { id: 'plan', label: 'docPlan', inline: false },
-      { id: 'progress', label: 'docProgress', inline: false },
-      { id: 'history', label: 'docHistory', inline: false },
-      { id: 'decisions', label: 'docDecisions', inline: false },
-      { id: 'traps', label: 'docTraps', inline: false },
-    ]
-
     /** Editable settings, grouped for the plugin page card. */
     const CONFIG_GROUPS = [
       {
+        id: 'trigger',
         title: '交接触发',
         fields: [
           { key: 'wrapupRatio', label: '收尾比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '上下文占用到这个比例时让会话开始收尾，必须低于强制交接比例' },
-          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接，必须低于 DSH 自动压缩的阈值（默认 0.8）' },
+          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接；宿主自动压缩线更低时（按窗口和输出预留算），插件自动把两条线压到它下面' },
           { key: 'handoffAfterCompactions', label: '压缩后收尾的次数', kind: 'int', min: 1, hint: '压缩过几次后，达到下面的比例也触发收尾' },
           { key: 'compactedRatioFloor', label: '压缩后收尾的比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '已压缩过的会话触发收尾的最低比例' },
           { key: 'hardCompactions', label: '直接交接的压缩次数', kind: 'int', min: 1, hint: '压缩达到几次后不等边界，直接交接' },
@@ -1257,6 +991,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'behavior',
         title: '交接行为',
         fields: [
           { key: 'autoHandoff', label: '自动交接', kind: 'boolean', hint: '允许自动收尾与交接；关掉后只能手动操作' },
@@ -1265,6 +1000,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'goals',
         title: '目标与计划',
         fields: [
           { key: 'inheritGoal', label: '新会话继承目标', kind: 'boolean', hint: '交接时新会话沿用你为旧会话设置的 goal 目标，轮次只给剩余部分；关掉后新会话改用链目标新建 goal。自动续行统一由原生 goal 驱动' },
@@ -1273,18 +1009,23 @@ window.__ModuleLoader__.load({
           { key: 'pauseGoalOnRetire', label: '退役时暂停旧目标', kind: 'boolean', hint: '交接后暂停旧会话的 goal' },
           { key: 'inheritPlanMode', label: '新会话继承计划模式', kind: 'boolean', hint: '旧会话处于计划模式时，接力会话和子会话也以计划模式启动；关掉后新会话退出计划模式' },
           { key: 'maxClusterSessions', label: '集群最多分几组', kind: 'int', min: 1, max: 12, hint: '集群模式一次启动最多开几个并行会话' },
+          { key: 'autoContinue', label: '无目标服务时自动续跑链头', kind: 'boolean', hint: '只在宿主没有原生 goals 服务时生效：链头空闲且还有活时由插件提醒它继续；有 goals 服务时由目标续轮负责，这个开关不起作用' },
+          { key: 'maxAutoContinues', label: '自动续跑次数上限', kind: 'int', min: 1, hint: '配合上一项：每条链最多由插件提醒续跑几次（同样只在没有 goals 服务的宿主上生效）' },
         ],
       },
       {
+        id: 'verify',
         title: '验收与阻塞',
         fields: [
           { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
           { key: 'requireCommandApproval', label: '验证命令需人工批准', kind: 'boolean', hint: '每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令）' },
-      { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 1, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
-      { key: 'baselineTrialTimeoutSeconds', label: '验证试跑超时（秒）', kind: 'int', min: 1, hint: '命令刚批准、功能开工前的试跑时限；测试文件还没写好的命令直接跳过试跑。verifyFull 计时仍用验证命令超时' },
+      { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 5, max: 86400, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
+      { key: 'baselineTrialTimeoutSeconds', label: '验证试跑超时（秒）', kind: 'int', min: 5, max: 86400, hint: '命令刚批准、功能开工前的试跑时限；测试文件还没写好的命令直接跳过试跑。verifyFull 计时仍用验证命令超时' },
           { key: 'autoPickRecommended', label: '跳过权限时自动采用推荐项', kind: 'boolean', hint: '会话以完全访问权限（不再询问审批）预设运行时，要人选的阻塞直接按会话推荐的选项走，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带接受部分覆盖或豁免整体验证的选项仍等人' },
           { key: 'finishMinFreeGiB', label: '收尾前最少空闲空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '结束链时工作区所在盘剩余少于这个数就不跑复验、直接说明，免得跑到一半写满磁盘、看着像功能回退；0 不检查' },
           { key: 'finishStopEarly', label: '复验先跑上次失败的命令', kind: 'boolean', hint: '结束链复验时先跑上一轮失败的命令；仍失败就停在这里、不跑其余命令（反正要先修），省下整轮复验的时间' },
+          { key: 'verifySandbox', label: '验证命令在链头沙箱里跑', kind: 'boolean', hint: '开启后验证命令由宿主的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行，本次运行目录和它的临时目录另加为可写；Git Bash 语法的命令会失败，宿主没有壳或沙箱策略时不执行' },
+          { key: 'verifyPassEnv', label: '放行给验证命令的环境变量', kind: 'list', hint: '变量名，逗号或空格分隔（如 NPM_TOKEN GH_TOKEN）；插件按名字从宿主环境取值传给验证命令，不记录值' },
           { key: 'verifyLanePerWorktree', label: '工作树分组的验证并行跑', kind: 'boolean', hint: '开启后 worktree 分组的验证不再排在整条链的验证队列后面，和其他验证同时跑；项目测试用固定端口或同一个数据库时两边会互相打架，默认关' },
           { key: 'independentReview', label: '独立评审', kind: 'boolean', hint: 'finish 后开只读评审会话对照 SPEC / PLAN 核验交付' },
           { key: 'featureReview', label: '功能级评审', kind: 'boolean', hint: '每个功能通过后开只读会话单独审它，不符即重开（需独立评审）' },
@@ -1303,6 +1044,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'environment',
         title: '环境',
         fields: [
           { key: 'truthDir', label: '真理源目录', kind: 'text', hint: '相对工作区的目录' },
@@ -1317,6 +1059,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'aftercare',
         title: '链结束后的跟进会话',
         fields: [
           { key: 'aftercareEnabled', label: '链完成后自动触发', kind: 'boolean', hint: '任务链真正变为已完成（done）后，自动开一个全新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话' },
@@ -1326,6 +1069,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'budget',
         title: '预算与通知',
         fields: [
           { key: 'maxChainTokens', label: '单链 Token 上限', kind: 'int', min: 0, hint: '累计 DSH 会话上报的输入（含缓存）与输出 token；0 表示不限' },
@@ -1334,16 +1078,177 @@ window.__ModuleLoader__.load({
           { key: 'cachedCnyPerMillion', label: '缓存输入单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算缓存读取；DeepSeek 官方渠道闲时按此价一半' },
           { key: 'outputCnyPerMillion', label: '输出单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算输出；DeepSeek 官方渠道闲时按此价一半' },
           { key: 'notifyEnabled', label: '启用外部通知', kind: 'boolean', hint: '有待办时通过 Webhook 或本机命令提醒；站内面板始终显示' },
-          { key: 'notifyWebhook', label: '通知 Webhook', kind: 'text', secret: true, hint: 'POST JSON；飞书/Lark 自定义机器人地址会自动按文本消息格式发送。清空即关闭；不改请保持 (set)' },
-          { key: 'notifyCommand', label: '通知命令', kind: 'text', secret: true, hint: '有待办时以 shell 执行；RELAY_NOTICE_* 环境变量带上内容。清空即关闭；不改请保持 (set)' },
+          { key: 'notifyWebhook', label: '通知 Webhook', kind: 'text', secret: true, hint: 'POST JSON；飞书/Lark 自定义机器人地址会自动按文本消息格式发送。地址存进 DSH 凭据服务，不写进配置文件。清空即关闭；不改请保持 (set)' },
+          { key: 'notifyCommand', label: '通知命令', kind: 'text', secret: true, hint: '有待办时以 shell 执行，内容在 RELAY_NOTICE_* 环境变量里：调用一个脚本，在脚本里读环境变量（PowerShell $env:RELAY_NOTICE_TEXT），不要在命令行里写 %RELAY_NOTICE_TEXT%（Windows 会把正文当命令执行，插件不执行这种命令）。清空即关闭；不改请保持 (set)' },
           { key: 'feishuEnabled', label: '飞书侧挂（待办卡片与远程授权）', kind: 'boolean', hint: '用自建飞书应用把接力待办和 DSH 工具授权发成交互卡片，按钮经长连接回到本机；未连接或未配置审批人时回退到 DSH 原生界面' },
           { key: 'feishuAppId', label: '飞书 App ID', kind: 'text', hint: '飞书开放平台自建应用的 App ID（cli_…）' },
-          { key: 'feishuAppSecret', label: '飞书 App Secret', kind: 'text', secret: true, hint: '飞书应用密钥；留空即清除，不改请保持 (set)' },
+          { key: 'feishuAppSecret', label: '飞书 App Secret', kind: 'text', secret: true, hint: '飞书应用密钥，存进 DSH 凭据服务，不写进配置文件；留空即清除，不改请保持 (set)' },
           { key: 'feishuChatId', label: '飞书会话 ID', kind: 'text', hint: '群 oc_… 或个人 ou_…；留空自动查找机器人所在群' },
           { key: 'feishuApprovers', label: '飞书审批人 open_id', kind: 'text', hint: '允许按卡片和远程授权的飞书 open_id（ou_…），逗号分隔；为空时远程授权回退到 DSH 原生界面' },
         ],
       },
     ]
+
+    /** L19: settings text goes through t(): Chinese from CONFIG_GROUPS, English below, both keyed by group id and field key. */
+    const CONFIG_STRINGS = {}
+    for (const group of CONFIG_GROUPS) {
+      CONFIG_STRINGS[`cfgGroup_${group.id}`] = group.title
+      for (const field of group.fields) {
+        CONFIG_STRINGS[`cfgLabel_${field.key}`] = field.label
+        if (field.hint) CONFIG_STRINGS[`cfgHint_${field.key}`] = field.hint
+      }
+    }
+    const CONFIG_STRINGS_EN = {
+      cfgGroup_trigger: 'Handoff triggers',
+      cfgLabel_wrapupRatio: 'Wrap-up ratio',
+      cfgHint_wrapupRatio: 'Context usage at which a session starts wrapping up; must be below the forced handoff ratio',
+      cfgLabel_handoffRatio: 'Forced handoff ratio',
+      cfgHint_handoffRatio: 'Still at this ratio after wrap-up, the session is handed off; must be below the DSH auto-compaction threshold (default 0.8)',
+      cfgLabel_handoffAfterCompactions: 'Compactions before wrap-up',
+      cfgHint_handoffAfterCompactions: 'After this many compactions, reaching the ratio below also starts wrap-up',
+      cfgLabel_compactedRatioFloor: 'Wrap-up ratio after compaction',
+      cfgHint_compactedRatioFloor: 'Lowest ratio that starts wrap-up in a session that has been compacted',
+      cfgLabel_hardCompactions: 'Compactions for immediate handoff',
+      cfgHint_hardCompactions: 'After this many compactions the session is handed off without waiting for a boundary',
+      cfgLabel_compactTokenLimit: 'Token limit for early wrap-up',
+      cfgHint_compactTokenLimit: '0 uses the model context window; a smaller value starts wrap-up earlier without changing the model\'s own compaction settings',
+      cfgLabel_wrapupTimeoutMinutes: 'Wrap-up timeout (minutes)',
+      cfgHint_wrapupTimeoutMinutes: 'Idle this many minutes after wrap-up, the session is handed off anyway',
+      cfgLabel_staleHandoffMinutes: 'Stale handoff grace (minutes)',
+      cfgHint_staleHandoffMinutes: 'Grace given when HANDOFF is still stale after wrap-up',
+      cfgLabel_stallMinutes: 'No-progress notice (minutes)',
+      cfgHint_stallMinutes: 'When the head keeps running this long without writing the truth source or taking any action (messages, tool calls, background job events), the panel shows "no progress for N minutes"; it only notes it, it neither pauses nor hands off',
+      cfgLabel_cooldownMs: 'Check interval (ms)',
+      cfgHint_cooldownMs: 'Shortest interval between two checks of the same session',
+      cfgGroup_behavior: 'Handoff behavior',
+      cfgLabel_autoHandoff: 'Automatic handoff',
+      cfgHint_autoHandoff: 'Allow automatic wrap-up and handoff; turned off, only manual actions remain',
+      cfgLabel_maxHandoffs: 'Handoff limit',
+      cfgHint_maxHandoffs: 'Default handoff limit for new chains; for a running chain use "Raise handoff limit +8" in the panel detail (a count passed explicitly when the chain starts wins)',
+      cfgLabel_notifyOldSession: 'Leave a note in the old session',
+      cfgHint_notifyOldSession: 'After a handoff, leave a retirement note in the old session',
+      cfgGroup_goals: 'Goals and planning',
+      cfgLabel_inheritGoal: 'New session inherits the goal',
+      cfgHint_inheritGoal: 'On handoff the new session keeps the goal you set for the old one, with only the remaining rounds; turned off, it gets a new goal from the chain objective. Continuation is always driven by native goals',
+      cfgLabel_goalRoundsPerHandoff: 'Round limit of a new goal',
+      cfgHint_goalRoundsPerHandoff: 'Goal continuation rounds given to the head, workers and the session after a handoff',
+      cfgLabel_rearmGoalOnReload: 'Resume goals after restart',
+      cfgHint_rearmGoalOnReload: 'After DSH restarts or the plugin reloads, resume continuation of goals this plugin created; turned off, a human resumes them in the input box (goals you created yourself are not affected)',
+      cfgLabel_pauseGoalOnRetire: 'Pause the old goal on retirement',
+      cfgHint_pauseGoalOnRetire: 'Pause the old session\'s goal after a handoff',
+      cfgLabel_inheritPlanMode: 'New session inherits plan mode',
+      cfgHint_inheritPlanMode: 'When the old session is in plan mode, relay sessions and workers also start in plan mode; turned off, new sessions leave plan mode',
+      cfgLabel_maxClusterSessions: 'Most groups in a cluster',
+      cfgHint_maxClusterSessions: 'How many parallel sessions cluster mode opens at most in one launch',
+      cfgLabel_autoContinue: 'Continue the head without a goals service',
+      cfgHint_autoContinue: 'Only when the host has no native goals service: the plugin reminds an idle head that still has work to go on; with a goals service, goal rounds do this and this switch has no effect',
+      cfgLabel_maxAutoContinues: 'Automatic continue limit',
+      cfgHint_maxAutoContinues: 'With the option above: how many times the plugin reminds a chain to continue (also only on hosts without a goals service)',
+      cfgGroup_verify: 'Verification and blockers',
+      cfgLabel_pluginVerify: 'Plugin runs verification',
+      cfgHint_pluginVerify: 'The plugin runs the verify command when a feature is marked passing and again at finish; turned off, the old rule of reading evidence text applies',
+      cfgLabel_requireCommandApproval: 'Verify commands need approval',
+      cfgHint_requireCommandApproval: 'Each verify command must be approved in the panel before its first run (the plugin runs commands outside the session sandbox)',
+      cfgLabel_verifyTimeoutSeconds: 'Verify command timeout (seconds)',
+      cfgHint_verifyTimeoutSeconds: 'Timeout of one verify command; on timeout the process tree is killed and the run counts as failed',
+      cfgLabel_baselineTrialTimeoutSeconds: 'Trial run timeout (seconds)',
+      cfgHint_baselineTrialTimeoutSeconds: 'Time limit of the trial run after a command is approved and before work on the feature starts; a command whose test file is not written yet skips the trial. verifyFull still uses the verify command timeout',
+      cfgLabel_autoPickRecommended: 'Take the recommended option without prompts',
+      cfgHint_autoPickRecommended: 'When a session runs with the full-access preset (no approval prompts), a blocker that needs a human choice takes the session\'s recommended option at once; the pick is recorded as a user-visible ruling you can overturn among the rulings to confirm. Options that accept partial coverage or waive full verification still wait for a human',
+      cfgLabel_finishMinFreeGiB: 'Free space needed to finish (GiB)',
+      cfgHint_finishMinFreeGiB: 'When finishing a chain, if the workspace drive has less free space than this, the re-verification is skipped with an explanation, so a full disk halfway through does not look like a regression; 0 disables the check',
+      cfgLabel_finishStopEarly: 'Re-verify last failures first',
+      cfgHint_finishStopEarly: 'When finishing, run the commands that failed last time first; if they still fail, stop there without running the rest (they need fixing first), saving a full round',
+      cfgLabel_verifySandbox: 'Run verify commands in the head\'s sandbox',
+      cfgHint_verifySandbox: 'Turned on, verify commands run through the host\'s shell (PowerShell on Windows) under the head session\'s sandbox policy, with the run\'s folder and its temporary folder writable on top; a command written in Git Bash syntax fails, and without a host shell or sandbox policy nothing runs',
+      cfgLabel_verifyPassEnv: 'Environment variables passed to verify commands',
+      cfgHint_verifyPassEnv: 'Variable names, separated by commas or spaces (such as NPM_TOKEN GH_TOKEN); the plugin takes their values from the host\'s environment by name and never records them',
+      cfgLabel_verifyLanePerWorktree: 'Run worktree group verification in parallel',
+      cfgHint_verifyLanePerWorktree: 'Turned on, worktree groups no longer wait in the chain\'s verification queue and run alongside other verification; projects whose tests use a fixed port or the same database will collide, so it is off by default',
+      cfgLabel_independentReview: 'Independent review',
+      cfgHint_independentReview: 'After finish, open a read-only review session that checks the delivery against SPEC / PLAN',
+      cfgLabel_featureReview: 'Feature review',
+      cfgHint_featureReview: 'After each feature passes, open a read-only session to review it alone and reopen it on a mismatch (needs independent review)',
+      cfgLabel_requireAcceptance: 'Require acceptance items',
+      cfgHint_requireAcceptance: 'Every feature needs at least one acceptance item (an observable result) when the list is frozen or extended',
+      cfgLabel_maxReviewRounds: 'Review round limit',
+      cfgHint_maxReviewRounds: 'After this many failing reviews in a row the decision goes to a human',
+      cfgLabel_requireHumanFinish: 'Human confirms completion',
+      cfgHint_requireHumanFinish: 'After the review passes, wait for a human to confirm completion in the panel; turned off, a passing review completes the chain',
+      cfgLabel_autoMergeOnFinish: 'Merge worktree groups at finish',
+      cfgHint_autoMergeOnFinish: 'When every feature passes and only merging is left, the finish merges them; turned off, merge each group in the panel',
+      cfgLabel_requireStrongEvidence: 'Require command output as evidence',
+      cfgHint_requireStrongEvidence: 'A passing feature must carry evidence that looks like a command result; projects whose verification prints free text can turn this off',
+      cfgLabel_requireHumanAcceptedCoverage: 'Partial coverage needs human acceptance',
+      cfgHint_requireHumanAcceptedCoverage: 'Features verified only partially must be accepted by a human before the chain can complete',
+      cfgLabel_pauseOnExternalBlocker: 'Pause while waiting for a human',
+      cfgHint_pauseOnExternalBlocker: 'Pause the chain on a blocker only a human can clear, so it uses no more handoffs',
+      cfgLabel_inheritPermission: 'New session inherits the permission preset',
+      cfgHint_inheritPermission: 'Relay sessions and workers keep the previous session\'s permission preset (sandbox mode + approval policy); turned off, new sessions use the default preset from DSH settings',
+      cfgLabel_workerApproval: 'Approval for plugin-opened sessions',
+      cfgHint_workerApproval: 'Overrides the approval policy after the inherited preset: inherit keeps it; ask asks every time and waits forever when nobody is there; never does not ask, and operations that need more permission fail and are recorded as blockers',
+      cfgLabel_headApprovesWorkers: 'Head may approve workers\' escalation requests',
+      cfgHint_headApprovesWorkers: 'Turned on, tool calls of worker sessions waiting for approval are also told to the head, which can approve or deny them with relay_control; only this chain\'s workers, not questions, and never a standing rule. Production data, credentials, the main branch, deploys and releases should still be left to a human. The panel and Feishu can still approve; the first answer counts. Off by default.',
+      cfgLabel_maxConcurrentSessions: 'Background session limit',
+      cfgHint_maxConcurrentSessions: 'How many relay, worker and review sessions the plugin itself keeps open at once; your own first session does not count. When full, requests queue and retry automatically',
+      cfgLabel_workerMcp: 'MCP in worker sessions',
+      cfgHint_workerMcp: 'relay: worker sessions load none of your MCP tools (smaller context, faster start) and keep DSH built-in tools; all: load everything',
+      cfgGroup_environment: 'Environment',
+      cfgLabel_truthDir: 'Truth source directory',
+      cfgHint_truthDir: 'Directory relative to the workspace',
+      cfgLabel_commitTruth: 'Require committing the truth source',
+      cfgHint_commitTruth: 'Whether wrap-up and initialization prompts ask for the truth source to be committed',
+      cfgLabel_agentPreset: 'Preset for new sessions',
+      cfgHint_agentPreset: 'Empty inherits the current session',
+      cfgLabel_worktreeRoot: 'Worktree directory',
+      cfgHint_worktreeRoot: 'Empty places them beside the repository; an absolute path outside the repository also works',
+      cfgLabel_worktreeSymlinkDirectories: 'Directories linked into group worktrees',
+      cfgHint_worktreeSymlinkDirectories: 'Directories relative to the repository root, separated by commas or spaces (such as node_modules dist); a new group worktree links them from the main checkout, as junctions on Windows, unlinked before removal',
+      cfgLabel_worktreeSparsePaths: 'Sparse checkout paths of group worktrees',
+      cfgHint_worktreeSparsePaths: 'Directories relative to the repository root, separated by commas or spaces; when set, cone mode checks out only these; empty checks out everything',
+      cfgLabel_worktreeReserveGiB: 'Reserved disk space (GiB)',
+      cfgHint_worktreeReserveGiB: 'Keep at least this much free space on the volume holding worktrees',
+      cfgLabel_worktreeBudgetGiB: 'Budget per worktree (GiB)',
+      cfgHint_worktreeBudgetGiB: 'Estimated use per group, for working out how many worktrees fit at once',
+      cfgLabel_worktreeConcurrency: 'Worktree concurrency limit',
+      cfgHint_worktreeConcurrency: 'How many separate worktree groups each chain keeps active at once; without enough space or slots they queue and retry automatically',
+      cfgGroup_aftercare: 'Follow-up session after a chain ends',
+      cfgLabel_aftercareEnabled: 'Start when a chain completes',
+      cfgHint_aftercareEnabled: 'After a chain really becomes done, open a fresh session that runs the prompt below; waiting for review or acceptance does not count. Several finished chains queue, and only one follow-up session runs at a time',
+      cfgLabel_aftercarePromptFile: 'Prompt file',
+      cfgHint_aftercarePromptFile: 'UTF-8 text file delivered verbatim to the new session; a relative path is relative to <DSH_HOME>/longtask-relay/aftercare',
+      cfgLabel_aftercareCwd: 'Working directory of the new session',
+      cfgHint_aftercareCwd: 'Absolute path; empty uses the workspace of the chain that just ended',
+      cfgLabel_aftercareAgentPreset: 'Preset of the new session',
+      cfgHint_aftercareAgentPreset: 'Empty uses the host default preset',
+      cfgGroup_budget: 'Budget and notifications',
+      cfgLabel_maxChainTokens: 'Token limit per chain',
+      cfgHint_maxChainTokens: 'Total input (cache included) and output tokens reported by DSH sessions; 0 means no limit',
+      cfgLabel_maxChainCostCny: 'Cost limit per chain (CNY, estimated)',
+      cfgHint_maxChainCostCny: 'Estimated from DSH\'s native token usage at the peak prices below (the official DeepSeek channel halves them off-peak automatically); not a billed amount; 0 means no limit',
+      cfgLabel_inputCnyPerMillion: 'Input price (peak, CNY per million tokens)',
+      cfgHint_inputCnyPerMillion: 'Used to estimate uncached input; the official DeepSeek channel charges half off-peak',
+      cfgLabel_cachedCnyPerMillion: 'Cached input price (peak, CNY per million tokens)',
+      cfgHint_cachedCnyPerMillion: 'Used to estimate cache reads; the official DeepSeek channel charges half off-peak',
+      cfgLabel_outputCnyPerMillion: 'Output price (peak, CNY per million tokens)',
+      cfgHint_outputCnyPerMillion: 'Used to estimate output; the official DeepSeek channel charges half off-peak',
+      cfgLabel_notifyEnabled: 'External notifications',
+      cfgHint_notifyEnabled: 'Remind through the webhook or a local command when something waits; the in-app panel always shows it',
+      cfgLabel_notifyWebhook: 'Notification webhook',
+      cfgHint_notifyWebhook: 'POST JSON; a Feishu/Lark custom bot address is sent as a text message automatically. The address is stored in the DSH credential service, not in the config file. Clear it to turn off; keep (set) to leave it unchanged',
+      cfgLabel_notifyCommand: 'Notification command',
+      cfgHint_notifyCommand: 'Run in a shell when something waits, with the content in RELAY_NOTICE_* environment variables: call a script and read the variables there (PowerShell $env:RELAY_NOTICE_TEXT); do not write %RELAY_NOTICE_TEXT% on the command line (Windows would run the text as a command, and the plugin refuses such a command). Clear it to turn off; keep (set) to leave it unchanged',
+      cfgLabel_feishuEnabled: 'Feishu companion (to-do cards and remote approval)',
+      cfgHint_feishuEnabled: 'A self-built Feishu app sends relay to-dos and DSH tool approvals as interactive cards whose buttons come back to this machine over a long connection; when not connected or without approvers, the native DSH interface is used',
+      cfgLabel_feishuAppId: 'Feishu App ID',
+      cfgHint_feishuAppId: 'App ID (cli_…) of the self-built app on the Feishu open platform',
+      cfgLabel_feishuAppSecret: 'Feishu App Secret',
+      cfgHint_feishuAppSecret: 'Feishu app secret, stored in the DSH credential service, not in the config file; clear it to remove, keep (set) to leave it unchanged',
+      cfgLabel_feishuChatId: 'Feishu chat ID',
+      cfgHint_feishuChatId: 'Group oc_… or person ou_…; empty finds the group the bot is in automatically',
+      cfgLabel_feishuApprovers: 'Feishu approver open_ids',
+      cfgHint_feishuApprovers: 'Feishu open_ids (ou_…) allowed to press card buttons and approve remotely, comma-separated; when empty, remote approval falls back to the native DSH interface',
+    }
 
     const CSS = `
 /* One spacing scale for every surface: blocks are separated by --relay-gap,
@@ -1360,7 +1265,6 @@ window.__ModuleLoader__.load({
 .relay-title { flex: none; min-width: 0; margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; white-space: nowrap; }
 .relay-head-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
 .relay-panel-tabs { display: flex; align-items: center; flex: none; }
-.relay-panel-tabs .relay-seg-btn { padding: 4px 12px; font-size: 12px; }
 /* Header readouts (account balance, selected chain's estimated cost): compact
    pills that wrap with the title row like the rest of the header. */
 .relay-head-stat { box-sizing: border-box; display: inline-flex; align-items: center; gap: 5px; flex: none; height: 26px; max-width: 100%; padding: 0 10px; overflow: hidden; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-size: 12px; font-weight: 600; line-height: 24px; white-space: nowrap; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
@@ -1373,32 +1277,16 @@ window.__ModuleLoader__.load({
 .relay-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .relay-version { min-width: 0; max-width: 240px; margin-right: 4px; overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
 /* Header actions are icon controls: a label would crowd the title row. */
-.relay-icon-btn { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; cursor: pointer; transition: color var(--relay-ease), background-color var(--relay-ease); }
-.relay-icon-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.relay-icon-btn:disabled { cursor: default; }
-.relay-icon-btn svg { display: block; }
 /* A manual refresh spins until the Host answers (or 400ms, whichever is later). */
-.relay-icon-btn.is-busy svg { animation: relay-spin 0.9s linear infinite; }
 @keyframes relay-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .relay-icon-btn.is-busy svg { animation: none; } }
 .relay-card.is-update { border-color: var(--relay-tone); }
 .relay-update { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .relay-update-text { flex: 1; min-width: 0; }
 
-.relay-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--relay-gap); margin-bottom: var(--relay-gap); }
 /* One line per tile: the label and its number share a baseline, and the
    explanation sits under them, so the strip stays one thin band instead of
    three stacked lines above the chain list. */
-.relay-kpi { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: 8px; row-gap: 1px; min-width: 0; padding: 8px var(--relay-pad); background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; }
-body:not([data-ds-dark-theme]) .relay-kpi { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
-.relay-kpi-label { grid-column: 1; color: var(--dsw-alias-label-secondary); font-size: 12px; font-weight: 600; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.relay-kpi-value { grid-column: 2; color: var(--dsw-alias-label-primary); font-size: 19px; font-weight: 600; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.relay-kpi-sub { grid-column: 1 / -1; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.relay-kpi.is-success .relay-kpi-value { color: var(--dsw-alias-state-success-primary); }
-.relay-kpi.is-business .relay-kpi-value { color: var(--dsw-alias-state-business-primary); }
-.relay-kpi.is-brand .relay-kpi-value { color: var(--dsw-alias-brand-primary); }
-.relay-kpi.is-warn .relay-kpi-value { color: var(--dsw-alias-state-warn-primary); }
-.relay-kpi.is-error .relay-kpi-value { color: var(--dsw-alias-state-error-primary); }
 
 .relay-card { box-sizing: border-box; min-width: 0; margin-bottom: var(--relay-gap); padding: var(--relay-pad); background: var(--dsw-alias-bg-layer-1); border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; }
 body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06); }
@@ -1425,11 +1313,6 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 /* Segmented switch: the selected button carries its own tint. A tinted track
    with a white selection disappeared on white cards, where the unselected
    buttons read as the selected one. */
-.relay-seg { display: inline-flex; flex: none; gap: 2px; padding: 0; border: 0; background: transparent; }
-.relay-seg-btn { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 12px; font-weight: 400; white-space: nowrap; cursor: pointer; }
-.relay-seg-btn:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
-.relay-seg-btn.is-on { background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 18%, transparent); color: var(--dsw-alias-label-primary); font-weight: 600; }
-.relay-seg-count { color: var(--dsw-alias-label-tertiary); font-weight: 400; font-variant-numeric: tabular-nums; }
 
 .relay-status { display: inline-flex; align-items: center; flex: none; height: 18px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 16px; white-space: nowrap; color: var(--dsw-alias-label-secondary); }
 .relay-status.is-active, .relay-status.is-running { color: var(--dsw-alias-state-success-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent); }
@@ -1450,8 +1333,6 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-gate-diff { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 6px; }
 .relay-gate-label { font-size: 11px; color: var(--dsw-alias-label-secondary); margin-bottom: 2px; }
 .relay-gate-pre { margin: 0; max-height: 260px; overflow: auto; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); font-size: 11px; line-height: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.relay-gate-command { display: block; box-sizing: border-box; min-width: 0; max-width: 100%; font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 11px; line-height: 16px; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }
-.relay-gate-command.is-previous { color: var(--dsw-alias-label-secondary); }
 .relay-chip.is-human { border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 35%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-state-business-primary); }
 .relay-chip.is-mode { border-style: dashed; color: var(--dsw-alias-label-tertiary); font-weight: 500; }
 .relay-chip.is-cluster { border-style: solid; border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); color: var(--dsw-alias-state-business-primary); font-weight: 600; }
@@ -1502,62 +1383,19 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-split { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); align-items: start; gap: var(--relay-gap); }
 .relay-rail { position: sticky; top: 0; max-height: calc(100vh - 32px); margin-bottom: 0; padding: var(--relay-pad); overflow-y: auto; }
 .relay-rows { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
-.relay-row { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; padding: 8px 8px 9px 12px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color var(--relay-ease), border-color var(--relay-ease); }
-.relay-row::before { content: ''; position: absolute; top: 9px; bottom: 9px; left: 4px; width: 3px; border-radius: 2px; background: var(--relay-hue); }
-.relay-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.relay-row.is-selected { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-2); }
 :is(.relay-row, .relay-detail, .relay-card).is-active { --relay-hue: var(--dsw-alias-state-success-primary); }
 :is(.relay-row, .relay-detail, .relay-card).is-paused, :is(.relay-row, .relay-detail, .relay-card).is-initializing, :is(.relay-row, .relay-detail, .relay-card).is-planning { --relay-hue: var(--dsw-alias-state-warn-primary); }
 :is(.relay-row, .relay-detail, .relay-card).is-failed { --relay-hue: var(--dsw-alias-state-error-primary); }
 :is(.relay-row, .relay-detail, .relay-card).is-done { --relay-hue: var(--dsw-alias-state-business-primary); }
-.relay-row-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
-.relay-row-title { flex: 1 1 0; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; line-height: 18px; }
-.relay-row-status { flex: none; color: var(--relay-hue); font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
-.relay-row-where { display: flex; gap: 8px; min-width: 0; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 15px; white-space: nowrap; }
-.relay-row-where > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.relay-row-progress { display: flex; align-items: center; gap: 8px; }
-.relay-row-progress .relay-bar { flex: 1; }
-.relay-row-progress b { flex: none; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.relay-row-facts { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 16px; }
-.relay-row-facts b { margin-left: 4px; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
-.relay-row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
 /* A chain whose sessions are generating: the dot separates it from an idle
    active chain, which otherwise reads the same as any other running chain. */
-.relay-row-status.is-live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; animation: relay-pulse 1.8s ease-out infinite; }
 @media (prefers-reduced-motion: reduce) { .relay-row-status.is-live::before { animation: none; } }
-.relay-row-open { flex: none; box-sizing: border-box; display: inline-flex; align-items: center; height: 16px; padding: 0 5px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 5px; background: transparent; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 10.5px; line-height: 14px; cursor: pointer; transition: color var(--relay-ease), border-color var(--relay-ease); }
-.relay-row-open:hover { color: var(--dsw-alias-label-primary); border-color: var(--dsw-alias-label-tertiary); }
 
-.relay-detail { min-width: 0; }
 /* The section switch between the track and the feature list is a block of its
    own, so it keeps the same gap below it as any card above it. */
-.relay-detail-sections { display: flex; align-items: center; margin: 0 0 var(--relay-gap); }
-.relay-detail-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-.relay-detail-main { flex: 1 1 260px; min-width: 0; }
-.relay-detail-title { margin: 0 0 6px; font-size: 15px; font-weight: 600; line-height: 22px; overflow-wrap: anywhere; }
 .relay-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px; }
 .relay-actions.is-spaced { margin-top: 8px; }
 .relay-confirm-note { flex-basis: 100%; color: var(--dsw-alias-state-error-primary); font-size: 11.5px; line-height: 16px; text-align: right; }
-.relay-delete-confirm { flex: 1 1 100%; box-sizing: border-box; margin-top: 2px; padding: 9px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 6%, var(--dsw-alias-bg-layer-2)); }
-.relay-delete-title { margin-bottom: 4px; color: var(--dsw-alias-state-error-primary); font-size: 12.5px; font-weight: 600; line-height: 18px; }
-.relay-delete-path { margin-bottom: 6px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; overflow-wrap: anywhere; }
-.relay-delete-list { margin: 0 0 8px; padding-left: 18px; color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 17px; }
-.relay-delete-list li { margin: 2px 0; overflow-wrap: anywhere; }
-.relay-delete-list li.is-warn { color: var(--dsw-alias-state-warn-primary); }
-.relay-danger-zone { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 25%, var(--dsw-alias-border-l2)); }
-.relay-danger-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
-.relay-danger-head b { color: var(--dsw-alias-state-error-primary); font-size: 12.5px; line-height: 18px; }
-.relay-danger-head .relay-text { flex: 1 1 260px; margin: 0; font-size: 11.5px; line-height: 17px; }
-.relay-notice { border-left: 3px solid var(--dsw-alias-brand-primary); }
-.relay-notice.is-deleted { border-left-color: var(--dsw-alias-state-warn-primary); }
-.relay-notice-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.relay-notice-text { flex: 1 1 240px; min-width: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-.relay-notice-sessions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 6px; }
-.relay-trash-hint { margin: 0 0 2px; color: var(--dsw-alias-label-tertiary); font-size: 11.5px; line-height: 16px; }
-.relay-trash-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); }
-.relay-trash-main { flex: 1 1 260px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.relay-trash-title { min-width: 0; max-width: 100%; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.relay-trash-when { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
 .relay-blocker { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding: 6px 8px; border: 1px solid var(--dsw-alias-border-l2); border-left: 2px solid var(--dsw-alias-state-warn-primary); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 17px; overflow-wrap: anywhere; }
 .relay-blocker.is-external { border-left-color: var(--dsw-alias-state-error-primary); }
 .relay-blocker-kind { flex: none; color: var(--dsw-alias-state-warn-primary); font-weight: 600; }
@@ -1579,41 +1417,13 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-meta.is-business .relay-meta-value { color: var(--dsw-alias-state-business-primary); }
 .relay-meta-label { color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 15px; white-space: nowrap; }
 
-.relay-track { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px 10px; margin: 0; padding: 0; list-style: none; }
-.relay-leg { --relay-hue: var(--dsw-alias-border-l3); position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; padding-top: 18px; }
-.relay-leg::before { content: ''; position: absolute; top: 5px; left: 6px; right: -10px; height: 2px; background: var(--dsw-alias-border-l2); }
-.relay-leg.is-retired::before { background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 55%, var(--dsw-alias-border-l2)); }
-.relay-leg:last-child::before { display: none; }
-.relay-leg-dot { position: absolute; top: 0; left: 0; box-sizing: border-box; width: 12px; height: 12px; border: 2px solid var(--relay-hue); border-radius: 50%; background: var(--dsw-alias-bg-layer-1); }
-.relay-leg.is-retired { --relay-hue: var(--dsw-alias-state-business-primary); }
-.relay-leg.is-retired .relay-leg-dot { background: var(--relay-hue); }
-.relay-leg.is-running { --relay-hue: var(--dsw-alias-state-success-primary); }
-.relay-leg.is-idle { --relay-hue: var(--dsw-alias-state-warn-primary); }
-.relay-leg.is-running .relay-leg-dot { background: var(--relay-hue); animation: relay-pulse 1.8s ease-out infinite; }
 @keyframes relay-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, transparent); } to { box-shadow: 0 0 0 6px transparent; } }
 @media (prefers-reduced-motion: reduce) { .relay-leg.is-running .relay-leg-dot { animation: none; } }
-.relay-leg-card { box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; padding: 8px 10px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color var(--relay-ease), background-color var(--relay-ease); }
-.relay-leg-card:hover { border-color: var(--dsw-alias-border-l4, var(--dsw-alias-label-tertiary)); background: var(--dsw-alias-interactive-bg-hover); }
-.relay-leg.is-current .relay-leg-card { border-color: var(--relay-hue); }
-.relay-leg-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.relay-leg-no { flex: 1; min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
-.relay-leg-line { display: block; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.relay-kid-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.relay-kid-row > .relay-kid { flex: 1; }
-.relay-search { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.relay-search .relay-input { flex: 1 1 220px; width: auto; }
 /* The button sits beside a 26px input, so it grows to the same height instead of
    hanging 2px short of it. */
-.relay-search .relay-btn { height: 26px; line-height: 24px; }
-.relay-hit { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: baseline; column-gap: 10px; padding: var(--relay-row) 0; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12px; line-height: var(--relay-line); }
-.relay-hit:first-child { border-top: none; padding-top: 0; }
-.relay-hit-where { overflow: hidden; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-brand-primary); font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 11px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.relay-hit-text { color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
 .relay-finish { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, var(--dsw-alias-border-l2)); border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 7%, var(--dsw-alias-bg-layer-1)); }
-.relay-finish-note { flex: none; color: var(--dsw-alias-state-success-primary); font-size: 12px; font-weight: 600; }
 .relay-finish .relay-input { flex: 1 1 220px; width: auto; min-width: 0; max-width: 100%; }
 .relay-blocker-text { flex: 1 1 200px; min-width: 0; }
-.relay-blocker-hint { flex-basis: 100%; color: var(--dsw-alias-label-tertiary); }
 /* Blocker actions and forms stay inside the blocker/card border: long option
    labels, notes and the recommended explanation wrap instead of overflowing. */
 .relay-blocker-actions { display: flex; flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 6px; min-width: 0; max-width: 100%; }
@@ -1622,15 +1432,8 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-blocker .relay-input, .relay-blocker-actions .relay-input { min-width: 0; max-width: 100%; }
 .relay-blocker .relay-btn, .relay-blocker-actions .relay-btn { box-sizing: border-box; height: auto; min-height: 24px; max-width: 100%; padding-top: 2px; padding-bottom: 2px; white-space: normal; text-align: left; line-height: 18px; overflow-wrap: anywhere; }
 .relay-rail-tools { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; }
-.relay-rail-tools .relay-seg { align-self: flex-start; }
 .relay-section-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; margin: 0 2px 10px; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .relay-section-line b { color: var(--dsw-alias-label-primary); font-size: 13px; }
-.relay-kids { display: flex; flex-direction: column; gap: 3px; margin: 0 0 0 10px; padding: 0 0 0 8px; border-left: 1px dashed var(--dsw-alias-border-l3); list-style: none; }
-.relay-kid { box-sizing: border-box; display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 16px; text-align: left; cursor: pointer; }
-.relay-kid:hover { border-color: var(--dsw-alias-border-l2); background: var(--dsw-alias-interactive-bg-hover); }
-.relay-kid .relay-mono { flex: 1; min-width: 0; font-size: 11px; }
-.relay-kid b { flex: none; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }
-.relay-track-note { margin-top: 10px; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 15px; }
 
 .relay-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .relay-feature { display: grid; grid-template-columns: 16px 46px minmax(0, 1fr); align-items: baseline; column-gap: 8px; padding: var(--relay-row) 0; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12.5px; line-height: var(--relay-line); }
@@ -1642,34 +1445,16 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-feature-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 /* A verify command row: a chip and the command body. It is not the three-column feature
    grid, so it gets its own row instead of borrowing that layout. */
-.relay-command { display: flex; align-items: baseline; gap: 8px; padding: var(--relay-row) 0; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12.5px; line-height: var(--relay-line); }
-.relay-command .relay-feature-body { flex: 1; min-width: 0; }
 .relay-feature-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .relay-feature-line { display: flex; gap: 6px; min-width: 0; color: var(--dsw-alias-label-tertiary); font-size: 11.5px; line-height: 16px; }
 .relay-feature-line > * { min-width: 0; overflow-wrap: anywhere; }
 .relay-feature-line > :first-child:not(:only-child) { flex: none; }
 .relay-feature-line code { font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 11px; }
 
-.relay-doc { box-sizing: border-box; max-height: 420px; margin: 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 12px; line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.relay-doc-foot { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 8px; color: var(--dsw-alias-label-tertiary); font-size: 11.5px; line-height: 16px; }
-.relay-doc-foot .relay-mono { flex: 0 1 auto; min-width: 0; }
 
-.relay-audit-row { display: grid; grid-template-columns: 96px 108px minmax(0, 1fr) auto; align-items: baseline; column-gap: 10px; padding: var(--relay-row) 0; border-top: 1px solid var(--dsw-alias-border-l1); font-size: 12px; line-height: var(--relay-line); }
-.relay-audit-row:first-child { border-top: none; padding-top: 0; }
-.relay-audit-time { color: var(--dsw-alias-label-tertiary); font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 11px; white-space: nowrap; }
-.relay-audit-kind { overflow: hidden; color: var(--dsw-alias-label-primary); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.relay-audit-detail { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-.relay-audit-row.is-key .relay-audit-kind { color: var(--dsw-alias-state-success-primary); }
-.relay-audit-row.is-warn .relay-audit-kind { color: var(--dsw-alias-state-warn-primary); }
-.relay-audit-row.is-error .relay-audit-kind { color: var(--dsw-alias-state-error-primary); }
 
 .relay-empty { display: flex; flex-direction: column; gap: 8px; max-width: 620px; padding: 4px 2px; color: var(--dsw-alias-label-secondary); font-size: 12.5px; line-height: 19px; }
 .relay-empty-title { margin: 0; color: var(--dsw-alias-label-primary); font-size: 14px; font-weight: 600; line-height: 20px; }
-.relay-steps { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; padding: 0; list-style: none; }
-.relay-step { display: flex; gap: 8px; align-items: flex-start; }
-.relay-step-index { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; margin-top: 1px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 50%; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 600; }
-.relay-step-title { color: var(--dsw-alias-label-primary); font-weight: 600; }
-.relay-example { padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family-mono, ui-monospace, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; word-break: break-word; }
 
 .relay-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; border-left: 3px solid var(--relay-hue); }
 .relay-banner-main { display: flex; flex-direction: column; flex: 1 1 260px; min-width: 0; gap: 4px; }
@@ -1716,7 +1501,6 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-input { box-sizing: border-box; width: 100%; height: 26px; padding: 0 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; }
 .relay-input:focus { border-color: var(--dsw-alias-label-secondary); }
 .relay-input.is-invalid { border-color: var(--dsw-alias-state-error-primary); }
-.relay-launch-group { padding: 8px 0; border-top: 1px solid var(--dsw-alias-border-l1); }
 .relay-launch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .relay-launch-name { font-size: 12.5px; font-weight: 600; color: var(--dsw-alias-label-primary); }
 .relay-launch-feature { display: flex; align-items: baseline; gap: 8px; padding: 3px 0; font-size: 12.5px; line-height: 18px; }
@@ -1762,26 +1546,18 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-config-status.is-ok { color: var(--dsw-alias-state-success-primary); }
 
 @container relay (max-width: 900px) {
-  .relay-audit-row { grid-template-columns: 96px 100px minmax(0, 1fr); }
-  .relay-audit-row > :nth-child(4) { display: none; }
   /* Five tiles stop fitting their label and number side by side; three per
      row keeps both readable instead of ellipsizing the label. */
-  .relay-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @container relay (max-width: 760px) {
   .relay-split { grid-template-columns: minmax(0, 1fr); }
   .relay-rail { position: static; max-height: 300px; margin-bottom: 0; }
   .relay-task-grid { grid-template-columns: minmax(0, 1fr); }
 }
-@container relay (max-width: 620px) {
-  .relay-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .relay-page .relay-kpi:first-child { grid-column: 1 / -1; }
-}
 @container relay (max-width: 520px) {
   .relay-children { grid-template-columns: minmax(0, 1fr); }
   .relay-attn-row { grid-template-columns: minmax(0, 1fr) 14px; row-gap: 2px; }
   .relay-attn-kind { grid-column: 1 / -1; }
-  .relay-audit-row { grid-template-columns: minmax(0, 1fr); row-gap: 1px; }
   .relay-field { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .relay-check-field { justify-content: flex-start; }
 }
@@ -1796,9 +1572,6 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-brand-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .relay-title { font-size: 19px; font-weight: 650; line-height: 23px; letter-spacing: -0.01em; }
 .relay-brand-sub { overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
-.relay-panel-tabs .relay-seg, .relay-rail-tools .relay-seg { padding: 2px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 72%, transparent); }
-.relay-panel-tabs .relay-seg-btn, .relay-rail-tools .relay-seg-btn { height: 22px; border-radius: 6px; }
-.relay-panel-tabs .relay-seg-btn.is-on, .relay-rail-tools .relay-seg-btn.is-on { background: var(--dsw-alias-bg-layer-1); box-shadow: 0 1px 3px color-mix(in srgb, #000 10%, transparent); }
 .relay-head-stat { height: 26px; border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 80%, transparent); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 78%, transparent); backdrop-filter: blur(8px); }
 
 .relay-card { padding: 14px; border-radius: 14px; border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 82%, transparent); background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 96%, transparent); transition: border-color var(--relay-ease), box-shadow var(--relay-ease); }
@@ -1807,16 +1580,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .relay-card-title { margin-bottom: 11px; letter-spacing: -0.005em; }
 .relay-card-sub { padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 80%, transparent); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 17px; }
 
-.relay-kpis { gap: 10px; }
-.relay-kpi { position: relative; overflow: hidden; padding: 10px 12px 10px 15px; border-radius: 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--dsw-alias-bg-layer-2) 96%, var(--relay-kpi-hue, var(--dsw-alias-brand-primary)) 5%), var(--dsw-alias-bg-layer-2) 62%); transition: transform var(--relay-ease), box-shadow var(--relay-ease); }
-.relay-kpi::before { content: ''; position: absolute; top: 10px; bottom: 10px; left: 0; width: 3px; border-radius: 0 3px 3px 0; background: var(--relay-kpi-hue, var(--dsw-alias-brand-primary)); opacity: 0.9; }
-.relay-kpi.is-success { --relay-kpi-hue: var(--dsw-alias-state-success-primary); }
-.relay-kpi.is-business { --relay-kpi-hue: var(--dsw-alias-state-business-primary); }
-.relay-kpi.is-brand { --relay-kpi-hue: var(--dsw-alias-brand-primary); }
-.relay-kpi.is-warn { --relay-kpi-hue: var(--dsw-alias-state-warn-primary); }
-.relay-kpi.is-error { --relay-kpi-hue: var(--dsw-alias-state-error-primary); }
-.relay-kpi:hover { transform: translateY(-1px); box-shadow: 0 5px 16px color-mix(in srgb, var(--relay-kpi-hue, var(--dsw-alias-brand-primary)) 10%, transparent); }
-.relay-kpi-value { font-size: 21px; font-weight: 650; }
 
 .relay-card.is-attn { padding: 14px 16px; border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 38%, var(--dsw-alias-border-l2)); background: linear-gradient(135deg, color-mix(in srgb, var(--dsw-alias-state-warn-primary) 7%, var(--dsw-alias-bg-layer-1)), var(--dsw-alias-bg-layer-1) 58%); }
 .relay-card.is-attn .relay-card-title-text { color: var(--dsw-alias-state-warn-primary); }
@@ -1832,28 +1595,12 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .relay-split { grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); gap: 14px; }
 .relay-rail { top: 58px; max-height: calc(100vh - 86px); border-radius: 14px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 86%, transparent); backdrop-filter: blur(10px); }
 .relay-rail-tools { gap: 7px; }
-.relay-row { gap: 6px; padding: 9px 10px 10px 14px; border-radius: 10px; }
-.relay-row::before { left: 4px; width: 3px; border-radius: 3px; opacity: 0.75; }
-.relay-row:hover { background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 80%, transparent); }
-.relay-row.is-selected { border-color: color-mix(in srgb, var(--relay-hue) 32%, var(--dsw-alias-border-l2)); background: linear-gradient(135deg, color-mix(in srgb, var(--relay-hue) 8%, var(--dsw-alias-bg-layer-2)), var(--dsw-alias-bg-layer-2) 70%); box-shadow: 0 2px 8px color-mix(in srgb, var(--relay-hue) 8%, transparent); }
-.relay-row.is-selected::before { opacity: 1; }
-.relay-row-title { font-size: 12.8px; font-weight: 600; }
-.relay-row-where { color: var(--dsw-alias-label-tertiary); }
-.relay-row-progress .relay-bar { height: 5px; }
 
-.relay-detail-hero { padding: 16px; background: linear-gradient(135deg, color-mix(in srgb, var(--relay-hue) 10%, var(--dsw-alias-bg-layer-1)), var(--dsw-alias-bg-layer-1) 50%); border-color: color-mix(in srgb, var(--relay-hue) 24%, var(--dsw-alias-border-l2)); }
-.relay-detail-title { margin-bottom: 7px; font-size: 18px; font-weight: 650; line-height: 25px; letter-spacing: -0.01em; }
-.relay-objective { margin-top: 8px; color: var(--dsw-alias-label-secondary); font-size: 12.8px; line-height: 19px; }
 .relay-metas { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; margin-top: 12px; }
 .relay-meta { padding: 7px 10px; border-radius: 9px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 82%, transparent); transition: transform var(--relay-ease), background-color var(--relay-ease); }
 .relay-meta:hover { transform: translateY(-1px); background: var(--dsw-alias-bg-layer-2); }
 .relay-meta-value { font-size: 15px; font-weight: 650; }
 .relay-facts { margin-top: 12px; padding-top: 10px; border-top: 1px dashed color-mix(in srgb, var(--dsw-alias-border-l2) 85%, transparent); gap: 6px 12px; }
-.relay-detail-sections { position: sticky; top: 58px; z-index: 12; width: fit-content; max-width: 100%; padding: 3px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 11px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 88%, transparent); backdrop-filter: blur(10px); }
-.relay-detail-sections .relay-seg { padding: 1px; }
-.relay-detail-sections .relay-seg-btn { height: 28px; padding: 0 12px; }
-.relay-detail-sections .relay-seg-btn.is-on { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, var(--dsw-alias-bg-layer-2)); box-shadow: 0 1px 3px color-mix(in srgb, #000 8%, transparent); }
-.relay-detail-sections .relay-seg-count { color: var(--dsw-alias-label-secondary); }
 
 .relay-feature { align-items: start; column-gap: 10px; padding: 10px 10px; border-top: none; border-radius: 10px; transition: background-color var(--relay-ease), box-shadow var(--relay-ease); }
 .relay-feature:first-child { padding-top: 10px; }
@@ -1865,8 +1612,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .relay-feature-title { color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 550; line-height: 18px; }
 .relay-feature.is-done .relay-feature-title { color: var(--dsw-alias-label-secondary); font-weight: 500; }
 .relay-feature-tags { gap: 5px; }
-.relay-problems-card { border-left: 3px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-border-l2)); }
-.relay-problems-card .relay-launch-group { padding: 8px 0; }
 .relay-gate.is-warn, .relay-gate.is-error, .relay-gate.is-success { border-left-width: 3px; }
 
 .relay-btn { border-radius: 8px; transition: border-color var(--relay-ease), background-color var(--relay-ease), color var(--relay-ease), transform var(--relay-ease), box-shadow var(--relay-ease); }
@@ -1875,72 +1620,28 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .relay-btn.is-cta:hover:not(:disabled) { box-shadow: 0 4px 14px color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent); }
 .relay-input { border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 74%, var(--dsw-alias-bg-base)); transition: border-color var(--relay-ease), box-shadow var(--relay-ease); }
 .relay-input:focus { border-color: color-mix(in srgb, var(--dsw-alias-brand-primary) 55%, var(--dsw-alias-border-l2)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); outline: none; }
-.relay-danger-zone { margin-top: 4px; border-style: dashed; background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 3%, var(--dsw-alias-bg-layer-1)); }
 .relay-chip { border-radius: 6px; }
 
 @container relay (max-width: 900px) {
   .relay-split { grid-template-columns: minmax(230px, 270px) minmax(0, 1fr); gap: 12px; }
-  .relay-kpi-value { font-size: 19px; }
 }
 @container relay (max-width: 760px) {
   .relay-head { position: static; padding-top: 12px; }
   .relay-rail { position: static; max-height: 320px; }
-  .relay-detail-sections { position: static; }
   .relay-brand-sub { display: none; }
 }
 @container relay (max-width: 520px) {
   .relay-content { padding-left: 10px; padding-right: 10px; }
   .relay-card { padding: 12px; border-radius: 12px; }
-  .relay-detail-hero { padding: 13px; }
-  .relay-detail-title { font-size: 16px; }
-  .relay-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .relay-page .relay-kpi:first-child { grid-column: 1 / -1; }
   .relay-feature { grid-template-columns: 16px 40px minmax(0, 1fr); column-gap: 7px; padding: 9px 6px; }
   .relay-attn-row { grid-template-columns: minmax(0, 1fr) 14px; }
   .relay-attn-item .relay-attn-row { padding: 8px 4px; }
 }
-.relay-exec { --relay-exec-tone: var(--dsw-alias-brand-primary); display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 10px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--relay-exec-tone) 26%, var(--dsw-alias-border-l2)); border-radius: 11px; background: linear-gradient(135deg, color-mix(in srgb, var(--relay-exec-tone) 8%, var(--dsw-alias-bg-layer-2)), color-mix(in srgb, var(--dsw-alias-bg-layer-2) 92%, transparent)); }
-.relay-exec.is-success { --relay-exec-tone: var(--dsw-alias-state-success-primary); }
-.relay-exec.is-warn { --relay-exec-tone: var(--dsw-alias-state-warn-primary); }
-.relay-exec.is-error { --relay-exec-tone: var(--dsw-alias-state-error-primary); }
-.relay-exec.is-muted { --relay-exec-tone: var(--dsw-alias-label-tertiary); }
-.relay-exec-main { flex: 1 1 240px; display: flex; align-items: center; gap: 10px; min-width: 0; }
-.relay-exec-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--relay-exec-tone); box-shadow: 0 0 0 4px color-mix(in srgb, var(--relay-exec-tone) 16%, transparent); }
-.relay-exec.is-success .relay-exec-dot, .relay-exec.is-brand .relay-exec-dot { animation: relay-exec-pulse 2s ease-out infinite; }
 @keyframes relay-exec-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--relay-exec-tone) 34%, transparent); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .relay-exec-dot { animation: none !important; } }
-.relay-exec-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.relay-exec-title { color: var(--relay-exec-tone); font-size: 13px; font-weight: 650; line-height: 18px; }
-.relay-exec-hint { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 16px; overflow-wrap: anywhere; }
-.relay-exec-side { flex: 0 1 230px; min-width: 160px; display: flex; flex-direction: column; gap: 6px; }
-.relay-exec-progress-top { display: flex; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; }
-.relay-exec-side .relay-bar { height: 6px; }
-.relay-exec-side .relay-bar-fill { background: var(--relay-exec-tone); }
-@container relay (max-width: 520px) {
-  .relay-exec { padding: 9px 10px; gap: 8px 12px; }
-  .relay-exec-side { flex: 1 1 100%; }
-}
 [data-relay-card] { scroll-margin-top: 100px; }
 [data-relay-card]:empty { display: none; }
-.relay-quick-bar { position: sticky; top: 58px; z-index: 14; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; padding: 7px 9px; border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, var(--dsw-alias-border-l2)); border-radius: 11px; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent); backdrop-filter: blur(12px); box-shadow: 0 2px 10px color-mix(in srgb, #000 7%, transparent); }
-.relay-quick-label { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11.5px; font-weight: 650; white-space: nowrap; }
-.relay-quick-list { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.relay-quick-btn { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary) 32%, var(--dsw-alias-border-l2)); border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-warn-primary); font: inherit; font-size: 11.5px; font-weight: 600; line-height: 22px; white-space: nowrap; cursor: pointer; transition: transform var(--relay-ease), background-color var(--relay-ease); }
-.relay-quick-btn.is-error { border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 36%, var(--dsw-alias-border-l2)); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, var(--dsw-alias-bg-layer-1)); color: var(--dsw-alias-state-error-primary); }
-.relay-quick-btn:hover { transform: translateY(-1px); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, var(--dsw-alias-bg-layer-1)); }
-.relay-quick-btn.is-error:hover { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 13%, var(--dsw-alias-bg-layer-1)); }
-.relay-detail.has-quick .relay-detail-sections { top: 104px; }
-.relay-fold { padding: 0; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, var(--dsw-alias-bg-layer-2)); }
-.relay-fold-summary { display: flex; align-items: center; gap: 8px; padding: 11px 14px; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: 18px; list-style: none; cursor: pointer; user-select: none; }
-.relay-fold-summary::-webkit-details-marker { display: none; }
-.relay-fold-summary::before { content: '▸'; flex: none; color: var(--dsw-alias-label-tertiary); font-size: 11px; transition: transform var(--relay-ease); }
-.relay-fold[open] > .relay-fold-summary::before { transform: rotate(90deg); }
-.relay-fold[open] > .relay-fold-summary { border-bottom: 1px solid var(--dsw-alias-border-l1); }
-.relay-fold > .relay-card { margin: 0; padding: 12px 14px; border: none; border-radius: 0; background: transparent; box-shadow: none; }
-.relay-fold > .relay-card + .relay-card { border-top: 1px dashed var(--dsw-alias-border-l2); }
 @container relay (max-width: 760px) {
-  .relay-quick-bar { position: static; }
-  .relay-detail.has-quick .relay-detail-sections { top: auto; }
   [data-relay-card] { scroll-margin-top: 12px; }
 }
 `
@@ -2029,6 +1730,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpCommandsWhy": "插件会在会话之外执行它们，用退出码判定对应功能是否做完。命令能读写你的文件、运行测试。",
           "rpWorkDir": "工作目录",
           "rpApproveN": "批准这 {n} 条",
+          "rpApproveTrustedN": "批准这 {n} 条并信任",
           "rpViewEach": "逐条看",
           "rpCommandsRemembered": "批准的命令会被记住，换命令需要重新批准",
           "rpTrustSummary": "高级：在本任务内信任这组命令",
@@ -2065,7 +1767,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOverturnModalSub": "告诉链头应该怎么做。它会收到你的新做法，并在后续实现与功能复查里落实。",
           "rpOverturnNote": "你的做法（必填）",
           "rpOverturnPlaceholder": "例如：保留 v1 回调兼容层，至少覆盖旧版 iOS 客户端。",
-          "rpOverturnNoteLegacy": "推翻说明",
           "rpTagLaunch": "确认启动方案",
           "rpLaunchQuestion": "启动方案已就绪：{n} 组，启动吗？",
           "rpLaunchWhy": "主会话把需求拆成了可并行的组。打开方案可以调整分组与隔离方式，再确认启动。",
@@ -2079,6 +1780,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagBlocker": "只有你能做",
           "rpBlockerQuestion": "这件事只有你能做",
           "rpBlockerWho": "需要你：{who}",
+          "rpBlockerWhoHuman": "需要你：会话要等人处理后才能继续。",
+          "rpBlockerWhoModel": "由会话自己去处理这件事。",
+          "rpIdleWorker": "工作会话 {id} 空闲且没有阻塞，手上还有 {features} 没做完。插件会在停滞时限后叫醒它，也可以现在让它继续。",
           "rpTagWorker": "后台会话等你",
           "rpWorkerQuestion": "后台会话「{id}」卡住了",
           "rpWorkerSummary": "后台会话卡住了",
@@ -2096,6 +1800,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpStatFeatures": "{done} / {total} 功能通过",
           "rpStatNoReview": "未经独立评审",
           "rpStatReview": "独立评审 · 第 {n} 轮通过",
+          "rpStatReviewLimit": "独立评审 · 第 {n} 轮仍没通过（到上限）",
           "rpStatPartial": "{n} 项部分验证",
           "rpPartialCount": "{n} 项为部分验证",
           "rpTagWriteFault": "写盘失败",
@@ -2149,7 +1854,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpDecisionApproval": "会话在等你批准",
           "rpDecisionQuestion": "会话在等你回答",
           "rpSession": "会话",
-          "rpGoSessionLegacy": "打开会话",
           "rpNativeApprovalNote": "在会话里完成原生审批或回答；面板只做提醒",
           "rpNoVerifyYet": "还没有登记验证命令；会话标记通过时可以补一条。",
           "rpFirstRunNeedsApproval": "第一次运行前需要你在待办里批准；命令在会话沙箱之外执行。",
@@ -2257,8 +1961,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRejectedChain": "已驳回并退回修改，评审轮数清零",
           "rpHandoffModalTitle": "立即交接一次？",
           "rpHandoffModalSub": "当前会话会先收尾，插件会开一个干净的新会话并把交接说明投递过去。",
-          "rpHandoffModalOld": "立即交接",
-          "rpPauseCancelsReview": "暂停评审中的链会取消这轮评审，并回到进行中",
+          "rpPauseCancelsReview": "暂停评审中的链会取消这轮评审；恢复后重新评审",
+          "rpPauseReviewTitle": "暂停会取消正在跑的评审",
+          "rpPauseReviewCancels": "这轮评审会停下作废，评审会话退出；作废的这轮不计入评审失败轮数。",
+          "rpPauseReviewReopens": "按「恢复」后会重新开一轮评审，不用链头再提交结束。",
+          "rpPausedReviewNotice": "已暂停，评审已取消；恢复后重新评审",
           "rpAcceptModalTitle": "确认完成「{title}」？",
           "rpAcceptModalSub": "你将要确认的：",
           "rpAcceptModalFeatures": "{done} / {total} 项功能通过",
@@ -2278,7 +1985,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpWaiveReason": "豁免理由（必填）",
           "rpWaivePlaceholder": "例如：CI 外部服务今天不可用，失败与本次改动无关。",
           "rpWaivedOnce": "整体校验已豁免一次",
-          "rpWaiveOnceLegacy": "豁免整体校验",
           "rpHumanConfirm": "人工确认",
           "rpGateDone": "功能完成",
           "rpGateReview": "独立评审",
@@ -2295,6 +2001,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpVerifyFailedShort": "未通过",
           "rpFinalNotSettled": "尚未完成",
           "rpFinalPassedDesc": "评审通过后重跑全部验证命令与整体校验。",
+          "rpFinalRerunDesc": "交付前重跑了全部验证命令与整体校验。",
           "rpFinalAfterReview": "等独立评审通过后再开始，避免审出来的问题还要多跑一遍复验。",
           "rpFinalLater": "所有功能通过并进入收尾后才会开始；评审通过后重跑全部验证命令与整体校验。",
           "rpFinalNotSettledDesc": "评审已通过，最终复验尚未全部通过或仍在进行；失败的功能会被重开，整体校验失败可以申请豁免一次。",
@@ -2304,14 +2011,16 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpConfirmWarning": "确认后这条链完成，链头会话停止，不能撤回；驳回会退回给链头会话并清零评审轮数。",
           "rpAcceptedByHuman": "由你验收确认；确认后链变为已完成，链头会话停止。",
           "rpAcceptedStrip": "已完成验收 · 链头会话已停止 · 验收档案保留可复查",
+          "rpDoneNoHuman": "没有经过人工确认就完成了：收尾通过时设置里不要求人工确认。",
+          "rpDoneNoHumanStrip": "已完成 · 链头会话已停止 · 档案保留可复查",
           "rpAcceptanceSub": "功能全部通过后进入独立评审，评审通过后再做最终复验，最后由你确认。",
           "rpAcceptanceDoneSub": "这条链已经验收完成；交付档案保留可复查。",
           "rpAcceptanceAwaitSub": "所有功能已通过，独立评审与最终复验已通过。确认后这条链完成，链头会话停止。",
+          "rpAcceptanceAwaitSubUnreviewed": "所有功能已通过，最终复验已通过；{review}。确认后这条链完成，链头会话停止。",
           "rpAcceptanceReviewSub": "独立评审正在进行；通过后插件会重跑全部验证命令与整体校验。",
           "rpAcceptanceReviewFailSub": "独立评审没有给出结论，链已暂停；可以重新评审。",
           "rpStatusOfAcceptance": "当前状态",
           "rpNeedKnow": "需要你知道的情况",
-          "rpViewLegacy": "查看",
           "rpNoRisks": "没有需要特别说明的未验证部分或风险。",
           "rpVerifySettings": "验证设置（高级）",
           "rpVerifyLocked": "评审中、待验收、已完成或失败时不能修改验证命令。",
@@ -2514,6 +2223,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_review_parts_resumed": "分项评审已恢复",
           "rpAudit_review_requested": "请求评审",
           "rpAudit_review_restarted": "重启评审",
+          "rpAudit_review_cancelled": "评审被暂停取消",
           "rpAudit_review_resumed": "评审已恢复",
           "rpAudit_review_skipped": "跳过评审",
           "rpAudit_review_started": "评审开始",
@@ -2524,7 +2234,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_rulings_set": "设置常设裁定",
           "rpAudit_session_model": "切换模型",
           "rpAudit_session_note": "给会话留言",
-          "rpAudit_session_permission_denied": "权限预设被拒",
+          "rpAudit_session_permission_denied": "宿主拒绝的操作",
           "rpAudit_sources_absent": "来源文档缺失",
           "rpAudit_sources_absent_confirmed": "确认来源缺失",
           "rpAudit_sources_confirmed": "确认来源基线",
@@ -2572,8 +2282,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTrashNote": "永久删除会移除链目录与记录，无法找回；正在运行会话的链要先暂停并等会话停下，才能删除。",
           "rpTrashProgress": "删除时已通过",
           "rpDeletedAt": "删除",
-          "rpSessionLegacy": "会话",
-          "rpVerifyFullLegacy": "整体校验",
           "rpWaitApproval": "等你批准 {n} 条验证命令",
           "rpWaitCoverage": "{n} 项只验证了一部分，等你确认接受",
           "rpOpenChain": "打开这条链",
@@ -2677,6 +2385,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpCommandsWhy": "The plugin runs them outside the session and uses the exit code to decide whether a feature is done. Commands can read and write your files and run tests.",
           "rpWorkDir": "Working directory",
           "rpApproveN": "Approve {n}",
+          "rpApproveTrustedN": "Approve {n} as trusted",
           "rpViewEach": "Inspect each",
           "rpCommandsRemembered": "Approved commands are remembered; changing a command needs a new approval",
           "rpTrustSummary": "Advanced: trust this set of commands for this chain",
@@ -2726,6 +2435,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagBlocker": "Only you can do this",
           "rpBlockerQuestion": "This one needs you",
           "rpBlockerWho": "You need to: {who}",
+          "rpBlockerWhoHuman": "Needs you: the session cannot go on until a person acts on this.",
+          "rpBlockerWhoModel": "The session itself is to act on this.",
+          "rpIdleWorker": "Worker {id} is idle with no blocker and still holds {features}. The plugin wakes it after the stall time; you can wake it now.",
           "rpTagWorker": "Worker waiting",
           "rpWorkerQuestion": "Background session “{id}” is stuck",
           "rpWorkerSummary": "A background session is stuck",
@@ -2743,6 +2455,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpStatFeatures": "{done} / {total} features passed",
           "rpStatNoReview": "no independent review",
           "rpStatReview": "review round {n} passed",
+          "rpStatReviewLimit": "review round {n} did not pass (limit reached)",
           "rpStatPartial": "{n} partial coverage",
           "rpPartialCount": "{n} partial coverage",
           "rpTagWriteFault": "Write failed",
@@ -2903,7 +2616,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRejectedChain": "Rejected and sent back; review rounds reset",
           "rpHandoffModalTitle": "Hand off now?",
           "rpHandoffModalSub": "The current session wraps up first; the plugin opens a fresh session and delivers the handoff brief to it.",
-          "rpPauseCancelsReview": "Pausing a reviewing chain cancels this review round and resumes it as active work",
+          "rpPauseCancelsReview": "Pausing a reviewing chain cancels this review round; it is reviewed again on resume",
+          "rpPauseReviewTitle": "Pausing cancels the running review",
+          "rpPauseReviewCancels": "This review round stops and is dropped, and its reviewer session ends; the dropped round does not count as a failed one.",
+          "rpPauseReviewReopens": "Resume opens a new review round; the head does not need to finish again.",
+          "rpPausedReviewNotice": "Paused; the review was cancelled and runs again on resume",
           "rpAcceptModalTitle": "Confirm “{title}” as done?",
           "rpAcceptModalSub": "What you are confirming:",
           "rpAcceptModalFeatures": "{done} / {total} features passed",
@@ -2939,6 +2656,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpVerifyFailedShort": "failed",
           "rpFinalNotSettled": "not settled",
           "rpFinalPassedDesc": "All verify commands and full verification were re-run after the review passed.",
+          "rpFinalRerunDesc": "All verify commands and full verification were re-run before delivery.",
           "rpFinalAfterReview": "Starts after the independent review passes, so findings do not cost an extra run.",
           "rpFinalLater": "Starts once every feature passes and the chain is finishing: review first, then all verify commands and full verification.",
           "rpFinalNotSettledDesc": "Review passed but the final run has not fully passed or is still going; failed features reopen and a failing full verification can be waived once.",
@@ -2948,9 +2666,12 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpConfirmWarning": "The chain becomes done and the head stops; this cannot be withdrawn. Rejecting sends it back to the head and resets review rounds.",
           "rpAcceptedByHuman": "Accepted by you; the chain is done and the head session stopped.",
           "rpAcceptedStrip": "Accepted · head session stopped · delivery record stays reviewable",
+          "rpDoneNoHuman": "Done without a human confirmation: the settings did not ask for one when the finish passed.",
+          "rpDoneNoHumanStrip": "Done · head session stopped · delivery record stays reviewable",
           "rpAcceptanceSub": "When every feature passes, the independent review runs, then the final verification, and finally you confirm.",
           "rpAcceptanceDoneSub": "This chain was accepted; its delivery record stays available.",
           "rpAcceptanceAwaitSub": "Every feature passed, the independent review passed and the final run passed. Confirming finishes the chain and stops the head.",
+          "rpAcceptanceAwaitSubUnreviewed": "Every feature passed and the final run passed; {review}. Confirming finishes the chain and stops the head.",
           "rpAcceptanceReviewSub": "The independent review is running; when it passes, all verify commands and full verification run again.",
           "rpAcceptanceReviewFailSub": "The independent review gave no verdict and the chain is paused; you can run it again.",
           "rpStatusOfAcceptance": "current state",
@@ -3157,6 +2878,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_review_parts_resumed": "Review parts resumed",
           "rpAudit_review_requested": "Review requested",
           "rpAudit_review_restarted": "Review restarted",
+          "rpAudit_review_cancelled": "Review cancelled by a pause",
           "rpAudit_review_resumed": "Review resumed",
           "rpAudit_review_skipped": "Review skipped",
           "rpAudit_review_started": "Review started",
@@ -3167,7 +2889,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_rulings_set": "Standing rulings set",
           "rpAudit_session_model": "Model switched",
           "rpAudit_session_note": "Note left for session",
-          "rpAudit_session_permission_denied": "Permission preset denied",
+          "rpAudit_session_permission_denied": "Tool call refused by the host",
           "rpAudit_sources_absent": "Source documents missing",
           "rpAudit_sources_absent_confirmed": "Missing sources confirmed",
           "rpAudit_sources_confirmed": "Source baseline confirmed",
@@ -3247,47 +2969,42 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 
 
 .rp-app {
-  /* Dark palette mirrors DSH's own dark theme: neutral charcoal surfaces and translucent
-     borders, near-white primary actions with dark ink, blue kept as a foreground accent,
-     and state fills tinted from their own foreground (same recipe as DSH Tag tokens). */
-  color-scheme: dark;
-  /* DSH dark neutrals: bluish-950 / 900 / 875 / 850 / 800 */
-  --bg: #151517;
-  --rail: #1b1b1c;
-  --surface: #232324;
-  --surface-2: #2c2c2e;
-  --surface-3: #353638;
-  /* DSH dark borders: border-l2 / border-l4 (white at low alpha) */
-  --border: rgba(255, 255, 255, .12);
-  --border-2: rgba(255, 255, 255, .2);
-  /* DSH dark labels: bluish-50 / 300 / 400 */
-  --text: #f9fafb;
-  --text-2: #cfd3d6;
-  --text-3: #adb2b8;
-  /* DSH dark accent: deepseek-400; primary actions use brand-primary bluish-50 with dark ink. */
-  --accent: #7aaaff;
-  --accent-hover: #b7c8fe;
-  --accent-strong: #f9fafb;
-  --accent-strong-hover: #ebeef2;
-  --on-primary: #0f1115;
+  /* M46: the palette is the host's. Every color below is derived from DSH's --dsw-alias-* tokens, which the host
+     switches between its light and dark themes (body[data-ds-dark-theme]), and color-scheme is inherited from the host
+     (html { color-scheme }), so the panel follows whichever theme the person picked. Raised surfaces step from the layer
+     towards the label color, so they lift in both themes. */
+  --bg: var(--dsw-alias-bg-base);
+  --rail: color-mix(in srgb, var(--dsw-alias-label-primary) 3%, var(--dsw-alias-bg-base));
+  --surface: var(--dsw-alias-bg-layer-1);
+  --surface-2: color-mix(in srgb, var(--dsw-alias-label-primary) 5%, var(--dsw-alias-bg-layer-1));
+  --surface-3: color-mix(in srgb, var(--dsw-alias-label-primary) 9%, var(--dsw-alias-bg-layer-1));
+  --border: var(--dsw-alias-border-l2);
+  --border-2: var(--dsw-alias-border-l4);
+  --text: var(--dsw-alias-label-primary);
+  --text-2: var(--dsw-alias-label-secondary);
+  --text-3: var(--dsw-alias-label-tertiary);
+  --accent: var(--dsw-alias-link);
+  --accent-hover: color-mix(in srgb, var(--accent) 70%, var(--dsw-alias-label-primary));
+  --accent-strong: var(--dsw-alias-button-primary-fill);
+  --accent-strong-hover: var(--dsw-alias-button-primary-hover);
+  --on-primary: var(--dsw-alias-label-primary-foreground);
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
   --accent-border: color-mix(in srgb, var(--accent) 30%, transparent);
-  /* DSH dark states: green-500, amber-500, red-400, violet-400. Red text is lifted from
-     red-400 (#f25a5a) to keep 4.5:1 on its own 10% tint over the surface. */
-  --green: #22c55e;
-  --green-strong: #22c55e;
-  --green-strong-hover: #4ed17e;
+  /* State colors: the host's state tokens. Red text is lifted towards the label color to keep 4.5:1 on its own tint. */
+  --green: var(--dsw-alias-state-success-primary);
+  --green-strong: var(--dsw-alias-state-success-primary);
+  --green-strong-hover: var(--dsw-alias-state-success-secondary);
   --green-soft: color-mix(in srgb, var(--green-strong) 10%, transparent);
   --green-border: color-mix(in srgb, var(--green-strong) 30%, transparent);
-  --amber: #f59e0b;
+  --amber: var(--dsw-alias-state-warn-primary);
   --amber-soft: color-mix(in srgb, var(--amber) 12%, transparent);
   --amber-border: color-mix(in srgb, var(--amber) 30%, transparent);
-  --red: #ff7676;
-  --red-strong: #f25a5a;
-  --red-strong-hover: #f76c6c;
+  --red: color-mix(in srgb, var(--dsw-alias-state-error-primary) 80%, var(--dsw-alias-label-primary));
+  --red-strong: var(--dsw-alias-state-error-primary);
+  --red-strong-hover: color-mix(in srgb, var(--red-strong) 88%, var(--dsw-alias-label-primary));
   --red-soft: color-mix(in srgb, var(--red-strong) 10%, transparent);
   --red-border: color-mix(in srgb, var(--red-strong) 30%, transparent);
-  --violet: #a78bfa;
+  --violet: var(--dsw-alias-state-done-primary);
   --violet-soft: color-mix(in srgb, var(--violet) 10%, transparent);
   --violet-border: color-mix(in srgb, var(--violet) 30%, transparent);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
@@ -3295,29 +3012,25 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
   --radius: 12px;
   --font: var(--dsw-font-family, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   --mono: var(--dsw-font-family-mono, "Cascadia Code", "JetBrains Mono", Consolas, monospace);
-  /* Legacy cards embedded in the panel (launch editor, tamper diff, verify settings, docs, audit)
-     inherit these overrides, so they follow the same dark palette. */
-  --dsw-alias-bg-base: var(--bg);
-  --dsw-alias-bg-layer-1: var(--surface);
-  --dsw-alias-bg-layer-2: var(--surface-2);
-  --dsw-alias-bg-layer-3: var(--surface-3);
-  --dsw-alias-bg-elevated: var(--surface-2);
-  --dsw-alias-label-primary: var(--text);
-  --dsw-alias-label-secondary: var(--text-2);
+}
+/* The light theme's tertiary label, link, green and amber are made for large or decorative marks and read below 4.5:1 as
+   small text on white; as text they are deepened towards the label color. */
+body:not([data-ds-dark-theme]) .rp-app {
+  --text-3: color-mix(in srgb, var(--dsw-alias-label-tertiary) 75%, var(--dsw-alias-label-primary));
+  --accent: color-mix(in srgb, var(--dsw-alias-link) 80%, var(--dsw-alias-label-primary));
+  --green: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-label-primary));
+  --amber: color-mix(in srgb, var(--dsw-alias-state-warn-label) 55%, var(--dsw-alias-label-primary));
+}
+/* The older relay-* cards inside the panel color their text with those host tokens directly; inside the panel they get
+   the deepened values (set on the descendants, where the panel variables are already resolved, so nothing refers back
+   to itself). */
+body:not([data-ds-dark-theme]) .rp-app * {
   --dsw-alias-label-tertiary: var(--text-3);
-  --dsw-alias-label-primary-foreground: var(--on-primary);
-  --dsw-alias-border-l1: rgba(255, 255, 255, .06);
-  --dsw-alias-border-l2: var(--border);
-  --dsw-alias-border-l3: rgba(255, 255, 255, .16);
-  --dsw-alias-border-l4: var(--border-2);
-  --dsw-alias-brand-primary: var(--text);
+  --dsw-alias-link: var(--accent);
+  --dsw-alias-state-business-primary: var(--accent);
   --dsw-alias-state-success-primary: var(--green);
   --dsw-alias-state-warn-primary: var(--amber);
   --dsw-alias-state-error-primary: var(--red);
-  --dsw-alias-state-business-primary: var(--accent);
-  --dsw-alias-button-primary-fill: var(--accent-strong);
-  --dsw-alias-button-primary-hover: var(--accent-strong-hover);
-  --dsw-alias-interactive-bg-hover: var(--surface-3);
 }
 .rp-app { position: relative; display: flex; height: 100%; min-height: 0; overflow: hidden; container: rp / inline-size; }
 .rp-shell { display: flex; width: 100%; height: 100%; min-height: 0; overflow: hidden; }
@@ -3952,7 +3665,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-set-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
 .rp-switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: none; }
 .rp-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-.rp-switch span { position: absolute; inset: 0; background: rgba(255, 255, 255, .16); border-radius: 999px; transition: background .15s; cursor: pointer; }
+.rp-switch span { position: absolute; inset: 0; background: var(--border-2); border-radius: 999px; transition: background .15s; cursor: pointer; }
 .rp-switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: var(--text-3); border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.35); transition: transform .15s; }
 .rp-switch input:checked + span { background: var(--accent-strong); box-shadow: none; }
 .rp-switch input:checked + span::after { transform: translateX(14px); background: var(--on-primary); }
@@ -4019,6 +3732,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
   .rp-fcoverage { width: 96px; }
   .rp-fowner { display: none; }
   .rp-records-layout { flex-direction: column; }
+  .rp-records-content { width: 100%; }
   .rp-records-nav { position: static; width: 100%; flex-direction: row; flex-wrap: wrap; }
   .rp-rec-group { width: 100%; padding-top: 4px; }
   .rp-ws-title { font-size: 18px; }
@@ -4074,13 +3788,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
     return {
       inject: ['connection', 'slots', 'locale', 'layout', 'uiWorkspace', 'remote'],
       apply(ctx) {
-        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS }
-        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN }
+        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS, ...CONFIG_STRINGS }
+        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN, ...CONFIG_STRINGS_EN }
         /** Locale lookup when the service accepted the namespace; null otherwise. */
         let lookup = null
         try {
           if (typeof ctx.locale?.register === 'function') {
-            ctx.locale.register('relay', { zh: ALL_STRINGS, en: ALL_STRINGS_EN })
+            // L20: the host throws on a second register of the same namespace; the effect
+            // unregisters on disable so re-enabling without a page reload registers again.
+            ctx.effect(() => ctx.locale.register('relay', { zh: ALL_STRINGS, en: ALL_STRINGS_EN }), 'relay: locale dictionaries')
             if (typeof ctx.locale?.bind === 'function') {
               const bound = ctx.locale.bind('relay')
               if (typeof bound === 'function') lookup = bound
@@ -4142,7 +3858,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          */
         const call = (endpoint, args) => ctx.connection.rpc.call('/api', endpoint, { args: args ?? {} })
           .then((result) => {
-            if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+            // L13 panel-20: the plugin's own refusals (a bare code, lib/chain-store.js RelayError) say why in their
+            // message; a Host failure keeps its namespaced code (gateway/…, remote-access/…).
+            if (!result.ok) throw new Error(result.error.details?.source === 'longtask-relay' || !String(result.error.code).includes('/') ? result.error.message : `${result.error.code}: ${result.error.message}`)
             return result.value
           })
 
@@ -4151,6 +3869,80 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** Message of a caught failure. */
         const messageOf = failure => (failure instanceof Error ? failure.message : String(failure))
+
+        /**
+         * M47: the panel's one poller. Every view that keeps data fresh subscribes a job with its period; one timer runs
+         * the jobs that are due, and only while the page is visible: a hidden tab stops it, and showing the tab again runs
+         * every job at once.
+         */
+        const rpPoll = { jobs: new Set(), timer: null, watching: false }
+        const rpVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+        const rpRunJob = (entry) => {
+          entry.ticks = 0
+          try { entry.job() } catch { /* one failing view does not stop the others */ }
+        }
+        function rpPollSync() {
+          const want = rpPoll.jobs.size > 0 && rpVisible()
+          if (want && rpPoll.timer === null) {
+            rpPoll.timer = setInterval(() => {
+              if (!rpVisible()) { rpPollSync(); return }
+              // A job runs every `every` ticks of POLL_MS.
+              for (const entry of rpPoll.jobs) {
+                entry.ticks += 1
+                if (entry.ticks >= entry.every) rpRunJob(entry)
+              }
+            }, POLL_MS)
+          } else if (!want && rpPoll.timer !== null) {
+            clearInterval(rpPoll.timer)
+            rpPoll.timer = null
+          }
+        }
+        /**
+         * Run `job` now and then every `periodMs` while the page is visible.
+         * @returns {() => void} unsubscribe.
+         */
+        function rpSubscribe(job, periodMs = POLL_MS) {
+          if (!rpPoll.watching && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            rpPoll.watching = true
+            document.addEventListener('visibilitychange', () => {
+              rpPollSync()
+              if (rpVisible()) for (const entry of rpPoll.jobs) rpRunJob(entry)
+            })
+          }
+          const entry = { job, every: Math.max(1, Math.round(periodMs / POLL_MS)), ticks: 0 }
+          rpPoll.jobs.add(entry)
+          if (rpVisible()) rpRunJob(entry)
+          rpPollSync()
+          return () => {
+            rpPoll.jobs.delete(entry)
+            rpPollSync()
+          }
+        }
+
+        /**
+         * M47: read through the one poller's cache. Reads that are the same call share one request while it runs. The
+         * Host's revisioned reads (listChains, chainDetail, sessionView) get the revision of the last answer back: while
+         * nothing changed the Host answers `{ unchanged: true }` without the content, and the caller gets the very
+         * object it had (React keeps the page as it is).
+         */
+        const rpReads = { inflight: new Map(), revisions: new Map() }
+        const RP_REVISIONED = new Set(['relay/listChains', 'relay/chainDetail', 'relay/sessionView'])
+        function rpRead(endpoint, args = {}, { share = true } = {}) {
+          const key = `${endpoint} ${JSON.stringify(args)}`
+          // A read after an action (share false) must not take an answer asked for before the action.
+          const running = share ? rpReads.inflight.get(key) : undefined
+          if (running !== undefined) return running
+          const kept = RP_REVISIONED.has(endpoint) ? rpReads.revisions.get(key) : undefined
+          const read = call(endpoint, kept === undefined ? args : { ...args, since: kept.revision })
+            .then((answer) => {
+              if (kept !== undefined && answer?.unchanged === true && answer.revision === kept.revision) return kept.value
+              if (RP_REVISIONED.has(endpoint) && typeof answer?.revision === 'string') rpReads.revisions.set(key, { revision: answer.revision, value: answer })
+              return answer
+            })
+            .finally(() => { rpReads.inflight.delete(key) })
+          rpReads.inflight.set(key, read)
+          return read
+        }
 
         /**
          * Open this bundle's page in the Plugins panel.
@@ -4240,7 +4032,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const pct = ratio => Math.round((Number.isFinite(ratio) ? ratio : 0) * 100)
 
         /** Colour tone for a context ratio, against the supervisor's lines. */
-        const toneOf = ratio => (ratio >= thresholds.handoff ? 'error' : ratio >= thresholds.wrapup ? 'warn' : 'success')
+        const toneOf = (ratio, lines = thresholds) => (ratio >= lines.handoff ? 'error' : ratio >= lines.wrapup ? 'warn' : 'success')
+
+        /** P37: a session's own lines as the plugin computed them (under the host's compaction line), else the configured ones. */
+        const linesOf = session => (typeof session?.wrapupRatio === 'number' && typeof session?.handoffRatio === 'number'
+          ? { wrapup: session.wrapupRatio, handoff: session.handoffRatio }
+          : thresholds)
 
         /** A session id short enough for a row; the full id stays in `title`. */
         const shortId = (id) => {
@@ -4405,65 +4202,59 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
         }
 
-        /** The session id a remote-event handler runs for, when resolvable. */
-        function scopeSessionId(scope) {
-          try {
-            return ctx.get('sessions')?.scopeOf?.(scope) ?? null
-          } catch {
-            return null
+        /** One host pending interaction (approval, question, plan review) as a panel decision entry. */
+        function decisionOf(interaction) {
+          if (interaction?.kind === 'approval') {
+            const shown = interaction.displayReason
+            const active = ctx.locale?.getSnapshot?.()?.active
+            const localized = shown !== null && typeof shown === 'object' ? (shown[active] ?? shown.en) : shown
+            return {
+              key: interaction.key,
+              kind: 'approval',
+              sessionId: interaction.sessionId,
+              title: String(localized ?? interaction.reason ?? interaction.toolName ?? ''),
+              detail: interaction.toolName ?? '',
+            }
+          }
+          const questions = Array.isArray(interaction?.questions) ? interaction.questions : []
+          const first = questions[0]
+          return {
+            key: interaction.key,
+            kind: 'question',
+            sessionId: interaction.sessionId,
+            title: first === undefined ? t('attnQuestion') : String(first.question ?? first.title ?? ''),
+            detail: questions.length > 1 ? `${questions.length} ${t('questions')}` : '',
           }
         }
 
         /**
-         * Track approval and question requests for every session.
-         * `next()` delegates to the built-in answerer, so this never takes
-         * the decision away from the composer; the entry drops when it settles.
+         * L20: read the host's own list of pending approvals and questions
+         * (uiSession.pendingInteractions, one per session: the one its composer answers)
+         * instead of intercepting the request events. The subscription lives in an
+         * injecting scope, so disabling the plugin drops it and re-enabling subscribes again.
          */
         function watchDecisions() {
-          let remote
-          try {
-            remote = ctx.get('remote')
-          } catch {
-            return
-          }
-          if (remote === undefined || typeof remote.$on !== 'function') return
-
-          const track = (key, entry, next) => {
-            pendingDecisions.set(key, entry)
-            publishDecisions()
-            const settled = typeof next === 'function' ? next() : undefined
-            const drop = () => {
-              if (pendingDecisions.delete(key)) publishDecisions()
-            }
-            if (settled !== undefined && typeof settled.finally === 'function') settled.finally(drop)
-            else drop()
-            return settled
-          }
-
-          remote.$on('approval/request', function (request, next) {
-            const sessionId = scopeSessionId(this)
-            const key = `approval:${sessionId ?? 'unknown'}:${request?.callId ?? Math.random().toString(36).slice(2)}`
-            return track(key, {
-              key,
-              kind: 'approval',
-              sessionId,
-              title: request?.displayReason ?? request?.reason ?? request?.toolName ?? '',
-              detail: request?.toolName ?? '',
-            }, next)
-          })
-
-          remote.$on('user-questions/request', function (request, next) {
-            const sessionId = scopeSessionId(this)
-            const questions = Array.isArray(request?.questions) ? request.questions : []
-            const key = `question:${sessionId ?? 'unknown'}:${Date.now().toString(36)}`
-            const first = questions[0]
-            return track(key, {
-              key,
-              kind: 'question',
-              sessionId,
-              title: first === undefined ? t('attnQuestion') : String(first.question ?? first.title ?? ''),
-              detail: questions.length > 1 ? `${questions.length} ${t('questions')}` : '',
-            }, next)
+          if (typeof ctx.inject !== 'function') return
+          ctx.inject(['uiSession'], (scope) => {
+            scope.effect(() => {
+              const source = scope.uiSession?.pendingInteractions
+              if (source === undefined || typeof source.subscribe !== 'function') return () => {}
+              const sync = () => {
+                pendingDecisions.clear()
+                for (const interaction of source.getSnapshot().values()) {
+                  const entry = decisionOf(interaction)
+                  pendingDecisions.set(entry.key, entry)
+                }
+                publishDecisions()
+              }
+              const stop = source.subscribe(sync)
+              sync()
+              return () => {
+                stop()
+                pendingDecisions.clear()
+                publishDecisions()
+              }
+            }, 'relay: pending decisions')
           })
         }
 
@@ -4480,33 +4271,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Count the same "needs your attention" items the panel lists: pending
-         * approvals/questions plus per-chain waits (blockers, command approvals,
-         * proposals, confirmations, worker blockers, errors). Kept in step with
-         * the attention list in RelayPage.
+         * H18, M36: the badge counts the cards the panel lists (rpBuildItems over the host's inbox), not a count of its own:
+         * the same list Feishu and the webhook tell. Information cards (a write fault) are not counted.
          */
-        function attentionCountOf(chains, decisions) {
-          let count = decisions.length
-          for (const chain of chains) {
-            if (chain.launchPending === true) count += 1
-            if (chain.blocker !== null && chain.blocker !== undefined) count += 1
-            if (chain.tamper !== null && chain.tamper !== undefined) count += 1
-            if (chain.pausedBy === 'review-failed') count += 1
-            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) count += 1
-            if (chain.status === 'awaiting_acceptance') count += 1
-            if ((chain.commandsPending ?? 0) > 0) count += 1
-            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('coverage')) count += 1
-            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('merge')) count += 1
-            if (chain.sourcesView?.needsConfirm != null) count += 1
-            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) count += 1
-            if (chain.noBaselinePending !== null && chain.noBaselinePending !== undefined) count += 1
-            if (chain.originGapsPending !== null && chain.originGapsPending !== undefined) count += 1
-            for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
-              if ((chain[field] ?? 0) > 0) count += 1
-            }
-            if (Array.isArray(chain.sessionsDetail)) count += chain.sessionsDetail.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
-          }
-          return count
+        function attentionCountOf(chains, decisions, inbox) {
+          return rpBuildItems(chains, {}, decisions, inbox).filter(item => item.tier !== 'info').length
         }
 
         /**
@@ -4517,21 +4286,21 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function RelayNavCount({ wide }) {
           const decisions = usePendingDecisions()
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
+          const [hostInbox, setHostInbox] = useState(() => panelCache.inbox ?? [])
           useEffect(() => {
             let cancelled = false
             const load = async () => {
               try {
-                const listed = await call('relay/listChains')
-                if (!cancelled && Array.isArray(listed?.chains)) setChains(listed.chains)
+                const listed = await rpRead('relay/listChains')
+                if (!cancelled && Array.isArray(listed?.chains)) { setChains(listed.chains); setHostInbox(Array.isArray(listed.inbox) ? listed.inbox : []) }
               } catch {
                 /* keep the last known count; the panel shows read errors itself */
               }
             }
-            void load()
-            const timer = setInterval(() => { void load() }, POLL_MS)
-            return () => { cancelled = true; clearInterval(timer) }
+            const stop = rpSubscribe(() => { void load() })
+            return () => { cancelled = true; stop() }
           }, [])
-          const count = attentionCountOf(chains, decisions)
+          const count = attentionCountOf(chains, decisions, hostInbox)
           if (count <= 0) return null
           const text = t('navAttentionAria').replace('{n}', String(count))
           return h(React.Fragment, {},
@@ -4604,9 +4373,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
             const wake = () => { void load() }
             accountBalanceWaiters.add(wake)
-            void load()
-            const timer = setInterval(() => { void load() }, 60000)
-            return () => { cancelled = true; accountBalanceWaiters.delete(wake); clearInterval(timer) }
+            const stop = rpSubscribe(() => { void load() }, 60000)
+            return () => { cancelled = true; accountBalanceWaiters.delete(wake); stop() }
           }, [active])
           return balance
         }
@@ -4631,49 +4399,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        /** Settings: three sliders, the header's way into the plugin page. */
-        function SlidersIcon() {
-          return h('svg', {
-            viewBox: '0 0 24 24',
-            width: 15,
-            height: 15,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.9,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': true,
-          },
-            h('path', { d: 'M5 21v-6' }),
-            h('path', { d: 'M5 9V3' }),
-            h('path', { d: 'M12 21v-9' }),
-            h('path', { d: 'M12 8V3' }),
-            h('path', { d: 'M19 21v-4' }),
-            h('path', { d: 'M19 11V3' }),
-            h('path', { d: 'M2 15h6' }),
-            h('path', { d: 'M9 8h6' }),
-            h('path', { d: 'M16 17h6' }),
-          )
-        }
-
-        /** Refresh: one full turn. */
-        function RefreshIcon() {
-          return h('svg', {
-            viewBox: '0 0 24 24',
-            width: 15,
-            height: 15,
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.9,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': true,
-          },
-            h('path', { d: 'M20.5 12a8.5 8.5 0 1 1-2.49-6.01' }),
-            h('path', { d: 'M20.5 4.5V10h-5.5' }),
-          )
-        }
-
         /** Card title: a label, optional controls, and a trailing count. */
         function CardTitle({ children, sub, tools, icon = false }) {
           return h('div', { className: 'relay-card-title' },
@@ -4683,42 +4408,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        /** Row of KPI tiles. */
-        function Kpis({ items }) {
-          return h('div', { className: 'relay-kpis' },
-            items.map(kpi => h('div', { key: kpi.label, className: `relay-kpi is-${kpi.tone ?? 'brand'}` },
-              h('span', { className: 'relay-kpi-label' }, kpi.label),
-              h('span', { className: 'relay-kpi-value' }, String(kpi.value)),
-              kpi.sub === '' || kpi.sub === undefined ? null : h('span', { className: 'relay-kpi-sub' }, kpi.sub),
-            )))
-        }
-
-        /** Segmented choice; each option may carry a count. */
-        function Seg({ options, value, onChange }) {
-          return h('div', { className: 'relay-seg', role: 'group' },
-            options.map(option => h('button', {
-              key: option.id,
-              type: 'button',
-              className: `relay-seg-btn${option.id === value ? ' is-on' : ''}`,
-              'aria-pressed': option.id === value,
-              onClick: () => onChange(option.id),
-            },
-              option.label,
-              option.count === undefined ? null : h('span', { className: 'relay-seg-count' }, String(option.count)),
-            )))
-        }
-
         /**
          * Context meter: the fill is the reading, the marker is the session's
          * peak, and the two cuts are the wrap-up and forced-handoff lines.
          */
-        function Gauge({ ratio, peak, muted = false }) {
+        function Gauge({ ratio, peak, muted = false, lines = thresholds }) {
           const value = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0))
           const top = Math.max(0, Math.min(1, Number.isFinite(peak) ? peak : 0))
-          return h('div', { className: `relay-gauge is-tone-${muted ? 'muted' : toneOf(value)}`, 'aria-hidden': true },
+          return h('div', { className: `relay-gauge is-tone-${muted ? 'muted' : toneOf(value, lines)}`, 'aria-hidden': true },
             h('div', { className: 'relay-gauge-fill', style: { width: `${value * 100}%` } }),
-            h('div', { className: 'relay-gauge-tick', style: { left: `${thresholds.wrapup * 100}%` } }),
-            h('div', { className: 'relay-gauge-tick', style: { left: `${thresholds.handoff * 100}%` } }),
+            h('div', { className: 'relay-gauge-tick', style: { left: `${lines.wrapup * 100}%` } }),
+            h('div', { className: 'relay-gauge-tick', style: { left: `${lines.handoff * 100}%` } }),
             top > value ? h('div', { className: 'relay-gauge-peak', style: { left: `${top * 100}%` } }) : null,
           )
         }
@@ -4747,23 +4447,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           return h('button', { type: 'button', className: `relay-btn${small ? ' is-small' : ''}`, onClick: copy },
             copied ? t('copied') : children)
-        }
-
-        /**
-         * Square icon control for the header. The label is never rendered, so it
-         * has to be carried by `title` and `aria-label` both. `busy` spins the
-         * icon and blocks a second press while the action runs.
-         */
-        function IconButton({ label, onClick, busy = false, children }) {
-          return h('button', {
-            type: 'button',
-            className: `relay-icon-btn${busy ? ' is-busy' : ''}`,
-            title: label,
-            'aria-label': label,
-            'aria-busy': busy ? 'true' : undefined,
-            disabled: busy,
-            onClick,
-          }, children)
         }
 
         /**
@@ -4802,236 +4485,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const state = stateOf(session)
           if (state === null) return null
           return h('span', { className: `relay-status is-${state === 'retired' ? 'done' : state}` }, label('state', state))
-        }
-
-        /** First-run guidance shown when no chain exists yet. */
-        function EmptyState() {
-          const steps = [
-            { title: t('step1Title'), body: t('step1Body') },
-            { title: t('step2Title'), body: t('step2Body') },
-            { title: t('step3Title'), body: t('step3Body') },
-          ]
-          return h('div', { className: 'relay-empty' },
-            h('div', { className: 'relay-empty-title' }, t('emptyTitle')),
-            h('div', {}, t('emptyBody')),
-            h('ol', { className: 'relay-steps' },
-              steps.map((step, index) => h('li', { key: step.title, className: 'relay-step' },
-                h('span', { className: 'relay-step-index' }, String(index + 1)),
-                h('div', {},
-                  h('div', { className: 'relay-step-title' }, step.title),
-                  h('div', {}, step.body),
-                ),
-              )),
-            ),
-            // A note, not a step: plan mode changes when the chain should be started.
-            h('div', { className: 'relay-text' }, t('emptyPlanNote')),
-            h('div', { className: 'relay-example' }, t('example')),
-            h('div', {}, h(CopyButton, { text: t('example'), small: false }, t('copyExample'))),
-          )
-        }
-
-        /** One chain in the list. */
-        function ChainRow({ chain, selected, onSelect, waiting }) {
-          const total = chain.featuresTotal ?? 0
-          const done = chain.featuresDone ?? 0
-          const sessions = Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []
-          const peak = sessions.reduce((max, session) => Math.max(max, session.peakRatio ?? 0), 0)
-          // Two active chains carry the same status. What tells them apart is
-          // whether their sessions are generating right now, and how many are.
-          const live = sessions.filter(session => session.running === true).length
-          const jobs = chain.jobs ?? null
-          const jobCount = jobs?.running ?? 0
-          const headSession = sessions.find(session => session.sessionId === chain.currentSessionId)
-            ?? sessions[sessions.length - 1]
-          const phase = phaseOf(chain)
-          const hasBlocker = chain.blocker !== null && chain.blocker !== undefined
-          const hasError = errorOf(chain) !== null
-          return h('li', {},
-            h('div', {
-              role: 'button',
-              tabIndex: 0,
-              className: `relay-row is-${chain.status}${selected ? ' is-selected' : ''}`,
-              'aria-current': selected ? 'true' : undefined,
-              onClick: () => onSelect(chain.chainId),
-              onKeyDown: (event) => {
-                // A key press on the open button belongs to that button, not to
-                // the row: it would otherwise select the chain as a side effect.
-                if (event.target !== event.currentTarget) return
-                if (event.key !== 'Enter' && event.key !== ' ') return
-                event.preventDefault()
-                onSelect(chain.chainId)
-              },
-            },
-              h('span', { className: 'relay-row-head' },
-                h('span', { className: 'relay-row-title' }, chain.title || chain.chainId),
-                modeChip(chain),
-                h('span', { className: `relay-row-status${live > 0 || jobCount > 0 ? ' is-live' : ''}` },
-                  phase !== null
-                    ? t(phase)
-                    : chain.status === 'active'
-                      ? t(live > 0 ? 'rowRunning' : jobCount > 0 ? 'rowBusy' : 'rowIdle')
-                      : (chain.status === 'paused' && typeof chain.pausedBy === 'string' ? label('paused', chain.pausedBy) : label('status', chain.status))),
-              ),
-              h('span', { className: 'relay-row-where' },
-                h('span', { title: chain.cwd }, folderOf(chain.cwd)),
-                h('span', {}, ago(chain.updatedAt)),
-                // The chain lives in a conversation; the row opens it, so a card
-                // is never just a title when several chains are active at once.
-                headSession === undefined
-                  ? null
-                  : h('button', {
-                    type: 'button',
-                    className: 'relay-row-open',
-                    title: `${t('openSession')} ${headSession.sessionId}`,
-                    onClick: (event) => {
-                      event.stopPropagation()
-                      openSession(headSession.sessionId)
-                    },
-                  }, shortId(headSession.sessionId)),
-              ),
-              h('span', { className: 'relay-row-progress' },
-                h(Bar, { done, total }),
-                h('b', {}, `${done}/${total}`),
-              ),
-              h('span', { className: 'relay-row-facts' },
-                h('span', {}, t('statHandoffs'), h('b', {}, `${chain.handoffCount ?? 0}/${chain.maxHandoffs ?? 0}`)),
-                h('span', {}, t('sessions'), h('b', {}, String(chain.sessions ?? sessions.length))),
-                // Cluster chains run several sessions at once under one card.
-                live > 1 ? h('span', {}, t('rowParallel'), h('b', {}, String(live))) : null,
-                h('span', {}, t('peak'), h('b', {}, `${pct(peak)}%`)),
-                h('span', { title: t('costHint') }, t('estimatedCostLabel'), h('b', {}, (chain.estimatedCnyNano ?? 0) > 0
-                  ? formatCny(chain.estimatedCnyNano ?? 0)
-                  : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')))),
-                // The round cap is a budget for the whole chain, so the list shows it too.
-                chain.head?.goal
-                  ? h('span', {}, t('goalRow'), h('b', {}, `${chain.head.goal.roundsStarted ?? 0}/${chain.head.goal.maxGoalRounds ?? 0}`))
-                  : null,
-              ),
-              hasBlocker || hasError || waiting || chain.head?.planMode === true || (chain.stall ?? null) !== null
-                || (Array.isArray(chain.conflicts) && chain.conflicts.length > 0) || jobCount > 0 || chain.launchPending === true
-                ? h('span', { className: 'relay-pills' },
-                  waiting ? h('span', { className: 'relay-chip is-warn' }, t('decisionShort')) : null,
-                  chain.launchPending === true ? h('span', { className: 'relay-chip is-warn' }, t('attnLaunch')) : null,
-                  chain.head?.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-                  stallChip(chain),
-                  conflictChip(chain),
-                  jobChip(chain),
-                  hasBlocker
-                    ? h('span', { className: `relay-chip is-${chain.blocker.kind === 'external' ? 'error' : 'warn'}` }, label('blocker', chain.blocker.kind))
-                    : null,
-                  hasError ? h('span', { className: 'relay-chip is-error' }, t('attnError')) : null,
-                )
-                : null,
-            ),
-          )
-        }
-
-        /**
-         * The chain as a relay: main-line sessions in handoff order, each with
-         * the child sessions it delegated to hanging below it.
-         */
-        function RelayTrack({ sessions, features, currentSessionId, waiting, onReclaim, onContinue, busy }) {
-          // Reviewer sessions belong to a feature/final review, not to the handoff line:
-          // their parentSessionId is null, so leaving them in would number every review as
-          // another mainline leg and inflate the handoff line shown on the track.
-          const tracked = sessions.filter(session => session.role !== 'reviewer')
-          const known = new Set(tracked.map(session => session.sessionId))
-          const isChild = session => typeof session.parentSessionId === 'string' && known.has(session.parentSessionId)
-          const mainline = tracked.filter(session => !isChild(session))
-          const kidsOf = parentId => tracked.filter(session => session.parentSessionId === parentId && isChild(session))
-          const owned = sessionId => features.filter(feature => feature.assignedSessionId === sessionId)
-          return h('div', {},
-            h('ol', { className: 'relay-track' }, mainline.map((session, position) => {
-              const state = stateOf(session) ?? 'idle'
-              const retired = state === 'retired'
-              const peak = session.peakRatio ?? 0
-              const reading = retired || state === 'unloaded' ? peak : (session.pressureRatio ?? 0)
-              const tokens = kilo(session.pressureTokens)
-              const windowSize = kilo(session.contextWindow)
-              const usage = tokens !== '' && windowSize !== '' ? ` (${tokens}/${windowSize})` : ''
-              const first = retired
-                ? `${label('reason', session.retireReason) || label('state', 'retired')}${t('sep')}${t('peak')} ${pct(peak)}%`
-                : state === 'unloaded'
-                  ? t('unloadedNote')
-                  : `${t('pressure')} ${pct(reading)}%${usage}`
-              const lasted = span(session.joinedAt, retired ? session.retiredAt : undefined)
-              const second = `${t('compactions')} ${session.compactions ?? 0}${lasted === '' ? '' : `${t('sep')}${lasted}`}`
-              const mix = session.contextBreakdown
-              const mixText = value => (typeof value === 'number' && value > 0 ? kilo(value) || String(Math.round(value)) : '0')
-              const mixLine = mix === null || mix === undefined
-                ? null
-                : t('contextMix')
-                  .replace('{system}', mixText(mix.systemTokens))
-                  .replace('{tools}', mixText(mix.toolsTokens))
-                  .replace('{messages}', mixText(mix.messageTokens))
-              const pruneLine = session.pruneSavedChars
-                ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars))
-                : null
-              const kids = kidsOf(session.sessionId)
-              return h('li', {
-                key: session.sessionId,
-                className: `relay-leg is-${state}${session.sessionId === currentSessionId ? ' is-current' : ''}`,
-              },
-                h('span', { className: 'relay-leg-dot', 'aria-hidden': true }),
-                h('button', {
-                  type: 'button',
-                  className: 'relay-leg-card',
-                  title: `${t('openSession')} ${session.sessionId}${t('sep')}${t('peak')} ${pct(Math.max(peak, reading))}%`,
-                  onClick: () => openSession(session.sessionId),
-                },
-                  h('span', { className: 'relay-leg-top' },
-                    h('span', { className: 'relay-leg-no' },
-                      `${t('leg').replace('{n}', String(position + 1))} ${label('role', session.role)}`),
-                    waiting.has(session.sessionId) ? h('span', { className: 'relay-chip is-warn' }, t('decisionShort')) : null,
-                    h(StatePill, { session }),
-                  ),
-                  h('span', { className: 'relay-mono' }, shortId(session.sessionId)),
-                  h(Gauge, { ratio: reading, peak, muted: retired || state === 'unloaded' }),
-                  h('span', { className: 'relay-leg-line' }, first),
-                  h('span', { className: 'relay-leg-line' }, second),
-                  mixLine === null ? null : h('span', { className: 'relay-leg-line' }, mixLine),
-                  pruneLine === null ? null : h('span', { className: 'relay-leg-line' }, pruneLine),
-                ),
-                kids.length === 0 ? null : h('ul', { className: 'relay-kids' }, kids.map((kid) => {
-                  const mine = owned(kid.sessionId)
-                  const pending = mine.some(feature => !feature.passes)
-                  return h('li', { key: kid.sessionId, className: 'relay-kid-row' },
-                    h('button', {
-                      type: 'button',
-                      className: 'relay-kid',
-                      title: `${t('openSession')} ${kid.sessionId}`,
-                      onClick: () => openSession(kid.sessionId),
-                    },
-                      h('span', {}, t('childrenShort')),
-                      h('span', { className: 'relay-mono' }, shortId(kid.sessionId)),
-                      mine.length === 0 ? null : h('b', {}, `${mine.filter(feature => feature.passes).length}/${mine.length}`),
-                      h('span', {}, label('state', stateOf(kid) ?? 'idle')),
-                    ),
-                    pending && onReclaim !== undefined
-                      ? h(ConfirmButton, {
-                        small: true,
-                        disabled: busy,
-                        title: t('reclaimNote'),
-                        confirmLabel: t('confirmReclaim'),
-                        onConfirm: () => onReclaim(kid.sessionId),
-                      }, t('reclaim'))
-                      : null,
-                    pending && stateOf(kid) === 'idle' && onContinue !== undefined
-                      ? h('button', {
-                        type: 'button',
-                        className: 'relay-btn is-small',
-                        disabled: busy,
-                        title: t('continueWorkerTitle'),
-                        onClick: () => onContinue(kid.sessionId),
-                      }, t('continueWorker'))
-                      : null,
-                  )
-                })),
-              )
-            })),
-            h('div', { className: 'relay-track-note' },
-              t('thresholds').replace('{w}', String(pct(thresholds.wrapup))).replace('{h}', String(pct(thresholds.handoff)))),
-          )
         }
 
         /** The Host's sign-off test: only a stamped human or feature-review acceptance counts. */
@@ -5166,166 +4619,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        /** The chain's feature list with a pass-state filter. */
-        function FeatureCard({ chainId, features, onAccept, onAcceptAll, planMode = false, onAct, busy }) {
-          const [filter, setFilter] = useState('all')
-          const done = features.filter(feature => feature.passes).length
-          const partial = features.filter(feature => feature.passes
-            && typeof feature.coverage === 'string' && feature.coverage !== 'full'
-            && !coverageAccepted(feature))
-          const shown = features.filter(feature => {
-            if (filter === 'pending') return !feature.passes
-            if (filter === 'done') return feature.passes
-            if (filter === 'partial') return partial.includes(feature)
-            return true
-          })
-          const options = [
-            { id: 'all', label: t('filterAll'), count: features.length },
-            { id: 'pending', label: t('filterPending'), count: features.length - done },
-            { id: 'partial', label: t('partialCoverage'), count: partial.length },
-            { id: 'done', label: t('statPassed'), count: done },
-          ]
-          const acceptAll = onAcceptAll !== undefined && partial.length > 0
-            ? h('button', {
-              type: 'button',
-              className: 'relay-btn is-small',
-              onClick: () => onAcceptAll(partial.map(feature => feature.id)),
-            }, t('acceptAllPartial').replace('{count}', String(partial.length)))
-            : null
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {
-              tools: features.length === 0
-                ? null
-                : h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
-                  acceptAll,
-                  h(Seg, { options, value: filter, onChange: setFilter })),
-            }, t('features')),
-            features.length === 0
-              ? h('div', { className: 'relay-text' }, planMode ? t('planModeNote') : t('noFeatures'))
-              : shown.length === 0
-                ? h('div', { className: 'relay-text' }, t('filterEmpty'))
-                : h('ul', { className: 'relay-list' }, shown.map(feature => h(FeatureRow, { key: feature.id, feature, onAccept, chainId, onAct, busy }))),
-          )
-        }
-
         /** Last fetched text per chain and document, so a revisit renders at once. */
         const docCache = new Map()
-
-        /**
-         * Reader for the chain's truth-source documents.
-         * The handoff brief arrives with the chain detail; progress and the
-         * ledgers are fetched when their tab is opened.
-         */
-        function DocsCard({ chainId, detail, onSection }) {
-          const [name, setName] = useState('handoff')
-          const [fetched, setFetched] = useState(() => docCache.get(`${chainId}:handoff`) ?? null)
-          const [error, setError] = useState(null)
-          const [query, setQuery] = useState('')
-          const [hits, setHits] = useState(null)
-          const [searchError, setSearchError] = useState(null)
-          const stamp = detail.chain?.updatedAt ?? ''
-          const inline = DOCS.find(doc => doc.id === name)?.inline === true
-          const search = () => {
-            const words = query.trim()
-            setSearchError(null)
-            if (words.length === 0) {
-              setHits(null)
-              return
-            }
-            call('relay/recall', { chainId, query: words })
-              .then((value) => {
-                setHits({ total: value?.total ?? 0, matches: Array.isArray(value?.matches) ? value.matches : [] })
-              })
-              .catch((failure) => { setSearchError(messageOf(failure)) })
-          }
-          /** Open the document a search hit came from. */
-          const openHit = (file) => {
-            const lower = String(file).toLowerCase()
-            if (lower === 'features.json') {
-              onSection('features')
-              return
-            }
-            if (lower === 'audit.jsonl') {
-              onSection('audit')
-              return
-            }
-            const target = DOCS.find(doc => `${doc.id}.md` === lower)
-            if (target === undefined) return
-            setHits(null)
-            setName(target.id)
-          }
-          const freshness = detail.handoffFreshness ?? null
-          const openChain = detail.chain?.status !== 'done'
-          useEffect(() => {
-            let live = true
-            setError(null)
-            setFetched(docCache.get(`${chainId}:${name}`) ?? null)
-            if (inline) return () => { live = false }
-            call('relay/chainDoc', { chainId, name })
-              .then((value) => {
-                if (!live) return
-                const next = { text: typeof value?.text === 'string' ? value.text : '', truncated: value?.truncated === true }
-                docCache.set(`${chainId}:${name}`, next)
-                setFetched(next)
-              })
-              .catch((failure) => { if (live) setError(messageOf(failure)) })
-            return () => { live = false }
-          }, [chainId, name, inline, stamp])
-          const text = inline ? (typeof detail[name] === 'string' ? detail[name] : '') : fetched?.text
-          const body = (() => {
-            if (error !== null) return h('div', { className: 'relay-error' }, `${t('failed')}: ${error}`)
-            if (text === undefined) return h('div', { className: 'relay-text' }, t('loading'))
-            if (text.trim().length === 0) return h('div', { className: 'relay-text' }, t('docEmpty'))
-            return h('pre', { className: 'relay-doc', tabIndex: 0 }, text)
-          })()
-          const results = hits === null ? null : (hits.matches.length === 0
-            ? h('div', { className: 'relay-text' }, t('searchNone'))
-            : h('ul', { className: 'relay-list' }, hits.matches.map((hit, index) => h('li', { key: `${hit.file}:${hit.line}:${index}`, className: 'relay-hit' },
-              h('button', { type: 'button', className: 'relay-hit-where', onClick: () => openHit(hit.file) },
-                typeof hit.line === 'number' ? `${hit.file}:${hit.line}` : hit.file),
-              h('span', { className: 'relay-hit-text' }, hit.text),
-            ))))
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {
-              tools: h(Seg, {
-                options: DOCS.filter(doc => doc.cluster !== true || detail.mode === 'cluster').map(doc => ({ id: doc.id, label: t(doc.label) })),
-                value: hits === null ? name : null,
-                onChange: (next) => { setHits(null); setName(next) },
-              }),
-            }, t('docs')),
-            h('form', {
-              className: 'relay-search',
-              onSubmit: (event) => { event.preventDefault(); search() },
-            },
-              h('input', {
-                className: 'relay-input',
-                type: 'search',
-                value: query,
-                placeholder: t('searchPlaceholder'),
-                'aria-label': t('searchPlaceholder'),
-                onChange: event => setQuery(event.target.value),
-              }),
-              h('button', { type: 'submit', className: 'relay-btn', disabled: query.trim().length === 0 }, t('search')),
-              hits === null
-                ? null
-                : h('button', { type: 'button', className: 'relay-btn', onClick: () => { setHits(null); setQuery(''); setSearchError(null) } }, t('searchClear')),
-              hits === null ? null : h('span', { className: 'relay-tag' }, t('searchCount').replace('{n}', String(hits.total))),
-            ),
-            searchError === null ? null : h('div', { className: 'relay-error', style: { margin: '0 0 8px' } }, `${t('search')}: ${searchError}`),
-            hits === null && name === 'handoff' && openChain && freshness !== null && freshness.fresh === false
-              ? h('div', { className: 'relay-blocker', style: { margin: '0 0 8px' } }, freshness.reason === 'missing' ? t('handoffMissing') : t('handoffStale'))
-              : null,
-            hits === null && !inline && fetched?.truncated === true ? h('div', { className: 'relay-text', style: { marginBottom: '6px' } }, t('docTruncated')) : null,
-            hits === null ? body : results,
-            typeof detail.truthDir === 'string'
-              ? h('div', { className: 'relay-doc-foot' },
-                h('span', {}, t('docLocation')),
-                h('span', { className: 'relay-mono', title: detail.truthDir }, detail.truthDir),
-                h(CopyButton, { text: detail.truthDir }, t('copyPath')),
-              )
-              : null,
-          )
-        }
 
         /** Audit kind in plain language; new kinds use the rpAudit_ table. */
         const rpAuditKind = (kind) => {
@@ -5385,6 +4680,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'goal.released': return shortId(detail.sessionId)
             case 'plan.inherited': return shortId(detail.sessionId)
             case 'session.permission': return `${shortId(detail.sessionId)}: ${detail.preset ?? ''}`
+            case 'session.permission-denied': return `${shortId(detail.sessionId)}: ${(Array.isArray(detail.tools) ? detail.tools : []).map(item => joined([item?.tool, text(item?.input, 120)])).join('；')}`
             case 'session.continued': return joined([shortId(detail.sessionId), detail.feature ?? '', detail.manual === true ? 'manual' : ''])
             case 'session.model': return joined([shortId(detail.sessionId), text(detail.model ?? detail.to ?? '')])
             case 'session.note': return joined([shortId(detail.to), detail.chars !== undefined ? `${detail.chars}` : ''])
@@ -5415,6 +4711,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'review.failed':
             case 'review.skipped':
             case 'review.restarted':
+            case 'review.cancelled':
             case 'review.resumed':
             case 'review.waiting': return joined([detail.round !== undefined ? t('reviewRound').replace('{n}', String(detail.round)) : '', text(detail.reason ?? detail.error ?? '')])
             case 'review.part-started':
@@ -5463,83 +4760,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (typeof kind !== 'string') return ''
           if (kind.endsWith('.failed') || kind.endsWith('.timed') || kind.endsWith('-timed') || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-gone' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
           if (kind === 'feature.passed' || kind === 'chain.finished' || kind === 'handoff.completed' || kind === 'delegation.created' || kind === 'chain.awaiting-acceptance' || kind === 'commands.approved' || kind === 'rulings.set' || kind === 'coverage.accepted' || kind === 'verify.final' || kind === 'review.submitted' || kind === 'review.passed' || kind === 'cluster.merged' || kind === 'cluster.launched' || kind === 'chain.started' || kind === 'chain.restored') return 'is-key'
-          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
+          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'session.permission-denied' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
           return ''
-        }
-
-        /** Last audit page seen per chain, so a revisit renders before the poll. */
-        const auditCache = new Map()
-
-        /** Newest audit records for one chain, newest first. */
-        function AuditCard({ chainId }) {
-          const [records, setRecords] = useState(() => auditCache.get(chainId) ?? null)
-          const [error, setError] = useState(null)
-          const [filter, setFilter] = useState('all')
-          useEffect(() => {
-            let live = true
-            setRecords(auditCache.get(chainId) ?? null)
-            const load = () => {
-              call('relay/chainAudit', { chainId, limit: 100 })
-                .then((value) => {
-                  if (!live) return
-                  const next = Array.isArray(value) ? value : []
-                  auditCache.set(chainId, next)
-                  setRecords(next)
-                  setError(null)
-                })
-                .catch((failure) => { if (live) setError(messageOf(failure)) })
-            }
-            load()
-            const timer = setInterval(load, 10_000)
-            return () => { live = false; clearInterval(timer) }
-          }, [chainId])
-          const all = records === null ? [] : records.slice().reverse()
-          const isKey = record => auditTone(record.kind) === 'is-key'
-          const isIssue = record => auditTone(record.kind) === 'is-error' || auditTone(record.kind) === 'is-warn'
-          const rows = all.filter(record => (filter === 'all' ? true : filter === 'key' ? isKey(record) : isIssue(record)))
-          const options = [
-            { id: 'all', label: t('filterAll'), count: all.length },
-            { id: 'key', label: t('auditKey'), count: all.filter(isKey).length },
-            { id: 'issues', label: t('auditIssues'), count: all.filter(isIssue).length },
-          ]
-          const body = (() => {
-            if (error !== null) return h('div', { className: 'relay-error' }, `${t('failed')}: ${error}`)
-            if (records === null) return h('div', { className: 'relay-text' }, t('loading'))
-            if (all.length === 0) return h('div', { className: 'relay-text' }, t('noAudit'))
-            if (rows.length === 0) return h('div', { className: 'relay-text' }, t('filterEmpty'))
-            return h('ul', { className: 'relay-list' }, rows.map((record, index) => h('li', {
-              key: `${record.at ?? ''}-${index}`,
-              className: `relay-audit-row ${auditTone(record.kind)}`,
-            },
-              h('span', { className: 'relay-audit-time' }, clock(record.at)),
-              h('span', { className: 'relay-audit-kind', title: record.kind }, label('audit', record.kind)),
-              h('span', { className: 'relay-audit-detail' }, auditDetail(record)),
-              h('span', { className: 'relay-tag', title: record.actor }, /^session-/.test(record.actor ?? '') ? shortId(record.actor) : (record.actor ?? '')),
-            )))
-          })()
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, { tools: all.length === 0 ? null : h(Seg, { options, value: filter, onChange: setFilter }) }, t('audit')),
-            body,
-          )
-        }
-
-        /** Closes a chain whose features all pass; the Host re-checks the evidence. */
-        function FinishForm({ onFinish, busy }) {
-          const [evidence, setEvidence] = useState('')
-          return h('form', {
-            className: 'relay-finish',
-            onSubmit: (event) => { event.preventDefault(); if (evidence.trim().length > 0) onFinish(evidence.trim()) },
-          },
-            h('span', { className: 'relay-finish-note' }, t('finishReady')),
-            h('input', {
-              className: 'relay-input',
-              value: evidence,
-              placeholder: t('finishEvidence'),
-              'aria-label': t('finishEvidence'),
-              onChange: event => setEvidence(event.target.value),
-            }),
-            h('button', { type: 'submit', className: 'relay-btn is-primary', disabled: busy || evidence.trim().length === 0 }, t('finishChain')),
-          )
         }
 
         /**
@@ -5578,7 +4800,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               className: 'relay-finish',
               onSubmit: (event) => {
                 event.preventDefault()
-                if (reason.trim().length > 0) void onAct('relay/resolveTamper', { chainId: chain.chainId, action: 'adopt', reason: reason.trim() })
+                if (reason.trim().length > 0) void onAct('relay/resolveTamper', { chainId: chain.chainId, action: 'adopt', reason: reason.trim(), seen: Object.fromEntries(files.map(file => [file.file, file.diskSha256 ?? null])) })
               },
             },
               h('input', {
@@ -5590,204 +4812,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               }),
               h('button', { type: 'submit', className: 'relay-btn', disabled: busy || reason.trim().length === 0 }, t('tamperAdopt')),
             ),
-          )
-        }
-
-        /**
-         * The verify commands the plugin runs outside the session sandbox.
-         * Each needs a human's approval before its first run.
-         */
-        function CommandsCard({ chain, detail, onAct, busy }) {
-          const [trust, setTrust] = useState(false)
-          const commands = Array.isArray(detail.commands) ? detail.commands : []
-          const missing = Array.isArray(detail.missingVerify) ? detail.missingVerify : []
-          if (commands.length === 0 && missing.length === 0) return null
-          const pending = commands.filter(entry => entry.approved !== true && entry.deferred !== true)
-          return h('section', { className: `relay-card relay-gate${pending.length > 0 ? ' is-warn' : ''}` },
-            h(CardTitle, { sub: `${commands.length - pending.length}/${commands.length}` }, t('commandsTitle')),
-            pending.length > 0 ? h('div', { className: 'relay-text' }, t('commandsNote')) : null,
-            h('ul', { className: 'relay-list' }, commands.map(entry => h('li', { key: entry.command, className: 'relay-command' },
-              h('span', { className: `relay-chip ${entry.approved ? 'is-success' : 'is-warn'}` }, entry.approved ? t('commandApproved') : entry.deferred ? t('commandDeferred') : t('commandPending')),
-              h('div', { className: 'relay-feature-body' },
-                h('code', { className: 'relay-gate-command' }, entry.command),
-                h('div', { className: 'relay-feature-line' },
-                  h('span', {}, [...(entry.features ?? []), ...(entry.full ? ['verifyFull'] : []), ...(entry.remote ? [t('remoteGateLabel')] : [])].join(', ')),
-                ),
-                (() => {
-                  const notes = [
-                    ...(entry.scriptChanged === true ? [`${t('hint_scriptChanged')}${Array.isArray(entry.changedScripts) && entry.changedScripts.length > 0 ? `：${entry.changedScripts.join(t('sep'))}` : ''}`] : []),
-                    ...((Array.isArray(entry.hints) ? entry.hints : []).map(code => t(`hint_${code}`))),
-                    ...(entry.trusted === true ? [t('commandsTrusted')] : []),
-                  ]
-                  return notes.length === 0 ? null : h('div', { className: 'relay-feature-line is-warn' }, notes.join('；'))
-                })(),
-                // Review of 1.15.0 (M27): which files the approval seals, so the human sees what a later edit asks again for.
-                Array.isArray(entry.sealedFiles) ? h('div', { className: 'relay-feature-line' }, `${t('commandSealed')}：${entry.sealedFiles.join(t('sep')) || t('commandSealedNone')}；${t('commandSealedRest')}`) : null,
-              ),
-            ))),
-            missing.length > 0
-              ? h('div', { className: 'relay-text is-warn' }, `${t('commandsMissing')}: ${missing.join(', ')}`)
-              : null,
-            pending.length > 0
-              ? h('div', { className: 'relay-actions' },
-                h('label', { className: 'relay-text' },
-                  h('input', { type: 'checkbox', checked: trust, onChange: event => setTrust(Boolean(event.target?.checked)) }),
-                  ' ',
-                  t('commandsTrust'),
-                ),
-                h(ConfirmButton, {
-                  primary: true,
-                  disabled: busy,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => {
-                    const withRefs = pending.every(entry => typeof entry.ref === 'string' && entry.ref.length > 0)
-                    void onAct('relay/approveCommands', {
-                      chainId: chain.chainId,
-                      commands: pending.map(entry => entry.command),
-                      ...(withRefs ? { refs: pending.map(entry => entry.ref) } : {}),
-                      ...(trust ? { trust: true } : {}),
-                    })
-                  },
-                }, t('commandsApprove').replace('{count}', String(pending.length))),
-              )
-              : null,
-          )
-        }
-
-        /**
-         * K38 / K45: the project-level verify commands a human edits here (the command typed here counts as approved),
-         * and the optional remote gate with its clear action.
-         */
-        function VerifyCard({ chain, detail, onAct, busy }) {
-          const editable = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)
-          const fields = [
-            ['@full', 'verifyFullLabel', detail.verifyFull],
-            ['@fast', 'verifyFastLabel', detail.verifyFast],
-            ['@status', 'verifyStatusLabel', detail.statusCheck],
-            ['@remote', 'verifyRemoteLabel', detail.remoteGate],
-          ]
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {}, t('verifyCardTitle')),
-            h('div', { className: 'relay-text' }, t('verifyCardNote')),
-            fields.map(([slot, key, value]) => h('div', { key: slot, className: 'relay-launch-group' },
-              h(VerifyEdit, {
-                chainId: chain.chainId,
-                featureId: slot,
-                label: t(key),
-                value: typeof value === 'string' ? value : '',
-                busy: busy || !editable,
-                onAct,
-                allowEmpty: slot === '@remote',
-                ...(slot === '@remote' && typeof value === 'string' && value.trim().length > 0 ? { clearLabel: t('verifyClearRemote') } : {}),
-              }),
-            )),
-          )
-        }
-
-        /**
-         * The independent review of a finished chain and the human's final word on it.
-         */
-        function ReviewCard({ chain, detail, onAct, busy }) {
-          const [reason, setReason] = useState('')
-          const review = chain.review ?? null
-          const reviewing = chain.status === 'reviewing'
-          const awaiting = chain.status === 'awaiting_acceptance'
-          const failedStart = chain.status === 'paused' && chain.pausedBy === 'review-failed'
-          const verifyingAfterReview = reviewing && (review?.outcome === 'passed' || review?.outcome === 'uncovered' || review?.skipped === 'unavailable')
-          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status === 'open')
-          if (!reviewing && !awaiting && !failedStart && (review === null || review.outcome !== 'failed')) return null
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const waiting = new Set(ctx.decisions.map(decision => decision.sessionId).filter(id => typeof id === 'string'))
-          const reviewer = sessions.find(session => session.sessionId === review?.sessionId) ?? null
-          const counts = review?.counts ?? null
-          const round = String(review?.round ?? 0)
-          const notes = []
-          if (review?.skipped === 'unavailable') notes.push(t('reviewSkippedUnavailable'))
-          if (review?.skipped === 'disabled') notes.push(t('reviewSkippedDisabled'))
-          if (review?.limitReached === true) notes.push(t('reviewLimit').replace('{n}', round))
-          const flaky = Array.isArray(detail.finishFlaky) ? detail.finishFlaky : []
-          const ciGaps = Array.isArray(detail.ciGaps) ? detail.ciGaps : []
-          const textOnlyFeatures = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true && feature.verifyTextOnly === true)
-          const acceptedRests = (Array.isArray(detail.features) ? detail.features : []).filter(feature => feature.passes === true
-            && typeof feature.coverage === 'string' && feature.coverage !== 'full' && coverageAccepted(feature))
-          // #121 M1: what failed so far in the final run, as the pane shows it while the rest still runs.
-          const failedNames = [...new Set((Array.isArray(detail.finishProgress?.failed) ? detail.finishProgress.failed : [])
-            .flatMap(item => (Array.isArray(item?.features) && item.features.length > 0 ? item.features : ['整体验证'])))]
-          const failedSoFar = failedNames.length === 0 ? '' : ` · ${t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))}`
-          return h('section', { className: `relay-card relay-gate${awaiting ? ' is-success' : reviewing ? '' : ' is-warn'}` },
-            h(CardTitle, { sub: t('reviewRound').replace('{n}', round) }, awaiting ? t('acceptTitle') : t('reviewTitle')),
-            reviewing
-              ? h('div', { className: 'relay-text' }, verifyingAfterReview
-                ? `${t('finishVerifying')}${detail.finishProgress ? ` ${detail.finishProgress.done}/${detail.finishProgress.total}${failedSoFar}` : ''}`
-                : t('reviewRunning'))
-              : null,
-            awaiting && review?.outcome === 'passed' ? h('div', { className: 'relay-text' }, t('reviewPassed')) : null,
-            !reviewing && !awaiting && review?.outcome === 'failed' ? h('div', { className: 'relay-text' }, t('reviewFailedNote')) : null,
-            notes.map(note => h('div', { key: note, className: 'relay-text is-warn' }, note)),
-            flaky.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('flakyTitle')} ${flaky.map(item => `${item.command}（${item.exitCode ?? '?'}${typeof item.outputFile === 'string' ? ` → ${item.outputFile}` : ''}）`).join('；')}`),
-            ciGaps.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('ciGapsTitle')}：${t('ciGapsNote')} ${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`),
-            textOnlyFeatures.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('textOnlyVerifyTitle')} ${textOnlyFeatures.map(feature => feature.id).join(t('sep'))}`),
-            acceptedRests.length === 0
-              ? null
-              : h('div', { className: 'relay-text is-warn' }, `${t('acceptedRestsTitle')} ${acceptedRests.map(feature => `${feature.id} ${feature.title ?? ''}（${feature.coverage}，${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('acceptedByHuman')}）${feature.rest && typeof feature.rest === 'object' ? `${feature.rest.what} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}` : t('restMissing')}`).join('；')}`),
-            typeof review?.summary === 'string' && review.summary.length > 0
-              ? h('div', { className: 'relay-feature-line' }, h('span', {}, `${review.limitReached === true ? t('rpReviewFinalVerdict') : ''}${review.summary}`))
-              : null,
-            awaiting && openProblems.length > 0
-              ? h('div', { className: 'relay-text is-warn' }, `${t('openProblemsTitle')} ${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)
-              : null,
-            counts === null
-              ? null
-              : h('div', { className: 'relay-pills' },
-                h('span', { className: 'relay-chip is-success' }, `${t('verdict_match')} ${counts.match ?? 0}`),
-                (counts.mismatch ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_mismatch')} ${counts.mismatch}`) : null,
-                (counts.missing ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_missing')} ${counts.missing}`) : null,
-                (counts.uncovered ?? 0) > 0 ? h('span', { className: 'relay-chip is-warn' }, `${t('verdict_uncovered')} ${counts.uncovered}`) : null,
-              ),
-            h('div', { className: 'relay-actions is-spaced' },
-              reviewer === null
-                ? null
-                : h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(reviewer.sessionId) }, `${t('open')} ${shortId(reviewer.sessionId)}`),
-              reviewing || failedStart
-                ? h(ConfirmButton, {
-                  disabled: busy,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => { void onAct('relay/restartReview', { chainId: chain.chainId }) },
-                }, t('reviewRestart'))
-                : null,
-              awaiting
-                ? h(ConfirmButton, {
-                  primary: true,
-                  disabled: busy,
-                  confirmLabel: t('confirm'),
-                  onConfirm: () => { void onAct('relay/acceptChain', { chainId: chain.chainId, ...(typeof review?.submittedAt === 'string' ? { seen: review.submittedAt } : {}) }) },
-                }, t('acceptChain'))
-                : null,
-            ),
-            awaiting
-              ? h('form', {
-                className: 'relay-finish',
-                onSubmit: (event) => {
-                  event.preventDefault()
-                  if (reason.trim().length > 0) void onAct('relay/rejectChain', { chainId: chain.chainId, reason: reason.trim() })
-                },
-              },
-                h('input', {
-                  className: 'relay-input',
-                  value: reason,
-                  placeholder: t('rejectReason'),
-                  'aria-label': t('rejectReason'),
-                  onChange: event => setReason(event.target.value),
-                }),
-                h('button', { type: 'submit', className: 'relay-btn', disabled: busy || reason.trim().length === 0 }, t('rejectChain')),
-              )
-              : null,
           )
         }
 
@@ -6201,308 +5225,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        function SourcesCard({ chain, detail, onAct, busy }) {
-          const view = detail.sourcesView ?? null
-          if (view === null || view.needsConfirm === null || view.needsConfirm === undefined) return null
-          const items = Array.isArray(view.items) ? view.items : []
-          const excluded = Array.isArray(view.excluded) ? view.excluded : []
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, { sub: view.set ?? '' }, t('sourcesTitle')),
-            h('div', { className: 'relay-text' }, t('sourcesConfirmNote')),
-            h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, view.file ?? ''), ` · ${items.length || view.total || 0}`),
-            typeof view.originChanged === 'string' && view.originChanged.length > 0
-              ? h('div', { className: 'relay-text is-warn' }, t('sourcesOriginChanged').replace('{path}', view.originChanged))
-              : null,
-            items.length > 0 ? h('ul', { className: 'relay-list' }, items.slice(0, 30).map(item => h('li', { key: item.id, className: 'relay-text' },
-              h('span', { className: 'relay-mono' }, item.id), ` ${item.title ?? ''}`, typeof item.bar === 'string' && item.bar.length > 0 ? ` — ${item.bar}` : ''))) : null,
-            excluded.length > 0 ? h('div', { className: 'relay-text' }, `${t('sourcesExcluded')}: ${excluded.map(entry => entry?.id ?? String(entry)).join(', ')}`) : null,
-            h('div', { className: 'relay-actions' },
-              h(ConfirmButton, {
-                primary: true,
-                disabled: busy,
-                confirmLabel: t('confirm'),
-                onConfirm: () => { void onAct('relay/confirmSources', { chainId: chain.chainId, seen: view.seen }) },
-              }, t('sourcesConfirm')),
-            ),
-          )
-        }
-
-        function DefaultsCard({ chain, detail, onAct, busy }) {
-          const pending = detail.projectDefaultsPending ?? null
-          if (pending === null) return null
-          const defaults = pending.defaults ?? {}
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, {}, t('defaultsTitle')),
-            h('div', { className: 'relay-text' }, t('defaultsNote').replace('{file}', pending.file ?? '.relay/defaults.json')),
-            typeof defaults.standingRulings === 'string' && defaults.standingRulings.length > 0
-              ? h('div', { className: 'relay-text' }, defaults.standingRulings)
-              : null,
-            Array.isArray(defaults.planChecks) && defaults.planChecks.length > 0
-              ? h('pre', { className: 'relay-gate-pre' }, defaults.planChecks.join('\n'))
-              : null,
-            Number.isFinite(defaults.verifyTimeoutSeconds)
-              ? h('div', { className: 'relay-text' }, `verifyTimeoutSeconds: ${defaults.verifyTimeoutSeconds}`)
-              : null,
-            h('div', { className: 'relay-actions' },
-              h('button', { type: 'button', className: 'relay-btn is-primary', disabled: busy, onClick: () => { void onAct('relay/decideProjectDefaults', { chainId: chain.chainId, approve: true }) } }, t('defaultsApprove')),
-              h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: () => { void onAct('relay/decideProjectDefaults', { chainId: chain.chainId, approve: false }) } }, t('defaultsIgnore')),
-            ),
-          )
-        }
-
-        function ProposalsCard({ chain, detail, onAct, busy }) {
-          const verifyProposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
-          const sourceReleases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
-          const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
-          if (verifyProposals.length === 0 && sourceReleases.length === 0 && disputes.length === 0) return null
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, {}, t('proposalsTitle')),
-            verifyProposals.length > 1
-              ? h('div', { className: 'relay-actions', style: { marginBottom: '8px' } },
-                h('button', {
-                  type: 'button',
-                  className: 'relay-btn is-small is-primary',
-                  disabled: busy,
-                  onClick: () => {
-                    void onAct('relay/approveVerifyProposals', {
-                      chainId: chain.chainId,
-                      items: verifyProposals.map(entry => ({ id: entry.id, seen: entry.command })),
-                    })
-                  },
-                }, t('verifyProposalApproveAll').replace('{count}', String(verifyProposals.length))))
-              : null,
-            verifyProposals.map(entry => h('div', { key: `verify:${entry.id}`, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, t('verifyProposalNote').replace('{label}', entry.label ?? entry.id)),
-              h('code', { className: 'relay-gate-command' }, entry.command),
-              typeof entry.previous === 'string' && entry.previous.length > 0
-                ? h('code', { className: 'relay-gate-command is-previous', title: entry.previous }, entry.previous)
-                : null,
-              Array.isArray(entry.drops) && entry.drops.length > 0
-                ? h('div', { className: 'relay-text is-warn' }, entry.drops.join('; '))
-                : null,
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideVerifyProposal', { chainId: chain.chainId, featureId: entry.id, approve: true, seen: entry.command }) } }, t('verifyProposalApprove')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideVerifyProposal', { chainId: chain.chainId, featureId: entry.id, approve: false, seen: entry.command }) } }, t('verifyProposalDeny')),
-              ),
-            )),
-            sourceReleases.map(entry => h('div', { key: `release:${entry.key}`, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, t('sourceReleaseNote').replace('{id}', entry.id ?? '').replace('{feature}', entry.feature ?? '').replace('{reason}', entry.reason ?? '')),
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideSourceRelease', { chainId: chain.chainId, key: entry.key, approve: true }) } }, t('sourceReleaseApprove')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideSourceRelease', { chainId: chain.chainId, key: entry.key, approve: false }) } }, t('sourceReleaseDeny')),
-              ),
-            )),
-            disputes.map(entry => h('div', { key: `dispute:${entry.featureId}`, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, `${t('disputeTitle')}: ${entry.featureId} — ${entry.verdict ?? ''}`),
-              typeof entry.findings === 'string' && entry.findings.length > 0
-                ? h('div', { className: 'relay-text is-warn' }, entry.findings)
-                : null,
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideReviewDispute', { chainId: chain.chainId, featureId: entry.featureId, reopen: true }) } }, t('disputeReopen')),
-                h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideReviewDispute', { chainId: chain.chainId, featureId: entry.featureId, reopen: false }) } }, t('disputeKeep')),
-              ),
-            )),
-          )
-        }
-
-        function RulingsCard({ chain, detail, onAct, busy }) {
-          const [note, setNote] = useState('')
-          const pending = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending')
-          if (pending.length === 0) return null
-          const ids = pending.map(ruling => ruling.id)
-          return h('section', { className: 'relay-card relay-gate' },
-            h(CardTitle, { sub: String(pending.length) }, t('rulingsTitle')),
-            h('div', { className: 'relay-text' }, t('rulingsNote')),
-            pending.map(ruling => h('div', { key: ruling.id, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, ruling.id), ` ${ruling.summary ?? ''}`),
-              ruling.userVisible === true ? h('span', { className: 'relay-chip is-warn' }, 'user-visible') : null,
-              h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: true }) } }, t('rulingsConfirm')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy || note.trim().length === 0, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: false, note: note.trim() }) } }, t('rulingsOverturn')),
-              ),
-            )),
-            h('input', {
-              className: 'relay-input',
-              value: note,
-              placeholder: t('rulingsOverturnNote'),
-              'aria-label': t('rulingsOverturnNote'),
-              onChange: event => setNote(event.target.value),
-            }),
-            h('div', { className: 'relay-actions' },
-              h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids, confirm: true }) } }, t('rulingsConfirmAll')),
-            ),
-          )
-        }
-
-        /** #120 1.2: reported problems of the chain, and the form a human reports one from. */
-        function ProblemsCard({ chain, detail, onAct, busy }) {
-          const [what, setWhat] = useState('')
-          const problems = Array.isArray(detail.problems) ? detail.problems : []
-          const defects = Array.isArray(detail.defects) ? detail.defects : []
-          const isDone = chain.status === 'done'
-          // #121 M3: a finished chain takes defects found after acceptance; a failed one takes none.
-          const canReport = chain.status !== 'failed'
-          const reportPlaceholder = isDone ? t('defectPlaceholder') : t('reportProblemPlaceholder')
-          const reportLabel = isDone ? t('defectButton') : t('reportProblemButton')
-          const outcome = problem => problem.status !== 'decided'
-            ? t('problemOpen')
-            : problem.verdict === 'not_real'
-              ? `${t('problemNotReal')}${problem.reason ? `：${problem.reason}` : ''}`
-              : problem.verdict === 'feature'
-                ? `${t('problemFeature')} ${problem.feature ?? ''}`
-                : `${t('problemElsewhere')} ${problem.ref ?? ''}`
-          return h('section', { className: 'relay-card relay-problems-card' },
-            h(CardTitle, { sub: String(problems.length) }, t('problemsTitle')),
-            h('div', { className: 'relay-text' }, t('problemsNote')),
-            problems.length === 0
-              ? h('div', { className: 'relay-text' }, t('problemsEmpty'))
-              : problems.map(problem => h('div', { key: problem.id, className: 'relay-launch-group' },
-                h('div', { className: 'relay-text' },
-                  h('span', { className: 'relay-mono' }, problem.id),
-                  ` ${problem.what ?? ''}`,
-                  problem.where ? ` (${problem.where})` : '',
-                ),
-                h('span', { className: `relay-chip ${problem.status === 'open' ? 'is-warn' : 'is-success'}` }, problem.status === 'decided' ? `${t('problemDecided')} · ${outcome(problem)}` : outcome(problem)),
-              )),
-            isDone
-              ? h('div', { className: 'relay-launch-group' },
-                h('div', { className: 'relay-text' }, `${t('defectsTitle')} · ${defects.length}`),
-                defects.slice(-12).map(defect => h('div', { key: `defect:${defect.id}`, className: 'relay-text is-warn' },
-                  `${defect.id}${defect.feature ? ` · ${defect.feature}` : ''} · ${String(defect.what ?? '').slice(0, 200)}`)),
-              )
-              : null,
-            canReport
-              ? h('form', {
-                className: 'relay-finish',
-                onSubmit: (event) => {
-                  event.preventDefault()
-                  const text = what.trim()
-                  if (text.length === 0) return
-                  setWhat('')
-                  void onAct('relay/reportProblem', { chainId: chain.chainId, what: text })
-                },
-              },
-                h('input', {
-                  className: 'relay-input',
-                  value: what,
-                  placeholder: reportPlaceholder,
-                  'aria-label': reportPlaceholder,
-                  onChange: event => setWhat(event.target.value),
-                }),
-                h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || what.trim().length === 0 }, reportLabel),
-              )
-              : null,
-          )
-        }
-
-        function WorkerBlockersCard({ chain, detail, onAct, busy }) {
-          const sessions = (Array.isArray(detail.sessions) ? detail.sessions : []).filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true)
-          if (sessions.length === 0) return null
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, { sub: String(sessions.length) }, t('workerBlockersTitle')),
-            sessions.map(session => h('div', { key: session.sessionId, className: 'relay-launch-group' },
-              h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, shortId(session.sessionId)), ` ${session.blocker.action ?? ''}`),
-              h(BlockerActions, { chainId: chain.chainId, sessionId: session.sessionId, blocker: session.blocker, busy, onAct }),
-            )),
-          )
-        }
-
-        function StandingCard({ chain, detail, onAct, busy }) {
-          const current = typeof detail.standingRulings?.text === 'string' ? detail.standingRulings.text : ''
-          const [text, setText] = useState(current)
-          const [reason, setReason] = useState('')
-          useEffect(() => { setText(current) }, [current])
-          return h('section', { className: 'relay-card' },
-            h(CardTitle, {}, t('standingTitle')),
-            h('div', { className: 'relay-text' }, t('standingNote')),
-            h('form', {
-              className: 'relay-finish',
-              onSubmit: (event) => {
-                event.preventDefault()
-                void onAct('relay/setStandingRulings', { chainId: chain.chainId, text: text.trim(), seen: JSON.stringify(detail.standingRulings ?? null) })
-              },
-            },
-              h('input', {
-                className: 'relay-input',
-                value: text,
-                placeholder: t('standingPlaceholder'),
-                'aria-label': t('standingPlaceholder'),
-                onChange: event => setText(event.target.value),
-              }),
-              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy }, t('standingSave')),
-            ),
-            (typeof detail.verifyFull === 'string' && detail.verifyFull.trim().length > 0)
-              || (typeof detail.remoteGate === 'string' && detail.remoteGate.trim().length > 0)
-              ? h('form', {
-                className: 'relay-finish',
-                onSubmit: (event) => {
-                  event.preventDefault()
-                  if (reason.trim().length > 0) void onAct('relay/waiveVerifyFull', { chainId: chain.chainId, reason: reason.trim() })
-                },
-              },
-                h('input', {
-                  className: 'relay-input',
-                  value: reason,
-                  placeholder: t('waiverPlaceholder'),
-                  'aria-label': t('waiverPlaceholder'),
-                  onChange: event => setReason(event.target.value),
-                }),
-                h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || reason.trim().length === 0 }, t('waiverButton')),
-              )
-              : null,
-          )
-        }
-
-        /**
-         * Delete is a destructive action, so it opens a consequence list before
-         * it moves anything. The engine refuses a running session; the button
-         * says so before the click as well.
-         */
-        function DeleteChainControl({ detail, busy, onAct, armed, onArm, onCancel }) {
-          const chain = detail.chain ?? {}
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const running = sessions.filter(session => session.running === true).length
-          // A chain under review has to be paused (which cancels the review) before it can be deleted.
-          const blocked = chain.status === 'active' || chain.status === 'initializing' || chain.status === 'reviewing'
-            ? t('deleteBlocked')
-            : running > 0 ? t('deleteRunning') : undefined
-          if (blocked !== undefined || !armed) {
-            return h('button', {
-              type: 'button',
-              className: 'relay-btn is-danger',
-              disabled: busy || blocked !== undefined,
-              title: blocked,
-              onClick: onArm,
-            }, t('delete'))
-          }
-          const ids = sessions.map(session => shortId(session.sessionId)).filter(Boolean).join(' · ')
-          return h('div', { className: 'relay-delete-confirm' },
-            h('div', { className: 'relay-delete-title' }, t('deleteConfirmTitle')),
-            typeof detail.truthDir === 'string' && detail.truthDir.length > 0
-              ? h('div', { className: 'relay-delete-path relay-mono', title: detail.truthDir }, detail.truthDir)
-              : null,
-            h('ul', { className: 'relay-delete-list' },
-              h('li', {}, t('deleteKeepsSessions')
-                .replace('{count}', String(sessions.length))
-                .replace('{ids}', ids.length > 0 ? ids : t('none'))),
-              h('li', {}, t('deleteGoalNote')),
-              running > 0 ? h('li', { className: 'is-warn' }, t('deleteRunning')) : null,
-              chain.status === 'done' ? h('li', {}, t('deleteDoneNote')) : null,
-              h('li', {}, t('deleteGitNote')),
-              h('li', {}, t('deleteTrashNote')),
-            ),
-            h('div', { className: 'relay-actions' },
-              h('button', {
-                type: 'button',
-                className: 'relay-btn is-danger',
-                disabled: busy,
-                onClick: () => { onCancel(); void onAct('relay/deleteChain', { chainId: chain.chainId }) },
-              }, t('confirmDelete')),
-              h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: onCancel }, t('cancel')),
-            ),
-          )
-        }
-
         function ContinuityCard({ detail }) {
           const notes = detail.continuity
           const gaps = detail.evidenceGaps
@@ -6535,383 +5257,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        function OriginCard({ chain, detail, onAct, busy }) {
-          const [reason, setReason] = useState('')
-          const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending
-          const originGaps = detail.originGapsPending ?? chain.originGapsPending
-          if (noBaseline == null && originGaps == null) return null
-          return h('section', { className: 'relay-card relay-gate is-warn' },
-            h(CardTitle, {}, t('originTitle')),
-            noBaseline == null
-              ? null
-              : h('div', {},
-                h('p', { className: 'relay-text' },
-                  t('noBaselineNote').replace('{documents}', (noBaseline.documents ?? []).join('、'))),
-                h('div', { className: 'relay-actions' },
-                  h(ConfirmButton, {
-                    primary: true,
-                    disabled: busy,
-                    confirmLabel: t('confirm'),
-                    onConfirm: () => { void onAct('relay/confirmNoBaseline', { chainId: chain.chainId, seen: JSON.stringify(noBaseline.documents ?? []) }) },
-                  }, t('noBaselineConfirm')),
-                ),
-              ),
-            originGaps == null
-              ? null
-              : h('div', {},
-                h('p', { className: 'relay-text' },
-                  t('originGapsNote')
-                    .replace('{count}', String((originGaps.items ?? []).length))
-                    .replace('{more}', String(originGaps.more ?? 0))
-                    .replace('{items}', (originGaps.items ?? []).slice(0, 6).map(item => `${item.section ?? ''}: ${item.requirement ?? ''}`).join('；'))),
-                h('input', {
-                  className: 'relay-input',
-                  value: reason,
-                  placeholder: t('originGapsReason'),
-                  'aria-label': t('originGapsReason'),
-                  onChange: event => setReason(event.target.value),
-                }),
-                h('div', { className: 'relay-actions' },
-                  h(ConfirmButton, {
-                    primary: true,
-                    disabled: busy,
-                    confirmLabel: t('confirm'),
-                    onConfirm: () => { void onAct('relay/decideOriginGaps', { chainId: chain.chainId, hand: true, seen: JSON.stringify(originGaps.items ?? []) }) },
-                  }, t('originGapsHand')),
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn',
-                    disabled: busy || reason.trim().length === 0,
-                    onClick: () => { void onAct('relay/decideOriginGaps', { chainId: chain.chainId, hand: false, reason: reason.trim(), seen: JSON.stringify(originGaps.items ?? []) }) },
-                  }, t('originGapsDismiss')),
-                ),
-              ),
-          )
-        }
-
-        function ChainDetail({ detail, onAct, busy, waiting, section, setSection, deleteArmed, setDeleteArmed }) {
-          const chain = detail.chain ?? {}
-          const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
-          const features = Array.isArray(detail.features) ? detail.features : []
-          const total = chain.featuresTotal ?? features.length
-          const done = chain.featuresDone ?? features.filter(feature => feature.passes).length
-          const current = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
-          // An older Host sends no head: treat that as no goal and no plan mode.
-          const head = detail.head ?? {}
-          const headGoal = head.goal ?? null
-          const currentState = stateOf(current)
-          const live = currentState === 'running' || currentState === 'idle'
-          const pressure = live ? (current.pressureRatio ?? 0) : null
-          const isPaused = chain.status === 'paused'
-          const isDone = chain.status === 'done'
-          const isPlanning = chain.status === 'planning'
-          const blocker = chain.blocker ?? null
-          const phase = phaseOf(chain)
-          const goalOwned = blocker !== null && typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
-          const finishable = total > 0 && done === total && !isDone
-            && chain.status !== 'reviewing' && chain.status !== 'awaiting_acceptance'
-            && (chain.tamper === null || chain.tamper === undefined)
-          const handoffCap = chain.maxHandoffs ?? 0
-          const handoffTone = handoffCap > 0 && (chain.handoffCount ?? 0) >= Math.max(1, Math.floor(handoffCap * 0.7)) ? 'warn' : 'brand'
-          const metas = [
-            { label: t('progress'), value: `${done}/${total}`, tone: total > 0 && done === total ? 'success' : 'brand' },
-            { label: t('statHandoffs'), value: `${chain.handoffCount ?? 0}/${handoffCap}`, tone: handoffTone },
-            { label: t('sessions'), value: `${sessions.length}`, tone: 'brand' },
-            { label: t('pressure'), value: pressure === null ? '–' : `${pct(pressure)}%`, tone: pressure === null ? 'brand' : toneOf(pressure) },
-          ]
-          if ((chain.coveragePartial ?? 0) > 0) {
-            metas.push({ label: t('partialCoverage'), value: `${chain.coveragePartial}`, tone: 'warn' })
-          }
-          if ((chain.tokens ?? 0) > 0) {
-            metas.push({ label: t('tokensLabel'), value: kilo(chain.tokens), tone: 'brand' })
-          }
-          metas.push({
-            label: t('estimatedCostLabel'),
-            value: (chain.estimatedCnyNano ?? 0) > 0
-              ? formatCny(chain.estimatedCnyNano ?? 0)
-              : ((chain.tokens ?? 0) > 0 ? formatCny(0) : t('noUsageRecord')),
-            tone: 'brand',
-          })
-          const underReview = chain.status === 'reviewing' || chain.status === 'awaiting_acceptance'
-          const handoffBlocked = isDone
-            ? t('handoffDone')
-            : isPlanning
-              ? t('handoffPlanning')
-              : underReview ? t('handoffReviewing') : chain.finishing === true ? t('handoffFinishing') : (current === null || !live ? t('handoffUnloaded') : undefined)
-          const sections = [
-            { id: 'features', label: t('features'), count: `${done}/${total}` },
-            { id: 'docs', label: t('docs') },
-            { id: 'audit', label: t('audit') },
-          ]
-          const openProblems = (Array.isArray(detail.problems) ? detail.problems : []).filter(problem => problem?.status !== 'decided').length
-          const runningSessions = sessions.filter(session => stateOf(session) === 'running').length
-          const finishProgress = detail.finishProgress ?? null
-          let execution
-          if (isDone) execution = { tone: 'success', title: t('execDone'), hint: t('execDoneHint') }
-          else if (chain.status === 'failed') execution = { tone: 'error', title: t('execFailed'), hint: errorOf(chain) ?? t('execFailedHint') }
-          else if (isPaused) execution = { tone: 'warn', title: t('execPaused'), hint: blocker?.action ?? t('execPausedHint') }
-          else if (isPlanning) execution = { tone: 'warn', title: t('execPlanning'), hint: t('execPlanningHint') }
-          else if (underReview && (chain.finishing === true || finishProgress !== null)) execution = { tone: 'brand', title: t('execVerifying'), hint: t('execVerifyingHint') }
-          else if (chain.status === 'reviewing') execution = { tone: 'brand', title: t('execReviewing'), hint: t('execReviewingHint') }
-          else if (chain.status === 'awaiting_acceptance') execution = { tone: 'success', title: t('execAccept'), hint: t('execAcceptHint') }
-          else if (blocker !== null) execution = { tone: 'error', title: t('execBlocked'), hint: blocker.action ?? blocker.kind ?? t('execBlockedHint') }
-          else if (phase !== null) execution = { tone: 'warn', title: t(phase), hint: chain.readyAt || chain.wrapupAt ? stamp(chain.readyAt ?? chain.wrapupAt) : t('execDoingHint') }
-          else if (currentState === 'running') execution = { tone: 'success', title: t('execDoing'), hint: t('execDoingHint') }
-          else if (runningSessions > 0) execution = { tone: 'success', title: t('execWorkers'), hint: t('execWorkersHint').replace('{n}', String(runningSessions)) }
-          else if (currentState === 'idle') execution = { tone: 'muted', title: t('execWaiting'), hint: t('execWaitingHint') }
-          else if (currentState === 'unloaded' || current === null) execution = { tone: 'muted', title: t('execUnloaded'), hint: t('execUnloadedHint') }
-          else execution = { tone: 'brand', title: t('execDoing'), hint: t('execDoingHint') }
-          const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true).length
-          const pendingProposals = (Array.isArray(detail.verifyProposals) ? detail.verifyProposals.length : 0)
-            + (Array.isArray(detail.sourceReleases) ? detail.sourceReleases.length : 0)
-            + (Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes.length : 0)
-          const blockedWorkers = sessions.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
-          const quickActions = []
-          const quick = (key, label, tone = 'warn') => quickActions.push({ key, label, tone })
-          if (detail.tamperDetail !== null && detail.tamperDetail !== undefined) quick('tamper', t('tamperChip'), 'error')
-          if (chain.status === 'awaiting_acceptance' || (isPaused && chain.pausedBy === 'review-failed')) quick('review', chain.status === 'awaiting_acceptance' ? t('acceptTitle') : t('reviewTitle'))
-          if (pendingCommands > 0) quick('commands', `${t('commandsTitle')} ${pendingCommands}`)
-          if (pendingProposals > 0) quick('proposals', `${t('proposalsTitle')} ${pendingProposals}`)
-          if (detail.sourcesView?.needsConfirm != null) quick('sources', t('sourcesTitle'))
-          if (detail.originGapsPending != null) quick('origin', t('originTitle'))
-          if (detail.projectDefaultsPending != null) quick('defaults', t('defaultsTitle'))
-          if ((chain.rulingsPendingUserVisible ?? 0) > 0) quick('rulings', t('rulingsTitle'))
-          if (openProblems > 0) quick('problems', `${t('problemsTitle')} ${openProblems}`)
-          if (blockedWorkers > 0) quick('workers', `${t('workerBlockersTitle')} ${blockedWorkers}`)
-          if (isPlanning) quick('launch', t('launchTitle'))
-          if (finishable) quick('finish', t('finishChain'))
-          const jumpTo = (key) => {
-            try {
-              const page = document.querySelector('.relay-page')
-              const target = (page ?? document).querySelector(`[data-relay-card="${key}"]`)
-              target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-            } catch { /* the shell may not offer scrolling */ }
-          }
-          return h('div', { className: `relay-detail is-${chain.status}${quickActions.length > 0 ? ' has-quick' : ''}` },
-            quickActions.length === 0
-              ? null
-              : h('div', { className: 'relay-quick-bar', role: 'navigation', 'aria-label': t('quickActionsLabel') },
-                h('span', { className: 'relay-quick-label' }, t('quickActionsLabel')),
-                h('div', { className: 'relay-quick-list' }, quickActions.map(item => h('button', {
-                  key: item.key,
-                  type: 'button',
-                  className: `relay-quick-btn is-${item.tone}`,
-                  onClick: () => jumpTo(item.key),
-                }, item.label))),
-              ),
-            h('section', { className: 'relay-card relay-detail-hero' },
-              h('div', { className: 'relay-detail-head' },
-                h('div', { className: 'relay-detail-main' },
-                  h('h3', { className: 'relay-detail-title' }, chain.title || chain.chainId),
-                  h('div', { className: 'relay-pills' },
-                    modeChip(chain),
-                    h('span', { className: `relay-status is-${chain.status}` },
-                      isPaused && typeof chain.pausedBy === 'string' ? label('paused', chain.pausedBy) : label('status', chain.status)),
-                    phase === null ? null : h('span', { className: 'relay-status is-warn' }, t(phase)),
-                    stallChip(chain),
-                    conflictChip(chain),
-                    jobChip(chain),
-                    blocker === null
-                      ? null
-                      : h('span', { className: `relay-status is-${blocker.kind === 'external' ? 'failed' : 'paused'}` }, label('blocker', blocker.kind)),
-                    head.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-                    openProblems > 0 ? h('span', { className: 'relay-status is-warn' }, `${t('problemsTitle')} ${openProblems}`) : null,
-                  ),
-                ),
-                h('div', { className: 'relay-actions' },
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn',
-                    disabled: busy || isDone || isPlanning || chain.status === 'awaiting_acceptance' || chain.finishing === true,
-                    title: isDone
-                      ? t('pauseDone')
-                      : isPlanning
-                        ? t('pausePlanning')
-                        : chain.status === 'awaiting_acceptance'
-                          ? t('pauseAwaiting')
-                          : chain.finishing === true ? t('pauseFinishing') : undefined,
-                    onClick: () => { void onAct('relay/setPaused', { chainId: chain.chainId, paused: !isPaused }) },
-                  }, isPaused ? t('resume') : t('pause')),
-                  h(ConfirmButton, {
-                    primary: true,
-                    disabled: busy || handoffBlocked !== undefined,
-                    title: handoffBlocked,
-                    confirmLabel: t('confirmHandoff'),
-                    onConfirm: () => { void onAct('relay/handoffNow', { chainId: chain.chainId }) },
-                  }, t('handoffNow')),
-                  // Always available: a chain's cap is fixed when it starts, and a
-                  // start that asked for too few handoffs would otherwise have to
-                  // wait for the wall before the control appears.
-                  h('button', {
-                    type: 'button',
-                    className: 'relay-btn',
-                    disabled: busy || (chain.maxHandoffs ?? 0) >= 1000,
-                    title: t('raiseHandoffHint'),
-                    onClick: () => {
-                      void onAct('relay/raiseHandoffLimit', {
-                        chainId: chain.chainId,
-                        maxHandoffs: Math.min(1000, (chain.maxHandoffs ?? 32) + 8),
-                      })
-                    },
-                  }, `${t('raiseHandoffLimit')} +8`),
-                ),
-              ),
-              h('div', { className: `relay-exec is-${execution.tone}` },
-                h('div', { className: 'relay-exec-main' },
-                  h('span', { className: 'relay-exec-dot', 'aria-hidden': true }),
-                  h('div', { className: 'relay-exec-text' },
-                    h('span', { className: 'relay-exec-title' }, execution.title),
-                    h('span', { className: 'relay-exec-hint' }, execution.hint),
-                  ),
-                ),
-                h('div', { className: 'relay-exec-side' },
-                  h('div', { className: 'relay-exec-progress-top' },
-                    h('span', {}, `${t('progress')} ${done}/${total}`),
-                    runningSessions > 0 ? h('span', {}, t('execRunningSessions').replace('{n}', String(runningSessions))) : null,
-                  ),
-                  h(Bar, { done, total }),
-                ),
-              ),
-              h('p', { className: 'relay-text relay-objective' }, chain.objective),
-              // An initializing chain is not stuck: the list is editable until the
-              // first relay_checkpoint freezes it. Without this line the status
-              // chip is the only signal, and it reads as "nothing is happening".
-              chain.status === 'initializing'
-                ? h('div', { className: 'relay-text is-warn' }, t('initializingHint'))
-                : null,
-              errorOf(chain) !== null
-                ? h('div', { className: 'relay-error' }, errorOf(chain))
-                : null,
-              detail.writeFault === null || detail.writeFault === undefined
-                ? null
-                : h('div', { className: 'relay-error', role: 'alert' },
-                  h('span', { style: { flex: 1, minWidth: 0, whiteSpace: 'pre-wrap' } }, writeFaultText(detail.writeFault)),
-                  h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/dismissWriteFault', { chainId: chain.chainId }) } }, t('dismiss')),
-                ),
-              blocker === null
-                ? null
-                : h('div', { className: `relay-blocker is-${blocker.kind}`, 'data-relay-card': 'blocker' },
-                  h('span', { className: 'relay-blocker-kind' }, label('blocker', blocker.kind)),
-                  h('span', { className: 'relay-blocker-text' }, blocker.action ?? ''),
-                  blocker.who ? h('span', { className: 'relay-tag' }, blocker.who) : null,
-                  goalOwned
-                    ? h('span', { className: 'relay-blocker-hint' }, t('goalBlockerHint'))
-                  : h(BlockerActions, { chainId: chain.chainId, sessionId: null, blocker, busy, onAct, targetSessionId: chain.currentSessionId ?? null }),
-                ),
-              finishable
-                ? h('div', { 'data-relay-card': 'finish' }, h(FinishForm, { busy, onFinish: (evidence) => { void onAct('relay/finishChain', { chainId: chain.chainId, evidence }) } }))
-                : null,
-              h('div', { className: 'relay-metas' },
-                metas.map(meta => h('div', { key: meta.label, className: `relay-meta is-${meta.tone}` },
-                  h('span', { className: 'relay-meta-value' }, meta.value),
-                  h('span', { className: 'relay-meta-label' }, meta.label),
-                )),
-              ),
-              h('dl', { className: 'relay-facts' },
-                h('dt', {}, t('workspace')),
-                h('dd', {},
-                  h('span', { className: 'relay-mono', title: chain.cwd }, chain.cwd ?? ''),
-                  typeof chain.cwd === 'string' ? h(CopyButton, { text: chain.cwd }, t('copy')) : null,
-                ),
-                h('dt', {}, t('currentSession')),
-                h('dd', {},
-                  current === null
-                    ? h('span', { className: 'relay-tag' }, t('none'))
-                    : h(React.Fragment, {},
-                      h('span', { className: 'relay-mono', title: current.sessionId }, shortId(current.sessionId)),
-                      h(StatePill, { session: current }),
-                      h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(current.sessionId) }, t('open')),
-                    ),
-                ),
-                headGoal === null ? null : h('dt', {}, t('goalRow')),
-                headGoal === null
-                  ? null
-                  : h('dd', {},
-                    h(GoalPills, { goal: headGoal, held: head.goalHeld === true, pausedByRelay: head.goalPausedByRelay === true }),
-                    h('span', { className: 'relay-tag' }, t('goalBudget')),
-                  ),
-                headGoal === null || typeof headGoal.blockedMessage !== 'string' || headGoal.blockedMessage.length === 0
-                  ? null
-                  : h('dd', { className: 'relay-facts-note' }, h('div', { className: 'relay-text' }, headGoal.blockedMessage)),
-                h('dt', {}, t('updatedAt')),
-                h('dd', {},
-                  h('span', { title: chain.updatedAt }, ago(chain.updatedAt)),
-                  typeof chain.createdAt === 'string'
-                    ? h('span', { className: 'relay-tag', title: chain.createdAt }, `${t('createdAt')} ${ago(chain.createdAt)}`)
-                    : null,
-                ),
-              ),
-            ),
-            // Everything that waits for the reader (approval, input, a decision) sits directly under the hero and is
-            // reachable from the quick-action bar; settings that are rarely edited fold away here as well.
-            h('div', { 'data-relay-card': 'tamper' }, detail.tamperDetail === null || detail.tamperDetail === undefined
-              ? null
-              : h(TamperCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'review' }, h(ReviewCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'commands' }, h(CommandsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'sources' }, h(SourcesCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'origin' }, h(OriginCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'defaults' }, h(DefaultsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'proposals' }, h(ProposalsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'rulings' }, h(RulingsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'problems' }, h(ProblemsCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'workers' }, h(WorkerBlockersCard, { chain, detail, onAct, busy })),
-            h('div', { 'data-relay-card': 'launch' }, isPlanning ? h(LaunchCard, { chain, detail, onAct, busy }) : h(WaitingGroupsCard, { chain, detail, onAct, busy })),
-            h('details', { className: 'relay-card relay-fold', 'data-relay-card': 'settings' },
-              h('summary', { className: 'relay-fold-summary' }, t('settingsFoldTitle')),
-              h(VerifyCard, { chain, detail, onAct, busy }),
-              h(StandingCard, { chain, detail, onAct, busy }),
-            ),
-            h(ContinuityCard, { detail }),
-            h('section', { className: 'relay-card' },
-              h(CardTitle, { icon: true, sub: `${chain.handoffCount ?? 0}/${handoffCap} ${t('statHandoffs')}` }, t('track')),
-              sessions.length === 0
-                ? h('div', { className: 'relay-text' }, t('none'))
-                : h(RelayTrack, {
-                  sessions,
-                  features,
-                  currentSessionId: chain.currentSessionId,
-                  waiting,
-                  busy,
-                  onReclaim: (sessionId) => { void onAct('relay/reclaimWorker', { chainId: chain.chainId, sessionId }) },
-                  onContinue: (sessionId) => { void onAct('relay/continueWorker', { chainId: chain.chainId, sessionId }) },
-                }),
-            ),
-            h('div', { className: 'relay-detail-sections' }, h(Seg, { options: sections, value: section, onChange: setSection })),
-            section === 'features'
-              ? h(FeatureCard, {
-                chainId: chain.chainId,
-                features,
-                planMode: head.planMode === true,
-                onAct,
-                busy,
-                onAccept: (target, accepted) => {
-                  void onAct('relay/acceptCoverage', { chainId: chain.chainId, featureId: target.id, accepted })
-                },
-                onAcceptAll: (featureIds) => {
-                  void onAct('relay/acceptCoverageMany', { chainId: chain.chainId, featureIds })
-                },
-              })
-              : null,
-            section === 'docs' ? h(DocsCard, { chainId: chain.chainId, detail, onSection: setSection }) : null,
-            section === 'audit' ? h(AuditCard, { chainId: chain.chainId }) : null,
-            h('section', { className: 'relay-card relay-danger-zone' },
-              h('div', { className: 'relay-danger-head' },
-                h('b', {}, t('dangerZone')),
-                h('span', { className: 'relay-text' }, t('dangerZoneNote')),
-              ),
-              h(DeleteChainControl, {
-                detail,
-                busy,
-                onAct,
-                armed: deleteArmed,
-                onArm: () => setDeleteArmed(true),
-                onCancel: () => setDeleteArmed(false),
-              }),
-            ),
-          )
-        }
-
         /**
          * Last view seen per session.
          * The tab body unmounts when the user switches tabs, so without this
@@ -6939,7 +5284,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setView(sessionViewCache.get(sessionId))
             loadThresholds()
             const load = () => {
-              call('relay/sessionView', { sessionId })
+              rpRead('relay/sessionView', { sessionId })
                 .then((value) => {
                   if (!live) return
                   const next = value ?? null
@@ -6949,9 +5294,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 })
                 .catch((failure) => { if (live) setError(messageOf(failure)) })
             }
-            load()
-            const timer = setInterval(load, POLL_MS)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load)
+            return () => { live = false; stop() }
           }, [sessionId])
           return { view, error }
         }
@@ -7031,7 +5375,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const reading = retired ? (session.peakRatio ?? 0) : (session.pressureRatio ?? 0)
           return h('div', { className: 'relay-gauge-row' },
             h('span', {}, retired ? t('peak') : t('pressure')),
-            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired }),
+            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired, lines: linesOf(session) }),
             h('span', {}, `${pct(reading)}%`),
           )
         }
@@ -7297,16 +5641,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             // Two independent reads: a failed check must not hide the bar, it only
             // disables the start button until the next poll.
             const load = () => {
-              call('relay/chainDetail', { chainId: chain.chainId })
+              rpRead('relay/chainDetail', { chainId: chain.chainId })
                 .then((next) => { if (live) setDetail(next ?? null) })
                 .catch(() => { /* the next poll retries */ })
-              call('relay/previewCluster', { chainId: chain.chainId })
+              rpRead('relay/previewCluster', { chainId: chain.chainId })
                 .then((preview) => { if (live) setChecked(preview ?? {}) })
                 .catch(() => { if (live) setChecked({ failed: true }) })
             }
-            load()
-            const timer = setInterval(load, POLL_MS)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load)
+            return () => { live = false; stop() }
           }, [pending, chain?.chainId, outcome])
           useEffect(() => {
             if (!armed) return undefined
@@ -7539,11 +5882,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 }
                 if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
                 if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
+                // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
+                if (field.kind === 'list') {
+                  if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
+                  else if (!Array.isArray(value)) delete cleaned[field.key]
+                }
               }
             }
             try {
-              await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
-              setStatus({ kind: 'ok', text: t('saved') })
+              const answer = await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
+              // M41: saved, with what the plugin warns about (a notify command that names %RELAY_NOTICE_TEXT%).
+              const warnings = Array.isArray(answer?.warnings) ? answer.warnings : []
+              setStatus(warnings.length === 0 ? { kind: 'ok', text: t('saved') } : { kind: 'error', text: [t('saved'), ...warnings].join('；') })
               await load()
             } catch (failure) {
               setStatus({ kind: 'error', text: messageOf(failure) })
@@ -7587,29 +5937,29 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               return h('input', {
                 id: `relay-field-${field.key}`,
                 className: `relay-input${ratioField && disordered ? ' is-invalid' : ''}`,
-                type: field.secret === true ? 'password' : field.kind === 'text' ? 'text' : 'number',
-                value: config[field.key] ?? '',
+                type: field.secret === true ? 'password' : field.kind === 'text' || field.kind === 'list' ? 'text' : 'number',
+                value: field.kind === 'list' && Array.isArray(config[field.key]) ? config[field.key].join(' ') : config[field.key] ?? '',
                 step: field.step,
                 min: field.min,
                 max: field.max,
                 disabled: locked,
                 onChange: event => setField(
                   field.key,
-                  field.kind === 'text' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value)),
+                  field.kind === 'text' || field.kind === 'list' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value)),
                 ),
               })
             }
             return h('div', {},
               h(ZoneBar, { wrapup, handoff }),
               CONFIG_GROUPS.map(group => h('div', { key: group.title, className: 'relay-group' },
-                h('div', { className: 'relay-group-title' }, group.title),
+                h('div', { className: 'relay-group-title' }, t(`cfgGroup_${group.id}`)),
                 group.fields.map(field => h('div', { key: field.key, className: 'relay-field' },
                   h('label', { className: 'relay-field-label', htmlFor: `relay-field-${field.key}` },
                     h('span', { className: 'relay-field-name' },
-                      field.label,
+                      t(`cfgLabel_${field.key}`),
                       h('span', { className: 'relay-field-key' }, field.key),
                     ),
-                    field.hint ? h('span', { className: 'relay-field-hint' }, field.hint) : null,
+                    field.hint ? h('span', { className: 'relay-field-hint' }, t(`cfgHint_${field.key}`)) : null,
                   ),
                   control(field),
                 )),
@@ -7649,7 +5999,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                       onClick: () => { void runUpdate() },
                     }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
                   )
-                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`))
+                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`, updateNote === null ? null : ` · ${updateNote}`))
               : null,
             body,
           )
@@ -7659,11 +6009,48 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Last panel payload, so reopening the panel renders before the poll.
          * `chains === null` means nothing has loaded yet.
          */
-        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {} }
+        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, inbox: null }
+
+        /** L21: why a plugin inside another project's git tree does not update, and how to update it instead. */
+        const rpForeignNote = root => t('updateForeign').replace('{root}', () => root ?? '?')
+
+        /**
+         * M45: pull the upstream commits and reload the plugin with one `setPluginEnabled(id, true)` (the Host reloads
+         * the files of an entry enabled again; a disable first would leave the plugin off when the second call failed).
+         * A reload that does not apply names the commit before the pull and the command that goes back to it.
+         * @returns {Promise<{ note: string, reload: boolean }>} what to tell the person; reload: the page reloads.
+         */
+        async function rpApplyUpdate() {
+          let result
+          try {
+            result = await call('relay/applyUpdate')
+          } catch (failure) {
+            return { note: t('updateFailedWhy').replace('{reason}', () => messageOf(failure)), reload: false }
+          }
+          if (result?.ok !== true) {
+            if (result?.reason === 'dirty') return { note: t('updateDirty'), reload: false }
+            if (result?.reason === 'foreign-repo') return { note: rpForeignNote(result.repoRoot), reload: false }
+            return { note: t('updateFailedWhy').replace('{reason}', () => result?.message ?? result?.reason ?? '?'), reload: false }
+          }
+          if (result.upToDate === true) return { note: t('updateUpToDate'), reload: false }
+          const commit = typeof result.previousCommit === 'string' ? result.previousCommit.slice(0, 12) : '?'
+          const back = (key, reason = '') => t(key).replace('{reason}', () => reason).replaceAll('{commit}', commit).replace('{root}', () => result.repoRoot ?? '.')
+          if (typeof result.entryId !== 'string') return { note: back('updateManual'), reload: false }
+          let change
+          try {
+            change = await call('pluginManager/setPluginEnabled', { id: result.entryId, enabled: true })
+          } catch (failure) {
+            return { note: back('updateReloadFailed', messageOf(failure)), reload: false }
+          }
+          if (change?.application === 'applied') return { note: t('updateDone'), reload: true }
+          if (change?.application === 'restart-required') return { note: back('updateRestart'), reload: false }
+          const why = change?.error === undefined ? String(change?.application ?? '?') : `${change.error.code}${change.error.diagnostic ? ` (${change.error.diagnostic})` : ''}`
+          return { note: back('updateReloadFailed', why), reload: false }
+        }
 
         /**
          * Shared plugin self-update state: checks once per mount, then applies a
-         * fast-forward and toggles the profile entry so the Host reloads it.
+         * fast-forward and reloads the plugin (rpApplyUpdate).
          * @param {boolean} [enabled] - false skips the git check entirely, so a
          *   detail action mounted on other plugins' pages does not fetch.
          */
@@ -7675,7 +6062,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (!enabled) return undefined
             let live = true
             call('relay/checkUpdate')
-              .then((value) => { if (live) setUpdate(value) })
+              .then((value) => {
+                if (!live) return
+                setUpdate(value)
+                if (value?.reason === 'foreign-repo') setNote(rpForeignNote(value.repoRoot))
+              })
               .catch(() => { /* an update check never breaks the panel */ })
             return () => { live = false }
           }, [enabled])
@@ -7683,28 +6074,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setBusy(true)
             setNote(null)
             try {
-              const result = await call('relay/applyUpdate')
-              if (result?.ok !== true) {
-                setNote(result?.reason === 'dirty' ? t('updateDirty') : t('updateFailed'))
-                return
-              }
-              setNote(t('updateDone'))
-              const entryId = result.entryId
-              if (typeof entryId !== 'string') {
-                setNote(t('updateManual'))
-                return
-              }
-              // Toggle the profile entry so the Host loads the pulled code.
-              try {
-                await call('pluginManager/setPluginEnabled', { entryId, enabled: false })
-                await new Promise(resolve => setTimeout(resolve, 400))
-                await call('pluginManager/setPluginEnabled', { entryId, enabled: true })
-                window.location.reload()
-              } catch {
-                setNote(t('updateManual'))
-              }
-            } catch {
-              setNote(t('updateFailed'))
+              const { note: said, reload } = await rpApplyUpdate()
+              setNote(said)
+              if (reload) window.location.reload()
             } finally {
               setBusy(false)
             }
@@ -7740,91 +6112,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               },
               onClick: () => { void run() },
             }, busy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
-          )
-        }
-
-        /** What the last delete/restore did, with the way back while it is open. */
-        function DeleteNotice({ notice, busy, onUndo, onViewTrash, onDismiss }) {
-          if (notice === null || notice === undefined) return null
-          const title = typeof notice.title === 'string' && notice.title.length > 0 ? notice.title : notice.chainId
-          let text
-          if (notice.kind === 'deleted') {
-            const sessions = Array.isArray(notice.sessions) ? notice.sessions : []
-            text = t('deletedNotice')
-              .replace('{title}', title)
-              .replace('{count}', String(sessions.length))
-          } else if (notice.kind === 'restored') {
-            text = t('restoredNotice').replace('{title}', title)
-          } else {
-            text = t('purgedNotice').replace('{title}', title)
-          }
-          const sessions = Array.isArray(notice.sessions) ? notice.sessions : []
-          return h('section', { className: `relay-card relay-notice is-${notice.kind}` },
-            h('div', { className: 'relay-notice-row' },
-              h('span', { className: 'relay-notice-text' }, text),
-              notice.kind === 'deleted'
-                ? h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => onUndo(notice) }, t('undo'))
-                : null,
-              notice.kind === 'deleted'
-                ? h('button', { type: 'button', className: 'relay-btn is-small', onClick: onViewTrash }, t('viewTrash'))
-                : null,
-              h('button', { type: 'button', className: 'relay-btn is-small', onClick: onDismiss }, t('dismiss')),
-            ),
-            notice.kind === 'deleted' && sessions.length > 0
-              ? h('div', { className: 'relay-notice-sessions' },
-                sessions.slice(0, 6).map(sessionId => h('button', {
-                  key: sessionId,
-                  type: 'button',
-                  className: 'relay-btn is-small',
-                  title: sessionId,
-                  onClick: () => openSession(sessionId),
-                }, shortId(sessionId))),
-                sessions.length > 6 ? h('span', { className: 'relay-tag' }, `+${sessions.length - 6}`) : null)
-              : null,
-          )
-        }
-
-        /** The first-run wizard would be wrong when every live chain was deleted. */
-        function NoLiveChains({ count }) {
-          return h('section', { className: 'relay-card' },
-            h('div', { className: 'relay-empty' },
-              h('div', { className: 'relay-empty-title' }, t('noLiveChainsTitle')),
-              h('div', {}, t('noLiveChainsBody').replace('{count}', String(count))),
-            ),
-          )
-        }
-
-        /** The recycle-bin view: always available, even when empty. */
-        function RecentlyDeleted({ items, busy, onRestore, onPurge }) {
-          const list = Array.isArray(items) ? items : []
-          return h('section', { className: 'relay-card relay-trash' },
-            h(CardTitle, { sub: String(list.length) }, t('recentlyDeleted')),
-            h('div', { className: 'relay-trash-hint' }, t('trashLiveHint')),
-            list.length === 0
-              ? h('div', { className: 'relay-empty' },
-                h('div', { className: 'relay-empty-title' }, t('emptyTrashTitle')),
-                h('div', {}, t('emptyTrashBody')),
-              )
-              : list.map(item => h('div', { key: item.chainId, className: 'relay-trash-row' },
-                h('div', { className: 'relay-trash-main' },
-                  h('span', { className: 'relay-trash-title', title: item.chainId }, item.title || item.chainId),
-                  h('span', { className: 'relay-tag' }, `${item.featuresDone ?? 0}/${item.featuresTotal ?? 0}`),
-                  h('span', { className: 'relay-tag' }, `${(item.sessions ?? []).length} ${t('sessions')}`),
-                  typeof item.deletedAt === 'string' && item.deletedAt.length > 0
-                    ? h('span', { className: 'relay-trash-when' }, `${t('deletedAt')} ${stamp(item.deletedAt)}`)
-                    : null,
-                ),
-                h('div', { className: 'relay-actions' },
-                  h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => onRestore(item) }, t('restore')),
-                  h(ConfirmButton, {
-                    small: true,
-                    disabled: busy,
-                    confirmLabel: t('confirmPurge'),
-                    note: t('purgeNote'),
-                    onConfirm: () => onPurge(item),
-                  }, t('purge')),
-                ),
-              )),
           )
         }
 
@@ -7917,6 +6204,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return t('rpReviewEndDone')
         }
 
+        /** H18: the review gate of the acceptance page once delivered: a review that reached its limit did not pass, and says so. */
+        function rpReviewGateResult(review) {
+          if (review === null || review === undefined) return '✓ ' + t('rpGateReviewUnknown')
+          if (review.limitReached === true) return '⚠ ' + t('rpStatReviewLimit').replace('{n}', String(review.failedRounds ?? review.round ?? '?'))
+          if (review.skipped) return '✓ ' + (review.skipped === 'disabled' ? t('reviewSkippedDisabled') : t('reviewSkippedUnavailable'))
+          return '✓ ' + t('rpReviewPassedRound').replace('{n}', String(review.round ?? '?'))
+        }
+
+        /** X02: a person's pause from the panel is written `manual` (lib/engine.js setPaused); older records said human, panel or nothing. */
+        const rpPausedByPerson = chain => ['manual', 'human', 'panel'].includes(chain.pausedBy) || chain.pausedBy == null
+
         /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
         function rpChainStatus(chain, detail, chainItems) {
           const pendingAct = chainItems.filter(item => item.tier === 'act')
@@ -7933,7 +6231,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             railChip: null,
             railChipCls: '',
             canPause: ['active', 'paused', 'reviewing'].includes(chain.status),
-            pausedByUser: chain.status === 'paused' && (chain.pausedBy === 'human' || chain.pausedBy === 'panel' || chain.pausedBy == null),
+            pausedByUser: chain.status === 'paused' && rpPausedByPerson(chain),
           }
           if (chain.status === 'planning') {
             const plan = detail?.launchPlan ?? null
@@ -7980,7 +6278,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const sentence = t('rpPausedReviewSentence').replace('{reason}', reason).trim()
               return { ...base, label: t('rpPausedReview'), pill: 'act', barCls: 'muted', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: t('rpPausedReview'), canPause: true }
             }
-            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
+            // P13: the engine pauses at the cap with an external blocker of its own; the line still says the cap.
+            if (chain.pausedBy === 'handoff-limit') {
               const sentence = t('rpPausedLimitSentence').replace('{n}', String(chain.handoffCount ?? chain.maxHandoffs ?? 0))
               return { ...base, label: t('rpPausedLimit'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: sentence, canPause: true }
             }
@@ -7988,7 +6287,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const sentence = chain.blocker.action || chain.blocker.kind || chain.pauseReason || t('rpPausedSentence')
               return { ...base, label: t('rpPausedBlocker'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: sentence, canPause: true }
             }
-            const manual = chain.pausedBy === 'human' || chain.pausedBy === 'panel' || chain.pausedBy == null
+            const manual = rpPausedByPerson(chain)
             const sentence = manual ? t('rpPausedByUser') : (chain.pauseReason || chain.lastError || t('rpPausedSentence'))
             return { ...base, label: t('rpPaused'), pill: 'pause', barCls: 'muted', sentence, railSub: sentence, canPause: true }
           }
@@ -8039,10 +6338,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Everything waiting for a human, across chains, most actionable first.
          * Each descriptor carries what its card needs; actions call the Remote in `ctx`.
          */
-        function rpBuildItems(chains, details, decisions) {
+        /**
+         * H18: the panel's to-do cards, from the items the host scans for every place a person is told (listChains
+         * `inbox`, lib/inbox.js inboxScan) plus the pending approvals and questions. A kind the panel knows gets its rich
+         * card; any other comes as a generic card with the item's text and buttons. The badge counts the same cards.
+         */
+        /** M42: only the details of chains still needed are kept; a stale one would keep a handled to-do on the page. */
+        function rpKeepDetails(previous, needed) {
+          return Object.fromEntries([...needed].filter(chainId => previous[chainId] !== undefined).map(chainId => [chainId, previous[chainId]]))
+        }
+
+        function rpBuildItems(chains, details, decisions, inbox) {
           const items = []
           for (const decision of decisions) {
             if (decision?.sessionId === undefined || decision?.sessionId === null) continue
+            // H14: a head's question the host lists as a to-do (answerable here) is not shown twice.
+            if (decision.kind === 'question' && (Array.isArray(inbox) ? inbox : []).some(item => item?.kind === 'question' && item.action?.sessionId === decision.sessionId)) continue
             const owner = chains.find(chain => (chain.sessionsDetail ?? []).some(session => session.sessionId === decision.sessionId)
               || (details[chain.chainId]?.sessions ?? []).some(session => session.sessionId === decision.sessionId))
             const approval = decision.kind === 'approval'
@@ -8054,6 +6365,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               decision,
             })
           }
+          const hostItems = Array.isArray(inbox) ? inbox : []
           for (const chain of chains) {
             const detail = details[chain.chainId] ?? null
             const base = { chainId: chain.chainId, chainTitle: chain.title || chain.chainId, repo: rpRepo(chain) }
@@ -8065,92 +6377,116 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const blockLabel = extra.blockLabel ?? (blocking ? t('rpBlocksProgress') : undefined)
               items.push({ tier, kind, id: `${kind}:${chain.chainId}${extra.suffix ?? ''}`, ...base, ...extra, ...(blockLabel !== undefined ? { blockLabel } : {}) })
             }
+            const own = hostItems.filter(item => item.chainId === chain.chainId)
+            const used = new Set()
+            /** The host's items this rich card stands for, taken when `ok` (its data is there); false when there are none. */
+            const claim = (pred, ok = true) => {
+              const found = own.filter(item => !used.has(item.key) && pred(item))
+              if (found.length === 0 || !ok) return false
+              for (const item of found) used.add(item.key)
+              return true
+            }
             const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
             const features = Array.isArray(detail?.features) ? detail.features : []
-            // A done or failed chain is history: its old commands, partial coverage or pending rulings no longer wait for anyone.
-            if (chain.status === 'done' || chain.status === 'failed') {
+            const finished = chain.status === 'done' || chain.status === 'failed'
+            if (finished) {
               const staleFault = chain.writeFault ?? null
               if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
-              continue
-            }
-            if (chain.tamper != null) {
-              push('act', 'tamper', {
-                priority: 0, summary: t('rpTamperSummary'),
-                files: Array.isArray(chain.tamper.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : []),
-              })
-            }
-            if (chain.status === 'paused' && chain.pausedBy === 'review-failed') {
-              push('act', 'reviewFailed', { priority: 0, summary: t('rpReviewFailedSummary'), reason: errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || '' })
-            } else if (chain.status === 'paused' && chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
-              push('act', 'handoffLimit', { priority: 0, summary: t('rpHandoffLimitSummary'), count: chain.handoffCount ?? 0, max: chain.maxHandoffs ?? 0 })
-            } else if (chain.blocker != null) {
-              const blocker = chain.blocker
-              const goalOwned = typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
-              // GitHub #124 5.9: a head's blocker that waits on a session asks nothing of the person while the chain goes on;
-              // a planning chain is the exception (its plan is not launched past it) and shows it here.
-              const modelsOwn = blocker.kind !== 'external' && blocker.who !== 'human' && typeof blocker.userWords !== 'string'
-                && !(Array.isArray(blocker.options) && blocker.options.length >= 2) && chain.status !== 'planning' && !(chain.status === 'paused' && chain.pausedBy === 'blocked')
-              if (!modelsOwn) push('act', 'blocker', { priority: 0, summary: blocker.action || label('blocker', blocker.kind), blocker, goalOwned })
-            }
-            if (chain.launchPending === true) {
-              push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
-            }
-            if (chain.status === 'awaiting_acceptance') {
-              push('accept', 'accept', { summary: rpReviewEndText(chain.review) })
-            }
-            if (detail !== null) {
-              const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
-              if (pendingCommands.length > 0) {
-                push('act', 'commands', { summary: t('rpWaitApproval').replace('{n}', String(pendingCommands.length)), commands: pendingCommands, all: Array.isArray(detail.commands) ? detail.commands : [], missing: Array.isArray(detail.missingVerify) ? detail.missingVerify : [] })
-              }
-              const proposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
-              if (proposals.length > 0) push('act', 'proposals', { summary: t('rpProposalsSummary').replace('{n}', String(proposals.length)), proposals })
-              const releases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
-              if (releases.length > 0) push('act', 'releases', { summary: t('rpReleasesSummary').replace('{n}', String(releases.length)), releases })
-              const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
-              if (disputes.length > 0) push('act', 'disputes', { summary: t('rpDisputesSummary').replace('{n}', String(disputes.length)), disputes })
-              const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
-              if (coverage.length > 0) {
-                push('act', 'coverage', { summary: t('rpWaitCoverage').replace('{n}', String(coverage.length)), features: coverage })
-              }
-              const rulings = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending' && ruling.userVisible === true)
-              if (rulings.length > 0) {
-                push('act', 'rulings', { summary: t('rpRulingsSummary').replace('{n}', String(rulings.length)), rulings })
-              }
-              const defaults = detail.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
-              if (defaults != null) push('act', 'defaults', { summary: t('rpDefaultsSummary'), pending: defaults })
-              const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending ?? null
-              if (noBaseline != null) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
-              const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
-              if (origin != null) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
-              const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
-              const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
-              for (const result of groups) {
-                if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
-                const group = (detail.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
-                const ids = Array.isArray(group?.features) ? group.features : []
-                if (ids.length > 0 && ids.every(id => passing.has(id)) && !items.some(item => item.id === `merge:${chain.chainId}:${result.id}`)) {
-                  push('accept', 'merge', { suffix: `:${result.id}`, summary: t('rpMergeSummary').replace('{id}', result.id), result, group })
-                }
-              }
-            }
-            const sourcesView = chain.sourcesView ?? detail?.sourcesView ?? null
-            if (sourcesView !== null && sourcesView !== undefined && sourcesView.needsConfirm !== null && sourcesView.needsConfirm !== undefined) {
-              push('act', 'sources', { summary: t('rpSourcesSummary'), view: sourcesView })
-            }
-            for (const session of sessions) {
-              if (session?.blocker != null && session.blockerGuidance !== true) {
-                push('act', 'worker', {
-                  suffix: `:${session.sessionId}`, priority: 1, summary: session.blocker.action || t('rpWorkerSummary'),
-                  session, blocker: session.blocker,
+            } else {
+              if (claim(item => item.kind === 'tamper' && item.action?.type !== 'delete-chain')) {
+                push('act', 'tamper', {
+                  priority: 0, summary: t('rpTamperSummary'),
+                  files: Array.isArray(chain.tamper?.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : []),
                 })
               }
+              if (claim(item => item.kind === 'review' && item.action?.type === 'restart-review')) {
+                push('act', 'reviewFailed', { priority: 0, summary: t('rpReviewFailedSummary'), reason: errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || '' })
+              }
+              if (claim(item => item.kind === 'handoff-limit', chain.pausedBy === 'handoff-limit')) {
+                push('act', 'handoffLimit', { priority: 0, summary: t('rpHandoffLimitSummary'), count: chain.handoffCount ?? 0, max: chain.maxHandoffs ?? 0 })
+              }
+              if (claim(item => item.kind === 'blocker' && item.action?.sessionId == null && item.action?.type !== 'resume-goal', chain.blocker != null)) {
+                push('act', 'blocker', { priority: 0, summary: chain.blocker.action || label('blocker', chain.blocker.kind), blocker: chain.blocker, goalOwned: false })
+              }
+              if (claim(item => item.kind === 'launch')) push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
+              if (claim(item => item.kind === 'review' && item.action?.type === 'accept')) push('accept', 'accept', { summary: rpReviewEndText(chain.review) })
+              if (detail !== null) {
+                const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
+                if (claim(item => item.kind === 'commands', pendingCommands.length > 0)) {
+                  push('act', 'commands', { summary: t('rpWaitApproval').replace('{n}', String(pendingCommands.length)), commands: pendingCommands, all: Array.isArray(detail.commands) ? detail.commands : [], missing: Array.isArray(detail.missingVerify) ? detail.missingVerify : [] })
+                }
+                const proposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
+                if (claim(item => item.kind === 'verify-proposal', proposals.length > 0)) push('act', 'proposals', { summary: t('rpProposalsSummary').replace('{n}', String(proposals.length)), proposals })
+                const releases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
+                if (claim(item => item.kind === 'source-release', releases.length > 0)) push('act', 'releases', { summary: t('rpReleasesSummary').replace('{n}', String(releases.length)), releases })
+                const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
+                if (claim(item => item.kind === 'review-dispute', disputes.length > 0)) push('act', 'disputes', { summary: t('rpDisputesSummary').replace('{n}', String(disputes.length)), disputes })
+                const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
+                if (claim(item => item.kind === 'coverage', coverage.length > 0)) push('act', 'coverage', { summary: t('rpWaitCoverage').replace('{n}', String(coverage.length)), features: coverage })
+                const rulings = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending')
+                if (claim(item => item.kind === 'rulings', rulings.length > 0)) push('act', 'rulings', { summary: t('rpRulingsSummary').replace('{n}', String(rulings.length)), rulings })
+                const defaults = detail.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
+                if (claim(item => item.kind === 'project-defaults', defaults != null)) push('act', 'defaults', { summary: t('rpDefaultsSummary'), pending: defaults })
+                const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending ?? null
+                if (claim(item => item.kind === 'no-baseline', noBaseline != null)) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
+                const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
+                if (claim(item => item.kind === 'origin-gaps', origin != null)) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
+                // Groups done and waiting for their merge: the panel's own (a merge is pressed here only).
+                const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
+                const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
+                for (const result of groups) {
+                  if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
+                  const group = (detail.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
+                  const ids = Array.isArray(group?.features) ? group.features : []
+                  if (ids.length > 0 && ids.every(id => passing.has(id)) && !items.some(item => item.id === `merge:${chain.chainId}:${result.id}`)) {
+                    push('accept', 'merge', { suffix: `:${result.id}`, summary: t('rpMergeSummary').replace('{id}', result.id), result, group })
+                  }
+                }
+              } else if (waitingOn.has('merge')) {
+                push('accept', 'merge', { suffix: ':?', summary: t('rpMergeSummary').replace('{id}', '') })
+              }
+              const sourcesView = chain.sourcesView ?? detail?.sourcesView ?? null
+              if (claim(item => item.kind === 'sources', sourcesView?.needsConfirm != null)) push('act', 'sources', { summary: t('rpSourcesSummary'), view: sourcesView })
+              for (const session of sessions) {
+                if (session?.blocker == null) continue
+                if (claim(item => item.kind === 'blocker' && item.action?.sessionId === session.sessionId)) {
+                  push('act', 'worker', { suffix: `:${session.sessionId}`, priority: 1, summary: session.blocker.action || t('rpWorkerSummary'), session, blocker: session.blocker })
+                }
+              }
+              const fault = detail?.writeFault ?? chain.writeFault ?? null
+              if (claim(item => item.kind === 'write-fault', fault != null)) push('info', 'writeFault', { summary: writeFaultText(fault).split('\n')[0], fault })
             }
-            const fault = detail?.writeFault ?? chain.writeFault ?? null
-            if (fault != null) push('info', 'writeFault', { summary: writeFaultText(fault).split('\n')[0], fault })
+            // Every other item the host tells (a head not loaded, a stopped goal, a failed handoff, a budget reached…):
+            // one generic card per kind and session, with the host's text and buttons.
+            const rest = new Map()
+            for (const item of own) {
+              if (used.has(item.key)) continue
+              const group = `${item.kind}:${item.action?.sessionId ?? ''}`
+              rest.set(group, [...(rest.get(group) ?? []), item])
+            }
+            for (const [group, list] of rest) {
+              push(list[0].kind === 'write-fault' ? 'info' : 'act', 'inbox', { suffix: `:${group}`, priority: 0, summary: String(list[0].text ?? '').split('\n')[0], hostItems: list })
+            }
           }
           const order = { act: 0, accept: 1, info: 2 }
           return items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+        }
+
+        /** H18: a to-do the host tells that has no card of its own here: its text, and its buttons (pressed through relay/inboxAct). */
+        function RpInboxCard({ item, ctx }) {
+          const [notes, setNotes] = useState({})
+          const list = Array.isArray(item.hostItems) ? item.hostItems : []
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpNeedYou'), 'amber'),
+            ...list.map(entry => h('div', { key: entry.key, className: 'rp-inbox-entry' },
+              h('p', { className: 'rp-card-why', style: { whiteSpace: 'pre-wrap' } }, String(entry.text ?? '')),
+              (entry.buttons ?? []).some(button => button.reason === true)
+                ? h('textarea', { className: 'rp-textarea', rows: 2, value: notes[entry.key] ?? '', disabled: ctx.busy, placeholder: (entry.buttons ?? []).find(button => button.reason === true)?.placeholder ?? '', 'aria-label': t('rpNeedYou'), onChange: event => setNotes(current => ({ ...current, [entry.key]: event.target.value })) })
+                : null,
+              h('div', { className: 'rp-card-foot' },
+                h('div', { className: 'rp-card-actions' },
+                  ...(entry.buttons ?? []).map(button => rpBtn(button.label, () => { void ctx.act('relay/inboxAct', { key: entry.key, act: button.act, reason: button.reason === true ? (notes[entry.key] ?? '') : '' }, item.chainId) }, button.style === 'primary' ? 'rp-btn-primary' : button.style === 'danger' ? 'rp-btn-danger' : 'rp-btn-secondary', { key: button.act, disabled: ctx.busy })),
+                  item.chainId != null ? rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost', { key: 'open' }) : null)))))
         }
 
         /** Feature progress state key for one feature (same data as the feature tab). */
@@ -8229,7 +6565,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpCommandsCard(item, ctx) {
           const pending = item.commands
           const withRefs = pending.every(entry => typeof entry.ref === 'string' && entry.ref.length > 0)
-          const [trusted, setTrusted] = [ctx.trust, ctx.setTrust]
+          const trusted = ctx.trust?.[item.chainId] === true
+          const setTrusted = value => ctx.setTrust(item.chainId, value)
           const chainDetail = ctx.details[item.chainId] ?? null
           const useLabel = (entry) => [
             ...(Array.isArray(entry.features) ? entry.features : []).map((id) => {
@@ -8264,7 +6601,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             ),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpApproveN').replace('{n}', String(pending.length)), () => {
+                rpBtn(t(trusted ? 'rpApproveTrustedN' : 'rpApproveN').replace('{n}', String(pending.length)), () => {
+                  setTrusted(false)
                   void ctx.act('relay/approveCommands', {
                     chainId: item.chainId,
                     commands: pending.map(entry => entry.command),
@@ -8399,13 +6737,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 ruling.why ? h('div', { className: 'rp-ruling-why' }, ruling.why) : null,
               ),
               h('div', { className: 'rp-ruling-actions' },
-                rpBtn(t('rulingsConfirm'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: [ruling.id], confirm: true }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
-                rpBtn(t('rpOverturn'), () => ctx.setModal({ type: 'overturn', chainId: item.chainId, rulingId: ruling.id, text: '', error: null }), 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('rulingsConfirm'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: [ruling.id], confirm: true, seen: { [ruling.id]: ruling.seen } }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('rpOverturn'), () => ctx.setModal({ type: 'overturn', chainId: item.chainId, rulingId: ruling.id, rulingSeen: ruling.seen, text: '', error: null }), 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
               ),
             ))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true, seen: Object.fromEntries(list.map(ruling => [ruling.id, ruling.seen])) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpRulingsMeta')),
             ),
@@ -8434,13 +6772,16 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** X11: who must act, in words; the record's own values (human, model) are not shown as they are. */
+        const rpBlockerWhoText = who => (who === 'human' ? t('rpBlockerWhoHuman') : who === 'model' ? t('rpBlockerWhoModel') : t('rpBlockerWho').replace('{who}', who))
+
         function rpBlockerCard(item, ctx) {
           const blocker = item.blocker
           const goalOwned = item.goalOwned === true
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, label('blocker', blocker.kind) || t('rpTagBlocker'), blocker.kind === 'external' ? 'red' : 'amber'),
             h('h3', { className: 'rp-card-title' }, blocker.action || t('rpBlockerQuestion')),
-            blocker.who ? h('p', { className: 'rp-card-why' }, t('rpBlockerWho').replace('{who}', blocker.who)) : null,
+            blocker.who ? h('p', { className: 'rp-card-why' }, rpBlockerWhoText(blocker.who)) : null,
             goalOwned
               ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('goalBlockerHint')))
               : h('div', { className: 'rp-compat' }, h(BlockerActions, {
@@ -8484,11 +6825,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const review = chain?.review ?? null
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
             rpCardHead(item, t('rpTagAccept'), 'green'),
-            h('h3', { className: 'rp-card-title' }, t('rpAcceptQuestion')),
+            // H18: a review that reached its limit, or none, did not pass: the card says what brought the delivery here.
+            h('h3', { className: 'rp-card-title' }, review?.limitReached === true || review?.skipped != null ? rpReviewEndText(review) : t('rpAcceptQuestion')),
             h('p', { className: 'rp-card-why' }, t('rpAcceptWhy').replace('{n}', String(features.length || chain?.featuresTotal || 0))),
             h('div', { className: 'rp-summary-chips' },
               h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), t('rpStatFeatures').replace('{done}', String(chain?.featuresDone ?? 0)).replace('{total}', String(chain?.featuresTotal ?? features.length))),
-              h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), review === null || review.skipped !== undefined ? t('rpStatNoReview') : t('rpStatReview').replace('{n}', String(review.round ?? '?'))),
+              h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), review === null || review.skipped !== undefined ? t('rpStatNoReview') : review.limitReached === true ? t('rpStatReviewLimit').replace('{n}', String(review.failedRounds ?? review.round ?? '?')) : t('rpStatReview').replace('{n}', String(review.round ?? '?'))),
               partial.length > 0 ? h('span', { className: 'rp-chip-stat rp-amber' }, rpIcon('info', 'xs'), t('rpStatPartial').replace('{n}', String(partial.length))) : null,
             ),
             h('div', { className: 'rp-card-foot' },
@@ -8573,6 +6915,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /**
+         * L23: delegated workers that sit idle with no blocker while they still hold open features. The Host
+         * wakes them after stallMinutes; the panel's button does it now (K36, relay/continueWorker).
+         */
+        function rpIdleWorkers(chain, detail) {
+          if (chain.status !== 'active') return []
+          const features = Array.isArray(detail?.features) ? detail.features : []
+          const sessions = Array.isArray(detail?.sessions) ? detail.sessions : []
+          return sessions
+            .filter(session => typeof session.parentSessionId === 'string' && session.parentSessionId.length > 0 && (session.blocker === null || session.blocker === undefined) && stateOf(session) === 'idle')
+            .map(session => ({ session, open: features.filter(feature => feature.assignedSessionId === session.sessionId && feature.passes !== true) }))
+            .filter(entry => entry.open.length > 0)
+        }
+
+        const rpContinueWorkerBtn = (ctx, chainId, sessionId) => rpBtn(t('continueWorker'), () => { void ctx.act('relay/continueWorker', { chainId, sessionId }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy, title: t('continueWorkerTitle') })
+
         function rpSourcesCard(item, ctx) {
           const view = item.view ?? {}
           const items = Array.isArray(view.items) ? view.items : []
@@ -8580,6 +6938,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             rpCardHead(item, t('sourcesTitle'), 'amber'),
             h('h3', { className: 'rp-card-title' }, t('rpSourcesQuestion')),
             h('p', { className: 'rp-card-why' }, t('sourcesConfirmNote')),
+            typeof view.originChanged === 'string' && view.originChanged.length > 0
+              ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('sourcesOriginChanged').replace('{path}', view.originChanged)))
+              : null,
             h('div', { className: 'rp-evidence-box' },
               h('div', { className: 'rp-item-row' }, h('div', { className: 'rp-item-main' },
                 h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, view.set ?? ''), `${items.length || view.total || 0} ${t('rpItems')}`),
@@ -8716,6 +7077,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** One card for one inbox item. */
         function rpItemCard(item, ctx) {
+          if (typeof item.chainId === 'string' && typeof ctx.busyFor === 'function') ctx = { ...ctx, busy: ctx.busyFor(item.chainId) }
           item = { ...item, _ctx: ctx }
           switch (item.kind) {
             case 'decision': return rpDecisionCard(item, ctx)
@@ -8738,6 +7100,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'noBaseline': return rpNoBaselineCard(item, ctx)
             case 'origin': return rpOriginCard(item, ctx)
             case 'merge': return rpMergeCard(item, ctx)
+            case 'inbox': return h(RpInboxCard, { item, ctx })
             default: return rpGenericCard(item, ctx)
           }
         }
@@ -9276,6 +7639,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-grow' }, h('strong', {}, t('rpConflictTitle')), `：${t('rpConflictWith').replace('{title}', conflict.title ?? conflict.chainId)}${paths ? ` · ${paths}` : ''}`),
               conflict.chainId ? rpLink(t('rpView'), () => ctx.openChain(conflict.chainId)) : null))
           }
+          // L23: the source document changed after the baseline was made (said only; it blocks nothing).
+          const originChanged = detail.sourcesView?.originChanged
+          if (typeof originChanged === 'string' && originChanged.length > 0) notices.push(h('div', { key: 'origin', className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('sourcesOriginChanged').replace('{path}', originChanged))))
+          for (const { session, open } of rpIdleWorkers(chain, detail)) {
+            notices.push(h('div', { key: `idle:${session.sessionId}`, className: 'rp-notice rp-amber' }, rpIcon('clock'),
+              h('div', { className: 'rp-grow' }, t('rpIdleWorker').replace('{id}', shortId(session.sessionId)).replace('{features}', open.map(feature => feature.id).join(', '))),
+              rpContinueWorkerBtn(ctx, chain.chainId, session.sessionId)))
+          }
           if (chain.stall != null) notices.push(h('div', { key: 'stall', className: 'rp-notice rp-amber' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')))))
           if (chain.jobs != null && (chain.jobs.running ?? 0) > 0) {
             notices.push(h('div', { key: 'jobs', className: 'rp-notice' }, rpIcon('clock'),
@@ -9710,7 +8081,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           useEffect(() => {
             let live = true
             setError(null)
-            const load = () => call('relay/chainAudit', { chainId, limit })
+            const load = () => rpRead('relay/chainAudit', { chainId, limit })
               .then((value) => {
                 if (!live) return
                 const next = Array.isArray(value) ? value : []
@@ -9720,9 +8091,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 setLoadingMore(false)
               })
               .catch((failure) => { if (live) { setError(messageOf(failure)); setLoadingMore(false) } })
-            load()
-            const timer = setInterval(load, 15_000)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load, 15_000)
+            return () => { live = false; stop() }
           }, [chainId, limit])
           const all = records === null ? [] : records.slice().reverse()
           const isKey = record => auditTone(record.kind) === 'is-key'
@@ -9795,6 +8165,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Every session of the chain, reviewers included, with the process numbers kept out of the main pages. */
         function RpRecordSessionsPage({ ctx, chain, detail }) {
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+          const idle = new Set(rpIdleWorkers(chain, detail).map(entry => entry.session.sessionId))
           return h('div', { className: 'rp-doc-card' },
             h('div', { className: 'rp-doc-head' },
               h('h2', {}, t('rpRecSessions')),
@@ -9819,7 +8190,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 const mixLine = mix === null || mix === undefined
                   ? null
                   : t('contextMix').replace('{system}', mixText(mix.systemTokens)).replace('{tools}', mixText(mix.toolsTokens)).replace('{messages}', mixText(mix.messageTokens))
-                const pruneLine = session.pruneSavedChars ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars)) : null
                 const stats = [
                   [t('rpSessionGoal'), goalText],
                   [t('rpSessionContext'), loaded ? `${pct(session.pressureRatio)}%${usage}` : label('state', 'unloaded')],
@@ -9835,14 +8205,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     session.sessionId === chain.currentSessionId ? rpPill(t('rpSessionCurrent'), 'blue') : null,
                     h('span', { className: 'rp-session-id', title: session.sessionId }, shortId(session.sessionId)),
                     h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-session-open', title: session.sessionId, onClick: () => ctx.openSession(session.sessionId) }, t('rpOpenSession')),
+                    idle.has(session.sessionId) ? rpContinueWorkerBtn(ctx, chain.chainId, session.sessionId) : null,
                   ),
                   h('div', { className: 'rp-session-stats' }, stats.map(([name, value]) => h('div', { key: name, className: 'rp-session-stat' },
                     h('span', { className: 'rp-session-stat-k' }, name),
                     h('span', { className: 'rp-session-stat-v' }, value),
                   ))),
-                  mixLine === null && pruneLine === null
+                  mixLine === null
                     ? null
-                    : h('div', { className: 'rp-session-extra' }, mixLine === null ? null : h('span', {}, mixLine), pruneLine === null ? null : h('span', {}, pruneLine)),
+                    : h('div', { className: 'rp-session-extra' }, h('span', {}, mixLine)),
                 )
               })),
           )
@@ -10101,7 +8472,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             )))
           return h(React.Fragment, null,
             h('div', { className: 'rp-drawer-scrim', onClick: () => ctx.setDrawer(null) }),
-            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('rpFeatureDetail') },
+            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('rpFeatureDetail'), tabIndex: -1 },
               h('div', { className: 'rp-drawer-head' },
                 h('div', { className: 'rp-drawer-title-wrap' },
                   h('div', { className: 'rp-drawer-eyebrow' },
@@ -10153,7 +8524,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             controls.push(h('button', {
               key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
               title: chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined,
-              onClick: () => { void ctx.act('relay/setPaused', { chainId: chain.chainId, paused: !paused }) },
+              // P52: pausing a review cancels it; the person reads that, and that a resume reviews again, before it happens.
+              onClick: () => {
+                if (chain.status === 'reviewing') ctx.setModal({ type: 'pause-review', chainId: chain.chainId })
+                else void ctx.act('relay/setPaused', { chainId: chain.chainId, paused: !paused })
+              },
             }, rpIcon(paused ? 'play' : 'pause', 'sm'), h('span', {}, paused ? t('resume') : chain.status === 'reviewing' ? t('rpPauseCancelReview') : t('pause'))))
           }
           if (chain.currentSessionId && chain.status !== 'done') {
@@ -10395,9 +8770,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   ? t('rpPartialAcceptedGate').replace('{n}', String(partial.length))
                   : t('rpAllPassedGate')
 
+          // H18: a review that reached its limit, was skipped or left no record did not pass; the page says nothing else.
+          const reviewPassed = review != null && review.limitReached !== true && review.skipped == null
           let gate2State = 'todo'
           let gate2Result = t('rpNotStarted')
-          if (doneStatus || awaiting) { gate2State = 'done'; gate2Result = '✓ ' + (review === null ? t('rpGateReviewUnknown') : review.skipped ? (review.skipped === 'disabled' ? t('reviewSkippedDisabled') : t('reviewSkippedUnavailable')) : t('rpReviewPassedRound').replace('{n}', String(review.round ?? '?'))) }
+          if (doneStatus || awaiting) { gate2State = 'done'; gate2Result = rpReviewGateResult(review) }
           else if (failedStart || review?.outcome === 'failed') { gate2State = 'fail'; gate2Result = t('rpReviewFailedShort') }
           else if (reviewing) { gate2State = afterReview || review?.outcome === 'passed' ? 'done' : 'doing'; gate2Result = afterReview || review?.outcome === 'passed' ? '✓ ' + t('rpReviewPassedShort') : t('rpReviewRunningShort') }
           else if (review !== null && review.outcome === 'passed' && !doneStatus) { gate2State = 'done'; gate2Result = '✓ ' + t('rpReviewPassedShort') }
@@ -10434,7 +8811,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           else if (status === 'active' && review !== null && review.outcome === 'passed') { gate3State = 'doing'; gate3Result = t('rpFinalNotSettled') }
           else if (failed && afterReview) { gate3State = 'fail'; gate3Result = t('rpVerifyFailedShort') }
           const gate3Desc = []
-          if (doneStatus || awaiting) gate3Desc.push(t('rpFinalPassedDesc'))
+          if (doneStatus || awaiting) gate3Desc.push(t(reviewPassed ? 'rpFinalPassedDesc' : 'rpFinalRerunDesc'))
           else if (reviewing && afterReview) {
             gate3Desc.push(t('finishVerifying') + (finishProgress ? ` ${finishProgress.done}/${finishProgress.total}${finishProgress.command ? ` · ${finishProgress.command}` : ''}` : ''))
             if (failedNames.length > 0) gate3Desc.push(h('div', { key: 'failed', className: 'rp-amber-text' }, t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))))
@@ -10450,13 +8827,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
 
           const gate4State = doneStatus ? 'done' : 'todo'
+          // X11: only a chain a person confirmed says so; requireHumanFinish off completes it with no one asked.
+          const humanAccepted = review?.acceptedBy === 'human'
           const gate4 = h('div', { className: 'rp-gate rp-gate-4' },
             rpGateIco(gate4State),
             h('div', { className: 'rp-gate-body' },
               h('div', { className: 'rp-gate-top' }, h('span', { className: 'rp-gate-name' }, t('rpHumanConfirm'))),
               doneStatus
-                ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpAcceptedByHuman')),
-                  h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t('rpAcceptedStrip')))]
+                ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t(humanAccepted ? 'rpAcceptedByHuman' : 'rpDoneNoHuman')),
+                  h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t(humanAccepted ? 'rpAcceptedStrip' : 'rpDoneNoHumanStrip')))]
                 : awaiting
                   ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpConfirmWarning')),
                     h('div', { key: 'actions', className: 'rp-gate-actions' },
@@ -10494,7 +8873,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const tone = status.pill === 'ok' || status.pill === 'done' ? 'green' : status.pill === 'fail' ? 'red' : status.pill === 'act' ? 'amber' : status.pill === 'run' ? 'blue' : 'gray'
               return h('div', { className: 'rp-acc-head-row' }, h('h2', { className: 'rp-acc-title' }, t('rpAcceptance')), rpPill(status.label, tone))
             })(),
-            h('p', { className: 'rp-acc-sub' }, doneStatus ? t('rpAcceptanceDoneSub') : awaiting ? t('rpAcceptanceAwaitSub') : reviewing ? t('rpAcceptanceReviewSub') : failedStart ? t('rpAcceptanceReviewFailSub') : t('rpAcceptanceSub')),
+            h('p', { className: 'rp-acc-sub' }, doneStatus ? t('rpAcceptanceDoneSub') : awaiting ? (reviewPassed ? t('rpAcceptanceAwaitSub') : t('rpAcceptanceAwaitSubUnreviewed').replace('{review}', rpReviewEndText(review))) : reviewing ? t('rpAcceptanceReviewSub') : failedStart ? t('rpAcceptanceReviewFailSub') : t('rpAcceptanceSub')),
           )
           const gate = (key, state, name, num, result, desc, extra) => h('div', { key, className: 'rp-gate' },
             rpGateIco(state),
@@ -10565,6 +8944,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpModal(ctx) {
           const modal = ctx.modal
           if (modal === null || modal === undefined) return null
+          if (typeof modal.chainId === 'string' && typeof ctx.busyFor === 'function') ctx = { ...ctx, busy: ctx.busyFor(modal.chainId) }
           const close = () => ctx.setModal(null)
           const fail = text => ctx.setModal({ ...ctx.modal, error: text })
           const fieldError = ctx.modal.error ? h('div', { className: 'rp-modal-error' }, ctx.modal.error) : null
@@ -10609,6 +8989,27 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-modal-actions' },
                 rpBtn(t('cancel'), close, 'rp-btn-secondary'),
                 rpBtn(t('rejectChain'), () => { void submitWith('relay/rejectChain', { chainId: modal.chainId, reason: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-danger', { disabled: ctx.busy }),
+              ),
+            )
+          } else if (modal.type === 'pause-review') {
+            title = t('rpPauseReviewTitle')
+            subtitle = ctx.chainsById.get(modal.chainId)?.title ?? ''
+            body = h(React.Fragment, null,
+              h('ul', { className: 'rp-modal-list' },
+                h('li', {}, rpIcon('alert', 'xs'), h('span', {}, t('rpPauseReviewCancels'))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpPauseReviewReopens'))),
+              ),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('rpPauseCancelReview'), () => {
+                  void (async () => {
+                    const outcome = await ctx.act('relay/setPaused', { chainId: modal.chainId, paused: true })
+                    if (outcome?.ok !== true) { ctx.setModal(prev => (prev === null ? null : { ...prev, error: outcome?.failure || t('actionFailed') })); return }
+                    ctx.setModal(null)
+                    ctx.say(t('rpPausedReviewNotice'))
+                  })()
+                }, 'rp-btn-danger', { disabled: ctx.busy }),
               ),
             )
           } else if (modal.type === 'handoff') {
@@ -10677,7 +9078,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               fieldError,
               h('div', { className: 'rp-modal-actions' },
                 rpBtn(t('cancel'), close, 'rp-btn-secondary'),
-                rpBtn(t('rpOverturnButton'), () => { void submitWith('relay/decideRulings', { chainId: modal.chainId, ids: [modal.rulingId], confirm: false, note: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rpOverturnButton'), () => { void submitWith('relay/decideRulings', { chainId: modal.chainId, ids: [modal.rulingId], confirm: false, note: String(modal.text ?? '').trim(), seen: { [modal.rulingId]: modal.rulingSeen } }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-primary', { disabled: ctx.busy }),
               ),
             )
           } else if (modal.type === 'origin') {
@@ -10706,7 +9107,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (body === null) return null
           return h('div', { className: 'rp-modal-scrim', onClick: event => { if (event.target === event.currentTarget) close() } },
-            h('div', { className: 'rp-modal', role: 'dialog', 'aria-label': title },
+            h('div', { className: 'rp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 },
               h('h3', { className: 'rp-modal-title' }, title),
               subtitle !== null ? h('p', { className: 'rp-modal-sub' }, subtitle) : null,
               body,
@@ -10716,6 +9117,31 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /* ───────── settings & trash pages ───────── */
         /** The plugin settings page: same fields, validation and save path as the bundle config card, in the new workbench layout. */
+        /** L17: the settings page's Feishu test card (relay/feishuTest → the sidecar's sendTest): sent, or why not. */
+        function RpFeishuTest() {
+          const [busy, setBusy] = useState(false)
+          const [result, setResult] = useState(null)
+          const send = async () => {
+            setBusy(true)
+            setResult(null)
+            try {
+              const answer = await call('relay/feishuTest')
+              setResult({ ok: answer?.ok === true, text: String(answer?.message ?? '') })
+            } catch (failure) {
+              setResult({ ok: false, text: messageOf(failure) })
+            } finally {
+              setBusy(false)
+            }
+          }
+          return h('div', { className: 'rp-set-row' },
+            h('div', { className: 'rp-set-left' },
+              h('div', { className: 'rp-set-label' }, t('rpFeishuTest')),
+              h('div', { className: 'rp-set-help' }, t('rpFeishuTestHint')),
+              result === null ? null : h('div', { className: `rp-rulings-note rp-${result.ok ? 'ok' : 'err'}`, role: 'status' }, result.text)),
+            h('div', { className: 'rp-set-ctl' },
+              h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy, onClick: send }, t('rpFeishuTest'))))
+        }
+
         function RpSettingsForm({ ctx }) {
           const [config, setConfig] = useState(() => configCache.value)
           const [editable, setEditable] = useState(() => configCache.editable)
@@ -10763,11 +9189,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 }
                 if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
                 if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
+                // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
+                if (field.kind === 'list') {
+                  if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
+                  else if (!Array.isArray(value)) delete cleaned[field.key]
+                }
               }
             }
             try {
-              await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
-              setStatus({ kind: 'ok', text: t('saved') })
+              const answer = await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
+              // M41: saved, with what the plugin warns about (a notify command that names %RELAY_NOTICE_TEXT%).
+              const warnings = Array.isArray(answer?.warnings) ? answer.warnings : []
+              setStatus(warnings.length === 0 ? { kind: 'ok', text: t('saved') } : { kind: 'error', text: [t('saved'), ...warnings].join('；') })
               await load()
             } catch (failure) {
               setStatus({ kind: 'error', text: messageOf(failure) })
@@ -10789,24 +9222,25 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
             const ratioField = field.key === 'wrapupRatio' || field.key === 'handoffRatio'
             return h('input', {
-              id, className: field.kind === 'text' || field.secret === true ? 'rp-text-input' : 'rp-num-input',
-              type: field.secret === true ? 'password' : field.kind === 'text' ? 'text' : 'number',
-              value: config[field.key] ?? '', step: field.step, min: field.min, max: field.max, disabled: locked,
+              id, className: field.kind === 'text' || field.kind === 'list' || field.secret === true ? 'rp-text-input' : 'rp-num-input',
+              type: field.secret === true ? 'password' : field.kind === 'text' || field.kind === 'list' ? 'text' : 'number',
+              value: field.kind === 'list' && Array.isArray(config[field.key]) ? config[field.key].join(' ') : config[field.key] ?? '', step: field.step, min: field.min, max: field.max, disabled: locked,
               'aria-invalid': ratioField && disordered ? 'true' : undefined,
-              onChange: event => setField(field.key, field.kind === 'text' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value))),
+              onChange: event => setField(field.key, field.kind === 'text' || field.kind === 'list' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value))),
             })
           }
           return h('div', { className: 'rp-settings-form' },
             disordered ? h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, t('ratioOrder'))) : null,
             !editable ? h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info', 'sm'), h('div', { className: 'rp-grow' }, t('readonlyHost'))) : null,
             CONFIG_GROUPS.map(group => h('section', { key: group.title, className: 'rp-sg' },
-              h('div', { className: 'rp-sg-head' }, h('h2', { className: 'rp-sg-title' }, group.title)),
+              h('div', { className: 'rp-sg-head' }, h('h2', { className: 'rp-sg-title' }, t(`cfgGroup_${group.id}`))),
               group.fields.map(field => h('div', { key: field.key, className: 'rp-set-row' },
                 h('div', { className: 'rp-set-left' },
-                  h('label', { className: 'rp-set-label', htmlFor: `rp-set-field-${field.key}` }, field.label),
-                  field.hint ? h('div', { className: 'rp-set-help' }, field.hint) : null),
+                  h('label', { className: 'rp-set-label', htmlFor: `rp-set-field-${field.key}` }, t(`cfgLabel_${field.key}`)),
+                  field.hint ? h('div', { className: 'rp-set-help' }, t(`cfgHint_${field.key}`)) : null),
                 h('div', { className: 'rp-set-ctl' }, control(field)),
               )),
+              group.fields.some(field => field.key === 'feishuAppId') ? h(RpFeishuTest, { key: 'feishu-test' }) : null,
             )),
             dirty || busy || status !== null
               ? h('div', { className: 'rp-set-bar' },
@@ -10865,8 +9299,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 h('div', { className: 'rp-trash-actions' },
                   rpBtn(t('restore'), () => {
                     void (async () => { const outcome = await ctx.act('relay/restoreChain', { chainId: item.chainId }); if (outcome?.ok === true) ctx.afterRestore(item.chainId) })()
-                  }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
-                  rpBtn(t('purge'), () => ctx.setModal({ type: 'purge', chainId: item.chainId }), 'rp-btn-danger-outline rp-btn-sm', { disabled: ctx.busy }),
+                  }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busyFor(item.chainId) }),
+                  rpBtn(t('purge'), () => ctx.setModal({ type: 'purge', chainId: item.chainId }), 'rp-btn-danger-outline rp-btn-sm', { disabled: ctx.busyFor(item.chainId) }),
                 ),
               ))),
             h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info'), h('div', { className: 'rp-grow' }, t('rpTrashNote'))),
@@ -10912,6 +9346,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function RelayPage() {
           const initialFocus = focus.chainId ?? null
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
+          const [hostInbox, setHostInbox] = useState(() => panelCache.inbox ?? [])
           const [deleted, setDeleted] = useState(() => panelCache.deleted ?? [])
           const [details, setDetails] = useState(() => panelCache.details ?? {})
           const [selectedId, setSelectedId] = useState(() => initialFocus ?? panelCache.selectedId ?? null)
@@ -10923,14 +9358,26 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [endedOpen, setEndedOpen] = useState(false)
           const [error, setError] = useState(null)
           const [loading, setLoading] = useState(() => panelCache.chains === null)
-          const [busy, setBusy] = useState(false)
+          // X11: what is running, per chain ('*' for an action that names none); a merge or a finish that takes
+          // minutes greys only its own chain's buttons.
+          const [busyKeys, setBusyKeys] = useState({})
           const [actionError, setActionError] = useState(null)
           const [flash, setFlash] = useState(null)
           const [featureFilter, setFeatureFilter] = useState('all')
           const [featureSearch, setFeatureSearch] = useState('')
           const [chainSearch, setChainSearch] = useState('')
-          const [trust, setTrust] = useState(false)
-          const [finishEvidence, setFinishEvidence] = useState('')
+          // M43: 「信任」 is ticked per chain and goes with one approval only.
+          const [trust, setTrustMap] = useState({})
+          const setTrust = useCallback((chainId, value) => {
+            setTrustMap((current) => {
+              const next = { ...current }
+              if (value) next[chainId] = true
+              else delete next[chainId]
+              return next
+            })
+          }, [])
+          // X11: the finish note is kept per chain, so another chain's page does not show it.
+          const [finishEvidenceOf, setFinishEvidenceOf] = useState({})
           const [refreshing, setRefreshing] = useState(false)
           const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
           const chainsRef = useRef(chains)
@@ -10950,10 +9397,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             flashRef.current = setTimeout(() => { setFlash(current => (current === text ? null : current)) }, 3200)
           }, [])
 
-          const refresh = useCallback(async () => {
+          const refresh = useCallback(async (polled) => {
+            // M47: the poller's reads share a running request; a refresh after an action asks anew.
+            const share = polled === true
             try {
-              const listed = await call('relay/listChains')
+              const listed = await rpRead('relay/listChains', {}, { share })
               const next = Array.isArray(listed?.chains) ? listed.chains : []
+              const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
               let wanted = selectedRef.current
               if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
@@ -10971,23 +9421,29 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const needed = new Set()
               if (wanted !== null && wanted !== undefined) needed.add(wanted)
               for (const chain of next) if (rpNeedsDetail(chain)) needed.add(chain.chainId)
+              // H18: a chain the host has a to-do for gets its detail, so its rich card has what it shows.
+              for (const item of nextInbox) if (typeof item.chainId === 'string' && next.some(chain => chain.chainId === item.chainId && chain.status !== 'done' && chain.status !== 'failed')) needed.add(item.chainId)
               const previous = panelCache.details ?? detailsRef.current ?? {}
-              const merged = { ...previous }
+              const merged = rpKeepDetails(previous, needed)
               await Promise.all([...needed].map(async (chainId) => {
                 try {
-                  const answer = await call('relay/chainDetail', { chainId })
+                  const answer = await rpRead('relay/chainDetail', { chainId }, { share })
                   if (answer !== null && typeof answer === 'object') merged[chainId] = answer
                 } catch {
                   /* keep the previous detail for this chain */
                 }
               }))
+              // M47: details that did not change keep the very object, so the page is not drawn again for them.
+              const details = Object.keys(merged).length === Object.keys(previous).length && Object.keys(merged).every(chainId => merged[chainId] === previous[chainId]) ? previous : merged
               panelCache.chains = next
+              panelCache.inbox = nextInbox
               panelCache.deleted = nextDeleted
-              panelCache.details = merged
-              panelCache.detail = wanted !== null && wanted !== undefined ? (merged[wanted] ?? null) : null
+              panelCache.details = details
+              panelCache.detail = wanted !== null && wanted !== undefined ? (details[wanted] ?? null) : null
               setChains(next)
+              setHostInbox(nextInbox)
               setDeleted(nextDeleted)
-              setDetails(merged)
+              setDetails(details)
               setError(null)
               setLoading(false)
             } catch (failure) {
@@ -11024,11 +9480,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             focus.chainId = null
             focus.listeners.add(openChain)
             loadThresholds()
-            void refresh()
-            const timer = setInterval(() => { void refresh() }, POLL_MS)
+            const stop = rpSubscribe(() => { void refresh(true) })
             return () => {
               focus.listeners.delete(openChain)
-              clearInterval(timer)
+              stop()
               if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
           }, [openChain, refresh])
@@ -11062,8 +9517,32 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
           }, [])
 
-          const act = useCallback(async (endpoint, args) => {
-            setBusy(true)
+          // X11: a dialog (the modal, or the feature drawer) takes the focus when it opens, and the focus goes back to
+          // where it was once the last one closes.
+          const dialogOpen = modal !== null || drawer !== null
+          const returnFocusRef = useRef(null)
+          useEffect(() => {
+            if (typeof document === 'undefined') return
+            if (dialogOpen) {
+              if (returnFocusRef.current === null) returnFocusRef.current = document.activeElement
+              const box = document.querySelector('.rp-modal') ?? document.querySelector('.rp-drawer')
+              if (box !== null && !box.contains(document.activeElement)) (box.querySelector('textarea, input, select, button:not([disabled]), [href], [tabindex="0"]') ?? box).focus()
+              return
+            }
+            const back = returnFocusRef.current
+            returnFocusRef.current = null
+            if (back !== null && back !== undefined && back.isConnected && typeof back.focus === 'function') back.focus()
+          }, [dialogOpen, modal?.type, drawer])
+
+          const act = useCallback(async (endpoint, args, busyChainId) => {
+            const owner = typeof busyChainId === 'string' && busyChainId.length > 0 ? busyChainId : args?.chainId
+            const busyKey = typeof owner === 'string' && owner.length > 0 ? owner : '*'
+            const markBusy = step => setBusyKeys((current) => {
+              const next = { ...current, [busyKey]: (current[busyKey] ?? 0) + step }
+              if (next[busyKey] <= 0) delete next[busyKey]
+              return next
+            })
+            markBusy(1)
             let failure = null
             let value = null
             try {
@@ -11072,7 +9551,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             } catch (caught) {
               failure = messageOf(caught)
             }
-            setBusy(false)
+            markBusy(-1)
             setActionError(failure)
             if (failure === null && value !== null && typeof value === 'object') {
               if (endpoint === 'relay/deleteChain') say(t('deletedNotice'))
@@ -11089,7 +9568,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return { ok: failure === null, value, failure }
           }, [refresh, say])
 
-          const inbox = rpBuildItems(chains, details, decisions)
+          const inbox = rpBuildItems(chains, details, decisions, hostInbox)
           useEffect(() => {
             if (loading || landedRef.current) return
             landedRef.current = true
@@ -11109,8 +9588,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const chainsById = new Map(chains.map(chain => [chain.chainId, chain]))
           const selectedChain = selectedId === null || selectedId === undefined ? null : (chainsById.get(selectedId) ?? null)
           const selectedDetail = selectedId === null || selectedId === undefined ? null : (details[selectedId] ?? null)
+          const busyFor = chainId => (busyKeys['*'] ?? 0) > 0 || (typeof chainId === 'string' && (busyKeys[chainId] ?? 0) > 0)
+          const busy = busyFor(selectedId)
+          const finishEvidence = typeof selectedId === 'string' ? (finishEvidenceOf[selectedId] ?? '') : ''
+          const setFinishEvidence = (text) => {
+            if (typeof selectedId !== 'string') return
+            setFinishEvidenceOf(current => ({ ...current, [selectedId]: text }))
+          }
           const ctx = {
-            chains, details, deleted, inbox, decisions, chainsById, busy, error, actionError, flash, loading,
+            chains, details, deleted, inbox, decisions, chainsById, busy, busyFor, error, actionError, flash, loading,
             featureFilter, featureSearch, chainSearch, trust, finishEvidence, recordsSub, endedOpen, refreshing,
             balance, update, updateBusy, updateNote,
             view, selectedId, selectedChain, selectedDetail, tab, drawer, modal,

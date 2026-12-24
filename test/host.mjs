@@ -40,8 +40,11 @@ class GoalError extends Error {
  * @param {object} [options.services] - more root services (tokenMeter, sessionProjections, ...).
  * @param {string} [options.home] - DSH_HOME; a fresh temporary one by default.
  * @param {Map} [options.store] - session data kept across {@link restart}.
+ * @param {Array<string>} [options.hold] - root services DSH publishes only after the plugin started (the real host may
+ *   publish sessionController and subagents late); `host.publish(name)` publishes one.
  */
-export function createHost({ plugin, config, services: extra = {}, home, store } = {}) {
+export function createHost({ plugin, config, services: extra = {}, home, store, hold = [] } = {}) {
+  const held = new Set(hold)
   home ??= mkdtempSync(join(tmpdir(), 'relay-host-home-'))
   process.env.DSH_HOME = home
   /** Durable session data: id -> { header, events, goal }. */
@@ -249,12 +252,13 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
         if (toolResult !== undefined) session.append({ type: 'tool/result', data: { message: { content: [{ type: 'text', text: toolResult }] } } })
         return seen
       },
-      async endTurn() {
+      /** End the turn; `reason` is DSH's turn/end reason (a model error, max-tokens), completed when absent. */
+      async endTurn({ reason = { kind: 'completed' } } = {}) {
         if (!turnActive) throw new Error(`${id} has no turn to end`)
         await emitSerial('agent/turn-stopping', { agent })
         if (inbox.nextStep.length > 0) return { continued: true }
         turnActive = false
-        session.append({ type: 'turn/end', data: { reason: { kind: 'completed' } } })
+        session.append({ type: 'turn/end', data: { reason } })
         // Read after turn/end is published: what its listeners queued for the next turn still starts one.
         if (inbox.nextTurn.length > 0) return { continued: false, nextTurn: true }
         setStatus('idle')
@@ -274,9 +278,20 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
     emit('agent/created', { agent: drive.agent })
     return drive
   }
+  const initiators = []
   const agents = {
     get: id => loaded.get(id)?.agent,
     list: () => [...loaded.values()].map(drive => drive.agent),
+    // dsh-agent AgentRegistry: the agent an operation runs on behalf of (the round driver does not cancel its own pause).
+    currentInitiator: () => initiators.at(-1),
+    withInitiator(agent, operation) {
+      initiators.push(agent)
+      try {
+        return operation()
+      } finally {
+        initiators.pop()
+      }
+    },
   }
 
   // ---- goals -----------------------------------------------------------------------------------------------------
@@ -417,7 +432,7 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
   const root = {
     get(name) {
       if (PRESET_ONLY.has(name)) return undefined
-      return services[name]
+      return held.has(name) ? undefined : services[name]
     },
     on,
     emit,
@@ -452,9 +467,11 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
     requests,
     home,
     stored,
+    /** Publish a root service held back at the start (`hold`). */
+    publish(name) { held.delete(name) },
     /** Make a session and load it, as opening it in the app does. */
-    open({ id = `session-${randomUUID()}`, cwd = process.cwd(), origin, preset } = {}) {
-      if (!stored.has(id)) stored.set(id, { header: { id, cwd, ...(origin === undefined ? {} : { origin }), ...(preset === undefined ? {} : { preset }) }, events: [], roundsStarted: 0, activation: 'disarmed' })
+    open({ id = `session-${randomUUID()}`, cwd = process.cwd(), origin, parentSession, preset } = {}) {
+      if (!stored.has(id)) stored.set(id, { header: { id, cwd, ...(origin === undefined ? {} : { origin }), ...(parentSession === undefined ? {} : { parentSession }), ...(preset === undefined ? {} : { preset }) }, events: [], roundsStarted: 0, activation: 'disarmed' })
       return load(id)
     },
     /** The test's handle on a loaded session; undefined when it is not loaded. */
@@ -485,10 +502,10 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
       drive.agent.followup({ id: `goal-${randomUUID()}`, role: 'user', content: [{ type: 'text', text: data.goal.objective }], source: { kind: 'goal' } })
       return true
     },
-    /** Run a tool as a model call would, guards first. */
-    async callTool(id, name, input = {}) {
+    /** Run a tool as a model call would, guards first; `signal` is the call's cancellation (DSH's exec.signal). */
+    async callTool(id, name, input = {}, { signal = new AbortController().signal } = {}) {
       const drive = loaded.get(id)
-      const execution = { agent: drive.agent, name, input, parent: null }
+      const execution = { agent: drive.agent, name, input, parent: null, signal }
       if (!drive.tools.admitted(name)) return { denied: `${name} is not offered to this session` }
       const denied = drive.tools.checkGuards(execution)
       if (denied !== undefined) return { denied }

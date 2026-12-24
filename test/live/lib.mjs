@@ -12,15 +12,15 @@ export const lastText = (kit, body) => kit.textOf(body.messages.at(-1)?.content)
  * Open a session and have its model start a chain, as a person asking for one would; then write the feature list the
  * initializer writes before its first checkpoint.
  */
-export async function startChain(kit, features, { objective = 'demo objective', tag = 'HEAD-SESSION', cluster = false, root = {} } = {}) {
+export async function startChain(kit, features, { objective = 'demo objective', tag = 'HEAD-SESSION', cluster = false, root = {}, cwd = kit.ws } = {}) {
   const { model, open, say, waitFor, engine } = kit
-  const agent = await open()
+  const agent = await open(cwd)
   const isHead = mark(tag)
   model.play(isHead, [{ tool: 'relay_start', input: { objective, ...(cluster ? { mode: 'cluster' } : {}) } }, { text: 'chain started' }])
   await say(agent.id, `${tag}: please start the chain`)
   const chain = await waitFor(() => engine.locate(agent.session)?.chain, 'the chain', 30000)
   if (chain === undefined) throw new Error('the chain did not start')
-  const dir = join(kit.ws, '.relay', chain.chainId)
+  const dir = join(cwd, '.relay', chain.chainId)
   await waitFor(() => agent.status === 'idle', 'the first turn', 20000)
   const doc = JSON.parse(readFileSync(join(dir, 'features.json'), 'utf8'))
   writeFileSync(join(dir, 'features.json'), JSON.stringify({ ...doc, verifyFull: 'node check.js', ...root, features }, null, 2))

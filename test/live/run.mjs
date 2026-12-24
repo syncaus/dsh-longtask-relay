@@ -1,7 +1,8 @@
 // Run live scenarios: the real DSH host, the real plugin, a fake model in the host process (test/live/driver).
 // usage: node test/live/run.mjs <scenario...> | --all | --list
 // Exit 0 when every scenario's expectations hold, 1 when one does not (its log is printed and its run directory kept),
-// 75 when no host is installed (node test/live/install.mjs; DSH_LIVE_HOST says where).
+// 75 when no host is installed (node test/live/install.mjs; DSH_LIVE_HOST says where), or when a scenario that drives a
+// browser (export browser = true; test/live/browser.mjs) finds no Edge or Chrome (LIVE_BROWSER says where).
 // Env: DSH_LIVE_HOST, DSH_LIVE_NODE (a node other than the host's), LIVE_PLUGIN (another plugin tree, e.g. an old
 // release, instead of this repository), LIVE_KEEP=1 (keep run directories after a pass).
 //
@@ -17,6 +18,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { findHost, here, repo } from './paths.mjs'
+import { findBrowser } from './browser.mjs'
 
 const scenariosDir = join(here, 'scenarios')
 const listScenarios = () => readdirSync(scenariosDir).filter(name => name.endsWith('.mjs')).map(name => name.slice(0, -4)).sort()
@@ -38,6 +40,13 @@ for (const name of names) {
   if (!existsSync(join(scenariosDir, `${name}.mjs`))) {
     console.log(`no scenario ${name}; there are: ${listScenarios().join(', ')}`)
     process.exit(2)
+  }
+}
+for (const name of names) {
+  const scenario = await import(pathToFileURL(join(scenariosDir, `${name}.mjs`)).href)
+  if (scenario.browser === true && findBrowser() === undefined) {
+    console.log(`live scenario ${name} cannot run: it drives a browser and no Edge or Chrome was found (set LIVE_BROWSER)`)
+    process.exit(75)
   }
 }
 const found = findHost()
@@ -161,7 +170,14 @@ async function runHost({ name, run, phase, index, timeout, after }) {
   writeFileSync(log, output)
   const left = descendants(child.pid, started)
   for (const row of left) killTree(row.pid)
-  const still = left.length > 0 ? descendants(child.pid, started) : []
+  // A killed process takes a moment to go (a browser's helpers several seconds): look again for up to 10 s before
+  // calling what is left a leftover.
+  let still = left.length > 0 ? descendants(child.pid, started) : []
+  for (const until = Date.now() + 10_000; still.length > 0 && Date.now() < until;) {
+    for (const row of still) killTree(row.pid)
+    await new Promise(done => setTimeout(done, 500))
+    still = descendants(child.pid, started)
+  }
   const resultFile = join(run, `result-${index}-${phase}.json`)
   const result = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, 'utf8')) : undefined
   const problems = []

@@ -7,8 +7,8 @@
  * 1. Cordis-like context: reading a service that was never injected throws.
  *    This is the real failure mode that took the whole plugin down once
  *    (`ctx.remote` instead of `ctx.get('remote')`), so apply() must survive it.
- * 2. A context exposing a stub `remote` service, asserting the approval and
- *    question streams are watched.
+ * 2. A context exposing a stub `uiSession` service, asserting the panel
+ *    subscribes to its pending approvals and questions.
  *
  * This catches factory/apply failures; it cannot prove how the panel renders.
  *
@@ -68,6 +68,11 @@ function boot(options = {}) {
       selectPanel: () => undefined,
     },
     get: (name) => (name === 'remote' ? options.remote : undefined),
+    effect: (fn) => { fn() },
+    // A Cordis inject scope runs only once every named service is there (U07c: uiSession for the decision list).
+    inject: (names, callback) => {
+      if (names.every(name => options[name] !== undefined)) callback({ ...options, effect: (fn) => { fn() } })
+    },
   }
 
   // Cordis throws on a service read the plugin never injected.
@@ -138,18 +143,22 @@ for (const entry of strict.registrations.filter(item => item.options.name === 'c
 }
 assert.equal(strict.locales[0], 'relay')
 
-// Round 2: a context that exposes `remote`, so the decision watcher must attach.
+// Round 2: a context with the host's uiSession, so the decision list must subscribe to its pending interactions
+// (U07c L20: read uiSession.pendingInteractions instead of intercepting the request events).
 const watched = []
-const withRemote = boot({
-  remote: {
-    $on: (event, handler) => {
-      watched.push({ event, handler })
-      assert.equal(typeof handler, 'function', `the ${event} listener must be a function`)
-      return () => undefined
+const withSession = boot({
+  uiSession: {
+    pendingInteractions: {
+      getSnapshot: () => new Map(),
+      subscribe: (listener) => {
+        assert.equal(typeof listener, 'function', 'the pending-interactions listener must be a function')
+        watched.push(listener)
+        return () => undefined
+      },
     },
   },
 })
-assert.equal(withRemote.registrations.length, 9, 'a live remote must not change the registrations')
-assert.deepEqual(watched.map(item => item.event).sort(), ['approval/request', 'user-questions/request'])
+assert.equal(withSession.registrations.length, 9, 'a live uiSession must not change the registrations')
+assert.equal(watched.length, 1, 'the panel subscribes to uiSession.pendingInteractions once')
 
-console.log('client boot check passed: 9 slots registered (2 session tabs, 2 composer docks, 1 detail action, 1 sidebar count), locale namespace registered, decision streams watched')
+console.log('client boot check passed: 9 slots registered (2 session tabs, 2 composer docks, 1 detail action, 1 sidebar count), locale namespace registered, pending interactions watched')
