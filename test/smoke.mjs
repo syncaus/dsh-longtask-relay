@@ -20,7 +20,7 @@ import { relayUsageProjection } from '../lib/projection.js'
 import { COST_MODEL, formatCnyNano, isDeepSeekOffPeak, legacyEstimatesNano, sessionCostNano } from '../lib/pricing.js'
 import {
   renderClusterLaunchedNotice, renderClusterPlanningPrompt, renderDelegationPrompt, renderHandoffPrompt,
-  renderContinuePrompt, renderInitializerPrompt, renderReviewPrompt, renderWorkerContinuePrompt, renderWrapupPrompt, stateBlockLines, stateBlockText, progressTail, truthPaths,
+  renderInitializerPrompt, renderReviewPrompt, renderWorkerContinuePrompt, renderWrapupPrompt, stateBlockLines, stateBlockText, progressTail, truthPaths,
 } from '../lib/prompts.js'
 import { RelayRemote } from '../lib/remote.js'
 import { registerTools } from '../lib/tools.js'
@@ -793,23 +793,10 @@ await checkAsync('a ready session hands off and creates the next session', async
   assert.ok(world.calls.some(call => call.kind === 'inject' && /<relay_retired>/.test(call.text)))
 })
 
-await checkAsync('GitHub #91: a head whose turn is over and that waits only for its own background tasks is handed off once it reported ready, not before', async () => {
-  const world = fakeWorld()
-  world.oldAgent.status = 'running'
-  world.oldAgent.lingeringTasks = ['stand-in upstream on :8081']
-  // Not on its way out yet: nothing is decided while its tasks run, not even a wrap-up over the line (a task that
-  // brings its turn back is still awaited, as before).
-  world.setRatio(0.7)
-  await world.engine.evaluate(world.oldAgent)
-  assert.equal(world.calls.some(call => call.kind === 'create'), false)
-  assert.equal(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'supervisor.decision'), false)
-  world.setRatio(0.2)
-  world.engine.statsFor('session-old').lastEvaluatedAt = 0
-  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
-  await world.engine.evaluate(world.oldAgent)
-  assert.ok(world.calls.some(call => call.kind === 'create'), 'handed off while its task still runs')
-  // H17 (E06b): DSH has no lingeringTasks; the jobs a head leaves running come from the native jobs service and are
-  // named by the handoff (audit, PROGRESS, the brief). test/unit/e06.test.mjs 'H17 jobs' drives it on the fake host.
+await checkAsync('GitHub #91 / H17: a head that reported ready is handed off while its own background jobs run, and the handoff names them', async () => {
+  // H17 (E06b), R08a: DSH has no lingeringTasks (its old branch is gone); the jobs a head leaves running come from the
+  // native jobs service and are named by the handoff (audit, PROGRESS, the brief). test/unit/e06.test.mjs 'H17 jobs'
+  // drives it on the fake host.
   const jobsWorld = fakeWorld()
   const get = jobsWorld.engine.ctx.get
   jobsWorld.engine.ctx.get = name => (name === 'jobs' ? { list: caller => (caller === 'session-old' ? [{ id: 'bash-81', kind: 'bash', label: 'stand-in upstream on :8081', owner: 'session-old', status: 'running', startedAt: 1, output: { total: 0, earliest: 0 } }] : []) } : get(name))
@@ -1399,29 +1386,6 @@ await checkAsync('clearing a blocker releases a pause the session reported itsel
   world.engine.clearChainTimers(resumed)
 })
 
-await checkAsync('K14: a head nudged without progress since the last nudge waits 1, then 2 minutes for the next; progress starts the count again', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
-  const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  const nudge = () => world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  const nudges = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length
-  nudge()
-  assert.equal(nudges(), 1)
-  nudge()
-  assert.equal(nudges(), 1, 'nothing changed: the next nudge waits a minute')
-  stats.lastContinueAt = Date.now() - 61_000
-  nudge()
-  assert.equal(nudges(), 2, 'a minute later it goes')
-  stats.lastContinueAt = Date.now() - 61_000
-  nudge()
-  assert.equal(nudges(), 2, 'the second wait is two minutes')
-  world.local.appendProgress(chainId, '- worked on F001')
-  nudge()
-  assert.equal(nudges(), 3, 'progress since the last nudge: no wait')
-  assert.equal(stats.continueStreak, 0)
-  world.engine.clearChainTimers(world.local.readChain(chainId))
-})
-
 await checkAsync('K16: the plugin appends to PROGRESS.md: a line the session appended itself meanwhile stays, and a missing final newline is supplied', async () => {
   const world = fakeWorld()
   const chainId = world.chain.chainId
@@ -1432,18 +1396,6 @@ await checkAsync('K16: the plugin appends to PROGRESS.md: a line the session app
   world.local.appendProgress(chainId, '- second plugin line')
   const text = readFileSync(path, 'utf8')
   assert.match(text, /- session line without newline\n- \[[^\]]+\] plugin note\n- appended by the session with the shell\n- second plugin line\n$/, text)
-})
-
-await checkAsync('clearing the auto-continue limit grants a new budget', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
-  const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  stats.autoContinues = 2
-  world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  assert.match(world.local.readChain(chainId).blocker.action, /^auto-continue limit/)
-  world.engine.clearBlocker({ chainId })
-  assert.equal(stats.autoContinues, 0, 'the same blocker would be recorded again on the next idle')
-  world.engine.clearChainTimers(world.local.readChain(chainId))
 })
 
 await checkAsync('a goal-owned blocker cannot be cleared from the panel', async () => {
@@ -1868,17 +1820,11 @@ await checkAsync('kadda eddde125: a worker\'s blocker leaves the head\'s open qu
   assert.throws(() => world.engine.clearBlocker({ chainId: world.chain.chainId, sessionId: 'session-parent' }), error => error instanceof RelayError && error.code === RELAY_CODES.invalid)
 })
 
-await checkAsync('kadda eddde125: a worker waiting on its own blocker is neither nudged nor woken by an answer to another', async () => {
-  const world = spawnWorld({ autoContinue: true })
+await checkAsync('kadda eddde125: a worker waiting on its own blocker is not woken by an answer to another', async () => {
+  const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.engine.checkpoint({ agent: world.child, blocker: { kind: 'external', who: 'human', action: 'log in to the app' } })
   const nudges = () => world.local.readAudit(world.chain.chainId, 1000).filter(record => record.kind === 'session.continued' && record.detail?.sessionId === 'session-child').length
-  const chain = world.local.readChain(world.chain.chainId)
-  const entry = chain.sessions.find(item => item.sessionId === 'session-child')
-  // Idle long past stallMinutes: only its blocker holds the nudge back.
-  world.engine.statsFor('session-child').idleSince = 1
-  world.engine.maybeContinueWorker(chain, world.local, entry, world.child)
-  assert.equal(nudges(), 0, 'a worker waiting on its blocker was nudged')
   assert.deepEqual(world.engine.wakeWorkers(world.chain.chainId, 'blocker-cleared'), [])
   assert.equal(nudges(), 0)
   // Its blocker cleared, the same wake reaches it.
@@ -2546,34 +2492,6 @@ await checkAsync('the handoff limit pauses the chain instead of failing it', asy
   assert.notEqual(world.local.readChain(world.chain.chainId).status, 'paused')
 })
 
-await checkAsync('autoContinue nudges an idle chain head once', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true })
-  world.setRatio(0.2)
-  await world.engine.evaluate(world.oldAgent)
-  assert.ok(world.calls.some(call => /<relay_continue>/.test(call.text ?? '')))
-  assert.equal(world.engine.statsFor('session-old').autoContinues, 1)
-})
-
-await checkAsync('UI13: a head evaluated for the first time after a restart starts from the continues the audit already holds', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 1 })
-  world.engine.record(world.local, world.chain.chainId, { kind: 'session.continued', actor: 'system', detail: { feature: 'F001', count: 1 } })
-  world.setRatio(0.2)
-  await world.engine.evaluate(world.oldAgent)
-  assert.equal(world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length, 0)
-  assert.match(world.local.readChain(world.chain.chainId).blocker.action, /^auto-continue limit/)
-  world.engine.clearChainTimers(world.local.readChain(world.chain.chainId))
-})
-
-await checkAsync('autoContinue stops at the configured limit', async () => {
-  const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 1 })
-  world.setRatio(0.2)
-  await world.engine.evaluate(world.oldAgent)
-  await world.engine.evaluate(world.oldAgent)
-  const chain = world.local.readChain(world.chain.chainId)
-  assert.equal(chain.blocker.kind, 'external')
-  assert.equal(chain.status, 'paused')
-})
-
 await checkAsync('GitHub #97: a returned worker records how many it passed; a delegation larger than that is told so, with 5 before any returned', async () => {
   const world = spawnWorld()
   const first = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F003'] })
@@ -2834,60 +2752,16 @@ await checkAsync('UI7: an idle worker left with nothing is retired by the next c
 
 const workerNudges = world => world.calls.filter(call => call.sessionId === 'session-child' && /<relay_worker_continue>/.test(call.text ?? ''))
 
-await checkAsync('UI11: a worker that stopped with open features is nudged once it has been idle for stallMinutes, then not again until it works and stops', async () => {
-  const world = spawnWorld({ autoContinue: true })
+await checkAsync('K36: an idle worker is woken at once by the head (relay_control continue), by the panel, and when the human clears its blocker', async () => {
+  const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'just stopped: wait')
-  world.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1)
-  assert.match(workerNudges(world)[0].text, /F002/)
-  const continued = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued')
-  assert.equal(continued.length, 1)
-  assert.equal(continued[0].detail.feature, 'F002')
-  assert.equal(continued[0].detail.count, 1)
-  assert.equal(continued[0].detail.sessionId, 'session-child')
-  assert.ok(Number.isFinite(continued[0].detail.idleMs) && continued[0].detail.idleMs >= 15 * 60_000, 'idleMs records how long it sat idle')
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1, 'the idle clock starts again after a nudge')
-})
-
-await checkAsync('review of #99: a stopped worker is nudged after 1, 2, 5, then 15 minutes without progress (never past stallMinutes)', async () => {
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 10 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  const stats = world.engine.statsFor('session-child')
-  stats.idleSince = Date.now() - 70_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1, 'a minute after it stopped')
-  stats.idleSince = Date.now() - 70_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1, 'the second nudge waits two minutes')
-  stats.idleSince = Date.now() - 130_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 2)
-  const short = spawnWorld({ autoContinue: true, stallMinutes: 1, maxAutoContinues: 10 })
-  await short.engine.spawn({ agent: short.parent, features: ['F002'] })
-  short.engine.statsFor('session-child').autoContinues = 3
-  short.engine.statsFor('session-child').idleSince = Date.now() - 70_000
-  await short.engine.evaluate(short.child)
-  assert.equal(workerNudges(short).length, 1, 'stallMinutes caps the step')
-})
-
-await checkAsync('K36: an idle worker is woken at once by the head (relay_control continue), by the panel (with a fresh budget), and when the human clears its blocker', async () => {
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'just stopped: the timer would wait')
+  assert.equal(workerNudges(world).length, 0, 'R08a: the plugin does not nudge a stopped worker on its own (its goal does)')
   const byHead = world.engine.continueWorker({ agent: world.parent, sessionId: 'session-child' })
   assert.deepEqual([byHead.sent, byHead.features], [true, ['F002']])
   assert.equal(workerNudges(world).length, 1)
-  // The budget is spent; a press in the panel gives a fresh one.
-  const stats = world.engine.statsFor('session-child')
-  stats.autoContinues = 1
   const byHuman = world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-child' })
   assert.equal(byHuman.sent, true)
-  assert.equal(stats.autoContinues, 0)
   assert.equal(workerNudges(world).length, 2)
   // The worker reports a blocker; the human clears it in the panel; it goes on without waiting.
   world.local.update(world.chain.chainId, (record) => {
@@ -2899,88 +2773,6 @@ await checkAsync('K36: an idle worker is woken at once by the head (relay_contro
   assert.throws(() => world.engine.continueWorker({ chainId: world.chain.chainId, sessionId: 'session-parent' }), /not a delegated worker/)
   const manual = world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continued' && record.detail?.manual === true)
   assert.equal(manual.length, 3)
-})
-
-await checkAsync('UI11: the worker nudge stops at maxAutoContinues and says so once; it is off with autoContinue, and a worker at work is not idle', async () => {
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  const stats = world.engine.statsFor('session-child')
-  stats.idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  stats.idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 1)
-  // K17: the head hears of it once, with the features and how to take them back.
-  const told = world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_stalled>/.test(call.text ?? ''))
-  assert.equal(told.length, 1)
-  assert.match(told[0].text, /session-child.*F002.*relay_control action=reclaim sessionId=session-child/s)
-  await world.engine.evaluate(world.child, { step: true })
-  assert.equal(stats.idleSince, 0, 'a step means it works')
-
-  const off = spawnWorld()
-  await off.engine.spawn({ agent: off.parent, features: ['F002'] })
-  off.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
-  await off.engine.evaluate(off.child)
-  assert.equal(workerNudges(off).length, 0)
-})
-
-await checkAsync('UI11: a worker nobody evaluates any more (its query ended before a relayd restart) is reached by the next checkpoint of the chain', async () => {
-  const world = spawnWorld({ autoContinue: true })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later' }] })
-  const stats = world.engine.statsFor('session-child')
-  assert.ok(stats.idleSince > 0, 'the idle clock starts at the sweep')
-  stats.idleSince = Date.now() - 16 * 60_000
-  world.engine.checkpoint({ agent: world.parent, features: [{ id: 'F003', notes: 'later again' }] })
-  assert.equal(workerNudges(world).length, 1)
-})
-
-await checkAsync('UI13: after a restart the continue budget is rebuilt from the audit: a head counts since it became the head or the limit was cleared, a worker counts its own', async () => {
-  const head = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
-  const chainId = head.chain.chainId
-  const note = (world, detail, kind = 'session.continued') => world.engine.record(world.local, world.chain.chainId, { kind, actor: 'system', detail })
-  note(head, { feature: 'F001', count: 1 })
-  note(head, { from: 'session-before', to: 'session-old' }, 'handoff.completed')
-  note(head, { feature: 'F001', count: 1 })
-  note(head, { feature: 'F002', count: 1, sessionId: 'session-worker' })
-  const stats = head.engine.statsFor('session-old')
-  head.engine.hydrateContinues(head.local, chainId, 'session-old', stats, false)
-  assert.equal(stats.autoContinues, 1, 'one since the handoff; the worker continue belongs to no head')
-  note(head, { feature: 'F001', count: 2 })
-  const again = head.engine.statsFor('session-x')
-  head.engine.hydrateContinues(head.local, chainId, 'session-x', again, false)
-  assert.equal(again.autoContinues, 2)
-  head.engine.maybeAutoContinue(head.local.readChain(chainId), head.local, head.oldAgent, again)
-  assert.match(head.local.readChain(chainId).blocker.action, /^auto-continue limit/, 'the rebuilt count ends the budget')
-  note(head, { kind: 'external', action: 'auto-continue limit of 2 reached' }, 'blocker.cleared')
-  const cleared = head.engine.statsFor('session-y')
-  head.engine.hydrateContinues(head.local, chainId, 'session-y', cleared, false)
-  assert.equal(cleared.autoContinues, 0)
-  // Only nudges in a row without progress count: any pass starts a head's count again, only its own a worker's.
-  note(head, { feature: 'F001', count: 1 })
-  note(head, { feature: 'F002', count: 1, sessionId: 'session-w' })
-  head.engine.record(head.local, chainId, { kind: 'feature.passed', actor: 'session-other', detail: { id: 'F003' } })
-  note(head, { feature: 'F001', count: 2 })
-  note(head, { feature: 'F002', count: 2, sessionId: 'session-w' })
-  const afterPass = head.engine.statsFor('session-z')
-  head.engine.hydrateContinues(head.local, chainId, 'session-z', afterPass, false)
-  assert.equal(afterPass.autoContinues, 1, 'a head counts from the last pass')
-  const workerStats = head.engine.statsFor('session-w')
-  head.engine.hydrateContinues(head.local, chainId, 'session-w', workerStats, true)
-  assert.equal(workerStats.autoContinues, 2, 'another session\'s pass is not this worker\'s progress')
-  head.engine.record(head.local, chainId, { kind: 'feature.passed', actor: 'session-w', detail: { id: 'F002' } })
-  const workerAgain = head.engine.statsFor('session-w2')
-  head.engine.hydrateContinues(head.local, chainId, 'session-w', workerAgain, true)
-  assert.equal(workerAgain.autoContinues, 0, 'its own pass starts it again')
-  head.engine.clearChainTimers(head.local.readChain(chainId))
-
-  const world = spawnWorld({ autoContinue: true, maxAutoContinues: 1 })
-  await world.engine.spawn({ agent: world.parent, features: ['F002'] })
-  note(world, { feature: 'F002', count: 1, sessionId: 'session-child' })
-  world.engine.statsFor('session-child').idleSince = Date.now() - 16 * 60_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'the budget was spent before the restart')
 })
 
 check('the handoff prompt skips delegated features and sorts by priority', () => {
@@ -3560,19 +3352,6 @@ await checkAsync('inheritGoal=false inherits nothing and seeds a fresh chain goa
   assert.equal(auditOf(seeded, 'goal.seeded').length, 1)
   const entry = seeded.local.readChain(seeded.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
   assert.equal(entry.goalId, 'goal-for-session-new')
-})
-
-check('native goals own automatic continuation: the plugin fallback stands aside whenever the goals service exists', () => {
-  const run = (activation, goalService = true) => {
-    const world = fakeWorld({ goalService, autoContinue: true })
-    if (goalService) withGoals(world, { 'session-old': goalView({ activation }) })
-    const chain = world.local.readChain(world.chain.chainId)
-    world.engine.maybeAutoContinue(chain, world.local, world.oldAgent, world.engine.statsFor('session-old'))
-    return world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).length
-  }
-  assert.equal(run('armed'), 0, 'an armed goal is driven natively')
-  assert.equal(run('disarmed'), 0, 'even a disarmed goal means the native driver owns the loop; the plugin does not double-run')
-  assert.equal(run(undefined, false), 1, 'only a host without the goals service falls back to the legacy nudge')
 })
 
 await checkAsync('a plugin-created goal is re-armed after a reload and nothing else is', async () => {
@@ -8459,14 +8238,13 @@ check('OPT9: standing rulings a human sets reach the live sessions at once and e
   const feature = { id: 'F1', title: 'a' }
   for (const text of [
     renderDelegationPrompt({ chain, truthDir: '/t', parentSessionId: 'p', features: [feature], note: '' }),
-    renderContinuePrompt({ truthDir: '/t', feature, done: 0, total: 1, rulings: chain.standingRulings.text }),
     renderWorkerContinuePrompt({ truthDir: '/t', features: [feature], rulings: chain.standingRulings.text }),
     renderHandoffPrompt({ chain, features: { features: [feature] }, handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir: '/t' }),
   ]) {
     assert.match(text, /Standing rulings from the human/)
     assert.ok(text.includes('  构建失败先重跑一次'), text)
   }
-  assert.doesNotMatch(renderContinuePrompt({ truthDir: '/t', feature, done: 0, total: 1 }), /Standing rulings/)
+  assert.doesNotMatch(renderWorkerContinuePrompt({ truthDir: '/t', features: [feature] }), /Standing rulings/)
   assert.throws(() => remote.setStandingRulings(world.chain.chainId, 'x'.repeat(4001)), /4000/)
   remote.setStandingRulings(world.chain.chainId, '  ')
   assert.equal(world.local.readChain(world.chain.chainId).standingRulings, null)
@@ -8484,7 +8262,6 @@ check('OPT7: acceptance items are kept in the list, appended with new work, and 
   const truthDir = '/t'
   for (const text of [
     renderDelegationPrompt({ chain: { objective: 'o', chainId: 'c' }, truthDir, parentSessionId: 'p', features: [feature], note: '' }),
-    renderContinuePrompt({ truthDir, feature, done: 0, total: 1 }),
     renderReviewPrompt({ chain: { chainId: 'c', objective: 'o' }, truthDir, round: 1, baseCommit: null, features: [feature] }),
     renderHandoffPrompt({ chain: { chainId: 'c', objective: 'o' }, features: { features: [feature] }, handoff: '', historyEntries: 0, handoffNo: 1, previousSessionId: 'old', truthDir }),
   ]) assert.ok(text.includes('GET /x returns 404 for an unknown id'), text.slice(0, 400))
@@ -8507,48 +8284,33 @@ check('the start prompts have the plan checked against the code first: a code ma
   assert.match(planning, /the approved plan verbatim, then its Code map/)
 })
 
-await checkAsync('K40: a feature reported done whose command waits for approval is not nudged again; others still are; an approval wakes the head at once', async () => {
-  const world = gateWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
+await checkAsync('K40: a feature reported done whose command waits for approval is not the head\'s next feature; others still are; an approval wakes the head at once', async () => {
+  const world = gateWorld()
   const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  const nudge = () => {
-    stats.continueSignature = undefined
-    world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  }
-  const nudged = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).map(call => /Continue with (F\d+)/.exec(call.text)?.[1])
+  const next = () => world.engine.nextHeadFeature(world.local.readChain(chainId), world.local.readFeatures(chainId))?.id
   const first = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(first.code, 'verify_unapproved')
-  nudge()
-  assert.deepEqual(nudged(), ['F002'], 'F002 was never reported done: its unapproved command does not hold it')
+  assert.equal(next(), 'F002', 'F002 was never reported done: its unapproved command does not hold it')
   const second = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   assert.equal(second.code, 'verify_unapproved')
-  nudge()
-  assert.deepEqual(nudged(), ['F002'], 'both wait for a human: no nudge')
-  stats.continueSignature = 'backing off'
+  assert.equal(next(), undefined, 'both wait for a human')
+  world.engine.clearChainTimers(world.local.readChain(chainId))
   world.remote.approveCommands(chainId, [FLAG_CMD])
-  assert.equal(stats.continueSignature, undefined, 'the approval forgets the back-off')
-  world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  assert.deepEqual(nudged(), ['F002', 'F001'], 'approved: the head goes on')
+  assert.equal(world.engine.timers.has('session-old'), true, 'the approval looks at the head again at once')
+  assert.equal(next(), 'F001', 'approved: the head goes on')
   world.engine.clearChainTimers(world.local.readChain(chainId))
 })
 
-await checkAsync('GitHub #34: a feature with an open verify proposal is not nudged, reported done or not; deciding the proposal lets it be nudged again', async () => {
-  const world = gateWorld({ goalService: false, autoContinue: true, maxAutoContinues: 20 })
+await checkAsync('GitHub #34: a feature with an open verify proposal is not the head\'s next feature, reported done or not; deciding the proposal makes it next again', async () => {
+  const world = gateWorld()
   const chainId = world.chain.chainId
-  const stats = world.engine.statsFor('session-old')
-  const nudge = () => {
-    stats.continueSignature = undefined
-    world.engine.maybeAutoContinue(world.local.readChain(chainId), world.local, world.oldAgent, stats)
-  }
-  const nudged = () => world.calls.filter(call => /<relay_continue>/.test(call.text ?? '')).map(call => /Continue with (F\d+)/.exec(call.text)?.[1])
+  const next = () => world.engine.nextHeadFeature(world.local.readChain(chainId), world.local.readFeatures(chainId))?.id
   world.remote.approveCommands(chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', verify: 'node -e "process.exit(3)"' }, { id: 'F002', verify: 'node -e "process.exit(4)"' }] }, world.head)
   assert.equal(world.remote.chainDetail(chainId).verifyProposals.length, 2)
-  nudge()
-  assert.deepEqual(nudged(), [], 'both wait on a human decision: no nudge')
+  assert.equal(next(), undefined, 'both wait on a human decision')
   world.remote.decideVerifyProposal(chainId, 'F001', false)
-  nudge()
-  assert.deepEqual(nudged(), ['F001'], 'decided: F001 is worked on again; F002 still waits')
+  assert.equal(next(), 'F001', 'decided: F001 is worked on again; F002 still waits')
   world.engine.clearChainTimers(world.local.readChain(chainId))
 })
 
@@ -9157,7 +8919,7 @@ check('unrelated session events stay bounded and are dropped with the session', 
 })
 
 await checkAsync('DSH port: continuity notes are head-only, revisioned, durable and scoped for workers', async () => {
-  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
   const chainId = world.chain.chainId
   const first = world.engine.checkpoint({
     agent: world.oldAgent,
@@ -9190,7 +8952,7 @@ await checkAsync('DSH port: continuity notes are head-only, revisioned, durable 
 })
 
 await checkAsync('DSH port: named design documents hold the freeze until a human confirms going without a baseline', async () => {
-  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
   const { agent, dir } = outsiderIn(world, 'session-origin')
   mkdirSync(join(dir, 'docs'))
   writeFileSync(join(dir, 'docs', 'design.md'), '# Design\n## Login\n')
@@ -9215,7 +8977,7 @@ await checkAsync('DSH port: named design documents hold the freeze until a human
 })
 
 await checkAsync('DSH port: partial coverage requires rest and accepted rests survive finish', async () => {
-  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, autoContinue: false })
+  const world = fakeWorld({ pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false })
   const chainId = world.chain.chainId
   assert.throws(
     () => world.engine.checkpoint({ agent: world.oldAgent, chainId, features: [{ id: 'F001', passes: true, evidence: 'ran: exit 0', coverage: 'partial' }] }),

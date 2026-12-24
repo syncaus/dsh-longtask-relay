@@ -104,9 +104,42 @@ test('L28 lib/ and index.js call only what rc.4 offers on goals, the session con
   assert.deepEqual(left, [], left.map(item => `${item.file}:${item.line} ${item.what}: ${item.text}`).join('\n'))
 })
 
-test('L28 G1\'s sites (goals.reserve, the handoff\'s lingeringTasks and discard) are gone too once G1 is merged', { todo: 'R08a: the old continue path and lingeringTasks (G1 merged)' }, () => {
+test('L28 G1\'s sites (goals.reserve, the handoff\'s lingeringTasks and discard) are gone too once G1 is merged', () => {
   const { violations } = scanHostSurface(sources())
   assert.deepEqual(violations, [], violations.map(item => `${item.file}:${item.line} ${item.what}: ${item.text}`).join('\n'))
+})
+
+// ---- R08a / P30: what R08 left once G1 and G3 were merged -----------------------------------------------------------
+
+/** Names of the plugin's own continue loop and of handoff paths rc.4 gives no input for (R08a). */
+const R08A_GONE = ['hostedRefused', 'created.hosted', "'handoff.takeover'", 'handoff.takeover', 'maybeContinueWorker', 'maybeAutoContinue', 'liftContinueLimit', 'CONTINUE_LIMIT_BLOCKER_PREFIX', 'renderContinuePrompt', 'lingeringTasks', 'relay_worker_stalled']
+
+test('P30 R08a: lib/ and index.js keep no hosted-head result, handoff.takeover, old continue loop or say() comment', () => {
+  const files = sources()
+  assert.ok(files.length > 10 && files.some(([file]) => file === 'lib/engine.js'), `${files.length} files scanned`)
+  const found = []
+  for (const [file, text] of files) {
+    for (const name of R08A_GONE) if (text.includes(name)) found.push(`${file}: ${name}`)
+    // P30: sayToSession delivers with agent.followup; rc.4 has no say().
+    if (/\bsay\(\)/.test(text)) found.push(`${file}: say()`)
+    // The old settings are read only by the config migration (DEPRECATED_SETTINGS drops them).
+    text.split('\n').forEach((line, index) => {
+      if (/\b(autoContinue|maxAutoContinues|autoContinues)\b/.test(line) && !(file === 'lib/config.js' && line.includes('DEPRECATED_SETTINGS'))) found.push(`${file}:${index + 1}: ${line.trim().slice(0, 120)}`)
+    })
+  }
+  assert.deepEqual(found, [])
+  const client = read('client.js')
+  assert.ok(!/autoContinue|maxAutoContinues/.test(client), 'the settings page shows no old continue settings')
+  assert.ok(client.includes("key: 'stallMinutes'"), 'the settings page itself was read')
+})
+
+test('P30 R08a: a config written by an older version with autoContinue / maxAutoContinues still loads, and the keys are dropped', async () => {
+  const { resolveConfig, DEFAULT_CONFIG } = await import('../../lib/config.js')
+  const resolved = resolveConfig({ autoContinue: true, maxAutoContinues: 5 })
+  assert.equal('autoContinue' in resolved, false)
+  assert.equal('maxAutoContinues' in resolved, false)
+  assert.equal('autoContinue' in DEFAULT_CONFIG, false)
+  assert.throws(() => resolveConfig({ notASetting: 1 }), /not a recognised setting/)
 })
 
 test('L28 methods nothing called are gone: takeOver, withChainReads, truthDirFor, seedGoal, trackReply (by name and by string)', () => {

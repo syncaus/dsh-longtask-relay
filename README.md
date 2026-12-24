@@ -57,7 +57,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 之后每完成一个功能，模型调用 `relay_checkpoint` 记录进度。会话空闲且上下文比例越过阈值时，插件先发一条收尾指令（做完当前单元、写进度、跑验证），下一轮空闲创建新会话并投递交接说明；新会话从真理源重建上下文，而不是复制旧对话。交接说明里带一份未完成功能的紧凑清单（id、标题、verify、files、deps），并要求只读 `HANDOFF.md` 的 `relay:state` 块和 `PROGRESS.md` 尾部；`decisions.md` / `traps.md` / `history.md` 用 `relay_recall` 检索，不整份读，`PLAN.md` / `features.json` 只在需要时读。交接时，退役链头名下仍未完成的功能会交回主线（审计记 `delegation.reclaimed`），新链头的「我的任务」能看到；已通过但挂在退役主线腿上的功能保留负责人，作为主线历史显示。每次交接，插件把上一份交接说明自动追加到 `history.md`。
 
-**并行与续跑**：`relay_spawn` 把一部分功能交给子会话并行做；子会话上下文吃紧时，插件让它收尾并把未完成的功能交还链（清掉分配、写 PROGRESS），而不是只能压缩。父会话可以用 `relay_control(action="reclaim")` 随时收回。自动续行统一交给 DSH 原生 goal（`goal-round-driver`）：链头、worker 和交接后的新会话都会得到一个原生 goal，轮次上限是 `goalRoundsPerHandoff`；目标用完轮次后按原生 block 处理，插件不再并行维护第二套自动续跑循环（`autoContinue` / `maxAutoContinues` 仅在没有 goals 服务的旧宿主上作为回退，且不再出现在设置页）。
+**并行与续跑**：`relay_spawn` 把一部分功能交给子会话并行做；子会话上下文吃紧时，插件让它收尾并把未完成的功能交还链（清掉分配、写 PROGRESS），而不是只能压缩。父会话可以用 `relay_control(action="reclaim")` 随时收回。自动续行统一交给 DSH 原生 goal（`goal-round-driver`）：链头、worker 和交接后的新会话都会得到一个原生 goal，轮次上限是 `goalRoundsPerHandoff`；目标用完轮次后按原生 block 处理，插件不再并行维护第二套自动续跑循环（旧版的 `autoContinue` / `maxAutoContinues` 已删除，配置里留着的旧值读到时丢弃）。
 
 交接前会检查 `HANDOFF.md` 是否新鲜：没有 `relay:state` 块、或内容还是当前会话接手时的那一份（按内容比对，不看文件时间，所以切分支、拷贝工作区不会被当成重写），就先收尾并给 `staleHandoffMinutes` 的宽限；仍不新鲜才交接，交接说明里会明确写"上一份已陈旧，以 PROGRESS / features / git 为准"。
 
@@ -195,8 +195,6 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `wrapupTimeoutMinutes` | `10` | 收尾后空闲多久仍然强制交接 |
 | `staleHandoffMinutes` | `5` | 收尾后多久内必须写出新鲜的 HANDOFF；到期仍陈旧就带着警告交接 |
 | `stallMinutes` | `15` | 链头一直在跑，却这么久既没写真理源、也没有任何会话动作（消息、工具调用、后台作业事件）时，面板和 `relay_status` 标出「N 分钟无进展」（多半卡在一条长命令或后台作业里）；只做提示，不暂停、不交接 |
-| `autoContinue` | `false` | 只在宿主没有原生 goals 服务时生效：链头空闲且还有活时由插件提醒它继续；有 goals 服务时由 `goal-round-driver` 独占自动续行，这个开关不起作用 |
-| `maxAutoContinues` | `20` | 配合 `autoContinue`：每条链最多由插件提醒续跑几次（同样只在没有 goals 服务的宿主上生效） |
 | `commitTruth` | `true` | 收尾/初始化提示里是否要求提交真理源；关掉只记录 sha256 |
 | `agentPreset` | 空 | 新会话使用的 preset；空表示继承当前会话 |
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
@@ -250,7 +248,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **不合法的组合保存时被拒绝，并说明原因**：`wrapupRatio` 不低于 `handoffRatio`；`handoffRatio` 不低于宿主 `compaction-basic` 的 `thresholdRatio`（含 `modelPolicies` 里各模型的阈值，宿主关了自动压缩 `auto: false` 时不查）；打开 `aftercareEnabled` 却没填 `aftercarePromptFile`。
 
-**已不再读取的旧设置**：`autoUpdatePlugin`（Claude 版面板的自动更新）、`auth`、`headMode`（Claude 版常驻服务进程的会话凭据与链头托管方式）、`seedGoalOnHandoff`、`clusterGoals`（有原生 goals 服务后每个会话都会建 goal）。旧配置里写着它们也照常加载，读到即忽略，设置页不显示，保存时不再写回。
+**已不再读取的旧设置**：`autoUpdatePlugin`（Claude 版面板的自动更新）、`auth`、`headMode`（Claude 版常驻服务进程的会话凭据与链头托管方式）、`seedGoalOnHandoff`、`clusterGoals`（有原生 goals 服务后每个会话都会建 goal）、`autoContinue`、`maxAutoContinues`（插件自己的催促续跑，DSH 0.3 由原生 goal 续行）。旧配置里写着它们也照常加载，读到即忽略，设置页不显示，保存时不再写回。
 
 **费用估算口径**：DSH 只上报 token 用量，金额是插件估算，不是账单。`relayUsage` 会话投影按每次模型调用（同一 turn/step 的重试尝试替换一次，`llm/retry-started` 关闭旧尝试）归集用量，并用请求发起时刻（`step/start` 或重试开始）判定高峰/闲时。DeepSeek 官方渠道（`deepseek-account`、`deepseek-official`）适用官方峰谷规则：北京时间周一至周五（不含中国法定节假日）9:00–12:00、14:00–18:00 为高峰；其余时段以及周末、法定节假日全天为闲时，按配置单价的一半计费。其他渠道、拿不到时间或渠道的用量按配置的高峰单价固定计费。国家法定节假日表内置 2026–2027 年（国办发明电〔2025〕7号、〔2026〕10号），没有节假日表的年份（2028 年起，直到补表）仍按周末和上面的时段判断，工作日夜间照样半价，只有当年法定节假日落在工作日的 9:00–12:00、14:00–18:00 因无法得知而按高峰计费；每年国务院通知发布后在 `lib/pricing.js` 的 `WEEKDAY_HOLIDAYS` 补表。上下文压缩时的摘要请求（`compaction/summary` 的用量）同样计入用量和费用；链上会话开的 DSH 原生子代理，用量计入所属链的上限，到顶时一并取消。金额内部是整数纳元（1e-9 元）。旧版本按 USD 单价估算的链保留原估算（按 1 CNY = 0.15 USD 折成人民币），只有升级后的新用量走新算法和当前单价；旧 USD 配置字段（`maxChainCostUsd`、`inputUsdPerMillion`、`cachedUsdPerMillion`、`outputUsdPerMillion`）仍可读，旧单价按“原值视为闲时价”换算成人民币高峰价（`× 2 / 0.15`），旧上限按 `÷ 0.15` 折算成人民币。
 
