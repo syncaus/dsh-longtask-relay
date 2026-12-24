@@ -167,7 +167,7 @@ test('H18 评审没开起来：写明怎么修，按钮是重开那次评审（�
   assert.equal(item.action.type, 'retry-review')
   assert.match(item.text, /重开评审/)
   let asked = null
-  host.engine.maybeStartMappingReview = (id) => { asked = id; return null }
+  host.engine.maybeStartMappingReview = (id) => { asked = id; host.engine.mappingRuns.add(id); return { status: 'running' } }
   await press(host, item)
   assert.equal(asked, chainId)
 })
