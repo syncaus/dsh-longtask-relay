@@ -15,6 +15,7 @@ import { ChainIndex, ChainStore, ChainTrashIndex, RELAY_CODES, RelayError, norma
 import { parseWorktreePathList, resolveConfig } from '../lib/config.js'
 import { RelayEngine, clusterConflicts, displayRole } from '../lib/engine.js'
 import { ChainFingerprints } from '../lib/fingerprints.js'
+import { sharedFilesSettled } from '../lib/shared-file.js'
 import { SealStore } from '../lib/seals.js'
 import { relayUsageProjection } from '../lib/projection.js'
 import { COST_MODEL, formatCnyNano, isDeepSeekOffPeak, legacyEstimatesNano, sessionCostNano } from '../lib/pricing.js'
@@ -185,7 +186,7 @@ check('the chain index remembers a chain across lifetimes', () => {
   assert.equal(index.entries().length, 1, 'remember duplicated the entry')
 })
 
-check('a corrupt host index is rebuilt from the seals, leaving trashed chains out', () => {
+await checkAsync('a corrupt host index is rebuilt from the seals, leaving trashed chains out', async () => {
   const home = mkdtempSync(join(tmpdir(), 'relay-index-heal-'))
   const workspace = mkdtempSync(join(tmpdir(), 'relay-index-heal-ws-'))
   const local = ChainStore.forCwd(workspace)
@@ -205,6 +206,8 @@ check('a corrupt host index is rebuilt from the seals, leaving trashed chains ou
   const index = new ChainIndex(home)
   assert.deepEqual(index.entries().map(entry => entry.chainId), [live.chainId])
   assert.equal(index.locate(live.chainId), local.truthDir)
+  // H15: the repair is committed under the host's file lock, in the background.
+  await sharedFilesSettled()
   assert.deepEqual(JSON.parse(readFileSync(join(home, 'index.json'), 'utf8')).chains.map(entry => entry.chainId), [live.chainId])
   assert.equal(index.entries().map(entry => entry.chainId).length, 1, 'the repaired index is read back')
   assert.ok(readdirSync(home).some(name => name.startsWith('index.json.corrupt-')), 'the corrupt file is kept for diagnosis')
@@ -229,12 +232,13 @@ check('remember merges a new chain into a corrupt index rebuilt from the seals',
   assert.deepEqual(new Set(index.entries().map(entry => entry.chainId)), new Set([sealed.chainId, added.chainId]))
 })
 
-check('the panel list after a restart still shows the chain when the host index was zeroed', () => {
+await checkAsync('the panel list after a restart still shows the chain when the host index was zeroed', async () => {
   const world = fakeWorld()
   const indexFile = world.engine.chainIndex.file
   writeFileSync(indexFile, '\0'.repeat(1075))
   const restarted = world.rebuild()
   assert.deepEqual(restarted.status().map(chain => chain.chainId), [world.chain.chainId])
+  await sharedFilesSettled()
   assert.equal(JSON.parse(readFileSync(indexFile, 'utf8')).chains.length, 1)
   restarted.dispose()
 })
@@ -2320,7 +2324,7 @@ await checkAsync('GitHub #73: a session holding a relay_lock is not handed off a
   world.local.update(world.chain.chainId, record => {
     record.wrapupAt = new Date(Date.now() - 2 * 60_000).toISOString()
   })
-  const held = world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy', leaseMinutes: 2 })
+  const held = await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy', leaseMinutes: 2 })
   assert.equal(held.held, true, JSON.stringify(held))
   // GitHub #82 E-F12: the re-check waits for a real deadline, not every second.
   const delays = []
@@ -2332,15 +2336,15 @@ await checkAsync('GitHub #73: a session holding a relay_lock is not handed off a
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 0, 'handed off under the lock')
   const deferred = world.local.readAudit(world.chain.chainId, 50).filter(record => record.kind === 'supervisor.decision' && record.detail.action === 'stale-deferred')
   assert.deepEqual(deferred.map(record => record.detail.locks), [['deploy']])
-  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
+  await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
   await world.engine.evaluate(world.oldAgent)
   const handoff = () => world.local.readAudit(world.chain.chainId, 50).find(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff')
   assert.equal(handoff(), undefined, 'released: the grace starts again, for the brief to be written')
   assert.ok(delays.at(-1) > 50_000, 'released: when the new grace ends: ' + delays.at(-1))
   // A second lock is noted again.
-  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy' })
+  await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy' })
   await world.engine.evaluate(world.oldAgent)
-  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
+  await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
   assert.equal(world.local.readAudit(world.chain.chainId, 50).filter(record => record.detail?.action === 'stale-deferred').length, 2)
   const seen = Date.now()
   await world.engine.evaluate(world.oldAgent)
@@ -7757,6 +7761,7 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
     assert.match(second.message, /number 1 in the queue/)
     const store = world.engine.storeFor(world.local.truthDir)
     world.engine.record(store, world.chain.chainId, { kind: 'handoff.completed', actor: 'system', detail: { from: head, to: 'session-next' } })
+    await world.engine.locks.queue
     assert.match(told.join('\n'), /relay_lock_granted[\s\S]*"heavy" \(machine\) is yours/)
     const status = await lock.execute({ action: 'status' }, { agent: other })
     assert.equal(status.locks[0].holder, 'session-lock-2')

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
 import { tmpdir } from '../tmp.mjs'
@@ -178,4 +179,183 @@ test('H15: a relayd that stopped without giving up its claims (a crash in this p
   assert.equal(existsSync(claimFile(first.host.home, first.chainId)), true, 'the file stays behind')
   second.engine.adoptOrphanedChains()
   assert.equal(second.engine.claims.holds(first.chainId), true)
+})
+
+// V06b: the files every DSH process on the home writes (the chain index, the fingerprints, the relay locks) change only
+// under the host's cross-process file lock, read again under it.
+const lib = name => pathToFileURL(join(import.meta.dirname, '..', '..', 'lib', name)).href
+
+/** A child process running `code` (an ES module) with `args`; resolves with its stdout once it exits 0. */
+function runChild(code, args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', code, ...args], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    let err = ''
+    child.stdout.on('data', (chunk) => { out += chunk })
+    child.stderr.on('data', (chunk) => { err += chunk })
+    child.on('exit', code => (code === 0 ? resolve(out) : reject(new Error(`child exited ${code}: ${err}`))))
+  })
+}
+
+const WRITER = `
+import { ChainIndex } from '${lib('chain-store.js')}'
+import { ChainFingerprints } from '${lib('fingerprints.js')}'
+import { sharedFilesSettled } from '${lib('shared-file.js')}'
+const [home, tag, startAt] = process.argv.slice(1)
+const index = new ChainIndex(home)
+const prints = new ChainFingerprints(home)
+while (Date.now() < Number(startAt)) await new Promise(resolve => setTimeout(resolve, 5))
+for (let i = 0; i < 40; i += 1) {
+  index.remember({ chainId: 'chain-' + tag + '-' + i, truthDir: home + '/' + tag + '/' + i, cwd: home, title: tag + i })
+  prints.set('chain-' + tag + '-' + i, [{ id: 'F001', title: tag + ' ' + i }])
+  await sharedFilesSettled()
+}
+`
+
+test('H15: two processes each writing 40 times lose no index entry and no fingerprint, and no list looks tampered', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-shared-'))
+  const startAt = String(Date.now() + 1500)
+  await Promise.all(['a', 'b'].map(tag => runChild(WRITER, [home, tag, startAt])))
+  const ids = ['a', 'b'].flatMap(tag => Array.from({ length: 40 }, (_, i) => `chain-${tag}-${i}`))
+  const index = JSON.parse(readFileSync(join(home, 'index.json'), 'utf8'))
+  assert.deepEqual(index.chains.map(entry => entry.chainId).sort(), [...ids].sort(), 'every index entry of both processes is there')
+  const prints = JSON.parse(readFileSync(join(home, 'fingerprints.json'), 'utf8'))
+  assert.deepEqual(Object.keys(prints.chains).sort(), [...ids].sort(), 'every fingerprint of both processes is there')
+  // The tamper check compares a chain's list with its fingerprint: each one is still what its writer froze.
+  for (const id of ids) {
+    const [, tag, i] = id.split('-')
+    assert.deepEqual(prints.chains[id].features, [{ id: 'F001', title: `${tag} ${i}` }], id)
+  }
+  assert.equal(existsSync(join(home, 'index.json.lock')) || existsSync(join(home, 'fingerprints.json.lock')), false, 'the writer locks are given back')
+})
+
+test('H15: a write in this process is read back at once, before its commit under the lock', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-overlay-'))
+  const { ChainIndex } = await import(lib('chain-store.js'))
+  const { ChainFingerprints } = await import(lib('fingerprints.js'))
+  const { sharedFilesSettled } = await import(lib('shared-file.js'))
+  const index = new ChainIndex(home)
+  index.remember({ chainId: 'chain-x', truthDir: join(home, 'x'), cwd: home })
+  // Another object on the same file in this process sees it too.
+  assert.equal(new ChainIndex(home).locate('chain-x'), join(home, 'x'))
+  new ChainFingerprints(home).set('chain-x', [{ id: 'F001', title: 'one' }])
+  assert.deepEqual(new ChainFingerprints(home).get('chain-x').features, [{ id: 'F001', title: 'one' }])
+  new ChainFingerprints(home).remove('chain-x')
+  assert.equal(new ChainFingerprints(home).get('chain-x'), undefined)
+  index.forget('chain-x')
+  assert.equal(index.locate('chain-x'), undefined)
+  await sharedFilesSettled()
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'index.json'), 'utf8')).chains, [])
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'fingerprints.json'), 'utf8')).chains, {})
+})
+
+const LOCKER = `
+import { createInterface } from 'node:readline'
+import { LOCK_WATCH, RelayLocks } from '${lib('locks.js')}'
+import { ChainClaims, holderLive } from '${lib('owner.js')}'
+const [path, owners, session] = process.argv.slice(1)
+LOCK_WATCH.ms = 100
+const claims = new ChainClaims(owners)
+const say = value => process.stdout.write(JSON.stringify(value) + '\\n')
+const locks = new RelayLocks({
+  path,
+  owner: () => ({ pid: process.pid, instance: claims.instance }),
+  ownerLive: holderLive,
+  alive: id => id === session,
+  grant: (id, lock) => say({ granted: id, holder: lock.holder }),
+})
+const request = { sessionId: session, chainId: 'chain-v06', name: 'heavy', scope: 'machine' }
+for await (const line of createInterface({ input: process.stdin })) {
+  if (line === 'acquire') say({ acquire: await locks.acquire(request) })
+  if (line === 'release') say({ release: await locks.release(request) })
+  if (line === 'status') say({ status: locks.status('chain-v06') })
+  if (line === 'exit') process.exit(0)
+}
+`
+
+/** A relayd of its own process holding relay locks for one session; send a command, wait for its answer line. */
+function locker(path, owners, session) {
+  const child = spawn(process.execPath, ['--input-type=module', '-e', LOCKER, path, owners, session], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const lines = []
+  let buffer = ''
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk
+    const parts = buffer.split('\n')
+    buffer = parts.pop()
+    lines.push(...parts.filter(Boolean).map(part => JSON.parse(part)))
+  })
+  const next = async (key, ms = 5000) => {
+    const deadline = Date.now() + ms
+    for (;;) {
+      const at = lines.findIndex(line => key in line)
+      if (at >= 0) return lines.splice(at, 1)[0][key]
+      if (Date.now() > deadline) return undefined
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  }
+  return {
+    child,
+    next,
+    send: async (command) => {
+      child.stdin.write(`${command}\n`)
+      return next(command)
+    },
+  }
+}
+
+test('H15: relay_lock machine locks are one lock across DSH processes; the queue and a gone holder pass it on', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-locks-'))
+  const path = join(home, 'locks.json')
+  const owners = join(home, 'owners')
+  const a = locker(path, owners, 'session-a')
+  const b = locker(path, owners, 'session-b')
+  t.after(() => { for (const one of [a, b]) try { one.child.kill() } catch { /* gone */ } })
+
+  assert.equal((await a.send('acquire')).held, true)
+  const queued = await b.send('acquire')
+  assert.equal(queued.held, false, `the second process took a held lock: ${JSON.stringify(queued)}`)
+  assert.equal(queued.holder, 'session-a')
+  assert.equal(queued.position, 1)
+  assert.equal((await b.send('status'))[0].holder, 'session-a', 'the holder of the other process is not judged gone')
+
+  assert.equal((await a.send('release')).released, true)
+  assert.equal(await b.next('granted'), 'session-b', 'the waiter of the other process is told it is theirs')
+  assert.equal((await a.send('status'))[0].holder, 'session-b')
+
+  // Its holder's process dies: the lock passes on to the waiter of the other process.
+  assert.equal((await a.send('acquire')).position, 1)
+  b.child.kill('SIGKILL')
+  assert.equal(await a.next('granted'), 'session-a', 'a holder whose process is gone passes the lock on')
+  assert.equal((await a.send('status'))[0].holder, 'session-a')
+  a.child.stdin.write('exit\n')
+})
+
+test('H15: a lease that runs out in one relayd passes the lock to the waiter of another, which reads the file before it acquires', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-lease-'))
+  const { RelayLocks } = await import(lib('locks.js'))
+  const { holderLive } = await import(lib('owner.js'))
+  const path = join(home, 'locks.json')
+  let clock = Date.parse('2026-12-24T10:00:00Z')
+  const told = []
+  const relayd = (session) => {
+    const claims = new ChainClaims(join(home, 'owners'))
+    const locks = new RelayLocks({ path, now: () => clock, owner: () => ({ pid: process.pid, instance: claims.instance }), ownerLive: holderLive, alive: id => id === session, grant: id => told.push(id) })
+    t.after(() => { locks.dispose(); claims.releaseAll() })
+    return locks
+  }
+  const a = relayd('session-a')
+  const b = relayd('session-b')
+  const request = session => ({ sessionId: session, chainId: 'chain-v06', name: 'heavy', scope: 'machine', leaseMinutes: 1 })
+  assert.equal((await a.acquire(request('session-a'))).held, true)
+  // b's map is empty until it reads the file again: it must not give itself the lock.
+  const waiting = await b.acquire(request('session-b'))
+  assert.equal(waiting.held, false)
+  assert.equal(waiting.position, 1)
+  clock += 61_000
+  assert.equal(b.status('chain-v06')[0].holder, null, 'a lease that ran out shows as passed on')
+  await b.queue
+  assert.deepEqual(told, ['session-b'])
+  assert.equal(a.status('chain-v06')[0].holder, 'session-b')
+  assert.equal((await b.release(request('session-b'))).released, true)
+  assert.deepEqual(a.status('chain-v06'), [])
 })
