@@ -3,13 +3,17 @@
 //   M43  「信任」 ticked on chain A goes with A's approval only: B's approval right after is not trusted, and A's tick is gone.
 //   M42  the to-do of a chain approved from the inbox leaves the page at once, with more than one chain on it.
 //   X02  a pause pressed on the chain page reads 「你暂停了自动推进」.
+//   M44  chain A's features.json changed by hand, changed again after the person opened the diff: adopting is refused and
+//        the dialog shows the file as it is now; adopting that goes through.
+//   L22  the owner's calls through the real Gateway are not refused, and the adoption is audited as `human`.
 //   P52  pausing a chain under review first says it cancels the review and that a resume reviews again; the audit
 //        records the cancelled review, and the resume opens a new review round.
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBrowser, loginUrl } from '../browser.mjs'
 import { auditLines, chainOf, feature, featuresOf, startChain } from '../lib.mjs'
 
-export const sources = ['M42', 'M43', 'X02', 'P52']
+export const sources = ['M42', 'M43', 'X02', 'P52', 'M44', 'L22']
 export const browser = true
 export const config = { requireCommandApproval: true, featureReview: false, independentReview: true, pluginVerify: true }
 export const timeout = 300
@@ -77,6 +81,55 @@ export default async function scenario(kit) {
     const yours = await page.waitFor(`document.querySelector('.rp-page')?.innerText.includes('你暂停了自动推进') || null`, 10000)
     check(yours === true, 'X02: the chain page says 「你暂停了自动推进」', await page.evaluate(`document.querySelector('.rp-page')?.innerText.slice(0, 600)`))
 
+    // ---- M44 / L22 ---------------------------------------------------------------------------------------------
+    const editA = (notes) => {
+      const file = join(a.dir, 'features.json')
+      const doc = JSON.parse(readFileSync(file, 'utf8'))
+      doc.features[0].notes = notes
+      writeFileSync(file, JSON.stringify(doc, null, 2))
+    }
+    // A's head must be idle: a turn of a chain whose truth source is tampered ends in noteUsage's refused write, which
+    // the host does not catch (reported as a problem; not this scenario's subject).
+    const idle = await waitFor(() => a.agent.status === 'idle', 'A head idle', 60000)
+    check(idle === true, 'chain A\'s head is idle before its file is edited by hand', a.agent.status)
+    editA('first change by hand')
+    const flagged = await waitFor(() => {
+      try { featuresOf(kit, a.chainId) } catch { /* the guard refuses the read and records the change */ }
+      return kit.engine.guard.tamperOf(a.chainId) !== null
+    }, 'A tampered', 20000)
+    check(flagged === true, 'the hand edit of chain A\'s features.json is caught', kit.engine.guard.tamperOf(a.chainId))
+    const opened = await page.waitFor(`(() => { const button = [...document.querySelectorAll('button')].find(node => node.innerText.trim() === '查看差异并处理'); if (!button) return null; button.click(); return true })()`, 20000)
+    check(opened === true, 'the panel offers 「查看差异并处理」 for chain A')
+    const shown = await page.waitFor(`(() => { const text = document.querySelector('.rp-dialog-compat')?.textContent ?? ''; return text.includes('first change by hand') ? true : null })()`, 15000)
+    check(shown === true, 'the dialog shows the file as first changed', await page.evaluate(`document.querySelector('.rp-dialog-compat')?.innerText.slice(0, 300) ?? document.body.innerText.slice(0, 300)`))
+    const adopt = `(() => {
+      const box = document.querySelector('.rp-dialog-compat')
+      const input = box?.querySelector('form input.relay-input')
+      if (!input) return 'no input'
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'the owner clarified the note')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      return 'typed'
+    })()`
+    check(await page.evaluate(adopt) === 'typed', 'the reason is typed into the adopt form')
+    await page.waitFor(`document.querySelector('.rp-dialog-compat form button[type=submit]')?.disabled === false || null`, 5000)
+    // The file changes once more after the person looked at it, right before they press 「采纳磁盘改动」.
+    editA('second change by hand')
+    await page.evaluate(`document.querySelector('.rp-dialog-compat form button[type=submit]').click()`)
+    const refused = await page.waitFor(`document.body.innerText.includes('在你看过之后又被改过') || null`, 15000)
+    check(refused === true, 'M44: adopting a file changed again since it was shown is refused, and the panel says so', await page.evaluate('document.body.innerText.slice(0, 500)'))
+    check(kit.engine.guard.tamperOf(a.chainId) !== null, 'M44: nothing was adopted on the stale view')
+    const fresh = await page.waitFor(`(document.querySelector('.rp-dialog-compat')?.textContent ?? '').includes('second change by hand') || null`, 15000)
+    check(fresh === true, 'M44: the panel refreshed to the file as it is now')
+    await page.evaluate(adopt)
+    await page.waitFor(`document.querySelector('.rp-dialog-compat form button[type=submit]')?.disabled === false || null`, 5000)
+    await page.evaluate(`document.querySelector('.rp-dialog-compat form button[type=submit]').click()`)
+    const adopted = await waitFor(() => kit.engine.guard.tamperOf(a.chainId) === null, 'A adopted', 15000)
+    check(adopted === true && featuresOf(kit, a.chainId)?.features[0].notes === 'second change by hand', 'M44: adopting what is shown now goes through', featuresOf(kit, a.chainId)?.features[0])
+    const adoptedBy = (kit.engine.audit(a.chainId, 200).records ?? kit.engine.audit(a.chainId, 200)).filter(record => record.kind === 'truth.adopted').map(record => record.actor)
+    check(adoptedBy.length === 1 && adoptedBy[0] === 'human', 'L22: the owner\'s adoption through the Gateway is audited as the person', adoptedBy)
+    check(!auditLines(kit, a.chainId).some(line => line.startsWith('remote.refused')), 'L22: the owner\'s calls through the Gateway are not refused', auditLines(kit, a.chainId).slice(-6))
+    await page.evaluate(`[...document.querySelectorAll('.rp-modal-actions button')].find(node => node.innerText.trim() === '关闭')?.click()`)
+
     // ---- P52 ---------------------------------------------------------------------------------------------------
     firstB.steps.length = 0 // a step B's head did not use yet would answer the turn below in place of its pass
     model.play(b.isHead, [
@@ -119,9 +172,10 @@ function approvals(kit, chainId) {
   return (Array.isArray(got) ? got : got.records ?? []).filter(record => record.kind === 'commands.approved').map(record => record.detail ?? {})
 }
 
-/** The inbox card of the chain titled `title` (the card head names the chain). */
-const cardOf = title => `[...document.querySelectorAll('article.rp-card')].find(card => card.querySelector('.rp-eyebrow-chain')?.innerText.trim() === ${JSON.stringify(title)})`
-const cardsExpr = () => `(() => { const list = [...document.querySelectorAll('article.rp-card')].map(card => card.querySelector('.rp-eyebrow-chain')?.innerText.trim()).filter(Boolean); return list.length > 0 ? list : null })()`
+/** The command-approval card (tag 「批准验证命令」) of the chain titled `title`; a chain can show other cards beside it. */
+const commandCards = `[...document.querySelectorAll('article.rp-card')].filter(card => (card.querySelector('.rp-card-eyebrow')?.innerText ?? '').includes('批准验证命令'))`
+const cardOf = title => `${commandCards}.find(card => card.querySelector('.rp-eyebrow-chain')?.innerText.trim() === ${JSON.stringify(title)})`
+const cardsExpr = () => `(() => { const list = ${commandCards}.map(card => card.querySelector('.rp-eyebrow-chain')?.innerText.trim()).filter(Boolean); return list.length > 0 ? list : null })()`
 
 /** Open the relay panel from the sidebar. */
 async function openRelay(kit, page) {

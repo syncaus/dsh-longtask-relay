@@ -117,16 +117,21 @@ export async function launchBrowser(dir, { width = 1400, height = 1000, lang = '
     const exited = child.exitCode !== null || await Promise.race([new Promise(done => child.once('exit', () => done(true))), sleep(5000).then(() => false)])
     try {
       if (process.platform === 'win32') {
-        if (!exited) execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' })
+        // A failing taskkill (the first process already gone) must not skip the sweep below.
+        try {
+          if (!exited) execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' })
+        } catch { /* already gone */ }
         // Helper processes the browser started (on this profile, or under its first process), which taskkill /T misses
-        // once their parent is gone; repeated until none is left, since some start while the browser shuts down.
+        // once their parent is gone; repeated until none has shown up for about 2 seconds, since Edge can start a new main
+        // process on the same profile while it shuts down (a run once left 6 behind after one empty round).
         // One line: a newline inside a -Command argument ends the command there.
         const mine = [
           `$dir = '*${profile.replace(/'/g, "''")}*';`,
-          `$ids = @(${child.pid});`,
-          'for ($round = 0; $round -lt 20; $round++) {',
-          '$found = @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like $dir -or $ids -contains $_.ParentProcessId });',
-          'if ($found.Count -eq 0) { break };',
+          `$ids = @(${child.pid}); $empty = 0;`,
+          'for ($round = 0; $round -lt 60; $round++) {',
+          // Not this PowerShell itself: its own command line holds the profile path too (it used to stop itself first).
+          '$found = @(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.CommandLine -like $dir -or $ids -contains $_.ParentProcessId) });',
+          'if ($found.Count -eq 0) { $empty++; if ($empty -ge 7) { break } } else { $empty = 0 };',
           'foreach ($item in $found) { $ids += $item.ProcessId; Stop-Process -Id $item.ProcessId -Force -ErrorAction SilentlyContinue };',
           'Start-Sleep -Milliseconds 300 }',
         ].join(' ')
