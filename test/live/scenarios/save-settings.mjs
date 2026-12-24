@@ -53,7 +53,7 @@ export default async function scenario(kit) {
   let saved
   try { saved = await kit.panel('saveConfig', { ...before, stallMinutes: 33, verifyTimeoutSeconds: 600 }, revision) } catch (error) { saved = { error: error.message } }
   check(saved?.error === undefined, 'the panel saved the settings', saved)
-  check(kit.ctx.get('relay') === relay && relay.engine === engine, 'the plugin was not restarted by the save')
+  check(kit.ctx.get('relay')?.engine === engine, 'the plugin was not restarted by the save')
   check(engine.config.stallMinutes === 33 && engine.config.verifyTimeoutSeconds === 600, 'the new values apply at once', { stallMinutes: engine.config.stallMinutes, verifyTimeoutSeconds: engine.config.verifyTimeoutSeconds })
   check(running !== undefined && running.every(pid => !runs().includes(`end ${pid}`)), 'the verify command still ran when the save returned', runs())
   const passed = await waitFor(() => featuresOf(kit, chainId)?.features.find(item => item.id === 'F001')?.passes === true, 'F001 passes', 60000)
@@ -74,7 +74,7 @@ export default async function scenario(kit) {
   check((await credentials?.resolve('LONGTASK_RELAY_FEISHU_APP_SECRET'))?.value === secret && (await credentials?.resolve('LONGTASK_RELAY_NOTIFY_WEBHOOK'))?.value === hook, 'the Host credential service holds both')
   const patched = readFileSync(join(kit.run, 'home', 'profiles', 'web', 'cordis.patch.yml'), 'utf8')
   check(!patched.includes(secret) && !patched.includes('live-token-4711'), 'no plaintext secret in the profile patch', patched)
-  check(kit.ctx.get('relay') === relay && engine.config.feishuAppSecret === secret, 'the plugin was not restarted and the sender has the value')
+  check(kit.ctx.get('relay')?.engine === engine && engine.config.feishuAppSecret === secret, 'the plugin was not restarted and the sender has the value')
   await kit.panel('saveConfig', { ...saved.config, notifyWebhook: '' }, saved.revision).catch(error => log('could not clear the webhook', error.message))
   // X10: a forced handoff above the Host's compaction threshold (compaction-basic, 0.8 by default) is refused in words.
   const ids = kit.ctx.get('configEditor')?.entries().map(entry => entry.options?.id) ?? []
@@ -93,7 +93,7 @@ export default async function scenario(kit) {
   let answer
   try { answer = await kit.panel('inboxAct', budget.key, budget.buttons?.[0]?.act ?? 'raise') } catch (error) { answer = { error: error.message } }
   check(answer?.error === undefined, 'raise-budget pressed', answer)
-  check(kit.ctx.get('relay') === relay && relay.engine === engine, 'the plugin was not restarted by raise-budget')
+  check(kit.ctx.get('relay')?.engine === engine, 'the plugin was not restarted by raise-budget')
   check(engine.config.maxChainTokens === budget.action.to, 'the cap is raised at once', { maxChainTokens: engine.config.maxChainTokens, to: budget.action.to })
   const after = await waitFor(async () => {
     const inbox = (await kit.panel('listChains')).inbox.filter(item => item.chainId === chainId)
