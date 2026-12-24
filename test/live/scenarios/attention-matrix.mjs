@@ -5,10 +5,14 @@
 //
 // Made by the real flow: a head's blocker with options, a head pausing its own chain, a planning head's blocked=true,
 // a head whose round ended in a model error (its goal stopped), a chain whose directory went, a planning chain over the
-// token cap, a worker that asks a person to act, and (phase 2, after a restart) heads the host has not loaded.
+// token cap, a chain under its final review over the token cap, a worker that asks a person to act, a worker whose goal
+// used up its rounds, a chain whose source baseline waits to be confirmed, and (phase 2, after a restart) heads the host
+// has not loaded.
 // Written straight to the chain record (seeded): a failed handoff and a review that did not open; the plugin's own
 // writers for those need a session that does not open, which the host gives no way to cause.
-// Not pressed here: raise-budget (it saves the settings, which reloads the plugin until U03a) and retry-review (U04a).
+// Not pressed here: raise-budget (it saves the settings, which reloads the plugin and this driver with it until U03a
+// makes the caps hot) and retry-review (it reports 已重开 without reopening until U04a): U03a's save-settings and
+// U04a's tests press them.
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { execFileSync } from 'node:child_process'
@@ -151,6 +155,8 @@ function playRoles(kit, roles, chainIds) {
     const first = firstText(kit, body)
     const afterTool = /^\[tool_result/.test(lastText(kit, body).trim())
     if (/<relay_delegation>/.test(first)) {
+      // ROUNDS' worker only works: the scenario cuts its goal's rounds to the ones it used.
+      if (chainIds.ROUNDS !== undefined && first.includes(chainIds.ROUNDS)) return afterTool ? { text: 'noted' } : { text: 'working on F002', delay: 800 }
       if (afterTool) return { text: 'raised it' }
       if (roles.worker.done) return HANG
       roles.worker.done = true
@@ -165,8 +171,10 @@ function playRoles(kit, roles, chainIds) {
     const chain = chainId === undefined ? undefined : chainOf(kit, chainId)
     if (chain === undefined) return { text: 'starting', delay: 300 }
     if (chain.status === 'initializing') {
+      if (role.hold) return HANG
       return role.listWritten ? { tool: 'relay_checkpoint', input: { note: 'freeze the list' } } : { text: 'writing the list', delay: 300 }
     }
+    if (Array.isArray(role.steps)) return role.steps.shift() ?? HANG
     if (role.done) return HANG
     role.done = true
     return role.step(chain)
@@ -191,6 +199,12 @@ export const phases = [
       GONE: { step: () => HANG },
       BUDGET: { step: () => ({ text: 'a long think', usage: { input_tokens: 4_000_000, output_tokens: 20 } }) },
       SPAWN: { step: () => ({ tool: 'relay_spawn', input: { features: ['F002'], note: 'take F002' } }) },
+      ROUNDS: { step: () => ({ tool: 'relay_spawn', input: { features: ['F002'], note: 'take F002' } }) },
+      // Passes both, finishes; the final review then waits (its model never answers) and the finish turn's usage passes the cap.
+      REVIEWING: { steps: [
+        { tool: 'relay_checkpoint', input: { features: ['F001', 'F002'].map(id => ({ id, passes: true, evidence: `ran node check.js for ${id}: exit 0`, coverage: 'full' })) } },
+        { tool: 'relay_finish', input: { evidence: 'every feature passes; node check.js exits 0' }, usage: { input_tokens: 4_000_000, output_tokens: 20 } },
+      ] },
       worker: {},
     }
     playRoles(kit, roles, chainIds)
@@ -204,8 +218,17 @@ export const phases = [
       roles[tag].cwd = cwd
       log(`${tag}: chain ${started.chainId}`)
     }
+    // SOURCES: a chain started from a source baseline waits for a person to confirm the baseline (its head holds meanwhile).
+    mkdirSync(join(kit.ws, '.relay', 'sets'), { recursive: true })
+    writeFileSync(join(kit.ws, '.relay', 'sets', 'demo.md'), '- [S1] cache store\n  pick a store for the cache\n  bar: the cache answers from the store\n')
+    roles.SOURCES = { hold: true }
+    const sourcesHead = await kit.open()
+    kit.model.play(mark('SOURCES-HEAD'), [{ tool: 'relay_start', input: { objective: 'sources demo', sources: '.relay/sets/demo.md' } }, { text: 'chain started' }])
+    await kit.say(sourcesHead.id, 'SOURCES-HEAD: please start the chain from the baseline')
+    chainIds.SOURCES = (await waitFor(() => kit.engine.locate(sourcesHead.session)?.chain, 'the sources chain', 30000))?.chainId
+    log(`SOURCES: chain ${chainIds.SOURCES}`)
     const statusOf = tag => chainOf(kit, chainIds[tag])?.status
-    check(await waitFor(() => ['BLOCKER', 'PAUSE', 'STALLED', 'HANDOFF', 'FAULT', 'GONE', 'SPAWN'].every(tag => statusOf(tag) !== 'initializing'), 'the lists frozen', 40000), 'the active chains froze their lists')
+    check(await waitFor(() => ['BLOCKER', 'PAUSE', 'STALLED', 'HANDOFF', 'FAULT', 'GONE', 'SPAWN', 'ROUNDS', 'REVIEWING'].every(tag => statusOf(tag) !== 'initializing'), 'the lists frozen', 40000), 'the active chains froze their lists')
     // Seeded rows (see the header) and the directory that goes.
     const seed = (tag, change) => storeOf(kit, chainIds[tag]).update(chainIds[tag], change)
     seed('HANDOFF', (record) => { record.status = 'paused'; record.pausedBy = 'handoff-failed'; record.lastError = 'handoff: the next session did not open (seeded)' })
@@ -219,20 +242,32 @@ export const phases = [
     check(await waitFor(() => kit.model.requests.some(record => record.step?.error !== undefined), 'the failed round', 30000), 'STALLED: a round of the head ended in a model error')
     const worker = await waitFor(() => (chainOf(kit, chainIds.SPAWN)?.sessions ?? []).find(session => session.role !== 'head' && session.blocker != null), 'the worker blocker', 40000)
     check(worker !== undefined, 'SPAWN: the worker asked a person to act')
+    // ROUNDS: its worker's goal gets no more rounds than it used: once its round ends, the goal stops (round limit).
+    const roundsWorker = await waitFor(() => (chainOf(kit, chainIds.ROUNDS)?.sessions ?? []).find(session => session.role !== 'head' && session.retiredAt == null && kit.ctx.agents.get(session.sessionId) !== undefined), 'the ROUNDS worker', 40000)
+    if (roundsWorker !== undefined) {
+      const agent = kit.ctx.agents.get(roundsWorker.sessionId)
+      const view = await waitFor(() => { const got = kit.ctx.goals.get(agent); return got?.roundsStarted > 0 && got }, 'the worker goal', 20000)
+      try { kit.ctx.goals.edit(agent, { id: view.id, revision: view.revision }, { maxGoalRounds: view.roundsStarted }) } catch (error) { log('goal edit refused', error.message) }
+      const stopped = await waitFor(() => { const got = kit.ctx.goals.get(agent); return got?.phase !== 'active' && agent.status === 'idle' && got }, 'the worker goal stops', 30000)
+      check(stopped !== undefined, 'ROUNDS: the worker used up its goal rounds', kit.goal(agent))
+    } else check(false, 'ROUNDS: the worker opened')
+    check(await waitFor(() => statusOf('REVIEWING') === 'reviewing', 'the final review', 40000), 'REVIEWING: the chain is under its final review', statusOf('REVIEWING'))
     // States that are a person's only after a while: the grace is two minutes; it is taken as passed.
     const pastGrace = async () => {
       await kit.panel('listChains')
       for (const [key, at] of kit.engine.inboxSince ?? new Map()) kit.engine.inboxSince.set(key, at - 3 * 60_000)
     }
-    await waitFor(async () => { await pastGrace(); return (await kit.panel('listChains')).inbox.some(item => item.kind === 'stalled') }, 'the stalled head', 30000)
-    await waitFor(async () => (await kit.panel('listChains')).inbox.some(item => item.kind === 'budget'), 'the budget item', 30000)
+    await waitFor(async () => { await pastGrace(); return (await kit.panel('listChains')).inbox.filter(item => item.kind === 'stalled').length >= 2 }, 'the stalled head and worker', 30000)
+    await waitFor(async () => (await kit.panel('listChains')).inbox.filter(item => item.kind === 'budget').length >= 2, 'the budget items', 30000)
 
     const seen = await agree(kit, fake, client, attentionItems, known, 'phase 1')
     const itemOf = (tag, kind) => seen.listed.inbox.find(item => item.chainId === chainIds[tag] && (kind === undefined || kind === 'any' || item.kind === kind))
-    const rows = { BLOCKER: 'blocker', PAUSE: 'session-pause', PLANNING: 'planning-blocked', STALLED: 'stalled', HANDOFF: 'handoff-failed', FAULT: 'review-fault', GONE: 'any', BUDGET: 'budget' }
+    const rows = { BLOCKER: 'blocker', PAUSE: 'session-pause', PLANNING: 'planning-blocked', STALLED: 'stalled', HANDOFF: 'handoff-failed', FAULT: 'review-fault', GONE: 'any', BUDGET: 'budget', REVIEWING: 'budget', SOURCES: 'sources' }
     for (const [tag, kind] of Object.entries(rows)) check(itemOf(tag, kind) !== undefined, `${tag}: the panel lists a ${kind} item`, seen.listed.inbox.filter(item => item.chainId === chainIds[tag]).map(item => item.key))
     const workerItem = seen.listed.inbox.find(item => item.chainId === chainIds.SPAWN && item.kind === 'blocker' && item.action?.sessionId != null)
     check(workerItem !== undefined, 'SPAWN: the panel lists the worker\'s request')
+    const roundsItem = seen.listed.inbox.find(item => item.chainId === chainIds.ROUNDS && item.kind === 'stalled' && item.action?.sessionId === roundsWorker?.sessionId)
+    check(roundsItem !== undefined, 'ROUNDS: the panel lists the worker whose rounds ran out', seen.listed.inbox.filter(item => item.chainId === chainIds.ROUNDS))
     check(!seen.listed.inbox.some(item => item.kind === 'error' && [chainIds.HANDOFF, chainIds.PLANNING].includes(item.chainId)), 'a failed handoff and a planning note are not told twice as errors')
 
     // Pressing: each item goes from all four places.
@@ -256,6 +291,12 @@ export const phases = [
     // GONE: while the host runs, the chain it still holds reads as edited outside the plugin (restored in the panel);
     // after a restart it reads as gone, with its delete button (phase 2).
     await press(workerItem, 'clear-blocker', 'the key is in')
+    await press(roundsItem, 'resume-goal')
+    if (roundsWorker !== undefined) {
+      const goal = kit.goal(kit.ctx.agents.get(roundsWorker.sessionId))
+      check(goal?.maxGoalRounds > goal?.roundsStarted || goal?.phase === 'active', 'ROUNDS: resuming raised the worker\'s rounds first', goal)
+    }
+    await press(itemOf('SOURCES', 'sources'), 'confirm-sources')
     // One press on the Feishu card itself.
     const pauseItem = itemOf('PAUSE', 'session-pause')
     const card = pauseItem === undefined ? undefined : fake.liveCards(known).get(pauseItem.key)
