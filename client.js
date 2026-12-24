@@ -4008,7 +4008,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const pct = ratio => Math.round((Number.isFinite(ratio) ? ratio : 0) * 100)
 
         /** Colour tone for a context ratio, against the supervisor's lines. */
-        const toneOf = ratio => (ratio >= thresholds.handoff ? 'error' : ratio >= thresholds.wrapup ? 'warn' : 'success')
+        const toneOf = (ratio, lines = thresholds) => (ratio >= lines.handoff ? 'error' : ratio >= lines.wrapup ? 'warn' : 'success')
+
+        /** P37: a session's own lines as the plugin computed them (under the host's compaction line), else the configured ones. */
+        const linesOf = session => (typeof session?.wrapupRatio === 'number' && typeof session?.handoffRatio === 'number'
+          ? { wrapup: session.wrapupRatio, handoff: session.handoffRatio }
+          : thresholds)
 
         /** A session id short enough for a row; the full id stays in `title`. */
         const shortId = (id) => {
@@ -4383,13 +4388,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Context meter: the fill is the reading, the marker is the session's
          * peak, and the two cuts are the wrap-up and forced-handoff lines.
          */
-        function Gauge({ ratio, peak, muted = false }) {
+        function Gauge({ ratio, peak, muted = false, lines = thresholds }) {
           const value = Math.max(0, Math.min(1, Number.isFinite(ratio) ? ratio : 0))
           const top = Math.max(0, Math.min(1, Number.isFinite(peak) ? peak : 0))
-          return h('div', { className: `relay-gauge is-tone-${muted ? 'muted' : toneOf(value)}`, 'aria-hidden': true },
+          return h('div', { className: `relay-gauge is-tone-${muted ? 'muted' : toneOf(value, lines)}`, 'aria-hidden': true },
             h('div', { className: 'relay-gauge-fill', style: { width: `${value * 100}%` } }),
-            h('div', { className: 'relay-gauge-tick', style: { left: `${thresholds.wrapup * 100}%` } }),
-            h('div', { className: 'relay-gauge-tick', style: { left: `${thresholds.handoff * 100}%` } }),
+            h('div', { className: 'relay-gauge-tick', style: { left: `${lines.wrapup * 100}%` } }),
+            h('div', { className: 'relay-gauge-tick', style: { left: `${lines.handoff * 100}%` } }),
             top > value ? h('div', { className: 'relay-gauge-peak', style: { left: `${top * 100}%` } }) : null,
           )
         }
@@ -5339,7 +5344,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const reading = retired ? (session.peakRatio ?? 0) : (session.pressureRatio ?? 0)
           return h('div', { className: 'relay-gauge-row' },
             h('span', {}, retired ? t('peak') : t('pressure')),
-            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired }),
+            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired, lines: linesOf(session) }),
             h('span', {}, `${pct(reading)}%`),
           )
         }

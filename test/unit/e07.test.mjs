@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chainWorld, feature, settle } from './relay-world.mjs'
+import { loadClient } from './client-kit.mjs'
 
 const BIG = Array.from({ length: 600 }, (_, at) => `line ${String(at + 1).padStart(3, '0')} ${'x'.repeat(36)}`).join('\n')
 
@@ -249,4 +250,35 @@ test('N09: a step boundary of the head does not sync the workers\' goals; the he
   await settle(5)
   await engine.evaluate(world.drive.agent)
   assert.ok(syncs >= 1, 'the idle look syncs them')
+})
+
+test('P37: the panel colours a session at 30 % of a 128k/8k window by its own wrap-up line (about 27 %), not the configured 50 %', async (t) => {
+  const meter = meterOf(128_000)
+  const world = await chainWorld({ services: { tokenMeter: meter.service } })
+  t.after(() => world.host.dispose())
+  presetService(world, 'compaction', hostCompaction())
+  world.drive.agent.session.requestHeader = () => ({ config: { provider: 'fake', model: 'fake-model', maxTokens: 8_000 } })
+  meter.state.usage = Math.round(128_000 * 0.3)
+  const entry = world.chain().sessions.find(item => item.sessionId === 's1')
+  const snapshot = world.engine.sessionSnapshot(entry)
+  const lines = world.engine.pressure(world.drive.agent.session)
+  assert.equal(snapshot.wrapupRatio, Number(lines.wrapupRatio.toFixed(3)), 'the snapshot carries the session\'s wrap-up line')
+  assert.equal(snapshot.handoffRatio, Number(lines.handoffRatio.toFixed(3)), 'and its handoff line')
+  assert.ok(snapshot.wrapupRatio > 0.26 && snapshot.wrapupRatio < 0.28, `wrap-up line about 27 %: ${snapshot.wrapupRatio}`)
+  assert.equal(snapshot.pressureRatio, 0.3)
+
+  // The session tab's meter, booted from client.js; relay/getConfig answers the configured 0.5 / 0.7.
+  const rpc = endpoint => Promise.resolve({ ok: true, value: endpoint === 'relay/getConfig' ? { config: { wrapupRatio: 0.5, handoffRatio: 0.7 } } : { chains: [] } })
+  const { GaugeRow } = loadClient(['GaugeRow'], { rpc })
+  const toneOf = (session) => {
+    const row = GaugeRow({ session })
+    const gauge = row.children.find(child => typeof child?.type === 'function' && child.type.name === 'Gauge')
+    assert.ok(gauge, 'the row draws a gauge')
+    return gauge.type(gauge.props).props.className
+  }
+  const shown = { ...snapshot, loaded: true, running: true, retiredAt: null }
+  assert.match(toneOf(shown), /is-tone-warn/, 'at 30 % the session is past its own wrap-up line: wrap-up colour')
+  // Without the session's lines the configured ones still hold.
+  const { wrapupRatio, handoffRatio, ...plain } = shown
+  assert.match(toneOf(plain), /is-tone-success/, 'no lines of its own: the configured 50 % line, green')
 })
