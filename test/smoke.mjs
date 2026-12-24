@@ -9444,7 +9444,8 @@ check('DSH port: tool policy restricts reviewers to read-only/relay tools and hi
     const ptcReviewer = makeAgent('session-rev', { visibleNames: ['run_code'], restrictableNames: names })
     applyNativeToolPolicy(world.engine.ctx, world.engine, ptcReviewer)
     assert.deepEqual(ptcReviewer.filters[0], { allow: ['read', 'relay_review', 'relay_status'] })
-    assert.equal(ptcReviewer.guards[0]({ name: 'run_code' }), undefined, 'the top-level PTC program entry is allowed after restrict succeeds')
+    // H12 (45fab63): a program can write files itself, so even the top-level run_code stays closed to a reviewer.
+    assert.equal(typeof ptcReviewer.guards[0]({ name: 'run_code' }), 'string', 'the top-level PTC program entry is refused to a reviewer')
     assert.equal(ptcReviewer.guards[0]({ name: 'read', parent: { name: 'run_code' } }), undefined)
     assert.equal(typeof ptcReviewer.guards[0]({ name: 'write', parent: { name: 'run_code' } }), 'string', 'inner write calls are denied')
     assert.equal(typeof ptcReviewer.guards[0]({ name: 'run_code', parent: { name: 'run_code' } }), 'string', 'nested run_code is denied')
@@ -10043,15 +10044,15 @@ await checkAsync('feature review: a read-only caveat does not turn a match into 
   const world = gateWorld({ featureReview: true })
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text
+  await until(() => world.calls.some(call => reviewPrompt(call)))
+  const prompt = world.calls.find(call => reviewPrompt(call)).text
   assert.match(prompt, /never the fact that you[\s\S]*did not rerun tests/)
   assert.match(prompt, /Do not call cua_run_code/)
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', reran: false, unchecked: ['未亲自复跑 vitest（只读评审无 shell）'], setup: { data: 'real', peer: 'real' } }],
     summary: 'code matches the design; read only',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'match', JSON.stringify(result))
   assert.equal(world.feature('F001').passes, true)
   assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.passed'))
@@ -10060,12 +10061,12 @@ await checkAsync('feature review: a read-only caveat does not turn a match into 
   const blind = gateWorld({ featureReview: true })
   blind.remote.approveCommands(blind.chain.chainId, [FLAG_CMD])
   await blind.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, blind.head)
-  await until(() => blind.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
+  await until(() => blind.calls.some(call => reviewPrompt(call)))
   const rejected = await blind.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'none', reran: false, setup: { data: 'real', peer: 'real' } }],
     summary: 'could not read the workspace',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: blind.newAgent })
+  }, { agent: blind.lastNamed() })
   assert.equal(rejected.outcome, 'missing', JSON.stringify(rejected))
   assert.equal(blind.feature('F001').passes, false)
   const failed = blind.engine.audit(blind.chain.chainId).find(record => record.kind === 'feature-review.failed')
