@@ -2,8 +2,11 @@
 // one verify command, approved once in the panel before the launch. Each worker writes its file in its worktree, tries
 // to commit it (the sandbox refuses: the repository's git directory is outside what it may write), and reports the
 // feature passing; the host commits the change to the group branch. The head's relay_finish merges every group and
-// the chain reaches the person's acceptance, with the command never asked for again.
+// the chain reaches the person's acceptance, with the command never asked for again. Each worker also tries to append to
+// the main workspace's traps.md (the sandbox refuses that too) and hands its trap, decision and progress in through
+// relay_checkpoint instead, which the plugin writes there (H04 4); its brief no longer tells it to write those files.
 import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { auditLines, chainOf, feature, lastText, launchCluster, sessionCwd, storeOf } from '../lib.mjs'
 
@@ -18,6 +21,7 @@ export default async (kit) => {
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
   const steps = new Map()
   const gitTries = []
+  const briefs = new Map()
   let chainId
   let finishAsked = false
   const answer = (role, body) => {
@@ -26,11 +30,12 @@ export default async (kit) => {
       const id = IDS.find(item => /<relay_delegation>[\s\S]*/.exec(JSON.stringify(body.messages.slice(0, 6)))?.[0].includes(item))
       const step = (steps.get(id) ?? 0) + 1
       steps.set(id, step)
+      if (step === 1) briefs.set(id, JSON.stringify(body.messages.slice(0, 6)))
       if (step === 1) return { tool: 'write', input: { file_path: join(cwd, 'src', `${id}.js`), content: `export const ${id} = true\n` } }
-      if (step === 2) return { tool: 'pwsh', input: { description: 'commit my work', command: `git add src/${id}.js; git commit -m ${id}; git status --short` } }
+      if (step === 2) return { tool: 'pwsh', input: { description: 'commit my work', command: `git add src/${id}.js; git commit -m ${id}; git status --short; Add-Content -LiteralPath '${storeOf(kit, chainId).paths(chainId).traps}' -Value 'direct-write-${id}'` } }
       if (step === 3) {
         gitTries.push(lastText(kit, body))
-        return { tool: 'relay_checkpoint', input: { features: [{ id, passes: true, evidence: `wrote src/${id}.js; node check.js exits 0`, coverage: 'full' }] } }
+        return { tool: 'relay_checkpoint', input: { features: [{ id, passes: true, evidence: `wrote src/${id}.js; node check.js exits 0`, coverage: 'full' }], note: `progress-${id}: src/${id}.js written`, traps: [`trap-${id}: git add in the worktree hits index.lock`], decisions: [`decision-${id}: one file per group — the plan says so — wrong if groups share files`] } }
       }
       if (step === 4) log(`${id} worker checkpoint ->`, lastText(kit, body).replace(/\s+/g, ' ').slice(0, 400))
       return { text: `${id} is done` }
@@ -71,6 +76,16 @@ export default async (kit) => {
     const count = Number(git(ws, 'rev-list', '--count', `${result.worktree.base}..${result.worktree.branch}`))
     const message = count > 0 ? git(ws, 'log', '-1', '--format=%s', result.worktree.branch) : ''
     check(count >= 1 && /committed by the host/.test(message), `group ${result.id}'s branch holds the host's commit`, { count, message })
+  }
+  const paths = storeOf(kit, chainId).paths(chainId)
+  const ledgers = Object.fromEntries(['traps', 'decisions', 'progress'].map(kind => [kind, readFileSync(paths[kind], 'utf8')]))
+  for (const id of IDS) {
+    check(!ledgers.traps.includes(`direct-write-${id}`), `the sandbox kept ${id}'s worker from writing the main workspace's traps.md itself`)
+    check(ledgers.traps.includes(`trap-${id}: git add in the worktree hits index.lock`), `${id}'s trap handed in through relay_checkpoint is in traps.md`)
+    check(ledgers.decisions.includes(`decision-${id}: one file per group`), `${id}'s decision is in decisions.md`)
+    check(ledgers.progress.includes(`progress-${id}: src/${id}.js written`), `${id}'s progress is in PROGRESS.md`)
+    const brief = briefs.get(id) ?? ''
+    check(/relay_checkpoint traps/.test(brief) && !/Record every trap that cost you real time in/.test(brief) && !/PROGRESS\.md before you stop/.test(brief), `${id}'s brief sends its ledgers through relay_checkpoint`)
   }
   const delivered = await waitFor(() => ['awaiting_acceptance', 'done'].includes(chainOf(kit, chainId)?.status) && chainOf(kit, chainId), 'the delivery', 100000)
   const chain = chainOf(kit, chainId)
