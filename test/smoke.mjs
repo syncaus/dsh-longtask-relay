@@ -6499,7 +6499,8 @@ await checkAsync('EFF1: a finish asked again on the same code re-runs only what 
   const refused = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(refused.code, 'verify_failed', JSON.stringify(refused))
   // GitHub #112: the failed verifyFull runs once more, alone, before it counts.
-  assert.deepEqual(world.ran, [world.full, world.full], 'FLAG_CMD is reused from its passing run on this content; the failed verifyFull runs once more alone')
+  // Review of 1.15.0 (H03): the first final run takes no pass from a checkpoint: FLAG_CMD runs for real.
+  assert.deepEqual(world.ran, [FLAG_CMD, world.full, world.full], 'FLAG_CMD runs for real; the failed verifyFull runs once more alone')
   rmSync(world.flag)
   world.ran.length = 0
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
