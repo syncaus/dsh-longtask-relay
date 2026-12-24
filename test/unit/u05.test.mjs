@@ -92,3 +92,49 @@ test('X06 没配飞书时不扫描链详情、不写 feishu/notified.json', asyn
   assert.equal(scans, 0, 'no scan without an app id and secret')
   assert.equal(existsSync(join(home, 'feishu', 'notified.json')), false)
 })
+
+// ---- U05a ------------------------------------------------------------------------------------------------------------
+
+const auditOf = (host, chainId) => { const got = host.engine.audit(chainId, 500); return Array.isArray(got) ? got : got.records ?? [] }
+/** Minutes waiting on a person if the log went on ten minutes after its last record. */
+async function waitedMinutes(audit) {
+  const { chainMetrics } = await import('../../scripts/relay-metrics.mjs')
+  const last = Math.max(...audit.map(record => Date.parse(record.at)))
+  return chainMetrics({ audit: [...audit, { at: new Date(last + 10 * 60_000).toISOString(), kind: 'note', actor: 'host' }] }).minutes.waitingOnHuman
+}
+
+test('M40 链头 goal 被 block 计入「等人」时间，恢复后停止计时', async (t) => {
+  const { host, drive, chainId, store } = await chainHost(t)
+  const goals = host.services.goals
+  if (goals.get(drive.agent) == null) goals.create(drive.agent, { objective: 'work' })
+  const view = goals.get(drive.agent)
+  goals.block(drive.agent, { id: view.id, revision: view.revision }, { code: 'round-limit', message: 'used 16 goal rounds' })
+  host.engine.syncGoalBlocker(host.engine.findChain(chainId).chain, store, drive.agent)
+  const set = auditOf(host, chainId).filter(record => record.kind === 'blocker.set')
+  assert.equal(set.length, 1, 'the goal blocker is in the audit')
+  assert.match(set[0].detail.action, /^goal blocked:/)
+  assert.ok(await waitedMinutes(auditOf(host, chainId)) >= 10, 'it counts as waiting on a person')
+})
+
+test('M40 换棒次数到顶计入「等人」时间', { todo: 'handoffNow 走不到换棒到顶那段：照 test/smoke.mjs「the handoff limit pauses the chain」直接调 engine.handoff' }, async (t) => {
+  const { host, chainId, change } = await chainHost(t)
+  change((record) => { record.status = 'active'; record.maxHandoffs = 0 })
+  await assert.rejects(Promise.resolve().then(() => host.remote.handoffNow(chainId)))
+  const set = auditOf(host, chainId).filter(record => record.kind === 'blocker.set')
+  assert.equal(set.length, 1, JSON.stringify(auditOf(host, chainId).map(record => record.kind)))
+  assert.match(set[0].detail.action, /^raise maxHandoffs above 0/)
+  assert.ok(await waitedMinutes(auditOf(host, chainId)) >= 10)
+})
+
+test('L18 relay-metrics.mjs 传完整链号和短号都能出结果', async () => {
+  const { loadChain } = await import('../../scripts/relay-metrics.mjs')
+  const { mkdirSync, writeFileSync } = await import('node:fs')
+  const home = mkdtempSync(join(tmpdir(), 'relay-u05-metrics-'))
+  mkdirSync(join(home, 'audit'))
+  const id = 'chain-71cd2faf-88b1-4557-a877-f233472dce72'
+  writeFileSync(join(home, 'audit', `${id}.jsonl`), `${JSON.stringify({ at: '2026-12-24T08:00:00Z', kind: 'chain.started', actor: 'host' })}\n`)
+  assert.equal(loadChain(home, id).chainId, id, 'the full id')
+  assert.equal(loadChain(home, '71cd2faf').chainId, id, 'the short id')
+  const out = execFileSync(process.execPath, [join(import.meta.dirname, '..', '..', 'scripts', 'relay-metrics.mjs'), id, '--home', home], { encoding: 'utf8' })
+  assert.match(out, new RegExp(`chain ${id}`))
+})
