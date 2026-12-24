@@ -8,7 +8,9 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createHost } from '../host.mjs'
 import * as plugin from '../../index.js'
-import { relayMessage } from '../../lib/engine.js'
+import { RelayEngine, relayMessage } from '../../lib/engine.js'
+import { handleApprovalRequest } from '../../lib/head-approval.js'
+import { PANEL_ACTION_RULE, renderDelegationPrompt } from '../../lib/prompts.js'
 import { tmpdir } from '../tmp.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -70,6 +72,36 @@ test('L25 every 「name」 a prompt, tool description or engine message quotes i
 test('L25 the prompts name no page the panel does not have', () => {
   const text = ['lib/prompts.js', 'lib/tools.js', 'lib/engine.js'].map(read).join('\n')
   for (const stale of ['sessions tab', '功能 page', '会话 page', '部分验证待接受', '「豁免整体验证一次」', '重开组', 'verify 命令超时']) assert.ok(!text.includes(stale), `${stale} is gone`)
+})
+
+test('L25 prompts name the host\'s own tools: ask_user_question only, and subagent / subagent_fork for a cluster worker', () => {
+  assert.ok(!PANEL_ACTION_RULE.includes('AskUserQuestion'), 'AskUserQuestion is the Claude edition\'s tool')
+  assert.ok(PANEL_ACTION_RULE.includes('ask_user_question'))
+  const input = { chain: { chainId: 'chain-1', objective: 'o' }, truthDir: '/t', parentSessionId: 'p', features: [{ id: 'F1', title: 't', verify: 'true' }], note: '' }
+  const cluster = renderDelegationPrompt({ ...input, cluster: true })
+  assert.match(cluster, /subagent \/ subagent_fork/)
+  assert.ok(!/DSH subagent tools/.test(cluster), 'no made-up tool family name')
+  assert.ok(!/AskUserQuestion|Codex(Question|Launch|Plan)/.test(cluster + renderDelegationPrompt(input)))
+})
+
+test('L25 head approval leaves the host\'s human-only tools (ask_user_question, exit_plan_mode) to a human', async () => {
+  const told = []
+  const engine = {
+    config: { headApprovesWorkers: true },
+    locate: () => ({ chain: { chainId: 'c', sessions: [{ sessionId: 'w', role: 'worker' }] }, store: {} }),
+    isWorker: () => true,
+    tellHeadOfApproval: entry => { told.push(entry.tool); return false },
+  }
+  for (const toolName of ['ask_user_question', 'exit_plan_mode', 'bash']) {
+    assert.equal(await handleApprovalRequest({}, engine, { toolName, agent: { session: { id: 'w', snapshotEvents: () => [] } } }, async () => 'human'), 'human')
+  }
+  assert.deepEqual(told, ['bash'], 'only the ordinary tool call reaches the head')
+  const cluster = { config: { headApprovesWorkers: true }, membershipForSession: () => undefined }
+  for (const tool of ['ask_user_question', 'exit_plan_mode']) {
+    let looked = false
+    assert.equal(RelayEngine.prototype.tellHeadOfApproval.call({ ...cluster, membershipForSession: () => { looked = true } }, { purpose: 'worker', tool }), false)
+    assert.equal(looked, false, `${tool} is never offered to the head`)
+  }
 })
 
 // ---- L26: who accepts partial coverage, said once --------------------------------------------------------------------
@@ -152,10 +184,14 @@ test('N11 under the cap the reviewer is still asked once', async (t) => {
 
 test('N11 strings that reach the model or a person do not name relayd', () => {
   const offenders = []
-  for (const [file, text] of [...allLib(), ['client.js', read('client.js')], ['README.md', read('README.md')]]) {
+  // Comments are skipped only in .js files; a Markdown document is read in full (a line opening with ** is text).
+  const docs = readdirSync(join(root, 'docs')).filter(name => name.endsWith('.md')).map(name => [`docs/${name}`, read(`docs/${name}`)])
+  assert.ok(docs.length > 0, 'docs/*.md are checked')
+  for (const [file, text] of [...allLib(), ['client.js', read('client.js')], ['README.md', read('README.md')], ...docs]) {
+    const isJs = file.endsWith('.js')
     text.split('\n').forEach((line, index) => {
-      if (/^\s*(\/\/|\*|\/\*)/.test(line)) return
-      const code = line.replace(/\s\/\/.*$/, '')
+      if (isJs && /^\s*(\/\/|\*|\/\*)/.test(line)) return
+      const code = isJs ? line.replace(/\s\/\/.*$/, '') : line
       if (/relayd/i.test(code)) offenders.push(`${file}:${index + 1}`)
     })
   }

@@ -145,7 +145,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`），改配置本身会写进宿主侧审计。
 
-**保留的 DSH 边界**：独立的 Codex relayd / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下保留为兼容字段但不参与调度，因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。
+**保留的 DSH 边界**：独立的 Codex 常驻服务进程 / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下保留为兼容字段但不参与调度，因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。
 
 ## 部分验证的人工接受
 
@@ -296,7 +296,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 独立 Codex 后台进程 / 终端状态栏 / `/hooks` 信任诊断 / 订阅额度探测由 DSH 宿主原生的常驻会话、Remote、面板、状态条和登录管理替代；`auth`、`headMode` 保留为兼容字段但不参与调度。DSH 原生只提供 `tokenUsage`，不提供账单或订阅额度窗口，费用上限仅按配置单价估算（人民币高峰价，DeepSeek 官方渠道闲时半价）；账号余额是真实余额。关闭整个 DSH Host 后不会后台执行。
 - 飞书侧挂需要配置自建飞书应用并安装 SDK，并确保 bundle 的 `longtask-relay-feishu` 行已加载；未配置时只走站内面板与 Webhook / 命令通知。真实飞书长连接与按钮回传仍需在配置后实机验证。DSH 原生审批中只有接力链会话的 `approval/request` 会进入飞书远程授权卡片，审批人以外的用户、过期卡片和断开连接的请求都不会被放行；普通问答 `user-questions/request` 仍留在 DSH 原生界面。
 
-**跨链报告（0.2.141–0.2.144 移植补充）**：`node scripts/relay-report.mjs [--split <版本>] [--json] [--home <dir>]` 读取 DSH 自己的 host audit（`<home>/longtask-relay/audit/<chainId>.jsonl` 或 `--home` 指向的 relay home）和各链的 `chain.context`（插件版本、去敏设置）以及 `session.model`（DSH 原生 `agent.model.current()` 与 `request/context`），按版本对比耗时、等人、评审打回、验证失败和事后缺陷。DSH 没有 Claude 的 `relayd.log`，也没有 USD 费用字段：没有 `chain.context` 的老链版本显示「未知」，费用不进入报告；等人的口径只算必须等人处理才能继续的时间（code blocker、partial coverage 待接受不计）。同理 `relay-metrics.mjs` 只读 DSH host audit。
+**跨链报告（0.2.141–0.2.144 移植补充）**：`node scripts/relay-report.mjs [--split <版本>] [--json] [--home <dir>]` 读取 DSH 自己的 host audit（`<home>/longtask-relay/audit/<chainId>.jsonl` 或 `--home` 指向的 relay home）和各链的 `chain.context`（插件版本、去敏设置）以及 `session.model`（DSH 原生 `agent.model.current()` 与 `request/context`），按版本对比耗时、等人、评审打回、验证失败和事后缺陷。DSH 没有 Claude 版常驻服务进程的日志文件，也没有 USD 费用字段：没有 `chain.context` 的老链版本显示「未知」，费用不进入报告；等人的口径只算必须等人处理才能继续的时间（code blocker、partial coverage 待接受不计）。同理 `relay-metrics.mjs` 只读 DSH host audit。
 
 **0.2.145–0.2.147 移植补充**：同步 Claude 上游 #122、#123、#124。用户旅程：改页面的功能（按 `files` 判断）必须被一条标了 `journey` 的旅程功能经过，或在 `noJourney` 写明理由，否则清单不能冻结、集群不能启动（`journeys_missing`）；旅程从什么都没做过的新账号走到用户看到结果，`dependsOn` 列出经过的功能，验证命令不替用户写他自己做的数据；清单冻结后追加的页面不再查这一条。功能评审必答测试前置数据与对端是不是替身（`setup`），替身那一段转给经过它的旅程或最终评审；规划、映射评审、最终评审和提示词补上页面操作结果、跨功能写入方/读取方成对核对（`lib/journeys.js`、`lib/rules.js`、`lib/prompts.js`）。`dependsOn` 写错编号或互相等待时拒绝冻结、追加、启动，旧清单里走不通的依赖不再白等（`lib/dependencies.js`）。子模块内容（提交、改动、新文件、`files` 写在子模块里）计入内容/代码/范围指纹与工作区路径比较；组 worktree 保留子模块提交。收尾复跑途中命令被改、代码改动但整体验证已豁免、Host 停止都不再误判功能；未提交时记下的通过提交后归到新提交；合并排进验证队列，合并后重开的功能留给原会话；表格/面板/飞书/指标按无评审、到轮数上限、暂停原因、链头自有阻塞、过期按键与实际运行次数修正。DSH 没有按查询下发的 SDK 费用硬停；新链头首轮查询的用量在交接登记完成前通过 `openingHeads` 归属到链（`membershipForSession`），费用上限照常统计。评审回合结束没交结论时按 DSH 原生 `turn/end` → `reviewerTurnEnded` 催一次（`review.nudged`），第二次暂停等「重新评审」；飞书/Webhook 通知命令超时在 Windows 上连子进程一起结束。
 
