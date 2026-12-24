@@ -11080,7 +11080,7 @@ await checkAsync('verify cache key includes RELAY_BASE and ignored-file changes 
   assert.equal(runs, 2, 'a gitignored file change invalidates the cached pass')
 })
 
-await checkAsync('verify cache: scoped to feature files, survives truth writes and unrelated feature files, invalidates on shared or ignored changes', async () => {
+await checkAsync('verify cache: keyed on the whole workspace (review of 1.15.0, H03): survives truth writes, invalidates on any feature file, shared or ignored change', async () => {
   const CMD1 = "node -e \"process.exit(require('fs').existsSync('f1.flag') ? 1 : 0)\""
   const CMD2 = "node -e \"process.exit(require('fs').existsSync('f2.flag') ? 1 : 0)\""
   const world = gateWorld({}, { features: [
@@ -11110,12 +11110,12 @@ await checkAsync('verify cache: scoped to feature files, survives truth writes a
   world.local.patchFeatures(chainId, [{ id: 'F002', notes: 'truth write' }])
   await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
   assert.equal(ran.length, 0, 'a features.json write no longer invalidates the verify cache')
-  // Another feature's own file changed: CMD1 does not read it, CMD2 does.
+  // Another feature's own file changed: H03, a command may read it (F2 broke F1 so), so CMD1 runs again too.
   writeFileSync(join(world.chain.cwd, 'b.txt'), 'b2\n')
   await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
-  assert.equal(ran.length, 0, 'an unrelated feature file does not invalidate CMD1')
+  assert.deepEqual(ran, [CMD1], 'a file of another feature invalidates CMD1 too')
   await world.engine.runCommands(world.local.readChain(chainId), [CMD2], chain.cwd)
-  assert.deepEqual(ran, [CMD2], 'the owning feature file change reruns CMD2')
+  assert.deepEqual(ran, [CMD1, CMD2], 'the owning feature file change reruns CMD2')
   // A shared (unowned) file changed: everything runs again.
   ran.length = 0
   writeFileSync(join(world.chain.cwd, 'shared.txt'), 's2\n')
