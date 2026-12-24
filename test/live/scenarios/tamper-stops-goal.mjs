@@ -20,10 +20,22 @@ export default async (kit) => {
   await kit.say(agent.id, 'go on with the features')
   check(await waitFor(() => goal(agent)?.phase === 'active' && goal(agent)?.activation === 'armed', 'an armed goal', 10000), 'the goal is armed')
   await sleep(1500)
+  // Where the tamper is found decides whether DSH takes the pause: read inside a session/event listener (a step
+  // boundary), the change is refused. Who reads first is a race here, so DSH refuses the first pause as it does there.
+  const goals = kit.ctx.get('goals')
+  const pause = goals.pause.bind(goals)
+  let refusals = 0
+  goals.pause = (...args) => {
+    if (refusals === 0) {
+      refusals += 1
+      throw new Error('session append cannot reenter while another append is being published')
+    }
+    return pause(...args)
+  }
   appendFileSync(join(dir, 'PLAN.md'), '\nOne more line, typed by hand.\n')
   log('PLAN.md edited by hand')
   check(await waitFor(() => engine.guard.tamperOf(chainId) !== null, 'the tamper is found', 15000), 'the tamper was found')
-  check(await waitFor(() => goal(agent)?.phase === 'paused', 'the goal pauses', 10000), 'the goal is paused', goal(agent))
+  check(await waitFor(() => goal(agent)?.phase === 'paused', 'the goal pauses', 10000), 'the goal is paused after DSH refused the first try', { goal: goal(agent), refusals })
   await waitFor(() => agent.status === 'idle', 'idle', 15000)
   const before = kit.requestsOf(agent.id)
   await sleep(8000)
