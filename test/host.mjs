@@ -543,6 +543,17 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
       host.dispose()
       return createHost({ plugin, config, services: extra, home, store: stored, ...options })
     },
+    /** The plugin reloads with `next` (saving the settings does this) while the Host and its loaded agents keep running. */
+    reload(next) {
+      for (const dispose of disposers.splice(0).reverse()) {
+        try { dispose() } catch (error) { contained.push({ event: 'dispose', error }) }
+      }
+      config = next
+      plugin.apply(root, config)
+      host.remote = services.relay
+      host.engine = services.relay?.engine
+      return host
+    },
     dispose() {
       for (const dispose of disposers.splice(0).reverse()) {
         try { dispose() } catch (error) { contained.push({ event: 'dispose', error }) }

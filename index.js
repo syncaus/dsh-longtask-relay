@@ -255,6 +255,12 @@ export function apply(ctx, config) {
       } catch (error) {
         engine.warn(`could not re-apply the tool policy for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
       }
+      // M14/X01: a settings change reloads the plugin; a running session it opened takes the new approval policy.
+      try {
+        engine.reapplyApprovalPolicy(agent)
+      } catch (error) {
+        engine.warn(`could not re-apply the approval policy for ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
     }
 
     return () => {

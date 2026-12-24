@@ -327,6 +327,27 @@ test('X01: with Feishu approvers configured, every session the plugin opens asks
   assert.equal(host.engine.workerApprovalPolicy('worker'), 'never')
 })
 
+// Saving the settings reloads the plugin while its sessions keep running: a worker opened under never must ask from then on.
+for (const [item, switched] of [['M14', { headApprovesWorkers: true }], ['X01', feishuConfig]]) {
+  test(`${item}: switched on mid-chain, a running worker opened under never asks after the settings reload`, async (t) => {
+    const { services, knobs } = permissionServices()
+    const config = { ...baseConfig, workerApproval: 'never' }
+    const { host, chainId, store } = await servicedChain(services, config)
+    t.after(() => host.dispose())
+    assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
+    const worker = host.ctx.agents.get(workerOf(store, chainId))
+    assert.equal(knobs(worker.session).approval, 'never')
+    const head = host.ctx.agents.get('s1')
+    const headBefore = head.session.events.filter(event => event.type === 'approval/policy').length
+    host.reload({ ...config, ...switched })
+    assert.equal(knobs(worker.session).approval, 'ask')
+    // The session that started the chain is the person's own: its policy is not touched.
+    assert.equal(head.session.events.filter(event => event.type === 'approval/policy').length, headBefore)
+    // A successor of that worker continues the delegation, so head approval still covers it.
+    assert.equal(host.engine.createdRole(store.readChain(chainId), worker.session.id), 'worker')
+  })
+}
+
 test('X01: the settings page and README say when never would keep head approval and Feishu from being asked', () => {
   const read = name => readFileSync(join(import.meta.dirname, '..', '..', name), 'utf8')
   const client = read('client.js')
