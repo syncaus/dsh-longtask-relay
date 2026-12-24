@@ -3706,6 +3706,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
   .rp-fcoverage { width: 96px; }
   .rp-fowner { display: none; }
   .rp-records-layout { flex-direction: column; }
+  .rp-records-content { width: 100%; }
   .rp-records-nav { position: static; width: 100%; flex-direction: row; flex-wrap: wrap; }
   .rp-rec-group { width: 100%; padding-top: 4px; }
   .rp-ws-title { font-size: 18px; }
