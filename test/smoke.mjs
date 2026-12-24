@@ -668,11 +668,11 @@ await checkAsync('a blocked report without a blocker entry still pauses the head
   assert.ok(auditOf(world, 'goal.paused').some(record => record.detail.why === 'blocked'))
 })
 
-await checkAsync('deleting a paused chain pauses a goal that was left active by a session pause', async () => {
+await checkAsync('deleting a chain a session paused keeps the goal its pause stopped (M18), and resuming the restored chain releases it', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   world.engine.setPaused({ agent: world.oldAgent, chainId: world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
-  assert.equal(goals.views.get('session-old').phase, 'active', 'a session pause intentionally leaves its goal alone')
+  assert.equal(goals.views.get('session-old').phase, 'paused', 'M18: a session pause stops its goal too')
   world.engine.deleteChain(world.chain.chainId)
   assert.equal(goals.views.get('session-old').phase, 'paused')
   const trashed = JSON.parse(readFileSync(join(world.local.trashPaths(world.chain.chainId).dir, 'relay.json'), 'utf8'))
@@ -3638,17 +3638,24 @@ await checkAsync('a Host pause pauses the goal and a resume restores it', async 
   world.engine.dispose()
 })
 
-await checkAsync('a pause the session asks for leaves its goal alone, and a resume does not touch a goal the user paused', async () => {
+await checkAsync('M18: a pause the session asks for pauses its goal and its resume resumes it; a goal the user paused is left alone', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   const chainId = world.chain.chainId
   world.engine.setPaused({ agent: world.oldAgent, chainId, paused: true, reason: 'waiting on a deploy' })
-  assert.equal(goals.ops('pause').length, 0)
-  assert.equal(world.local.readChain(chainId).goalPausedByRelay ?? null, null)
-  goals.views.get('session-old').phase = 'paused'
+  assert.equal(goals.ops('pause').length, 1, 'the goal stops with the chain')
+  assert.deepEqual(world.local.readChain(chainId).goalPausedByRelay, { sessionId: 'session-old', goalId: 'goal-old' })
   world.engine.setPaused({ agent: world.oldAgent, chainId, paused: false })
-  assert.equal(goals.ops('resume').length, 0, 'the plugin did not pause this goal')
+  assert.equal(goals.ops('resume').length, 1, 'the goal goes on with the chain')
   world.engine.dispose()
+  const user = fakeWorld()
+  const userGoals = withGoals(user, { 'session-old': goalView() })
+  userGoals.views.get('session-old').phase = 'paused'
+  user.engine.setPaused({ agent: user.oldAgent, chainId: user.chain.chainId, paused: true, reason: 'waiting on a deploy' })
+  assert.equal(user.local.readChain(user.chain.chainId).goalPausedByRelay ?? null, null)
+  user.engine.setPaused({ agent: user.oldAgent, chainId: user.chain.chainId, paused: false })
+  assert.equal(userGoals.ops('resume').length, 0, 'the plugin did not pause this goal')
+  user.engine.dispose()
 })
 
 await checkAsync('the retired session ends with a paused goal even though the handoff disarmed it first', async () => {
@@ -5687,7 +5694,7 @@ await checkAsync('the chain pausing, by the panel, by a session itself or by an 
 
   const own = await launchedWithGoals()
   own.world.engine.setPaused({ agent: own.world.head, chainId: own.world.chain.chainId, paused: true, reason: 'waiting on a deploy' })
-  assert.deepEqual(own.goals.ops('pause').map(op => op.agentId).sort(), ['session-w1', 'session-w2'], 'a session pausing its own chain leaves its own goal alone')
+  assert.deepEqual(own.goals.ops('pause').map(op => op.agentId).sort(), ['session-head', 'session-w1', 'session-w2'], 'M18: a session pausing its own chain stops its own goal too')
 
   const blocked = await launchedWithGoals()
   blocked.world.engine.checkpoint({ agent: blocked.world.head, blocker: { kind: 'external', who: 'human', action: 'supply the API key' } })
@@ -8763,7 +8770,7 @@ check('a chain from before the host audit keeps its older workspace history', ()
   engine.dispose()
 })
 
-check('tampering pauses every live goal of the chain, and a decision after a reload resumes them', () => {
+await checkAsync('tampering pauses every live goal of the chain, and a decision after a reload resumes them', async () => {
   const world = sealedWorld()
   const goals = world.engine.ctx.get('goals')
   const states = new Map([['session-old', 'active'], ['session-new', 'active']])
@@ -8776,6 +8783,8 @@ check('tampering pauses every live goal of the chain, and a decision after a rel
   })
   handEditFeatures(world, (document) => { document.features[0].passes = true })
   world.local.readFeatures(world.chain.chainId)
+  // H06: found while DSH may be publishing an event, the goals are paused once that is over.
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(states.get('session-old'), 'paused', 'the head goal must stop')
   assert.equal(states.get('session-new'), 'paused', 'a worker goal must stop too')
   const home = world.engine.seals.dir.replace(/[\\/]seals$/, '')
@@ -10147,6 +10156,8 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     world.head.status = 'running'
     const onEvent = handlers.get('session/event')
     onEvent(world.head.session, { type: 'assistant/message', data: { turn: 1, step: 1 } })
+    // H06: the step's work runs once DSH has published the event.
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(evaluated.at(-1), ['session-head', true], 'an assistant message of a running relay head is judged as a step')
     assert.deepEqual(flushed, ['session-head'], 'held notices are flushed at the step boundary')
     assert.equal(pruned.length, 0, 'no tool result has landed yet')
