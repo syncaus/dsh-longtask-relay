@@ -467,3 +467,22 @@ test('H18 评审连续不通过到上限：验收页的评审关写最后一次�
   const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
   assert.ok(source.includes('gate2Result = rpReviewGateResult(review)'), 'the acceptance tab uses it')
 })
+
+test('H18 评审到上限或跳过：验收页页头副标题与第 3 关说明不写「评审已通过」', () => {
+  const { rpAcceptanceTab } = loadClient(['rpAcceptanceTab'])
+  const ctx = {
+    act: () => {}, busy: false, busyFor: () => false, chainsById: new Map(), details: {}, finishEvidence: '', modal: null,
+    openSession: () => {}, openTab: () => {}, say: () => {}, setDrawer: () => {}, setFinishEvidence: () => {}, setModal: () => {},
+    statusOf: () => ({ pill: 'act', label: 'awaiting' }),
+  }
+  const render = review => JSON.stringify(rpAcceptanceTab(ctx, { chainId: 'chain-x', status: 'awaiting_acceptance', featuresTotal: 1, featuresDone: 1, review }, { features: [{ id: 'A', passes: true, coverage: 'full' }] }))
+  for (const review of [{ limitReached: true, failedRounds: 3, round: 3, outcome: 'failed' }, { skipped: 'disabled' }]) {
+    const text = render(review)
+    assert.ok(text.includes('rpAcceptanceAwaitSubUnreviewed'), `the subtitle says the review did not pass: ${JSON.stringify(review)}`)
+    assert.ok(!text.includes('"rpAcceptanceAwaitSub"') && !text.includes('rpAcceptanceAwaitSub"'), `no "the review passed" subtitle: ${JSON.stringify(review)}`)
+    assert.ok(!text.includes('rpFinalPassedDesc') && text.includes('rpFinalRerunDesc'), `gate 3 does not say "after the review passed": ${JSON.stringify(review)}`)
+    assert.ok(!text.includes('rpReviewPassedRound'), `gate 2 does not say a round passed: ${JSON.stringify(review)}`)
+  }
+  const passed = render({ round: 2, outcome: 'passed' })
+  assert.ok(passed.includes('rpAcceptanceAwaitSub') && !passed.includes('rpAcceptanceAwaitSubUnreviewed') && passed.includes('rpFinalPassedDesc'), 'a passed review keeps its wording')
+})

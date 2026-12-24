@@ -1979,6 +1979,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpVerifyFailedShort": "未通过",
           "rpFinalNotSettled": "尚未完成",
           "rpFinalPassedDesc": "评审通过后重跑全部验证命令与整体校验。",
+          "rpFinalRerunDesc": "交付前重跑了全部验证命令与整体校验。",
           "rpFinalAfterReview": "等独立评审通过后再开始，避免审出来的问题还要多跑一遍复验。",
           "rpFinalLater": "所有功能通过并进入收尾后才会开始；评审通过后重跑全部验证命令与整体校验。",
           "rpFinalNotSettledDesc": "评审已通过，最终复验尚未全部通过或仍在进行；失败的功能会被重开，整体校验失败可以申请豁免一次。",
@@ -1993,6 +1994,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAcceptanceSub": "功能全部通过后进入独立评审，评审通过后再做最终复验，最后由你确认。",
           "rpAcceptanceDoneSub": "这条链已经验收完成；交付档案保留可复查。",
           "rpAcceptanceAwaitSub": "所有功能已通过，独立评审与最终复验已通过。确认后这条链完成，链头会话停止。",
+          "rpAcceptanceAwaitSubUnreviewed": "所有功能已通过，最终复验已通过；{review}。确认后这条链完成，链头会话停止。",
           "rpAcceptanceReviewSub": "独立评审正在进行；通过后插件会重跑全部验证命令与整体校验。",
           "rpAcceptanceReviewFailSub": "独立评审没有给出结论，链已暂停；可以重新评审。",
           "rpStatusOfAcceptance": "当前状态",
@@ -2632,6 +2634,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpVerifyFailedShort": "failed",
           "rpFinalNotSettled": "not settled",
           "rpFinalPassedDesc": "All verify commands and full verification were re-run after the review passed.",
+          "rpFinalRerunDesc": "All verify commands and full verification were re-run before delivery.",
           "rpFinalAfterReview": "Starts after the independent review passes, so findings do not cost an extra run.",
           "rpFinalLater": "Starts once every feature passes and the chain is finishing: review first, then all verify commands and full verification.",
           "rpFinalNotSettledDesc": "Review passed but the final run has not fully passed or is still going; failed features reopen and a failing full verification can be waived once.",
@@ -2646,6 +2649,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAcceptanceSub": "When every feature passes, the independent review runs, then the final verification, and finally you confirm.",
           "rpAcceptanceDoneSub": "This chain was accepted; its delivery record stays available.",
           "rpAcceptanceAwaitSub": "Every feature passed, the independent review passed and the final run passed. Confirming finishes the chain and stops the head.",
+          "rpAcceptanceAwaitSubUnreviewed": "Every feature passed and the final run passed; {review}. Confirming finishes the chain and stops the head.",
           "rpAcceptanceReviewSub": "The independent review is running; when it passes, all verify commands and full verification run again.",
           "rpAcceptanceReviewFailSub": "The independent review gave no verdict and the chain is paused; you can run it again.",
           "rpStatusOfAcceptance": "current state",
@@ -8726,6 +8730,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   ? t('rpPartialAcceptedGate').replace('{n}', String(partial.length))
                   : t('rpAllPassedGate')
 
+          // H18: a review that reached its limit, was skipped or left no record did not pass; the page says nothing else.
+          const reviewPassed = review != null && review.limitReached !== true && review.skipped == null
           let gate2State = 'todo'
           let gate2Result = t('rpNotStarted')
           if (doneStatus || awaiting) { gate2State = 'done'; gate2Result = rpReviewGateResult(review) }
@@ -8765,7 +8771,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           else if (status === 'active' && review !== null && review.outcome === 'passed') { gate3State = 'doing'; gate3Result = t('rpFinalNotSettled') }
           else if (failed && afterReview) { gate3State = 'fail'; gate3Result = t('rpVerifyFailedShort') }
           const gate3Desc = []
-          if (doneStatus || awaiting) gate3Desc.push(t('rpFinalPassedDesc'))
+          if (doneStatus || awaiting) gate3Desc.push(t(reviewPassed ? 'rpFinalPassedDesc' : 'rpFinalRerunDesc'))
           else if (reviewing && afterReview) {
             gate3Desc.push(t('finishVerifying') + (finishProgress ? ` ${finishProgress.done}/${finishProgress.total}${finishProgress.command ? ` · ${finishProgress.command}` : ''}` : ''))
             if (failedNames.length > 0) gate3Desc.push(h('div', { key: 'failed', className: 'rp-amber-text' }, t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))))
@@ -8827,7 +8833,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const tone = status.pill === 'ok' || status.pill === 'done' ? 'green' : status.pill === 'fail' ? 'red' : status.pill === 'act' ? 'amber' : status.pill === 'run' ? 'blue' : 'gray'
               return h('div', { className: 'rp-acc-head-row' }, h('h2', { className: 'rp-acc-title' }, t('rpAcceptance')), rpPill(status.label, tone))
             })(),
-            h('p', { className: 'rp-acc-sub' }, doneStatus ? t('rpAcceptanceDoneSub') : awaiting ? t('rpAcceptanceAwaitSub') : reviewing ? t('rpAcceptanceReviewSub') : failedStart ? t('rpAcceptanceReviewFailSub') : t('rpAcceptanceSub')),
+            h('p', { className: 'rp-acc-sub' }, doneStatus ? t('rpAcceptanceDoneSub') : awaiting ? (reviewPassed ? t('rpAcceptanceAwaitSub') : t('rpAcceptanceAwaitSubUnreviewed').replace('{review}', rpReviewEndText(review))) : reviewing ? t('rpAcceptanceReviewSub') : failedStart ? t('rpAcceptanceReviewFailSub') : t('rpAcceptanceSub')),
           )
           const gate = (key, state, name, num, result, desc, extra) => h('div', { key, className: 'rp-gate' },
             rpGateIco(state),
