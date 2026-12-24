@@ -193,3 +193,37 @@ test('H03-a: the final run takes no pass from a checkpoint, even on the very cod
   assert.ok(world.ran.includes(f1) && world.ran.includes(f2), `both commands run for real: ${JSON.stringify(world.ran)}`)
   noFakeRuns(world)
 })
+
+test('H03 (P8): F2 changes, in its own files, what F1\'s command reads: the next final run does not carry F1\'s earlier pass over', async () => {
+  const f1 = checkFile('src/f2/b.js')
+  const f2 = checkFile('src/f2/c.js')
+  const full = flagged('full')
+  const world = gitWorld({
+    files: { 'src/f1/a.js': 'one\n', 'src/f2/b.js': 'ok\n', 'src/f2/c.js': 'ok\n' },
+    document: { verifyFull: full.command, features: [{ id: 'F1', title: 'one', verify: f1, files: ['src/f1'] }, { id: 'F2', title: 'two', verify: f2, files: ['src/f2'] }] },
+  })
+  world.approveAll()
+  await pass(world, 'F1', 'F2')
+  writeFileSync(full.flag, 'x')
+  const refused = await finish(world)
+  assert.equal(refused.code, 'verify_failed', JSON.stringify(refused))
+  rmSync(full.flag)
+  write(world.root, 'src/f2/b.js', 'bad\n')
+  world.commit('F2 again')
+  world.ran.length = 0
+  const result = await finish(world)
+  assert.ok(world.ran.includes(f1), `F1's command runs again: ${JSON.stringify(world.ran)}`)
+  assert.equal(result.code, 'verify_failed', JSON.stringify(result))
+  noFakeRuns(world)
+})
+
+test('H03 (P9): a group re-verified after its merge on a cached pass: the finish still has F1 really run', async () => {
+  const { world, f1 } = twoFeatures()
+  await pass(world, 'F1', 'F2')
+  world.ran.length = 0
+  await world.engine.reverifyGroup(world.local.readChain(world.chainId), world.local, { id: 'G1', features: ['F1'] })
+  const finished = await finish(world)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.ok(world.ran.includes(f1), `F1 ran for real after its checkpoint pass: ${JSON.stringify(world.ran)}`)
+  noFakeRuns(world)
+})
