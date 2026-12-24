@@ -267,7 +267,7 @@ async function reviewing() {
   return { ...world, reviewer, store }
 }
 
-test('H13: a reviewer whose turn ends without a verdict is asked for it and takes another step', { todo: 'R01' }, async (t) => {
+test('H13: a reviewer whose turn ends without a verdict is asked for it and takes another step', async (t) => {
   const { host, reviewer } = await reviewing()
   t.after(() => host.dispose())
   const ended = await reviewer.endTurn()

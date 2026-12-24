@@ -133,8 +133,8 @@ export function apply(ctx) {
     requestsOf(sessionId) { return requests.filter(record => record.session === sessionId).length },
     /** The panel's Remote namespace `relay`: the same service the web panel calls. */
     panel(method, ...args) { return relay[method](...args) },
-    async open(cwd = join(RUN, 'ws')) {
-      const { sessionId } = await ctx.get('sessionController').create({ cwd })
+    async open(cwd = join(RUN, 'ws'), preset) {
+      const { sessionId } = await ctx.get('sessionController').create({ cwd, ...(preset === undefined ? {} : { agentPreset: preset }) })
       return ctx.agents.get(sessionId)
     },
     async say(sessionId, text) {

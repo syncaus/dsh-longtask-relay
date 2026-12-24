@@ -160,7 +160,8 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
         return undefined
       },
     }
-    const admitted = name => restrictions.every(allow => allow.has(name))
+    // run_code is a PTC root's program entry: restrict() cannot name it, so no restriction hides it.
+    const admitted = name => (ptc && name === 'run_code') || restrictions.every(allow => allow.has(name))
     service.admitted = admitted
     return service
   }

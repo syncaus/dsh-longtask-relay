@@ -117,6 +117,16 @@ export function apply(ctx, config) {
       }
     })
 
+    // H13 / M13: a reviewer about to close its turn without a verdict is asked here; steering at this boundary makes the
+    // host run another step of the same turn (a follow-up from turn/end would throw: that event is still publishing).
+    const offStopping = ctx.on('agent/turn-stopping', ({ agent }) => {
+      try {
+        engine.reviewerTurnStopping(agent)
+      } catch (error) {
+        engine.warn(`could not ask reviewer ${agent?.id} for its verdict: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+
     const offStatus = ctx.on('agent/status', ({ agent, status }) => {
       try {
         engine.aftercare?.noteStatus(agent, status)
@@ -251,6 +261,7 @@ export function apply(ctx, config) {
       offApproval?.()
       clearInterval(cleanupTimer)
       offCreated()
+      offStopping()
       offStatus()
       offEvent()
       offDisposed()

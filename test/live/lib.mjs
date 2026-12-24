@@ -12,11 +12,13 @@ export const lastText = (kit, body) => kit.textOf(body.messages.at(-1)?.content)
  * Open a session and have its model start a chain, as a person asking for one would; then write the feature list the
  * initializer writes before its first checkpoint.
  */
-export async function startChain(kit, features, { objective = 'demo objective', tag = 'HEAD-SESSION', cluster = false, root = {} } = {}) {
+export async function startChain(kit, features, { objective = 'demo objective', tag = 'HEAD-SESSION', cluster = false, root = {}, start = {}, preset } = {}) {
   const { model, open, say, waitFor, engine } = kit
-  const agent = await open()
+  const agent = await open(undefined, preset)
   const isHead = mark(tag)
-  model.play(isHead, [{ tool: 'relay_start', input: { objective, ...(cluster ? { mode: 'cluster' } : {}) } }, { text: 'chain started' }])
+  const input = { objective, ...(cluster ? { mode: 'cluster' } : {}), ...start }
+  // A head on the ptc preset has only run_code: it calls relay_start from a program.
+  model.play(isHead, [preset === 'ptc' ? ptcCall('relay_start', input) : { tool: 'relay_start', input }, { text: 'chain started' }])
   await say(agent.id, `${tag}: please start the chain`)
   const chain = await waitFor(() => engine.locate(agent.session)?.chain, 'the chain', 30000)
   if (chain === undefined) throw new Error('the chain did not start')
@@ -27,6 +29,9 @@ export async function startChain(kit, features, { objective = 'demo objective', 
   writeFileSync(join(dir, 'PLAN.md'), '# Plan\n\nDo the demo features one by one.\n')
   return { agent, chainId: chain.chainId, dir, isHead }
 }
+
+/** A model step on the ptc preset: one run_code program calling `tool`. */
+export const ptcCall = (tool, input) => ({ tool: 'run_code', input: { code: `inspect(JSON.stringify(await tools.${tool}(${JSON.stringify(input)})))`, description: `call ${tool}` } })
 
 export const briefText = text => `<!-- relay:state -->\ndone: the first part\nnext action: ${text}\nverification commands: node check.js\ntraps: none known\n<!-- /relay:state -->\n\n# Handoff\n\n${text}\n`
 export const brief = (dir, text) => { writeFileSync(join(dir, 'HANDOFF.md'), briefText(text)) }
