@@ -18,11 +18,12 @@ const SLOW = "const fs = require('fs'); fs.appendFileSync('slow.log', 'start ' +
 
 export default async function scenario(kit) {
   const { model, check, waitFor, log } = kit
-  model.fallback = () => HANG
   writeFileSync(join(kit.ws, 'slow.js'), SLOW)
   const relay = kit.ctx.get('relay')
   const engine = relay.engine
   const { agent, chainId, isHead } = await startChain(kit, [feature('F001', { verify: 'node slow.js' }), feature('F002')], { objective: 'settings demo' })
+  // Only now: the first turn ends on the default answer (a hanging one keeps it busy and the chain never freezes).
+  model.fallback = () => HANG
   const passF001 = { tool: 'relay_checkpoint', input: { features: [{ id: 'F001', passes: true, evidence: 'ran node slow.js for F001: exit 0', coverage: 'full' }] } }
   model.play(isHead, [
     { tool: 'relay_checkpoint', input: { note: 'freeze the list' } },
