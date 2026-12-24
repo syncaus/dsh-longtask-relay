@@ -1,0 +1,233 @@
+// C02a (review of 1.15.0, M23, M24, M25): a group opening a stopped host left half done is taken over, not refused or
+// left with nobody; a group released into a full disk keeps waiting and opens by itself once there is room; a group
+// whose session commits while the plugin looks is not taken for merged.
+import { git, gitWorld, tmp, write } from './verify-world.mjs'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+const { gitCounts } = await import(new URL('../../lib/git.js', import.meta.url).href)
+
+const GROUP = { title: 'group one', features: ['F1'], isolation: 'worktree', reason: 'own files' }
+
+/**
+ * A cluster chain over a real repository: F0 is the dependency, F1 the worktree group's feature. Sessions are minted
+ * `session-w1`, `session-w2`, ...; `hold.prompt` makes the brief never arrive (a host stopping mid-spawn).
+ * The disk gate is set small, so the cases do not depend on this machine's free space.
+ */
+function clusterGit({ status = 'active', config = {} } = {}) {
+  const trees = tmp('relay-c02-trees-')
+  const world = gitWorld({
+    files: { 'check.mjs': 'process.exit(0)\n', 'src/a.js': 'a\n' },
+    document: { features: [
+      { id: 'F0', title: 'F0', verify: 'node check.mjs', files: ['src/F0'] },
+      { id: 'F1', title: 'F1', verify: 'node check.mjs', files: ['src/F1'], dependsOn: ['F0'] },
+    ] },
+    config: { requireCommandApproval: false, requireHumanAcceptedCoverage: false, worktreeRoot: trees, worktreeReserveGiB: 0, worktreeBudgetGiB: 0.1, ...config },
+  })
+  const agents = new Map([['session-old', world.head]])
+  const hold = { prompt: false }
+  const calls = []
+  let created = 0
+  world.services.agents = { get: id => agents.get(id) }
+  world.services.sessionController = {
+    async create(request) {
+      created += 1
+      const id = `session-w${created}`
+      agents.set(id, { id, session: { id, header: { cwd: request.cwd }, events: [] }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup() {}, inject() {}, steer() {} })
+      calls.push({ kind: 'create', id, cwd: request.cwd })
+      return { sessionId: id }
+    },
+    async prompt(request) {
+      calls.push({ kind: 'prompt', id: request.sessionId })
+      if (hold.prompt) await new Promise(() => {})
+      return { accepted: true }
+    },
+    discard(id) { calls.push({ kind: 'discard', id }) },
+  }
+  world.local.update(world.chainId, (record) => {
+    record.mode = 'cluster'
+    record.status = status
+    record.launchPlan = { groups: [{ id: 'G1', ...GROUP }] }
+  })
+  world.engine.remember(world.local.readChain(world.chainId), world.local)
+  const chain = () => world.local.readChain(world.chainId)
+  const result = () => chain().launchPlan?.results?.find(item => item.id === 'G1') ?? chain().launchPlan?.partial?.find(item => item.id === 'G1')
+  const worktrees = () => git(world.root, 'worktree', 'list', '--porcelain').split(/\r?\n/).filter(line => line.startsWith('worktree ')).length
+  const workers = () => chain().sessions.filter(session => session.role === 'worker').map(session => session.sessionId)
+  /** The host stops: what this process held in memory goes; the files stay. */
+  const restart = () => {
+    delete world.engine.spawnWorker
+    world.engine.busyChains.delete(world.chainId)
+    hold.prompt = false
+  }
+  const waitFor = async (test, what, ms = 20000) => {
+    const until = Date.now() + ms
+    while (Date.now() < until) {
+      if (test()) return
+      await new Promise(done => setTimeout(done, 25))
+    }
+    assert.fail(`timed out waiting for ${what}`)
+  }
+  return { world, trees, hold, calls, chain, result, worktrees, workers, restart, waitFor }
+}
+
+/** A launched group waiting for F0, which passes now. */
+function releasable(c) {
+  c.world.local.update(c.world.chainId, (record) => {
+    record.launchPlan = { groups: [{ id: 'G1', ...GROUP }], results: [{ id: 'G1', launched: false, waiting: true, waitsFor: ['F0'], reason: 'waits for F0 to pass' }] }
+  })
+  c.world.local.patchFeatures(c.world.chainId, [{ id: 'F0', passes: true }])
+}
+
+test('M24 / P31: a group released into a full disk waits with the reason written, and opens by itself once there is room', async () => {
+  const c = clusterGit({ config: { worktreeReserveGiB: 1_000_000 } })
+  releasable(c)
+  c.world.engine.featureReviewRetryMs = 100
+  await c.world.engine.launchWaitingGroups(c.world.chainId)
+  const waiting = c.result()
+  assert.equal(waiting.waiting, true)
+  assert.equal(waiting.waitsForSpace, true, 'the wait for space is written to the chain, where the retry looks')
+  assert.match(waiting.reason, /磁盘空间不足/)
+  assert.match(waiting.reason, /等待自动重试/)
+  assert.match(c.world.audit('cluster.group-waiting').at(-1).detail.error, /磁盘空间不足/)
+  assert.equal(c.calls.filter(call => call.kind === 'create').length, 0, 'no session is opened for a group with no room')
+  c.world.engine.config.worktreeReserveGiB = 0
+  await c.waitFor(() => c.result()?.launched === true, 'the group to open by itself')
+  assert.equal(c.chain().launchPlan.results[0].sessionId, 'session-w1')
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('M23: a host that stopped after git made the worktree and before the session opened leaves it to the next, which opens the group in it', async () => {
+  const c = clusterGit()
+  releasable(c)
+  let stopped = false
+  c.world.engine.spawnWorker = () => { stopped = true; return new Promise(() => {}) }
+  void c.world.engine.launchWaitingGroups(c.world.chainId)
+  await c.waitFor(() => stopped, 'the host to stop before the session opens')
+  assert.notEqual(c.result().opening.tree, undefined, 'the worktree is recorded')
+  const { path, branch } = c.result().opening
+  assert.equal(c.result().waiting, true, 'still waiting while it opens')
+  c.restart()
+  await c.world.engine.launchWaitingGroups(c.world.chainId)
+  const opened = c.result()
+  assert.equal(opened.launched, true, JSON.stringify(opened))
+  assert.equal(opened.opening, undefined)
+  assert.deepEqual([opened.worktree.path, opened.worktree.branch], [path, branch], 'the same folder and branch')
+  assert.equal(c.worktrees(), 2, 'the workspace and one group worktree, nothing left over')
+  assert.equal(c.world.feature('F1').assignedSessionId, opened.sessionId)
+  assert.deepEqual(c.workers(), [opened.sessionId])
+  assert.equal(c.world.audit('cluster.group-resumed').at(-1).detail.took, 'worktree')
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('M23: a launch cut off after the worker got its brief keeps that worker when it goes again; no second session or worktree', async () => {
+  const c = clusterGit({ status: 'planning' })
+  c.world.local.patchFeatures(c.world.chainId, [{ id: 'F0', passes: true }])
+  const real = Object.getPrototypeOf(c.world.engine).spawnWorker
+  c.world.engine.spawnWorker = async function (...args) {
+    await real.apply(this, args)
+    return new Promise(() => {})
+  }
+  void c.world.engine.launchCluster({ chainId: c.world.chainId }).catch(() => {})
+  await c.waitFor(() => c.world.audit('delegation.created').length > 0, 'the brief')
+  assert.equal(c.chain().status, 'planning', 'the launch did not finish')
+  assert.equal(c.result().opening.sessionId, 'session-w1')
+  c.restart()
+  const launched = await c.world.engine.launchCluster({ chainId: c.world.chainId })
+  assert.equal(launched.status, 'active')
+  const opened = c.result()
+  assert.equal(opened.launched, true, JSON.stringify(opened))
+  assert.equal(opened.sessionId, 'session-w1', 'the briefed worker keeps the group')
+  assert.equal(c.calls.filter(call => call.kind === 'create').length, 1, 'no second session')
+  assert.equal(c.calls.filter(call => call.kind === 'discard').length, 0)
+  assert.equal(c.worktrees(), 2)
+  assert.equal(c.world.feature('F1').assignedSessionId, 'session-w1')
+  assert.deepEqual(c.workers(), ['session-w1'])
+  assert.equal(c.world.audit('cluster.group-resumed').at(-1).detail.took, 'session')
+  assert.equal(c.chain().lastError, null)
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('M23: a launch cut off while the worker waited for its brief closes that session, releases its features and opens a new one in the same worktree', async () => {
+  const c = clusterGit({ status: 'planning' })
+  c.world.local.patchFeatures(c.world.chainId, [{ id: 'F0', passes: true }])
+  c.hold.prompt = true
+  void c.world.engine.launchCluster({ chainId: c.world.chainId }).catch(() => {})
+  await c.waitFor(() => c.calls.some(call => call.kind === 'prompt'), 'the brief to be sent')
+  assert.equal(c.world.feature('F1').assignedSessionId, 'session-w1')
+  const { path } = c.result().opening
+  c.restart()
+  await c.world.engine.launchCluster({ chainId: c.world.chainId })
+  const opened = c.result()
+  assert.equal(opened.launched, true, JSON.stringify(opened))
+  assert.equal(opened.sessionId, 'session-w2')
+  assert.equal(opened.worktree.path, path)
+  assert.deepEqual(c.calls.filter(call => call.kind === 'discard').map(call => call.id), ['session-w1'], 'the unbriefed session is closed')
+  assert.equal(c.world.feature('F1').assignedSessionId, 'session-w2')
+  assert.deepEqual(c.workers(), ['session-w2'], 'the closed session is no worker of the chain')
+  assert.equal(c.worktrees(), 2)
+  const resumed = c.world.audit('cluster.group-resumed').at(-1).detail
+  assert.deepEqual([resumed.took, resumed.closed], ['worktree', 'session-w1'])
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('M23: what an unfinished git worktree add left (a folder without a checkout, the new branch) is removed and the group opens afresh', async () => {
+  const c = clusterGit()
+  releasable(c)
+  const path = join(c.trees, 'half-made').split('\\').join('/')
+  mkdirSync(path, { recursive: true })
+  write(path, 'partial.txt', 'half a checkout\n')
+  const base = git(c.world.root, 'rev-parse', 'HEAD').trim()
+  git(c.world.root, 'branch', 'relay/half-made')
+  c.world.local.update(c.world.chainId, (record) => {
+    record.launchPlan.results[0] = { ...record.launchPlan.results[0], opening: { path, branch: 'relay/half-made', base, at: new Date().toISOString() } }
+  })
+  await c.world.engine.launchWaitingGroups(c.world.chainId)
+  const opened = c.result()
+  assert.equal(opened.launched, true, JSON.stringify(opened))
+  assert.equal(existsSync(path), false, 'the half-made folder is gone')
+  assert.equal(git(c.world.root, 'branch', '--list', 'relay/half-made').trim(), '', 'and its branch')
+  assert.notEqual(opened.worktree.path, path)
+  assert.equal(c.worktrees(), 2)
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('M25: a group whose session commits while the plugin looks is not recorded as merged; once really merged, it is', async () => {
+  const c = clusterGit()
+  const path = join(c.trees, 'g1').split('\\').join('/')
+  const branch = 'relay/g1'
+  const base = git(c.world.root, 'rev-parse', 'HEAD').trim()
+  git(c.world.root, 'worktree', 'add', '-q', '-b', branch, path)
+  c.world.local.update(c.world.chainId, (record) => {
+    record.launchPlan = { groups: [{ id: 'G1', ...GROUP }], results: [{ id: 'G1', launched: true, sessionId: 'worker-G1', worktree: { path, branch, sessionCwd: path, base } }] }
+  })
+  c.world.local.patchFeatures(c.world.chainId, [{ id: 'F0', passes: true }, { id: 'F1', passes: true }])
+  write(path, 'src/F1/one.js', 'one\n')
+  const commit = () => {
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      try {
+        git(path, 'add', '-A')
+        git(path, 'commit', '-q', '-m', 'F1')
+        return
+      } catch {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+      }
+    }
+    assert.fail('could not commit in the worktree')
+  }
+  // The session commits right after the plugin's second git started: in 1.15.0 between "is the branch in HEAD" (a
+  // branch with no commit is) and "is the worktree clean" (it is, after the commit).
+  const start = gitCounts.async
+  const looking = c.world.engine.adoptMergedBranches(c.chain(), c.world.local, { recheck: false })
+  while (gitCounts.async < start + 2) await new Promise(done => setImmediate(done))
+  commit()
+  assert.equal(await looking, 0, 'not taken for merged')
+  assert.equal(c.result().merge, undefined)
+  assert.equal(c.world.audit('cluster.merged').length, 0)
+  git(c.world.root, 'merge', '-q', '--no-ff', '-m', 'merge G1', branch)
+  assert.equal(await c.world.engine.adoptMergedBranches(c.chain(), c.world.local, { recheck: false }), 1, 'merged by hand: adopted')
+  assert.equal(c.result().merge.status, 'merged')
+  c.world.engine.clearChainTimers(c.chain())
+})
