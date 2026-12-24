@@ -267,6 +267,58 @@ test('H18 notify-8 驳回后马上再次交付，Webhook 和通知命令再通�
   assert.equal(sent.filter(notice => notice.kind === 'accept').length, 2, 'the second delivery is told too')
 })
 
+/** The watch over the real notifier (its 30-minute hold by key), posting to a recorded webhook. */
+async function realNotifyWorld(t) {
+  const world = await chainHost(t)
+  world.host.engine.config.notifyWebhook = 'https://example.invalid/hook'
+  const posts = []
+  const clock = { at: Date.parse('2026-12-24T08:00:00Z') }
+  const { createNotifier } = await import('../../lib/notify.js')
+  const notifier = createNotifier({
+    config: () => world.host.engine.config, warn: () => {}, now: () => clock.at,
+    fetchImpl: async (url, init) => { posts.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({}) } },
+  })
+  const { startNotificationWatch } = await import('../../lib/notify-watch.js')
+  const stop = startNotificationWatch(world.host.ctx, world.host.engine, mkdtempSync(join(tmpdir(), 'relay-u01-notify-')), { now: () => clock.at, notifier })
+  t.after(() => stop())
+  const run = async () => { world.host.engine.statusCache = null; stop.run(); await settle() }
+  return { ...world, posts, clock, run }
+}
+
+test('H18 notify-8 评审关着时驳回后 1 分钟再交付（验收条目 key 不变），真通知器仍再发一次', async (t) => {
+  const { change, posts, clock, run } = await realNotifyWorld(t)
+  // lib/engine.js settleUnreviewed with independentReview off: no submittedAt, no summary: the same key each delivery.
+  const unreviewed = (record) => { record.status = 'awaiting_acceptance'; record.review = { round: 1, failedRounds: 0, skipped: 'disabled', outcome: null, evidence: 'all pass' } }
+  change(unreviewed)
+  await run()
+  assert.equal(posts.filter(post => post.kind === 'accept').length, 1)
+  change((record) => { record.status = 'active'; record.review = null })
+  clock.at += 30_000
+  await run()
+  change(unreviewed)
+  clock.at += 30_000
+  await run()
+  assert.equal(posts.filter(post => post.kind === 'accept').length, 2, 'the second delivery reaches the webhook within the 30-minute hold')
+})
+
+test('H18 notify-8 同一条阻塞清掉后几分钟又挂上，真通知器再发一次', async (t) => {
+  const { change, posts, clock, run } = await realNotifyWorld(t)
+  const raise = (record) => { record.status = 'paused'; record.pausedBy = 'blocked'; record.blocker = { kind: 'code', who: 'human', action: 'unplug the cache', at: '2026-12-24T08:00:00Z' } }
+  change(raise)
+  await run()
+  assert.equal(posts.filter(post => post.kind === 'blocker').length, 1)
+  change((record) => { record.status = 'active'; record.pausedBy = null; record.blocker = null })
+  clock.at += 60_000
+  await run()
+  change(raise)
+  clock.at += 60_000
+  await run()
+  assert.equal(posts.filter(post => post.kind === 'blocker').length, 2, 'the blocker raised again is told again')
+  clock.at += 60_000
+  await run()
+  assert.equal(posts.filter(post => post.kind === 'blocker').length, 2, 'but only once while it stays')
+})
+
 test('H18 X05 状态读取抛错时本次跳过，不清已通知记录、不重发', async (t) => {
   const { host, change, sent, run } = await notifyWorld(t)
   change(awaiting('2026-12-24T08:00:00Z'))
