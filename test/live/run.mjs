@@ -207,6 +207,8 @@ async function runScenario(name) {
     console.log(`--- ${name}: ${file} (last lines)\n${tail}`)
   }
   console.log(`--- ${name}: run directory kept at ${run}`)
+  // Again at the end: a caller that keeps only the tail of the output (a relay verify) still sees what failed.
+  console.log(`--- ${name}: failed\n${problems.map(problem => `     ${problem}`).join('\n')}`)
   return false
 }
 

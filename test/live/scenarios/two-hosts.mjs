@@ -142,6 +142,8 @@ async function hostOne(kit) {
   model.play(mark('SECOND-HEAD'), [{ tool: 'relay_control', input: { action: 'pause', reason: REASON } }, { text: 'paused' }])
   await kit.say(two.agent.id, 'pause until the deploy')
   check(await waitFor(() => chainOf(kit, two.chainId)?.status === 'paused', 'the pause', 20000), 'chain 2 is paused by its head')
+  // The notice goes out before the press takes the item away (a notice scan runs at least every 15 s).
+  check(await waitFor(() => lines(join(kit.run, 'notices.log')).some(line => line.endsWith(` ${two.chainId}`) && / resume /.test(line)), 'the notice', 40000), 'the pause was told')
   kit.signal('paused')
   check(await waitFor(() => chainOf(kit, two.chainId)?.status !== 'paused', 'the resume', 60000), 'the press on host 2\'s card resumed chain 2 here')
   await kit.sleep(4000) // both hosts' notice scans ran
@@ -194,7 +196,7 @@ async function hostTwo(kit) {
   // The card of chain 2's pause, pressed here: host 1 resumes the chain.
   check(await kit.waitSignal('paused', 120000), 'chain 2 is paused')
   const cardAt = () => feishu.sdk.cards.findIndex(card => JSON.stringify(card).includes(REASON))
-  check(await waitFor(() => cardAt() >= 0, 'the card', 30000) !== undefined, 'host 2 cards the paused chain')
+  check(await waitFor(() => cardAt() >= 0, 'the card', 60000) !== undefined, 'host 2 cards the paused chain')
   const resume = buttonsOf(feishu.sdk.cards[cardAt()]).find(button => button.behaviors?.[0]?.value?.act !== 'refresh')
   const pressed = await press(kit, feishu.sdk, cardAt(), resume)
   check(pressed?.toast?.type === 'success', 'the press on chain 2\'s card was done', pressed)
