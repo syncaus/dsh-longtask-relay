@@ -1962,6 +1962,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagBlocker": "只有你能做",
           "rpBlockerQuestion": "这件事只有你能做",
           "rpBlockerWho": "需要你：{who}",
+          "rpBlockerWhoHuman": "需要你：会话要等人处理后才能继续。",
+          "rpBlockerWhoModel": "由会话自己去处理这件事。",
+          "rpIdleWorker": "工作会话 {id} 空闲且没有阻塞，手上还有 {features} 没做完。插件会在停滞时限后叫醒它，也可以现在让它继续。",
           "rpTagWorker": "后台会话等你",
           "rpWorkerQuestion": "后台会话「{id}」卡住了",
           "rpWorkerSummary": "后台会话卡住了",
@@ -2189,6 +2192,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpConfirmWarning": "确认后这条链完成，链头会话停止，不能撤回；驳回会退回给链头会话并清零评审轮数。",
           "rpAcceptedByHuman": "由你验收确认；确认后链变为已完成，链头会话停止。",
           "rpAcceptedStrip": "已完成验收 · 链头会话已停止 · 验收档案保留可复查",
+          "rpDoneNoHuman": "没有经过人工确认就完成了：收尾通过时设置里不要求人工确认。",
+          "rpDoneNoHumanStrip": "已完成 · 链头会话已停止 · 档案保留可复查",
           "rpAcceptanceSub": "功能全部通过后进入独立评审，评审通过后再做最终复验，最后由你确认。",
           "rpAcceptanceDoneSub": "这条链已经验收完成；交付档案保留可复查。",
           "rpAcceptanceAwaitSub": "所有功能已通过，独立评审与最终复验已通过。确认后这条链完成，链头会话停止。",
@@ -2610,6 +2615,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagBlocker": "Only you can do this",
           "rpBlockerQuestion": "This one needs you",
           "rpBlockerWho": "You need to: {who}",
+          "rpBlockerWhoHuman": "Needs you: the session cannot go on until a person acts on this.",
+          "rpBlockerWhoModel": "The session itself is to act on this.",
+          "rpIdleWorker": "Worker {id} is idle with no blocker and still holds {features}. The plugin wakes it after the stall time; you can wake it now.",
           "rpTagWorker": "Worker waiting",
           "rpWorkerQuestion": "Background session “{id}” is stuck",
           "rpWorkerSummary": "A background session is stuck",
@@ -2837,6 +2845,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpConfirmWarning": "The chain becomes done and the head stops; this cannot be withdrawn. Rejecting sends it back to the head and resets review rounds.",
           "rpAcceptedByHuman": "Accepted by you; the chain is done and the head session stopped.",
           "rpAcceptedStrip": "Accepted · head session stopped · delivery record stays reviewable",
+          "rpDoneNoHuman": "Done without a human confirmation: the settings did not ask for one when the finish passed.",
+          "rpDoneNoHumanStrip": "Done · head session stopped · delivery record stays reviewable",
           "rpAcceptanceSub": "When every feature passes, the independent review runs, then the final verification, and finally you confirm.",
           "rpAcceptanceDoneSub": "This chain was accepted; its delivery record stays available.",
           "rpAcceptanceAwaitSub": "Every feature passed, the independent review passed and the final run passed. Confirming finishes the chain and stops the head.",
@@ -6920,13 +6930,16 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** X11: who must act, in words; the record's own values (human, model) are not shown as they are. */
+        const rpBlockerWhoText = who => (who === 'human' ? t('rpBlockerWhoHuman') : who === 'model' ? t('rpBlockerWhoModel') : t('rpBlockerWho').replace('{who}', who))
+
         function rpBlockerCard(item, ctx) {
           const blocker = item.blocker
           const goalOwned = item.goalOwned === true
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, label('blocker', blocker.kind) || t('rpTagBlocker'), blocker.kind === 'external' ? 'red' : 'amber'),
             h('h3', { className: 'rp-card-title' }, blocker.action || t('rpBlockerQuestion')),
-            blocker.who ? h('p', { className: 'rp-card-why' }, t('rpBlockerWho').replace('{who}', blocker.who)) : null,
+            blocker.who ? h('p', { className: 'rp-card-why' }, rpBlockerWhoText(blocker.who)) : null,
             goalOwned
               ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('goalBlockerHint')))
               : h('div', { className: 'rp-compat' }, h(BlockerActions, {
@@ -7060,6 +7073,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /**
+         * L23: delegated workers that sit idle with no blocker while they still hold open features. The Host
+         * wakes them after stallMinutes; the panel's button does it now (K36, relay/continueWorker).
+         */
+        function rpIdleWorkers(chain, detail) {
+          if (chain.status !== 'active') return []
+          const features = Array.isArray(detail?.features) ? detail.features : []
+          const sessions = Array.isArray(detail?.sessions) ? detail.sessions : []
+          return sessions
+            .filter(session => typeof session.parentSessionId === 'string' && session.parentSessionId.length > 0 && (session.blocker === null || session.blocker === undefined) && stateOf(session) === 'idle')
+            .map(session => ({ session, open: features.filter(feature => feature.assignedSessionId === session.sessionId && feature.passes !== true) }))
+            .filter(entry => entry.open.length > 0)
+        }
+
+        const rpContinueWorkerBtn = (ctx, chainId, sessionId) => rpBtn(t('continueWorker'), () => { void ctx.act('relay/continueWorker', { chainId, sessionId }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy, title: t('continueWorkerTitle') })
+
         function rpSourcesCard(item, ctx) {
           const view = item.view ?? {}
           const items = Array.isArray(view.items) ? view.items : []
@@ -7067,6 +7096,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             rpCardHead(item, t('sourcesTitle'), 'amber'),
             h('h3', { className: 'rp-card-title' }, t('rpSourcesQuestion')),
             h('p', { className: 'rp-card-why' }, t('sourcesConfirmNote')),
+            typeof view.originChanged === 'string' && view.originChanged.length > 0
+              ? h('div', { className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('sourcesOriginChanged').replace('{path}', view.originChanged)))
+              : null,
             h('div', { className: 'rp-evidence-box' },
               h('div', { className: 'rp-item-row' }, h('div', { className: 'rp-item-main' },
                 h('div', { className: 'rp-item-name' }, h('span', { className: 'rp-item-fid' }, view.set ?? ''), `${items.length || view.total || 0} ${t('rpItems')}`),
@@ -7203,6 +7235,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** One card for one inbox item. */
         function rpItemCard(item, ctx) {
+          if (typeof item.chainId === 'string' && typeof ctx.busyFor === 'function') ctx = { ...ctx, busy: ctx.busyFor(item.chainId) }
           item = { ...item, _ctx: ctx }
           switch (item.kind) {
             case 'decision': return rpDecisionCard(item, ctx)
@@ -7764,6 +7797,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-grow' }, h('strong', {}, t('rpConflictTitle')), `：${t('rpConflictWith').replace('{title}', conflict.title ?? conflict.chainId)}${paths ? ` · ${paths}` : ''}`),
               conflict.chainId ? rpLink(t('rpView'), () => ctx.openChain(conflict.chainId)) : null))
           }
+          // L23: the source document changed after the baseline was made (said only; it blocks nothing).
+          const originChanged = detail.sourcesView?.originChanged
+          if (typeof originChanged === 'string' && originChanged.length > 0) notices.push(h('div', { key: 'origin', className: 'rp-notice rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, t('sourcesOriginChanged').replace('{path}', originChanged))))
+          for (const { session, open } of rpIdleWorkers(chain, detail)) {
+            notices.push(h('div', { key: `idle:${session.sessionId}`, className: 'rp-notice rp-amber' }, rpIcon('clock'),
+              h('div', { className: 'rp-grow' }, t('rpIdleWorker').replace('{id}', shortId(session.sessionId)).replace('{features}', open.map(feature => feature.id).join(', '))),
+              rpContinueWorkerBtn(ctx, chain.chainId, session.sessionId)))
+          }
           if (chain.stall != null) notices.push(h('div', { key: 'stall', className: 'rp-notice rp-amber' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')))))
           if (chain.jobs != null && (chain.jobs.running ?? 0) > 0) {
             notices.push(h('div', { key: 'jobs', className: 'rp-notice' }, rpIcon('clock'),
@@ -8282,6 +8323,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Every session of the chain, reviewers included, with the process numbers kept out of the main pages. */
         function RpRecordSessionsPage({ ctx, chain, detail }) {
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : []
+          const idle = new Set(rpIdleWorkers(chain, detail).map(entry => entry.session.sessionId))
           return h('div', { className: 'rp-doc-card' },
             h('div', { className: 'rp-doc-head' },
               h('h2', {}, t('rpRecSessions')),
@@ -8322,6 +8364,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     session.sessionId === chain.currentSessionId ? rpPill(t('rpSessionCurrent'), 'blue') : null,
                     h('span', { className: 'rp-session-id', title: session.sessionId }, shortId(session.sessionId)),
                     h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-session-open', title: session.sessionId, onClick: () => ctx.openSession(session.sessionId) }, t('rpOpenSession')),
+                    idle.has(session.sessionId) ? rpContinueWorkerBtn(ctx, chain.chainId, session.sessionId) : null,
                   ),
                   h('div', { className: 'rp-session-stats' }, stats.map(([name, value]) => h('div', { key: name, className: 'rp-session-stat' },
                     h('span', { className: 'rp-session-stat-k' }, name),
@@ -8588,7 +8631,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             )))
           return h(React.Fragment, null,
             h('div', { className: 'rp-drawer-scrim', onClick: () => ctx.setDrawer(null) }),
-            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('rpFeatureDetail') },
+            h('aside', { className: 'rp-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('rpFeatureDetail'), tabIndex: -1 },
               h('div', { className: 'rp-drawer-head' },
                 h('div', { className: 'rp-drawer-title-wrap' },
                   h('div', { className: 'rp-drawer-eyebrow' },
@@ -8941,13 +8984,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
 
           const gate4State = doneStatus ? 'done' : 'todo'
+          // X11: only a chain a person confirmed says so; requireHumanFinish off completes it with no one asked.
+          const humanAccepted = review?.acceptedBy === 'human'
           const gate4 = h('div', { className: 'rp-gate rp-gate-4' },
             rpGateIco(gate4State),
             h('div', { className: 'rp-gate-body' },
               h('div', { className: 'rp-gate-top' }, h('span', { className: 'rp-gate-name' }, t('rpHumanConfirm'))),
               doneStatus
-                ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpAcceptedByHuman')),
-                  h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t('rpAcceptedStrip')))]
+                ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t(humanAccepted ? 'rpAcceptedByHuman' : 'rpDoneNoHuman')),
+                  h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t(humanAccepted ? 'rpAcceptedStrip' : 'rpDoneNoHumanStrip')))]
                 : awaiting
                   ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpConfirmWarning')),
                     h('div', { key: 'actions', className: 'rp-gate-actions' },
@@ -9056,6 +9101,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpModal(ctx) {
           const modal = ctx.modal
           if (modal === null || modal === undefined) return null
+          if (typeof modal.chainId === 'string' && typeof ctx.busyFor === 'function') ctx = { ...ctx, busy: ctx.busyFor(modal.chainId) }
           const close = () => ctx.setModal(null)
           const fail = text => ctx.setModal({ ...ctx.modal, error: text })
           const fieldError = ctx.modal.error ? h('div', { className: 'rp-modal-error' }, ctx.modal.error) : null
@@ -9218,7 +9264,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (body === null) return null
           return h('div', { className: 'rp-modal-scrim', onClick: event => { if (event.target === event.currentTarget) close() } },
-            h('div', { className: 'rp-modal', role: 'dialog', 'aria-label': title },
+            h('div', { className: 'rp-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 },
               h('h3', { className: 'rp-modal-title' }, title),
               subtitle !== null ? h('p', { className: 'rp-modal-sub' }, subtitle) : null,
               body,
@@ -9405,8 +9451,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 h('div', { className: 'rp-trash-actions' },
                   rpBtn(t('restore'), () => {
                     void (async () => { const outcome = await ctx.act('relay/restoreChain', { chainId: item.chainId }); if (outcome?.ok === true) ctx.afterRestore(item.chainId) })()
-                  }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
-                  rpBtn(t('purge'), () => ctx.setModal({ type: 'purge', chainId: item.chainId }), 'rp-btn-danger-outline rp-btn-sm', { disabled: ctx.busy }),
+                  }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busyFor(item.chainId) }),
+                  rpBtn(t('purge'), () => ctx.setModal({ type: 'purge', chainId: item.chainId }), 'rp-btn-danger-outline rp-btn-sm', { disabled: ctx.busyFor(item.chainId) }),
                 ),
               ))),
             h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info'), h('div', { className: 'rp-grow' }, t('rpTrashNote'))),
@@ -9464,7 +9510,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [endedOpen, setEndedOpen] = useState(false)
           const [error, setError] = useState(null)
           const [loading, setLoading] = useState(() => panelCache.chains === null)
-          const [busy, setBusy] = useState(false)
+          // X11: what is running, per chain ('*' for an action that names none); a merge or a finish that takes
+          // minutes greys only its own chain's buttons.
+          const [busyKeys, setBusyKeys] = useState({})
           const [actionError, setActionError] = useState(null)
           const [flash, setFlash] = useState(null)
           const [featureFilter, setFeatureFilter] = useState('all')
@@ -9480,7 +9528,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               return next
             })
           }, [])
-          const [finishEvidence, setFinishEvidence] = useState('')
+          // X11: the finish note is kept per chain, so another chain's page does not show it.
+          const [finishEvidenceOf, setFinishEvidenceOf] = useState({})
           const [refreshing, setRefreshing] = useState(false)
           const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
           const chainsRef = useRef(chains)
@@ -9620,8 +9669,31 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
           }, [])
 
+          // X11: a dialog (the modal, or the feature drawer) takes the focus when it opens, and the focus goes back to
+          // where it was once the last one closes.
+          const dialogOpen = modal !== null || drawer !== null
+          const returnFocusRef = useRef(null)
+          useEffect(() => {
+            if (typeof document === 'undefined') return
+            if (dialogOpen) {
+              if (returnFocusRef.current === null) returnFocusRef.current = document.activeElement
+              const box = document.querySelector('.rp-modal') ?? document.querySelector('.rp-drawer')
+              if (box !== null && !box.contains(document.activeElement)) (box.querySelector('textarea, input, select, button:not([disabled]), [href], [tabindex="0"]') ?? box).focus()
+              return
+            }
+            const back = returnFocusRef.current
+            returnFocusRef.current = null
+            if (back !== null && back !== undefined && back.isConnected && typeof back.focus === 'function') back.focus()
+          }, [dialogOpen, modal?.type, drawer])
+
           const act = useCallback(async (endpoint, args) => {
-            setBusy(true)
+            const busyKey = typeof args?.chainId === 'string' && args.chainId.length > 0 ? args.chainId : '*'
+            const markBusy = step => setBusyKeys((current) => {
+              const next = { ...current, [busyKey]: (current[busyKey] ?? 0) + step }
+              if (next[busyKey] <= 0) delete next[busyKey]
+              return next
+            })
+            markBusy(1)
             let failure = null
             let value = null
             try {
@@ -9630,7 +9702,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             } catch (caught) {
               failure = messageOf(caught)
             }
-            setBusy(false)
+            markBusy(-1)
             setActionError(failure)
             if (failure === null && value !== null && typeof value === 'object') {
               if (endpoint === 'relay/deleteChain') say(t('deletedNotice'))
@@ -9667,8 +9739,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const chainsById = new Map(chains.map(chain => [chain.chainId, chain]))
           const selectedChain = selectedId === null || selectedId === undefined ? null : (chainsById.get(selectedId) ?? null)
           const selectedDetail = selectedId === null || selectedId === undefined ? null : (details[selectedId] ?? null)
+          const busyFor = chainId => (busyKeys['*'] ?? 0) > 0 || (typeof chainId === 'string' && (busyKeys[chainId] ?? 0) > 0)
+          const busy = busyFor(selectedId)
+          const finishEvidence = typeof selectedId === 'string' ? (finishEvidenceOf[selectedId] ?? '') : ''
+          const setFinishEvidence = (text) => {
+            if (typeof selectedId !== 'string') return
+            setFinishEvidenceOf(current => ({ ...current, [selectedId]: text }))
+          }
           const ctx = {
-            chains, details, deleted, inbox, decisions, chainsById, busy, error, actionError, flash, loading,
+            chains, details, deleted, inbox, decisions, chainsById, busy, busyFor, error, actionError, flash, loading,
             featureFilter, featureSearch, chainSearch, trust, finishEvidence, recordsSub, endedOpen, refreshing,
             balance, update, updateBusy, updateNote,
             view, selectedId, selectedChain, selectedDetail, tab, drawer, modal,

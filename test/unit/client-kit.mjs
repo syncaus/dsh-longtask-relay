@@ -11,15 +11,16 @@ const here = dirname(fileURLToPath(import.meta.url))
  * @param {string[]} names - functions declared beside `RelayNavCount` in client.js.
  * @param {{ rpc?: (endpoint: string, args: object) => Promise<object>, lookup?: (key: string) => string|undefined }} [options] - what the
  *   Host's `/api` answers (default: no chains); lookup: the Host locale (default: the key itself; `() => undefined` shows
- *   the panel's own Chinese strings); globals: more names the bundle sees (a fake `document`, timers).
+ *   the panel's own Chinese strings); globals: more names the bundle sees (a fake `document`, timers); react: a React
+ *   stand-in that keeps hook state (u08 renders the whole page with one), instead of the stateless default.
  * @returns {Record<string, Function>} them, from one boot of the bundle.
  */
-export function loadClient(names, { rpc, lookup = key => key, globals = {} } = {}) {
+export function loadClient(names, { rpc, lookup = key => key, globals = {}, react: fakeReact } = {}) {
   const source = readFileSync(join(here, '..', '..', 'client.js'), 'utf8')
   const anchor = '        function RelayNavCount('
   if (source.split(anchor).length !== 2) throw new Error('client.js: RelayNavCount not found once')
   const exposed = source.replace(anchor, `        globalThis.__relayClient = { ${names.join(', ')} }\n${anchor}`)
-  const react = {
+  const react = fakeReact ?? {
     createElement: (type, props, ...children) => ({ type, props, children }),
     Fragment: 'Fragment',
     useCallback: fn => fn,
