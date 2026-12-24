@@ -227,6 +227,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `finishMinFreeGiB` | `5` | 结束链前工作区所在盘至少要剩这么多 GiB，不够就不跑复验、直接说明原因；`0` 不检查 |
 | `finishStopEarly` | `true` | 结束链复验时先跑上一轮失败的命令；仍失败就停在那里，其余命令这轮不跑、对应功能不重开（反正要先修） |
 | `verifyLanePerWorktree` | `false` | worktree 组的验证在该组自己的目录里并行跑，不再排在整条链的验证队列后面；项目测试占固定端口或共用数据库时可能互相干扰，所以默认关 |
+| `verifySandbox` | `false` | 验证命令改由宿主自己的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行：沙箱模式和工作区取链头会话的，本次运行的目录和它的临时目录另加为可写。限制见下文「验证命令的执行环境」 |
+| `verifyPassEnv` | `[]` | 验证命令默认拿不到的环境变量里，要放行给它的变量名列表（如 `["NPM_TOKEN"]`），见下文「验证命令的执行环境」 |
 | `independentReview` | `true` | finish 后开一个只读评审会话，对照 SPEC / PLAN 核验交付 |
 | `featureReview` | `true` | 每个功能通过后开只读会话单独审它；不符即重开（需 `independentReview`） |
 | `requireAcceptance` | `true` | 冻结功能和追加功能时每个功能至少一条 `acceptance` 验收条目 |
@@ -285,7 +287,15 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
-- 验证命令在 Host 进程里执行，不受会话沙箱约束：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
+- 验证命令在 Host 进程里执行，默认不受会话沙箱约束（`verifySandbox` 打开后受链头会话的沙箱约束，见下）：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
+
+**验证命令的执行环境（审查 1.15.0 M27、L08、L09）**：
+
+- **清掉的环境变量**：名字里含 `KEY`、`PASSWORD`、`SECRET`、`TOKEN`（不分大小写）的变量，和所有 `DSH_` 开头的变量，验证命令都拿不到（宿主的模型接口密钥 `DEEPSEEK_API_KEY` 就在其中）；规则与宿主给自己子进程用的 `scrubbedParentEnv` 相同。`PATH`、`HOME`、语言区域、代理变量照常保留。`RELAY_BASE`（链起点提交）由插件显式传入。
+- **需要时怎么放行**：在设置里把变量名写进 `verifyPassEnv`（例如 `["NPM_TOKEN", "GH_TOKEN"]`），插件按名字从宿主环境取值显式传给验证命令；只按名字放行，插件不记录、不打印变量的值。
+- **批准封存什么**：批准卡里每条命令列出这次封存的文件（`sealedFiles`：命令行上直接写到的脚本，`npm test` 这类是 `package.json`）。这些文件内容变了，命令要人重新批准。没列出的文件——脚本 `import` / `require` 的模块、测试目录里的用例、依赖包、数据文件——改了**不会**再问；要连它们一起把关，就把它们写在命令行上，或打开 `verifySandbox` 限制命令能碰的范围。
+- **进程清理**：宿主有 `subprocess` 服务时（Linux、macOS 上按 `sh` 执行的命令），命令和它启动的全部进程在宿主的受管范围里跑，超时或命令结束后连脱离父进程的后台服务一起停掉，结果末尾写明 `the command left processes running … stopped`。Windows 上按 Git Bash / cmd.exe 执行的命令仍用 `taskkill /T` 杀进程树：Git Bash（msys）启动的程序会脱离宿主的 Job，父进程已退出的后台服务清不掉。找不到 `taskkill` 时只结束命令自己的进程，宿主不退出，日志告警。
+- **`verifySandbox` 的限制**：命令由宿主的壳解释——Windows 上是 PowerShell，按 Git Bash 语法写的命令（`VAR=x cmd`、`test -f`）会失败；Windows 沙箱只做到部分隔离；要写家目录、工作区外（链头会话目录、本次运行目录和它的临时目录以外）或联网的命令会被沙箱拒绝；每条命令多约 1 秒启动开销。宿主没有 `shell` 或 `sandboxPolicy` 服务时命令不执行（记为失败并说明原因），不会退回沙箱外执行。
 - 插件验证只证明 verify 命令退出码为 0，命令本身测得够不够由人在批准命令时把关；评审会话的结论仍是模型判断，最后由人工终验兜底。
 - 评审会话通过 DSH 原生 `tools.restrict` 只保留只读工具与评审工具，并叠加计划模式；没有工具服务时仍会降级到只读提示词约束。
 - 在工作区里 `git checkout` 到旧提交、或手工改了封存文件，都会被当成篡改：这是有意的，由人选择恢复还是采纳。
