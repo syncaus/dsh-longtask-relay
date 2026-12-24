@@ -149,8 +149,8 @@ test('M21: a head at 40 % of a 128k window (host compacts at 42.6 %) is wrapped 
   await ready(world)
   presetService(world, 'compaction', hostCompaction())
   world.drive.agent.session.requestHeader = () => ({ config: { provider: 'fake', model: 'fake-model', maxTokens: 8_000 } })
-  // The last request reported 30 %; the host's estimate, which it compacts on, is at 40 %.
-  meter.state.usage = Math.round(128_000 * 0.3)
+  // The last request reported 25 % (under the wrap-up line); the host's estimate, which it compacts on, is at 40 %.
+  meter.state.usage = Math.round(128_000 * 0.25)
   meter.state.estimate = Math.round(128_000 * 0.4)
   assert.ok(meter.state.estimate < hostLine(128_000, 8_000), 'still under the host compaction line')
   await world.engine.evaluate(world.drive.agent)
