@@ -226,3 +226,89 @@ test('M37 仍在评审的部分覆盖不算待办；评审完才算', () => {
   assert.equal(ofKind(waitingItems([chain], { ...look, detail: () => ({ features: [{ ...feature, reviewPending: true }] }) }), 'coverage').length, 0)
   assert.equal(ofKind(waitingItems([chain], { ...look, detail: () => ({ features: [{ ...feature, reviewPending: false }] }) }), 'coverage').length, 1)
 })
+
+// ---- U01b: the webhook and the notify command tell the same items, through createInboxWatch ----------------------
+
+const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+/** A notification watch over a chain's engine, with a notifier and a clock the test holds. */
+async function notifyWorld(t, outcome = () => 'sent') {
+  const world = await chainHost(t)
+  world.host.engine.config.notifyWebhook = 'https://example.invalid/hook'
+  const sent = []
+  const clock = { at: Date.parse('2026-12-24T08:00:00Z') }
+  const notifier = { deliver: async (notice) => { sent.push(notice); return outcome(notice) } }
+  const { startNotificationWatch } = await import('../../lib/notify-watch.js')
+  const stop = startNotificationWatch(world.host.ctx, world.host.engine, mkdtempSync(join(tmpdir(), 'relay-u01-notify-')), { now: () => clock.at, notifier })
+  t.after(() => stop())
+  const run = async () => { world.host.engine.statusCache = null; stop.run(); await settle() }
+  return { ...world, sent, clock, run }
+}
+const awaiting = submittedAt => (record) => { record.status = 'awaiting_acceptance'; record.review = { summary: 'all good', submittedAt } }
+
+test('H18 Webhook 和通知命令扫的是 inboxScan 的同一份条目', async (t) => {
+  const { host, change } = await chainHost(t)
+  change(awaiting('2026-12-24T08:00:00Z'))
+  change((record) => { record.reviewFault = null; record.status = 'paused'; record.pausedBy = 'handoff-failed'; record.lastError = 'x' })
+  const { attentionItems } = await import('../../lib/notify-watch.js')
+  const keys = inboxScan(host.engine).map(item => item.key)
+  assert.ok(keys.length > 0)
+  assert.deepEqual(attentionItems(host.engine).map(item => item.key), keys)
+})
+
+test('H18 notify-8 驳回后马上再次交付，Webhook 和通知命令再通知一次', async (t) => {
+  const { change, sent, run } = await notifyWorld(t)
+  change(awaiting('2026-12-24T08:00:00Z'))
+  await run()
+  assert.equal(sent.filter(notice => notice.kind === 'accept').length, 1)
+  change((record) => { record.status = 'active'; record.review = null })
+  await run()
+  change(awaiting('2026-12-24T08:05:00Z'))
+  await run()
+  assert.equal(sent.filter(notice => notice.kind === 'accept').length, 2, 'the second delivery is told too')
+})
+
+test('H18 X05 状态读取抛错时本次跳过，不清已通知记录、不重发', async (t) => {
+  const { host, change, sent, run } = await notifyWorld(t)
+  change(awaiting('2026-12-24T08:00:00Z'))
+  await run()
+  assert.equal(sent.length, 1)
+  const status = host.engine.status
+  host.engine.status = () => { throw new Error('disk busy') }
+  await run()
+  host.engine.status = status
+  await run()
+  assert.equal(sent.length, 1, 'nothing told again after the failed read')
+})
+
+test('H18 M39 失败按 15 秒起倍增到 30 分钟退避；held 不算失败', async (t) => {
+  const { change, sent, clock, run } = await notifyWorld(t, () => 'failed')
+  change(awaiting('2026-12-24T08:00:00Z'))
+  await run()
+  assert.equal(sent.length, 1)
+  const start = clock.at
+  const at = async (ms) => { clock.at = start + ms; await run() }
+  await at(14_000)
+  assert.equal(sent.length, 1, 'not before 15 s')
+  await at(15_000)
+  assert.equal(sent.length, 2)
+  await at(15_000 + 29_000)
+  assert.equal(sent.length, 2, 'then 30 s')
+  await at(15_000 + 30_000)
+  assert.equal(sent.length, 3)
+  let elapsed = 45_000
+  for (let wait = 60_000; wait < 30 * 60_000; wait *= 2) { elapsed += wait; await at(elapsed) }
+  const before = sent.length
+  await at(elapsed + 30 * 60_000 - 1)
+  assert.equal(sent.length, before, 'never more than 30 min apart, and not sooner')
+  await at(elapsed + 30 * 60_000)
+  assert.equal(sent.length, before + 1)
+})
+
+test('H18 M39 held（同一条刚发过）不算失败，不再重试', async (t) => {
+  const { change, sent, clock, run } = await notifyWorld(t, () => 'held')
+  change(awaiting('2026-12-24T08:00:00Z'))
+  await run()
+  clock.at += 60 * 60_000
+  await run()
+  assert.equal(sent.length, 1)
+})
