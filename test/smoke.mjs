@@ -10144,7 +10144,9 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   const originalPrune = RelayEngine.prototype.pruneToolResults
   const originalQueueUsage = RelayEngine.prototype.queueUsage
   const originalNoteUsage = RelayEngine.prototype.noteUsage
-  RelayEngine.prototype.evaluate = function record(agent, options) { evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
+  // Only this world's head counts: an earlier check's engine can still have an evaluation timer due (a wrap-up deadline)
+  // that fires while the prototype is stubbed.
+  RelayEngine.prototype.evaluate = function record(agent, options) { if (agent === world.head) evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
   RelayEngine.prototype.flushNotices = function record(sessionId) { flushed.push(sessionId); return false }
   RelayEngine.prototype.pruneToolResults = function record(agent) { pruned.push(agent.id); return 0 }
   RelayEngine.prototype.queueUsage = function record(sessionId, report) { usageCalls.push(['queue', sessionId, report?.breakdown?.outputTokens]) }
