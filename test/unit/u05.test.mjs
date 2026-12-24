@@ -150,6 +150,11 @@ test('M40 换棒次数到顶计入「等人」时间', async (t) => {
   assert.equal(set.length, 1, JSON.stringify(auditOf(host, chainId).map(record => record.kind)))
   assert.match(set[0].detail.action, /^raise maxHandoffs above 0/)
   assert.ok(await waitedMinutes(auditOf(host, chainId)) >= 10)
+  host.engine.raiseHandoffLimit({ chainId, maxHandoffs: 5 })
+  const cleared = auditOf(host, chainId).filter(record => record.kind === 'blocker.cleared')
+  assert.equal(cleared.length, 1, JSON.stringify(auditOf(host, chainId).map(record => record.kind)))
+  assert.equal(cleared[0].detail.action, set[0].detail.action)
+  assert.ok(await waitedMinutes(auditOf(host, chainId)) <= 1, 'the ten minutes after the limit is raised are not waiting')
 })
 
 test('L18 relay-metrics.mjs 传完整链号和短号都能出结果', async () => {
