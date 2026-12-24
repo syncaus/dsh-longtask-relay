@@ -159,7 +159,8 @@ test('H17 reload: a notice the plugin held in memory is kept across a reload and
 const BRIEF = '<!-- relay:state -->\ndone: the first part\nnext action: pass F001\nverification commands: node check.js\ntraps: none known\n<!-- /relay:state -->\n\n# Handoff\n'
 
 test('H17 batch: relay_checkpoint ready sent with a git commit in one batch hands off only after the turn ends', async (t) => {
-  const world = await chainWorld()
+  // No cooldown: the step boundary right after the checkpoint is judged at once, as a commit lasting longer than it is.
+  const world = await chainWorld({ config: { cooldownMs: 0 } })
   t.after(() => world.host.dispose())
   await ready(world)
   writeFileSync(join(world.dir, 'HANDOFF.md'), BRIEF)

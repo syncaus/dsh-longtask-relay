@@ -797,9 +797,16 @@ await checkAsync('GitHub #91: a head whose turn is over and that waits only for 
   world.engine.checkpoint({ agent: world.oldAgent, ready: true })
   await world.engine.evaluate(world.oldAgent)
   assert.ok(world.calls.some(call => call.kind === 'create'), 'handed off while its task still runs')
-  const decision = world.local.readAudit(world.chain.chainId, 50).filter(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff').at(-1)
-  assert.deepEqual(decision.detail.lingeringTasks, ['stand-in upstream on :8081'])
-  assert.match(world.local.readProgress(world.chain.chainId), /background tasks of its own still running, stopped with its session: stand-in upstream on :8081/)
+  // H17 (E06b): DSH has no lingeringTasks; the jobs a head leaves running come from the native jobs service and are
+  // named by the handoff (audit, PROGRESS, the brief). test/unit/e06.test.mjs 'H17 jobs' drives it on the fake host.
+  const jobsWorld = fakeWorld()
+  const get = jobsWorld.engine.ctx.get
+  jobsWorld.engine.ctx.get = name => (name === 'jobs' ? { list: caller => (caller === 'session-old' ? [{ id: 'bash-81', kind: 'bash', label: 'stand-in upstream on :8081', owner: 'session-old', status: 'running', startedAt: 1, output: { total: 0, earliest: 0 } }] : []) } : get(name))
+  jobsWorld.engine.checkpoint({ agent: jobsWorld.oldAgent, ready: true })
+  await jobsWorld.engine.evaluate(jobsWorld.oldAgent)
+  assert.ok(jobsWorld.local.readAudit(jobsWorld.chain.chainId, 50).some(record => record.kind === 'handoff.jobs' && record.detail.jobs[0].id === 'bash-81'))
+  assert.match(jobsWorld.local.readProgress(jobsWorld.chain.chainId), /left background jobs of session-old running: bash-81 \(stand-in upstream on :8081\)/)
+  assert.match(jobsWorld.calls.find(call => call.kind === 'prompt').text, /<relay_background_jobs>[\s\S]*bash-81/)
   // A session in the middle of a turn (no lingering tasks) is still left alone.
   const busy = fakeWorld()
   busy.oldAgent.status = 'running'

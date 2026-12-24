@@ -1,6 +1,7 @@
-// H17 (E06a): (1) the head reports ready and works on, answering a person; while the handoff opens the successor, a
-// plugin notice (a worker's question) comes in and the person queues more words; the handoff cuts the head's turn: the
-// successor reads all three. (2) The person stops the new head, a notice is held for it, and the settings are saved
+// H17 (E06a, E06b): (1) the head reports ready; the handoff waits for the end of that turn. While it opens the
+// successor the person speaks to the old head (which starts answering), a plugin notice (a worker's question) comes in
+// and the person queues more words; the handoff cuts the head's turn: the successor reads all three. The next head
+// reports ready while the person speaks to it: the handoff waits until it has answered. (2) The person stops the new head, a notice is held for it, and the settings are saved
 // (the plugin reloads): the notice reaches the head once the person speaks to it again. (1.15.0: the retired head's
 // inbox and held notices were cleared with it, and a reload dropped the notices held in memory.)
 // The live driver depends on the relay service, so the reload restarts this scenario too: part (2) goes on from the
@@ -31,41 +32,59 @@ export default async (kit) => {
   await kit.say(agent.id, 'freeze the list')
   note(await waitFor(() => chain()?.greenBeforeWork != null && agent.status === 'idle', 'the list frozen and the head idle', 40000), 'the list is frozen')
 
-  // (1a) The head reports ready at the first step of a turn that answers a person; a notice comes while that step's
-  // request is in flight. The handoff follows that step within milliseconds and cuts the turn: the notice waits in the
-  // head's next step, and the person's words were being answered.
+  // (1a) The head reports ready; the handoff waits for the end of its turn (E06b). While the successor is being opened
+  // (held open here by slowing createSession) the person speaks to the old head, which starts answering; a plugin notice
+  // comes, and the person queues more words. The handoff then cuts that turn: the successor reads all three.
   brief(dir, 'pass F001')
   const slow = { tool: 'read', input: { file_path: 'src/a.js' }, delay: 1500 }
-  model.play(isHead, [{ tool: 'relay_checkpoint', input: { ready: true, note: 'wrapping up' }, delay: 3000 }, ...Array.from({ length: 8 }, () => slow), { text: 'OLD-HEAD-DONE' }])
-  // (1b) The first successor reports ready while a person's words wait in its inbox: the handoff waits until it takes
-  // them in, and cuts that turn.
+  model.play(isHead, [{ tool: 'relay_checkpoint', input: { ready: true, note: 'wrapping up' } }, { text: 'READY-TURN-DONE' }, ...Array.from({ length: 8 }, () => slow), { text: 'OLD-HEAD-DONE' }])
+  // (1b) The first successor reports ready while a person's words come: the handoff waits until it has answered them.
   let first
   const isFirst = (body, record) => first !== undefined && record.session === first
-  model.play(isFirst, [{ tool: 'relay_checkpoint', input: { ready: true, note: 'wrapping up too' }, delay: 3000 }, slow, slow, { text: 'FIRST-DONE' }, slow, slow, slow, slow, { text: 'FIRST-QUEUED-DONE' }])
+  model.play(isFirst, [{ tool: 'relay_checkpoint', input: { ready: true, note: 'wrapping up too' }, delay: 3000 }, slow, slow, { text: 'FIRST-DONE' }, slow, slow, { text: 'FIRST-QUEUED-DONE' }])
+  const opener = kit.engine
+  const create = opener.createSession
+  let opening = false
+  let open
+  const gate = new Promise(resolve => { open = resolve })
+  opener.createSession = async (...args) => {
+    opener.createSession = create
+    opening = true
+    await gate
+    return create.apply(opener, args)
+  }
+  await kit.say(agent.id, 'wrap up now')
+  note(await waitFor(() => opening, 'the handoff opening the successor', 30000), 'the handoff started once the ready turn ended')
+  note(model.requests.some(record => record.step?.text === 'READY-TURN-DONE'), 'the turn that reported ready ended first')
   const before = kit.requestsOf(agent.id)
   await kit.say(agent.id, STARTED)
-  note(await waitFor(() => kit.requestsOf(agent.id) >= before + 1, 'the ready step in flight', 20000), 'the head is at its ready step')
+  note(await waitFor(() => kit.requestsOf(agent.id) >= before + 1, 'the old head answering', 20000), 'the old head started answering the person')
   note(kit.engine.notifySession(agent.id, `<relay_worker_blocked>\n${HELD}\n</relay_worker_blocked>`), 'the notice was taken')
+  await kit.sleep(2000)
+  await kit.say(agent.id, QUEUED)
+  await kit.sleep(500)
+  open()
   first = await waitFor(() => (chain()?.currentSessionId !== agent.id ? chain().currentSessionId : undefined), 'the handoff', 30000)
   note(first !== undefined, 'the chain went to a successor')
   if (first === undefined) return dump()
-  // The first successor reports ready at its first step; the person's words come while that step is in flight.
   brief(dir, 'pass F001, second leg')
-  await kit.say(first, QUEUED)
   note(!model.requests.some(record => record.step?.text === 'OLD-HEAD-DONE'), 'the handoff cut the old head\'s turn')
   const carried = await waitFor(() => model.requests.find(record => said(record, '<relay_handoff_carried>')), 'the carried notice in a request', 30000)
   note(carried !== undefined, 'a request carries what the old head left unread')
   if (carried !== undefined) {
     note(said(carried, STARTED), 'the successor reads the words the cut turn was answering')
-    note(said(carried, HELD), 'the successor reads the worker\'s question held at the handoff')
+    note(said(carried, HELD), 'the successor reads the worker\'s question that came during the handoff')
+    note(said(carried, QUEUED), 'the successor reads the person\'s queued words')
     note(!said(carried, 'HEAD-SESSION'), 'the carrying request is not the old head\'s')
   }
+  // (1b) The first successor's ready step is in flight; the person's words come.
+  await waitFor(() => model.requests.some(record => record.session === first && record.step?.tool === 'relay_checkpoint'), 'the first successor\'s ready step', 30000)
+  await kit.say(first, `${QUEUED} (second leg)`)
   const successor = await waitFor(() => (chain()?.currentSessionId !== first ? chain().currentSessionId : undefined), 'the second handoff', 40000)
   note(successor !== undefined, 'the chain went to a second successor')
   if (successor === undefined) return dump()
-  note(model.requests.some(record => record.step?.text === 'FIRST-DONE') && !model.requests.some(record => record.step?.text === 'FIRST-QUEUED-DONE'), 'the queued words held the handoff until they were taken in, and that turn was cut')
-  const again = await waitFor(() => model.requests.find(record => record.session !== first && said(record, '<relay_handoff_carried>') && said(record, first)), 'the second carried notice', 30000)
-  note(again !== undefined && said(again, QUEUED), 'the second successor reads the person\'s queued words')
+  note(model.requests.some(record => record.session === first && said(record, `${QUEUED} (second leg)`)), 'the first successor read the person\'s words')
+  note(model.requests.some(record => record.step?.text === 'FIRST-QUEUED-DONE'), 'the handoff waited until it had answered them')
 
   // (2) A reload of the plugin with a notice held for the stopped new head.
   const next = kit.ctx.agents.get(successor)
