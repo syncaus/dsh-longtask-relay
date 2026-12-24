@@ -707,6 +707,9 @@ const openRecordsTab = async (app, panel) => {
   for (const expected of ['42%', '61%', '55%', '70%', '35%', 'goal_active', 'goal_paused', 'rpGoalNone', 'reason_manual', '2', '1', '0']) {
     assert.ok(values.some(value => value.includes(expected)), `session stat values include ${expected}`)
   }
+  const firstStats = nodesOf(cards[0]).filter(node => hasClass(node, 'rp-session-stat-v')).map(node => collectText(node.children).join(''))
+  assert.equal(firstStats[3], '2', 'compaction count is shown as a number on its own')
+  assert.ok(firstStats[4].includes('durHour') && !firstStats[4].includes('·'), 'session lifetime is shown in its own stat, not appended to compactions')
   const openButtons = nodesOf(tree).filter(node => node.type === 'button' && hasClass(node, 'rp-session-open'))
   assert.equal(openButtons.length, 3, 'every session offers an open action')
   openButtons[0].props.onClick()

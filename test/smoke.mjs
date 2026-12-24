@@ -34,7 +34,7 @@ import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { createInboxWatch, pickProposals, waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
-import { branchCommitCount, cleanupGroupWorktree, createGroupWorktree, removeFolder, unlinkOutsideLinks } from '../lib/worktree.js'
+import { branchCommitCount, cleanupGroupWorktree, createGroupWorktree, mergeGroupBranch, removeFolder, trackedChanges, unlinkOutsideLinks } from '../lib/worktree.js'
 import { handleApprovalRequest } from '../lib/head-approval.js'
 import { chainMetrics, humanWaits } from '../scripts/relay-metrics.mjs'
 import { readChains, relayReport, reportText } from '../scripts/relay-report.mjs'
@@ -44,7 +44,9 @@ import { ANSWER_MS, buttonsOf, createFeishu, itemCard, snapshotOf } from '../lib
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
 import { apply as applyFeishuSidecar, inject as feishuSidecarInject, name as feishuSidecarName } from '../feishu/index.js'
-import { isDeliveredCode, textOnlyVerify, verifyScripts } from '../lib/verify.js'
+import { codeFingerprint, contentFingerprint, isDeliveredCode, scopedFingerprint, textOnlyVerify, touchesPrefixes, verifyScripts } from '../lib/verify.js'
+import { changesPages, setupProblem, stoodIn, unwalkedPages } from '../lib/journeys.js'
+import { dependencyProblems, neverMet } from '../lib/dependencies.js'
 
 // Every default host store (index, seals, host audit) lands in a throwaway home, never the real one.
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-smoke-home-'))
@@ -4128,7 +4130,7 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   }
   // 3700: the code-map step, weak-acceptance rules and the DSH plan-review wording add to the list schema.
   // 4050: #120 4.1 added the size of a feature (9+ acceptance items split, keepWhole) to the schema.
-  assert.ok(planning.length < 4050, `planning prompt is ${planning.length} chars`)
+  assert.ok(planning.length < 4900, `planning prompt is ${planning.length} chars`)
   const notice = renderClusterLaunchedNotice({
     chainId: 'chain-x',
     truthDir,
@@ -4894,6 +4896,8 @@ await checkAsync('every launch precondition is a previewCluster issue and makes 
 await checkAsync('previewCluster returns every group issue with its position', async () => {
   const world = clusterWorld()
   const chainId = world.chain.chainId
+  world.local.writeFeatures(chainId, { version: 1, objective: 'cluster objective', features: [{ id: 'F002', title: 'second' }] })
+  world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('seed', ['F002'])] })
   world.local.writeFeatures(chainId, {
     version: 1,
     objective: 'cluster objective',
@@ -4906,7 +4910,6 @@ await checkAsync('previewCluster returns every group issue with its position', a
       { id: 'F007', title: 'seventh', assignedSessionId: 'session-w9' },
     ],
   })
-  world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('seed', ['F002'])] })
   const issues = (await world.engine.previewCluster({
     chainId,
     groups: [clusterGroup('a', ['F002']), clusterGroup('b', ['F003', 'F004']), clusterGroup('c', ['F005'])],
@@ -4930,6 +4933,7 @@ await checkAsync('previewCluster returns every group issue with its position', a
     { code: 'invalid-groups', feature: undefined, index: 2 },
     { code: 'invalid-groups', feature: undefined, index: 2 },
     { code: 'invalid-groups', feature: undefined, index: 2 },
+    { code: 'missing-dependency', feature: 'F003', index: undefined },
   ])
   assert.equal((await world.engine.previewCluster({ chainId, groups: [1, 2, 3, 4, 5].map(n => clusterGroup(`g${n}`, ['F002'])) })).issues[0].code, 'invalid-groups')
 })
@@ -5590,7 +5594,7 @@ check('proposeCluster refuses a dependsOn id that is not in features.json', () =
   const propose = groups => () => world.engine.proposeCluster({ agent: world.head, groups })
   assert.throws(propose([clusterGroup('a', ['F002'])]), refusal(/feature F002 depends on F01, which is not in features\.json/))
   assert.equal(world.local.readChain(world.chain.chainId).launchPlan, undefined)
-  assert.doesNotThrow(propose([clusterGroup('b', ['F003'])]), 'a feature nobody depends on from a missing id is unaffected')
+  assert.throws(propose([clusterGroup('b', ['F003'])]), /F002 depends on F01, which is not in the list/, 'GitHub #124 2.6: nor is it left to the head, which could never start it')
 })
 
 check('scope fields are read leniently: a single string, mixed arrays, nothing usable', () => {
@@ -6796,7 +6800,7 @@ await checkAsync('OPT11: a feature that passes is reviewed on its own by a read-
   other.remote.approveCommands(other.chain.chainId, [FLAG_CMD])
   await other.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, other.head)
   await until(() => other.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.newAgent })
+  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.newAgent })
   assert.equal(again.outcome, 'match', JSON.stringify(again))
   assert.equal(other.feature('F001').passes, true)
   assert.ok(other.engine.audit(other.chain.chainId).some(record => record.kind === 'feature-review.passed'))
@@ -6892,7 +6896,7 @@ await checkAsync('GitHub #93: a review a relayd before this one owed and never o
   await world.tool('relay_checkpoint').execute({ note: 'again' }, world.head)
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
-  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
   assert.equal(result.ok, true, JSON.stringify(result))
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   assert.equal(world.local.readChain(world.chain.chainId).reviewsOwed, undefined)
@@ -7946,7 +7950,7 @@ await checkAsync('final review carries a feature only while the whole workspace 
   await world.engine.verifyIdle(chainId)
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await until(() => world.engine.audit(chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
-  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
   assert.equal(reviewed.outcome, 'match', JSON.stringify(reviewed))
   const carried = async () => world.engine.carriedReviews(world.local.readChain(chainId), world.local, world.local.readFeatures(chainId))
   assert.equal((await carried()).has('F001'), true, 'unchanged workspace lets the reviewed feature be carried')
@@ -9962,7 +9966,7 @@ await checkAsync('feature review: a read-only caveat does not turn a match into 
   assert.match(prompt, /never the fact that you[\s\S]*did not rerun tests/)
   assert.match(prompt, /Do not call cua_run_code/)
   const result = await world.tool('relay_review').execute({
-    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', reran: false, unchecked: ['未亲自复跑 vitest（只读评审无 shell）'] }],
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'full', reran: false, unchecked: ['未亲自复跑 vitest（只读评审无 shell）'], setup: { data: 'real', peer: 'real' } }],
     summary: 'code matches the design; read only',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
   }, { agent: world.newAgent })
@@ -9976,7 +9980,7 @@ await checkAsync('feature review: a read-only caveat does not turn a match into 
   await blind.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, blind.head)
   await until(() => blind.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
   const rejected = await blind.tool('relay_review').execute({
-    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'none', reran: false }],
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', readScope: 'none', reran: false, setup: { data: 'real', peer: 'real' } }],
     summary: 'could not read the workspace',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
   }, { agent: blind.newAgent })
@@ -10799,7 +10803,7 @@ await checkAsync('native subagent hosts a feature reviewer under the live head, 
   assert.equal(entry?.featureReview, 'F001')
   assert.ok(world.local.readAudit(world.chain.chainId, 100).some(record => record.kind === 'feature-review.started' && record.detail?.sessionId === spec.childId))
   const child = { id: spec.childId, session: { id: spec.childId, header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
-  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met', readScope: 'full' }, { agent: child })
+  const verdict = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements are met', readScope: 'full' }, { agent: child })
   assert.equal(verdict.ok, true, JSON.stringify(verdict))
   const stranger = { id: 'session-other-subagent', session: { id: 'session-other-subagent', header: { cwd: world.chain.cwd, delegationDepth: 1 } } }
   const refused = await world.tool('relay_status').execute({}, { agent: stranger })
@@ -12145,7 +12149,7 @@ function reviewWorld({ config = {}, features, inFolder = false, engineOptions = 
     chain: () => store.readChain(chainId),
     /** Open a feature review and answer it; return its prompt. */
     review: async (id, verdict = {}) => {
-      answer = sessionId => submit(sessionId, [{ id, verdict: 'match', evidence: `${{ F1: 'a', F2: 'b', F3: 'c' }[id]}/x.js:1`, ...verdict }])
+      answer = sessionId => submit(sessionId, [{ id, verdict: 'match', evidence: `${{ F1: 'a', F2: 'b', F3: 'c' }[id]}/x.js:1`, setup: { data: 'real', peer: 'real' }, ...verdict }])
       store.patchFeatures(chainId, [{ id, passes: true }])
       await engine.runFeatureReview(chainId, id)
       answer = null
@@ -12622,6 +12626,273 @@ await checkAsync('0.2.144: a place taken between the check and the opening is a 
   assert.equal(refusals, 3, 'refused again while it waited')
   const kinds = world.engine.audit(world.chain.chainId, 100).map(record => record.kind)
   assert.deepEqual(['delegation.queued', 'delegation.created', 'delegation.dequeued', 'delegation.failed'].map(kind => kinds.filter(item => item === kind).length), [1, 1, 1, 0])
+})
+
+check('0.2.146 #123: user journeys and dependency helpers; a server module named admin is not a page', () => {
+  for (const file of ['apps/mobile/', 'apps/admin', 'src/views/Appeal.vue', 'web/index.html', 'packages/web/src/x.ts', '.\\apps\\mobile\\src\\api.ts', 'src/pages/']) assert.equal(changesPages({ files: [file] }), true, file)
+  for (const file of ['apps/server/src/modules/admin/', 'docs/design/screens/', 'apps/mobile/test/post.test.ts', 'packages/api-client/', 'lib/client.js', 'apps/e2e/seller.spec.ts']) assert.equal(changesPages({ files: [file] }), false, file)
+  const page = { id: 'F1', title: 'page', files: ['apps/mobile/pages/post.vue'] }
+  const api = { id: 'F2', title: 'api', files: ['apps/server/src/modules/admin/post.js'] }
+  const journey = { id: 'F3', title: 'journey', journey: 'new seller', files: ['apps/e2e/seller.js'], dependsOn: ['F1', 'F2'] }
+  assert.deepEqual(unwalkedPages([page, api]), ['F1'])
+  assert.deepEqual(unwalkedPages([page, api, journey]), [])
+  assert.deepEqual(unwalkedPages([page, { ...journey, dependsOn: ['F2'] }]), ['F1'])
+  assert.deepEqual(unwalkedPages([{ ...page, noJourney: 'a wording fix' }]), [])
+  assert.deepEqual(unwalkedPages([{ ...page, noJourney: ' ' }]), ['F1'])
+  assert.deepEqual(dependencyProblems([{ id: 'F1', dependsOn: ['F2'] }, { id: 'F2', dependsOn: ['F1'] }]).length, 1)
+  assert.match(dependencyProblems([{ id: 'F1', dependsOn: ['F2'] }, { id: 'F2', dependsOn: ['F1'] }])[0], /F1.*F2|F2.*F1/)
+  assert.match(dependencyProblems([{ id: 'F1', dependsOn: ['F9'] }])[0], /F1 depends on F9, which is not in the list/)
+  assert.deepEqual(dependencyProblems([{ id: 'F1' }, { id: 'F2', dependsOn: ['F1'] }]), [])
+  const never = neverMet([{ id: 'F1', dependsOn: ['F9'] }, { id: 'F2', dependsOn: ['F1'] }])
+  assert.equal(never('F1', 'F9'), true)
+  assert.equal(never('F2', 'F1'), false)
+  assert.match(setupProblem(undefined, {}), /needs setup/)
+  assert.equal(setupProblem({ data: 'real', peer: 'real' }, {}), null)
+  assert.match(setupProblem({ data: 'seeded', peer: 'real' }, {}), /setup\.note/)
+  assert.match(setupProblem({ data: 'seeded', peer: 'real', note: 'seeded' }, { journey: 'new seller' }), /not walked/)
+  assert.equal(setupProblem({ data: 'seeded', peer: 'real', note: 'seeded' }, {}), null)
+  assert.equal(stoodIn({ data: 'seeded', peer: 'real' }), true)
+  assert.equal(stoodIn({ data: 'real', peer: 'mocked' }), true)
+  assert.equal(stoodIn({ data: 'real', peer: 'real' }), false)
+})
+
+check('0.2.146 #123 / 0.2.147 #124: a list with unwalked pages or impossible dependencies is not frozen; a valid one is', () => {
+  const gates = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false }
+  const page = { id: 'F001', title: 'page', acceptance: ['a'], verify: 'node -v', files: ['src/pages/post.vue'] }
+  const api = { id: 'F002', title: 'api', acceptance: ['b'], verify: 'node -v', files: ['apps/server/src/modules/admin/post.js'] }
+  const journey = { id: 'F003', title: 'new seller posts', journey: 'new seller', acceptance: ['c'], verify: 'node -v', files: ['apps/e2e/seller.js'], dependsOn: ['F001', 'F002'] }
+  const w = fakeWorld(gates)
+  w.local.writeFeatures(w.chain.chainId, { version: 1, objective: 'o', features: [page, api] })
+  const refused = w.engine.checkpoint({ agent: w.oldAgent, features: [{ id: 'F002', notes: 'list ready' }] })
+  assert.equal(refused.code, 'journeys_missing', JSON.stringify(refused))
+  assert.deepEqual(refused.features, ['F001'])
+  assert.equal(w.engine.fingerprints.get(w.chain.chainId), undefined, 'nothing frozen')
+  assert.notEqual(w.engine.checkpoint({ agent: w.oldAgent, note: 'still planning' }).ok, false)
+  assert.equal(w.engine.fingerprints.get(w.chain.chainId), undefined)
+  w.local.writeFeatures(w.chain.chainId, { version: 1, objective: 'o', features: [page, api, journey] })
+  assert.notEqual(w.engine.checkpoint({ agent: w.oldAgent, features: [{ id: 'F002', notes: 'ready' }] }).ok, false, 'a journey walking the pages lets the list freeze')
+  assert.notEqual(w.engine.fingerprints.get(w.chain.chainId), undefined)
+  // A frozen list is not looked at again: a page appended later cannot join a sealed journey.
+  const appended = w.engine.checkpoint({ agent: w.oldAgent, reason: 'found later', addFeatures: [{ id: 'F004', title: 'settings page', acceptance: ['d'], verify: 'node -v', files: ['src/pages/settings.vue'] }] })
+  assert.notEqual(appended.ok, false, JSON.stringify(appended))
+
+  const bad = fakeWorld(gates)
+  bad.local.writeFeatures(bad.chain.chainId, { version: 1, objective: 'o', features: [{ id: 'F001', title: 'a', acceptance: ['a'], verify: 'node -v', dependsOn: ['F002'] }, { id: 'F002', title: 'b', acceptance: ['b'], verify: 'node -v', dependsOn: ['F001'] }] })
+  const cycle = bad.engine.checkpoint({ agent: bad.oldAgent, features: [{ id: 'F001', notes: 'x' }] })
+  assert.equal(cycle.code, 'dependencies_invalid', JSON.stringify(cycle))
+  assert.match(cycle.message, /F001 -> F002 -> F001|F002 -> F001 -> F002/)
+  assert.equal(bad.engine.fingerprints.get(bad.chain.chainId), undefined)
+
+  const missing = fakeWorld(gates)
+  missing.local.writeFeatures(missing.chain.chainId, { version: 1, objective: 'o', features: [{ id: 'F001', title: 'a', acceptance: ['a'], verify: 'node -v', dependsOn: ['F09'] }] })
+  const gap = missing.engine.checkpoint({ agent: missing.oldAgent, features: [{ id: 'F001', notes: 'x' }] })
+  assert.equal(gap.code, 'dependencies_invalid')
+  assert.match(gap.message, /F001 depends on F09, which is not in the list/)
+  // An append that would bring an impossible dependency writes nothing; one that supplies the missing id goes through.
+  const frozen = fakeWorld(gates)
+  frozen.local.writeFeatures(frozen.chain.chainId, { version: 1, objective: 'o', features: [{ id: 'F001', title: 'a', acceptance: ['a'], verify: 'node -v' }, { id: 'F002', title: 'b', acceptance: ['b'], verify: 'node -v', dependsOn: ['F09'] }] })
+  frozen.engine.checkpoint({ agent: frozen.oldAgent, features: [{ id: 'F001', notes: 'x' }] })
+  const addBad = frozen.engine.checkpoint({ agent: frozen.oldAgent, reason: 'found later', addFeatures: [{ id: 'F003', title: 'c', acceptance: ['c'], verify: 'node -v', dependsOn: ['F08'] }] })
+  assert.equal(addBad.code, 'dependencies_invalid', JSON.stringify(addBad))
+  assert.equal(frozen.local.readFeatures(frozen.chain.chainId).features.some(feature => feature.id === 'F003'), false, 'nothing appended')
+  assert.notEqual(frozen.engine.checkpoint({ agent: frozen.oldAgent, reason: 'it was missing', addFeatures: [{ id: 'F09', title: 'missing one', acceptance: ['d'], verify: 'node -v' }] }).ok, false)
+})
+
+check('0.2.146 #123 / 0.2.147 #124: three acceptance and review rules reach the prompts; a new field names its writer and reader', () => {
+  for (const prompt of [renderInitializerPrompt({ truthDir: '/t', objective: 'o' }), renderClusterPlanningPrompt({ truthDir: '/t', objective: 'o', maxSessions: 3 })]) {
+    assert.match(prompt, /"journey"/)
+    assert.match(prompt, /"noJourney"/)
+    assert.match(prompt, /screenshot/)
+    assert.match(prompt, /who writes it and who reads it/)
+  }
+  assert.match(renderClusterPlanningPrompt({ truthDir: '/t', objective: 'o', maxSessions: 3 }), /a journey goes in no group/)
+  assert.match(renderFeatureReviewPrompt({ chain: { chainId: 'c', objective: 'o' }, truthDir: '/t', feature: { id: 'F1', title: 'page', acceptance: ['a'], files: ['a/'] }, baseCommit: null, sources: undefined, rulings: [] }), /A match also answers setup/)
+  assert.match(renderReviewPrompt({ chain: { chainId: 'c', objective: 'o' }, truthDir: '/t', round: 1, features: [{ id: 'F1', title: 'page', acceptance: ['a'], journey: 'new seller', dependsOn: [] }], carried: [], parts: [], unreviewed: [], evidence: '', guardFiles: [], sources: undefined, excludedSources: [], mappingGaps: undefined }), /writer and a reader/)
+})
+
+await checkAsync('0.2.146 #123: a feature review records what the tests stood on; a journey is told what was only seeded or mocked', async () => {
+  const w = reviewWorld({ features: [
+    { id: 'F1', title: 'one', acceptance: ['a'], verify: 'node -v', files: ['a/'], passes: true },
+    { id: 'F2', title: 'two', acceptance: ['b'], verify: 'node -v', files: ['b/'], passes: true },
+    { id: 'F3', title: 'new buyer walks', journey: 'new buyer', acceptance: ['c'], verify: 'node -v', files: ['c/'], dependsOn: ['F1', 'F2'], passes: true },
+  ] })
+  assert.match(await w.review('F1', { setup: { data: 'seeded', peer: 'real', note: 'seeded data' } }), /A match also answers setup/)
+  const passed = w.audit('feature-review.passed').find(record => record.detail.id === 'F1')
+  assert.deepEqual(passed?.detail.setup, { data: 'seeded', peer: 'real', note: 'seeded data' })
+  assert.equal(w.engine.standIns(w.chain(), w.store).some(item => item.id === 'F1' && item.setup.data === 'seeded'), true)
+  const journeyPrompt = await w.review('F3')
+  assert.match(journeyPrompt, /Proven only on a stand-in until now/)
+  assert.match(journeyPrompt, /F1 \(seeded data\).*seeded data/)
+})
+
+await checkAsync('0.2.147 #124 1.3 (DSH native): a reviewer turn ending without a verdict is nudged once, then the review stops', async () => {
+  const world = gateWorld()
+  await passAll(world)
+  await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+  assert.equal(world.status(), 'reviewing')
+  const followups = []
+  world.newAgent.followup = message => followups.push(message?.content?.[0]?.text ?? String(message))
+  assert.equal(world.engine.reviewerTurnEnded('session-new', { kind: 'completed' }), true)
+  assert.equal(world.status(), 'reviewing', 'the chain still waits for the verdict')
+  assert.equal(followups.filter(text => text.includes('<relay_review_due>')).length, 1)
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'review.nudged'))
+  const asked = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
+  assert.equal(typeof asked.verdictAskedAt, 'string')
+  assert.equal(world.engine.reviewerTurnEnded('session-new', { kind: 'completed' }), true)
+  assert.equal(world.status(), 'paused')
+  assert.equal(world.local.readChain(world.chain.chainId).pausedBy, 'review-failed')
+  assert.match(world.local.readChain(world.chain.chainId).lastError, /ended without a verdict/)
+  assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'review.failed'))
+})
+
+check('0.2.147 #124 5.1 / 5.9: to-do cards say whether a review judged the code as it is; planning-chain blockers are shown', () => {
+  const look = { detail: () => null, headGone: () => false }
+  const card = chain => waitingItems([{ chainId: 'chain-1', ...chain }], look).find(item => item.kind === 'review')?.text ?? ''
+  assert.match(card({ status: 'awaiting_acceptance', review: { outcome: 'passed', submittedAt: 'x', counts: { match: 3 } } }), /^评审结束，等你验收/)
+  const spent = card({ status: 'awaiting_acceptance', review: { outcome: 'failed', submittedAt: 'x', failedRounds: 3, limitReached: true, summary: 'F2 is not met.', counts: { match: 1, mismatch: 2, missing: 1 } } })
+  assert.match(spent, /^评审打回了 3 轮，到了上限，不再评审；最后一轮之后改的代码没有评审过，等你验收/)
+  assert.match(spent, /最后一轮：2 项不对、1 项没做/)
+  assert.match(spent, /最后一轮的结论：F2 is not met\./)
+  assert.doesNotMatch(spent, /评审结束/)
+  assert.match(card({ status: 'awaiting_acceptance', review: { round: 0, failedRounds: 0, skipped: 'disabled', outcome: null } }), /^这次交付没有经过独立评审（设置里关着），等你验收/)
+  assert.match(card({ status: 'awaiting_acceptance', review: { round: 1, failedRounds: 0, skipped: 'unavailable', outcome: null } }), /^这次交付没有经过独立评审（评审会话没能打开），等你验收/)
+  assert.equal(card({ status: 'paused', pausedBy: 'review-failed', lastError: null }), '评审没能启动，或者没交结论就停了')
+  const planning = waitingItems([{ chainId: 'c1', status: 'planning', blocker: { kind: 'decision', who: 'model', action: 'decide the split' } }], look)
+  assert.ok(planning.some(item => item.kind === 'blocker'), 'a planning chain cannot launch past its blocker')
+  const active = waitingItems([{ chainId: 'c2', status: 'active', blocker: { kind: 'decision', who: 'model', action: 'decide later' } }], look)
+  assert.equal(active.some(item => item.kind === 'blocker'), false, 'a head-owned blocker while running asks nothing of the person')
+})
+
+check('0.2.147 #124 5.4: a press drawn for a blocker that changed since is refused', () => {
+  const world = gateWorld()
+  const chainId = world.chain.chainId
+  world.engine.recordBlocker(world.local, chainId, { kind: 'decision', who: 'human', action: 'answer A' })
+  const seen = JSON.stringify(['decision', 'answer A', null, null])
+  world.engine.recordBlocker(world.local, chainId, { kind: 'decision', who: 'human', action: 'answer B' })
+  assert.throws(() => world.remote.clearBlocker(chainId, '', undefined, seen), /变了/)
+  const current = JSON.stringify(['decision', 'answer B', null, null])
+  world.remote.clearBlocker(chainId, 'done', undefined, current)
+  assert.equal(world.local.readChain(chainId).blocker ?? null, null)
+})
+
+check('0.2.147 #124 5.5 / 5.6: waiting for sign-off starts when the delivery is there; reused verify results are not runs', () => {
+  const at = (clock, kind, detail, actor = 'head-1') => ({ at: `2026-12-23T${clock}:00.000Z`, kind, actor, detail })
+  const end = Date.parse('2026-12-23T20:00:00.000Z')
+  const hours = audit => humanWaits(audit, end).map(wait => [(wait.to - wait.from) / 3_600_000, wait.why])
+  assert.deepEqual(hours([
+    at('01:05', 'review.submitted', { round: 1, outcome: 'passed' }), at('02:00', 'verify.final', { runs: [{ exitCode: 1 }] }), at('02:00', 'chain.final-failed', { reopened: ['F1'] }),
+    at('08:01', 'review.started', { round: 2 }), at('08:05', 'review.submitted', { round: 2, outcome: 'passed' }), at('09:00', 'verify.final', { runs: [{ exitCode: 0 }] }),
+    at('09:00', 'chain.awaiting-acceptance', { review: 'passed' }), at('09:30', 'chain.finished', {}, 'human'),
+  ]), [[0.5, 'acceptance']])
+  assert.deepEqual(hours([
+    at('01:00', 'review.submitted', { round: 3, outcome: 'failed' }), at('02:00', 'chain.awaiting-acceptance', { limitReached: true, failedRounds: 3 }), at('07:00', 'chain.finished', {}, 'human'),
+  ]), [[5, 'acceptance']])
+  assert.deepEqual(hours([
+    at('00:10', 'chain.started', {}), at('01:00', 'blocker.set', { kind: 'decision', action: 'A' }), at('01:30', 'blocker.set', { kind: 'external', action: 'log in' }, 'worker-1'),
+    at('01:50', 'handoff.completed', { from: 'head-1', to: 'head-2' }, 'system'), at('02:00', 'blocker.set', { kind: 'decision', action: 'A reworded' }, 'head-2'),
+    at('03:00', 'blocker.cleared', { kind: 'decision', action: 'A reworded' }, 'host'), at('04:00', 'blocker.set', { kind: 'external', action: 'the cost limit' }, 'system'),
+    at('05:00', 'blocker.set', { kind: 'code', action: 'mine' }, 'head-2'), at('06:00', 'blocker.cleared', { kind: 'external', action: 'log in' }, 'host'),
+  ]), [[1, 'A'], [4.5, 'log in'], [1, 'A reworded'], [1, 'the cost limit']])
+  const run = more => ({ command: 'npm test', exitCode: 0, durationMs: 60_000, ...more })
+  const { verify } = chainMetrics({ audit: [at('01:00', 'verify.ran', { runs: [run()] }), at('02:00', 'verify.final', { runs: [run({ reused: true }), run({ exitCode: 1 })] })], sessions: new Map() })
+  assert.deepEqual(verify, { runs: 2, failed: 1, seconds: 120 })
+})
+
+await checkAsync('0.2.147 #124 2.6: groups that wait for each other through a feature of no group are not a plan', async () => {
+  const w = clusterWorld()
+  w.local.writeFeatures(w.chain.chainId, { version: 1, objective: 'o', features: [
+    { id: 'F1', title: 'a', files: ['a/'], dependsOn: ['F2'] },
+    { id: 'F2', title: 'b', dependsOn: ['F3'] },
+    { id: 'F3', title: 'c', files: ['b/'] },
+  ] })
+  const issues = w.engine.clusterGroupIssues(w.local.readFeatures(w.chain.chainId), [{ title: 'g', features: ['F1', 'F3'], isolation: 'worktree', reason: 'x' }])
+  assert.ok(issues.some(issue => issue.code === 'dependency-cycle' && /G1 -> F2 -> G1/.test(issue.message)), issues.map(issue => `${issue.code}: ${issue.message}`).join('\n'))
+  const fine = w.engine.clusterGroupIssues(w.local.readFeatures(w.chain.chainId), [{ title: 'g', features: ['F1'], isolation: 'worktree', reason: 'x' }, { title: 'h', features: ['F3'], isolation: 'worktree', reason: 'x' }])
+  assert.equal(fine.some(issue => issue.code === 'dependency-cycle'), false)
+})
+
+await checkAsync('0.2.147 #124 3.3 / 2.3: fingerprints see what a submodule holds; new files a group depends on are uncommitted changes', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'relay-sub-'))
+  const source = mkdtempSync(join(tmpdir(), 'relay-sub-origin-'))
+  for (const repo of [cwd, source]) {
+    rgit(repo, 'init', '-q')
+    rgit(repo, 'config', 'core.autocrlf', 'false')
+  }
+  writeFileSync(join(source, 'lib.js'), 'good\n')
+  rgit(source, 'add', 'lib.js')
+  rgit(source, 'commit', '-q', '-m', 'sub')
+  writeFileSync(join(cwd, '.gitignore'), '.relay/\n')
+  writeFileSync(join(cwd, 'base.js'), 'base\n')
+  rgit(cwd, 'add', '.gitignore', 'base.js')
+  rgit(cwd, 'commit', '-q', '-m', 'base')
+  rgit(cwd, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', source.replaceAll('\\', '/'), 'sub')
+  rgit(cwd, 'commit', '-q', '-m', 'with a submodule')
+  const sub = join(cwd, 'sub')
+  const seen = new Map()
+  const differs = name => {
+    for (const [kind, print] of [['content', contentFingerprint(cwd)], ['code', codeFingerprint(cwd)], ['scoped', scopedFingerprint(cwd, ['sub'])]]) {
+      assert.equal(typeof print, 'string', `${kind}: ${name}`)
+      const before = seen.get(`${kind}\n${print}`)
+      assert.equal(before, undefined, `${kind}: "${name}" reads the same as "${before}"`)
+      seen.set(`${kind}\n${print}`, name)
+    }
+  }
+  differs('as committed')
+  writeFileSync(join(sub, 'lib.js'), 'changed once\n')
+  differs('a change')
+  writeFileSync(join(sub, 'new.js'), 'new\n')
+  differs('a new file')
+  rgit(sub, 'add', 'lib.js', 'new.js')
+  rgit(sub, 'commit', '-q', '-m', 'new')
+  differs('a commit')
+  // The tracked-changes check now counts a new file the group depends on, but not a run output.
+  const repo = mkdtempSync(join(tmpdir(), 'relay-tracked-'))
+  rgit(repo, 'init', '-q')
+  rgit(repo, 'config', 'core.autocrlf', 'false')
+  writeFileSync(join(repo, '.gitignore'), '.relay/\n')
+  writeFileSync(join(repo, 'base.js'), 'base\n')
+  mkdirSync(join(repo, 'a'))
+  rgit(repo, 'add', '.gitignore', 'base.js')
+  rgit(repo, 'commit', '-q', '-m', 'base')
+  writeFileSync(join(repo, 'a', 'new.js'), 'new\n')
+  writeFileSync(join(repo, 'a', 'shot.png'), 'png\n')
+  const changed = await trackedChanges(repo, join(repo, '.relay'), path => touchesPrefixes(path, ['a/']))
+  assert.ok(changed.includes('a/new.js'), changed.join(', '))
+  assert.equal(changed.includes('a/shot.png'), false, 'a run output left behind is not something to commit')
+  assert.equal(touchesPrefixes('sub', ['sub/lib.js']), true)
+  assert.equal(touchesPrefixes('other', ['sub/lib.js']), false)
+})
+
+await checkAsync('0.2.147 #124 2.1: commits made in a submodule of a group\'s worktree outlive the worktree', async () => {
+  const origin = mkdtempSync(join(tmpdir(), 'relay-wt-origin-'))
+  rgit(origin, 'init', '-q')
+  writeFileSync(join(origin, 'lib.js'), 'lib\n')
+  rgit(origin, 'add', 'lib.js')
+  rgit(origin, 'commit', '-q', '-m', 'lib')
+  const cwd = mkdtempSync(join(tmpdir(), 'relay-wt-'))
+  rgit(cwd, 'init', '-q')
+  rgit(cwd, 'config', 'core.autocrlf', 'false')
+  writeFileSync(join(cwd, '.gitignore'), '.relay/\n')
+  rgit(cwd, 'add', '.gitignore')
+  rgit(cwd, 'commit', '-q', '-m', 'base')
+  rgit(cwd, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', origin.replaceAll('\\', '/'), 'sub')
+  rgit(cwd, 'commit', '-q', '-m', 'with a submodule')
+  const wtRoot = mkdtempSync(join(tmpdir(), 'relay-wt-root-'))
+  const tree = await createGroupWorktree({ cwd, chainId: 'chain-abcdef0123', groupId: 'G1', worktreeRoot: wtRoot })
+  rgit(join(tree.path, 'sub'), '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init')
+  const inner = join(tree.path, 'sub')
+  writeFileSync(join(inner, 'work.js'), 'the work\n')
+  rgit(inner, 'add', 'work.js')
+  rgit(inner, 'commit', '-q', '-m', 'work')
+  const made = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: inner, encoding: 'utf8' }).trim()
+  rgit(tree.path, 'add', 'sub')
+  rgit(tree.path, 'commit', '-q', '-m', 'record the submodule')
+  const merged = await mergeGroupBranch({ cwd, branch: tree.branch, message: 'merge G1' })
+  assert.equal(merged.merged, true)
+  const cleaned = await cleanupGroupWorktree({ cwd, path: tree.path, branch: tree.branch })
+  assert.deepEqual(cleaned.submodules, ['sub'])
+  const found = execFileSync('git', ['cat-file', '-t', made], { cwd: join(cwd, 'sub'), encoding: 'utf8' }).trim()
+  assert.equal(found, 'commit', 'the submodule commit was kept in the workspace copy')
 })
 
 rmSync(workspace, { recursive: true, force: true })

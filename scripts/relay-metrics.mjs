@@ -39,6 +39,10 @@ export function readJsonl(file) {
 export function humanWaits(audit, end) {
   const spans = []
   const open = new Map()
+  // GitHub #124 5.6: the chain has one blocker of its own, which its head or the plugin sets: a successor that words it
+  // anew, or the plugin, takes the place of the last. A worker has one of its own.
+  const heads = new Set(['host', 'system'])
+  const slot = actor => `blocker:${heads.has(actor) ? 'head' : actor}`
   const start = (key, from, why) => { if (!open.has(key)) open.set(key, { from, why }) }
   const stop = (key, to) => {
     if (open.has(key)) spans.push({ ...open.get(key), to })
@@ -47,10 +51,12 @@ export function humanWaits(audit, end) {
   for (const record of audit) {
     const at = Date.parse(record.at)
     const detail = record.detail ?? {}
-    if (record.kind === 'blocker.set') {
+    if (record.kind === 'chain.started') heads.add(record.actor)
+    else if (record.kind === 'handoff.completed') { heads.add(detail.from); heads.add(detail.to) }
+    else if (record.kind === 'blocker.set') {
       // One of its own (kind code) asks nobody. A session has one blocker: a new one takes the place of the last.
-      stop(`blocker:${record.actor}`, at)
-      if (detail.kind !== 'code') start(`blocker:${record.actor}`, at, String(detail.action ?? detail.kind))
+      stop(slot(record.actor), at)
+      if (detail.kind !== 'code') start(slot(record.actor), at, String(detail.action ?? detail.kind))
     } else if (record.kind === 'blocker.cleared') {
       const asked = [...open].filter(([key, wait]) => key.startsWith('blocker:') && wait.why === detail.action).map(([key]) => key)
       for (const key of asked.length > 0 ? asked : [...open.keys()].filter(key => key.startsWith('blocker:'))) stop(key, at)
@@ -58,6 +64,10 @@ export function humanWaits(audit, end) {
     else if (record.kind === 'chain.resumed') stop('paused', at)
     // A passed review waits for a person's sign-off; an uncovered one always does (a person judges the gaps).
     else if (record.kind === 'review.submitted' && (detail.outcome === 'passed' || detail.outcome === 'uncovered')) start('confirm', at, 'acceptance')
+    // GitHub #124 5.5: since #120 the final run comes after the review, and the log says when the delivery is there to sign:
+    // what lies between is the chain's own time. It says so too when no review is left to make.
+    else if (record.kind === 'verify.final' || record.kind === 'chain.final-failed') open.delete('confirm')
+    else if (record.kind === 'chain.awaiting-acceptance') { open.delete('confirm'); start('confirm', at, 'acceptance') }
     else if (record.kind === 'chain.finished' || record.kind === 'chain.rejected' || record.kind === 'review.started') stop('confirm', at)
   }
   for (const wait of open.values()) spans.push({ ...wait, to: end })
@@ -95,7 +105,8 @@ export function chainMetrics({ audit }) {
     if (record.kind !== 'verify.ran' && record.kind !== 'verify.final') continue
     for (const run of record.detail?.runs ?? []) {
       // #116 8.1: a command the final run stopped before did not run.
-      if (run.stoppedEarly === true) continue
+      // GitHub #124 5.6: nor did one whose earlier result on the same code was used again.
+      if (run.stoppedEarly === true || run.reused === true) continue
       verify.runs += 1
       if (run.exitCode !== 0) verify.failed += 1
       verify.seconds += (run.durationMs ?? 0) / 1000

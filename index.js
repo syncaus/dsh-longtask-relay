@@ -192,7 +192,7 @@ export function apply(ctx, config) {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
         try {
-          engine.reviewerStopped(session.id, reason)
+          engine.reviewerTurnEnded(session.id, reason)
         } catch (error) {
           engine.warn(`could not record the ended turn of reviewer ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
         }

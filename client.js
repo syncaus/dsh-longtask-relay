@@ -32,7 +32,9 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.14.2'
+    const PLUGIN_VERSION = '1.15.0'
+    /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
+    const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
     const formatCny = nano => `¥${(nano / 1e9).toFixed(2)}`
 
@@ -254,7 +256,7 @@ window.__ModuleLoader__.load({
       confirm: '确认',
       status_reviewing: '评审中',
       status_awaiting_acceptance: '待验收',
-      paused_review_failed: '评审会话未能启动',
+      paused_review_failed: '评审没能完成',
       tamperTitle: '真理源在插件之外被改动',
       tamperNote: '下列封存文件被直接改过（模型的文件工具或手工编辑）。这条链已停住，你裁决之前任何写入都会被拒绝。恢复：把封存版本写回磁盘；采纳：把磁盘上的内容当作新的封存版本，需要写明理由。',
       tamperSealed: '封存版本',
@@ -834,7 +836,7 @@ window.__ModuleLoader__.load({
       confirm: 'Confirm',
       status_reviewing: 'In review',
       status_awaiting_acceptance: 'Awaiting acceptance',
-      paused_review_failed: 'Review session failed to start',
+      paused_review_failed: 'Review did not finish',
       tamperTitle: 'Truth source changed outside the plugin',
       tamperNote: 'These sealed files were edited directly (a model file tool or a hand edit). The chain stands still and every write is refused until you decide. Restore writes the sealed copy back; adopt makes the file on disk the new sealed copy and needs a reason.',
       tamperSealed: 'Sealed copy',
@@ -1977,6 +1979,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAwaiting": "待验收",
           "rpAwaitingSentence": "独立评审与最终复验已通过，等你确认完成",
           "rpAwaitingSentenceSkipped": "交付已通过验证，等你确认完成",
+          "rpAwaitingSentenceLimit": "评审打回了 {n} 轮，到了上限，不再评审；最后一轮之后改的代码没有评审过，等你确认完成",
           "rpReviewing": "评审中",
           "rpReviewingSentence": "独立评审第 {n} 轮进行中；通过后会再跑一遍全部验证",
           "rpReviewingFinal": "独立评审通过，正在最终复验",
@@ -2069,6 +2072,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAcceptWhy": "共 {n} 项功能。确认前请核对验收证据、部分验证说明与仍然存在的风险。",
           "rpAcceptSummary": "独立评审已通过，等你验收",
           "rpAcceptSummarySkipped": "交付已通过验证，等你验收",
+          "rpAcceptSummaryLimit": "评审打回了 {n} 轮，到了上限，不再评审；最后一轮之后改的代码没有评审过，等你验收",
           "rpOpenAcceptance": "查看并验收",
           "rpAcceptFoot": "确认或驳回都在验收页完成",
           "rpStatFeatures": "{done} / {total} 功能通过",
@@ -2089,6 +2093,13 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReviewFailedQuestion": "独立评审没有给出结论，要重新评审吗？",
           "rpReviewFailedSummary": "独立评审没有给出结论",
           "rpReviewFailedShort": "评审失败",
+          "rpReviewEndDone": "评审结束，等你验收",
+          "rpReviewEndSkipped": "这次交付没有经过独立评审（{why}），等你验收",
+          "rpReviewSkippedDisabledShort": "设置里关着",
+          "rpReviewSkippedUnavailableShort": "评审会话没能打开",
+          "rpReviewFinalVerdict": "最后一轮的结论：",
+          "rpPauseCancelReview": "取消评审并暂停",
+          "rpFinishPaused": "链暂停着，先恢复，或先处理「待办」里让它停下的事",
           "rpReviewFailedMeta": "被取消或没启动成功的评审不计入评审轮数",
           "rpTagHandoffLimit": "交接次数到上限",
           "rpHandoffLimitQuestion": "这条链已交接 {n} 次，到达上限。要提高到多少？",
@@ -2378,6 +2389,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpSessionContext": "上下文占用",
           "rpSessionPeak": "峰值",
           "rpSessionCompactions": "压缩次数",
+          "rpSessionDuration": "存活时长",
           "rpSessionRetire": "退役原因",
           "rpSessionNotRetired": "—",
           "rpAudit_approval_decided_by_head": "链头裁定审批",
@@ -2476,6 +2488,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_review_carry_dropped": "终审沿用结论失效",
           "rpAudit_review_conclude_failed": "评审结论写入失败",
           "rpAudit_review_failed": "评审失败",
+          "rpAudit_review_nudged": "催评审交结论",
           "rpAudit_review_main_submitted": "主评审已提交",
           "rpAudit_review_part_started": "分项评审开始",
           "rpAudit_review_part_submitted": "分项评审已提交",
@@ -2614,6 +2627,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAwaiting": "Awaiting acceptance",
           "rpAwaitingSentence": "Independent review and final run passed — confirm to finish",
           "rpAwaitingSentenceSkipped": "Delivery passed verification — confirm to finish",
+          "rpAwaitingSentenceLimit": "The review sent it back {n} rounds and reached the limit; changes after the last round were not reviewed — confirm to finish",
           "rpReviewing": "Reviewing",
           "rpReviewingSentence": "Independent review round {n} is running; all checks run again afterwards",
           "rpReviewingFinal": "Review passed — running the final verification",
@@ -2705,6 +2719,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAcceptWhy": "{n} features in total. Check the evidence, partial-coverage notes and remaining risks before confirming.",
           "rpAcceptSummary": "Independent review passed — awaiting your acceptance",
           "rpAcceptSummarySkipped": "Delivery passed verification — awaiting your acceptance",
+          "rpAcceptSummaryLimit": "The review sent it back {n} rounds and reached the limit; changes after the last round were not reviewed — awaiting your acceptance",
           "rpOpenAcceptance": "Review and accept",
           "rpAcceptFoot": "Accepting or rejecting happens on the acceptance tab",
           "rpStatFeatures": "{done} / {total} features passed",
@@ -2725,6 +2740,13 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReviewFailedQuestion": "The independent review gave no verdict. Run it again?",
           "rpReviewFailedSummary": "Independent review gave no verdict",
           "rpReviewFailedShort": "Review failed",
+          "rpReviewEndDone": "Review finished — awaiting your acceptance",
+          "rpReviewEndSkipped": "This delivery had no independent review ({why}) — awaiting your acceptance",
+          "rpReviewSkippedDisabledShort": "turned off in settings",
+          "rpReviewSkippedUnavailableShort": "the review session could not be opened",
+          "rpReviewFinalVerdict": "Verdict of the last round: ",
+          "rpPauseCancelReview": "Cancel review and pause",
+          "rpFinishPaused": "The chain is paused: resume it, or clear what stopped it in To-dos first",
           "rpReviewFailedMeta": "Cancelled or unstarted reviews do not count toward the round cap",
           "rpTagHandoffLimit": "Handoff cap reached",
           "rpHandoffLimitQuestion": "The chain has handed off {n} times and reached the cap. Raise it to how many?",
@@ -3010,6 +3032,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpSessionContext": "Context used",
           "rpSessionPeak": "Peak",
           "rpSessionCompactions": "Compactions",
+          "rpSessionDuration": "Lifetime",
           "rpSessionRetire": "Retire reason",
           "rpSessionNotRetired": "—",
           "rpAudit_approval_decided_by_head": "Head decided approval",
@@ -3108,6 +3131,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_review_carry_dropped": "Final-review carry dropped",
           "rpAudit_review_conclude_failed": "Review conclusion write failed",
           "rpAudit_review_failed": "Review failed",
+          "rpAudit_review_nudged": "Review nudged for a verdict",
           "rpAudit_review_main_submitted": "Main review submitted",
           "rpAudit_review_part_started": "Review part started",
           "rpAudit_review_part_submitted": "Review part submitted",
@@ -3205,38 +3229,51 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 
 
 .rp-app {
-  /* Dark workbench matched to the DSH dark shell: near-black page, layered charcoal surfaces,
-     bright blue accent for text/bars and a deeper blue fill for primary buttons with white labels. */
+  /* Dark palette mirrors DSH's own dark theme: neutral charcoal surfaces and translucent
+     borders, near-white primary actions with dark ink, blue kept as a foreground accent,
+     and state fills tinted from their own foreground (same recipe as DSH Tag tokens). */
   color-scheme: dark;
-  --bg: #131316;
-  --rail: #1a1a1d;
-  --surface: #202024;
-  --surface-2: #28282d;
-  --surface-3: #303037;
-  --border: #34343b;
-  --border-2: #464650;
-  --text: #ececf2;
-  --text-2: #b3b3be;
-  --text-3: #82828e;
-  --accent: #8fb2ff;
-  --accent-hover: #adc8ff;
-  --accent-strong: #3f6fe8;
-  --accent-strong-hover: #5a85fa;
-  --accent-soft: #1d2a46;
-  --accent-border: #324a7c;
-  --green: #48c79a;
-  --green-soft: #153328;
-  --green-border: #275845;
-  --amber: #efb255;
-  --amber-soft: #382b15;
-  --amber-border: #5a451c;
-  --red: #f07c7c;
-  --red-soft: #3a1f22;
-  --red-border: #5e2e33;
-  --violet: #b09cff;
-  --violet-soft: #292342;
+  /* DSH dark neutrals: bluish-950 / 900 / 875 / 850 / 800 */
+  --bg: #151517;
+  --rail: #1b1b1c;
+  --surface: #232324;
+  --surface-2: #2c2c2e;
+  --surface-3: #353638;
+  /* DSH dark borders: border-l2 / border-l4 (white at low alpha) */
+  --border: rgba(255, 255, 255, .12);
+  --border-2: rgba(255, 255, 255, .2);
+  /* DSH dark labels: bluish-50 / 300 / 400 */
+  --text: #f9fafb;
+  --text-2: #cfd3d6;
+  --text-3: #adb2b8;
+  /* DSH dark accent: deepseek-400; primary actions use brand-primary bluish-50 with dark ink. */
+  --accent: #7aaaff;
+  --accent-hover: #b7c8fe;
+  --accent-strong: #f9fafb;
+  --accent-strong-hover: #ebeef2;
+  --on-primary: #0f1115;
+  --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 30%, transparent);
+  /* DSH dark states: green-500, amber-500, red-400, violet-400. Red text is lifted from
+     red-400 (#f25a5a) to keep 4.5:1 on its own 10% tint over the surface. */
+  --green: #22c55e;
+  --green-strong: #22c55e;
+  --green-strong-hover: #4ed17e;
+  --green-soft: color-mix(in srgb, var(--green-strong) 10%, transparent);
+  --green-border: color-mix(in srgb, var(--green-strong) 30%, transparent);
+  --amber: #f59e0b;
+  --amber-soft: color-mix(in srgb, var(--amber) 12%, transparent);
+  --amber-border: color-mix(in srgb, var(--amber) 30%, transparent);
+  --red: #ff7676;
+  --red-strong: #f25a5a;
+  --red-strong-hover: #f76c6c;
+  --red-soft: color-mix(in srgb, var(--red-strong) 10%, transparent);
+  --red-border: color-mix(in srgb, var(--red-strong) 30%, transparent);
+  --violet: #a78bfa;
+  --violet-soft: color-mix(in srgb, var(--violet) 10%, transparent);
+  --violet-border: color-mix(in srgb, var(--violet) 30%, transparent);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, .35);
-  --shadow-md: 0 16px 44px rgba(0, 0, 0, .55);
+  --shadow-md: 0 18px 48px rgba(0, 0, 0, .55);
   --radius: 12px;
   --font: var(--dsw-font-family, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif);
   --mono: var(--dsw-font-family-mono, "Cascadia Code", "JetBrains Mono", Consolas, monospace);
@@ -3245,20 +3282,21 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
   --dsw-alias-bg-base: var(--bg);
   --dsw-alias-bg-layer-1: var(--surface);
   --dsw-alias-bg-layer-2: var(--surface-2);
+  --dsw-alias-bg-layer-3: var(--surface-3);
   --dsw-alias-bg-elevated: var(--surface-2);
   --dsw-alias-label-primary: var(--text);
   --dsw-alias-label-secondary: var(--text-2);
   --dsw-alias-label-tertiary: var(--text-3);
-  --dsw-alias-label-primary-foreground: #ffffff;
-  --dsw-alias-border-l1: var(--border);
+  --dsw-alias-label-primary-foreground: var(--on-primary);
+  --dsw-alias-border-l1: rgba(255, 255, 255, .06);
   --dsw-alias-border-l2: var(--border);
-  --dsw-alias-border-l3: var(--border-2);
+  --dsw-alias-border-l3: rgba(255, 255, 255, .16);
   --dsw-alias-border-l4: var(--border-2);
-  --dsw-alias-brand-primary: var(--accent);
+  --dsw-alias-brand-primary: var(--text);
   --dsw-alias-state-success-primary: var(--green);
   --dsw-alias-state-warn-primary: var(--amber);
   --dsw-alias-state-error-primary: var(--red);
-  --dsw-alias-state-business-primary: var(--accent-strong);
+  --dsw-alias-state-business-primary: var(--accent);
   --dsw-alias-button-primary-fill: var(--accent-strong);
   --dsw-alias-button-primary-hover: var(--accent-strong-hover);
   --dsw-alias-interactive-bg-hover: var(--surface-3);
@@ -3275,7 +3313,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 }
 .rp-rail-head { display: flex; align-items: center; gap: 10px; padding: 20px 20px 14px; }
 .rp-brand-mark {
-  width: 28px; height: 28px; border-radius: 8px; background: var(--accent-strong); color: #fff;
+  width: 28px; height: 28px; border-radius: 8px; background: var(--accent-strong); color: var(--on-primary);
   display: grid; place-items: center; flex: none;
   box-shadow: 0 2px 8px rgba(0, 0, 0, .35);
 }
@@ -3296,7 +3334,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 .rp-nav-item.rp-active .rp-ico { color: var(--accent); }
 .rp-nav-count {
   margin-left: auto; min-width: 21px; padding: 1px 7px; text-align: center;
-  background: var(--amber); color: #241708; font-size: 11.5px; font-weight: 650;
+  background: var(--amber); color: var(--on-primary); font-size: 11.5px; font-weight: 650;
   border-radius: 999px; line-height: 1.5; font-variant-numeric: tabular-nums;
 }
 .rp-nav-count.rp-zero { background: var(--surface-3); color: var(--text-3); }
@@ -3424,18 +3462,18 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
 
 .rp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid transparent; border-radius: 8px; padding: 7px 13px; font-size: 13px; font-weight: 600; line-height: 1.35; white-space: nowrap; transition: background .15s, border-color .15s, box-shadow .15s, color .15s; }
 .rp-btn:focus-visible, .rp-link-btn:focus-visible, .rp-icon-btn:focus-visible, .rp-chain-item:focus-visible, .rp-nav-item:focus-visible, .rp-tab:focus-visible, .rp-filter-chip:focus-visible, .rp-frow:focus-visible, .rp-rail-foot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.rp-btn-primary { background: var(--accent-strong); color: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }
+.rp-btn-primary { background: var(--accent-strong); color: var(--on-primary); box-shadow: 0 1px 2px rgba(0, 0, 0, .35); }
 .rp-btn-primary:hover { background: var(--accent-strong-hover); }
 .rp-btn-secondary { background: var(--surface); border-color: var(--border-2); color: var(--text); }
 .rp-btn-secondary:hover { background: var(--surface-2); border-color: var(--border-2); }
 .rp-btn-ghost { background: transparent; color: var(--text-2); padding: 6px 8px; font-weight: 550; }
 .rp-btn-ghost:hover { background: var(--surface-3); color: var(--text); }
-.rp-btn-success { background: #1f9b72; color: #fff; }
-.rp-btn-success:hover { background: #27ad82; }
+.rp-btn-success { background: var(--green-strong); color: var(--on-primary); }
+.rp-btn-success:hover { background: var(--green-strong-hover); }
 .rp-btn-danger-outline { background: var(--surface); border-color: var(--red-border); color: var(--red); }
 .rp-btn-danger-outline:hover { background: var(--red-soft); }
-.rp-btn-danger { background: #c85257; color: #fff; }
-.rp-btn-danger:hover { background: #da656a; }
+.rp-btn-danger { background: var(--red-strong); color: var(--on-primary); }
+.rp-btn-danger:hover { background: var(--red-strong-hover); }
 .rp-btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 7px; }
 .rp-btn:disabled { opacity: .65; cursor: default; }
 .rp-link-btn { background: none; border: none; padding: 0; margin: 0; font-size: 12.5px; font-weight: 550; color: var(--accent); }
@@ -3559,12 +3597,14 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-plan-preflight { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; margin-bottom: 14px; font-size: 12.5px; line-height: 1.6; color: var(--amber); background: var(--amber-soft); border: 1px solid var(--amber-border); border-radius: 9px; }
 .rp-plan-preflight .rp-ico { margin-top: 2px; }
 .rp-plan-preflight.rp-ok { color: var(--green); background: var(--green-soft); border-color: var(--green-border); }
-.rp-group-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.rp-group-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; margin-bottom: 12px; }
 .rp-group-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); padding: 14px 14px 10px; display: flex; flex-direction: column; min-width: 0; }
 .rp-group-card.rp-waiting { border-color: var(--amber-border); background: var(--amber-soft); }
 .rp-gc-head { display: flex; align-items: center; gap: 7px; }
 .rp-gc-id { font-family: var(--mono); font-size: 11px; font-weight: 650; color: var(--text-2); background: var(--surface-3); border-radius: 5px; padding: 1px 5px; }
-.rp-gc-title { font-size: 13.5px; font-weight: 650; line-height: 1.45; min-width: 0; }
+.rp-gc-title { font-size: 13.5px; font-weight: 650; line-height: 1.45; min-width: 0; margin-top: 8px; overflow-wrap: anywhere; color: var(--text); }
+.rp-gc-head .rp-gc-title { margin-top: 0; flex: 1; }
+.rp-gc-head > .rp-pill { margin-left: auto; flex: 0 1 auto; min-width: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rp-gc-state { margin-left: auto; flex: none; font-size: 11px; font-weight: 600; color: var(--amber); background: var(--amber-soft); border-radius: 5px; padding: 0 6px; line-height: 1.7; white-space: nowrap; }
 .rp-gc-iso { margin-top: 10px; }
 .rp-iso-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); padding: 2px; gap: 1px; }
@@ -3783,7 +3823,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-session-role { font-size: 13px; font-weight: 650; color: var(--text); }
 .rp-session-id { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
 .rp-session-open { margin-left: auto; }
-.rp-session-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px 14px; margin-top: 10px; }
+.rp-session-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 14px; margin-top: 10px; }
 .rp-session-stat { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .rp-session-stat-k { font-size: 11px; color: var(--text-3); }
 .rp-session-stat-v { font-size: 12.5px; color: var(--text-2); line-height: 1.5; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
@@ -3894,12 +3934,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-set-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
 .rp-switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: none; }
 .rp-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
-.rp-switch span { position: absolute; inset: 0; background: var(--border-2); border-radius: 999px; transition: background .15s; cursor: pointer; }
-.rp-switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: var(--surface); border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: transform .15s; }
-.rp-switch input:checked + span { background: var(--accent); }
-.rp-switch input:checked + span::after { transform: translateX(14px); }
+.rp-switch span { position: absolute; inset: 0; background: rgba(255, 255, 255, .16); border-radius: 999px; transition: background .15s; cursor: pointer; }
+.rp-switch span::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; background: var(--text-3); border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,.35); transition: transform .15s; }
+.rp-switch input:checked + span { background: var(--accent-strong); box-shadow: none; }
+.rp-switch input:checked + span::after { transform: translateX(14px); background: var(--on-primary); }
 .rp-num-input { width: 76px; border: 1px solid var(--border-2); border-radius: 7px; padding: 5px 8px; text-align: right; font-size: 13px; background: var(--surface); font-variant-numeric: tabular-nums; }
-.rp-num-input:focus, .rp-text-input:focus, .rp-search-box:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 233, .12); }
+.rp-num-input:focus, .rp-text-input:focus, .rp-search-box:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .rp-unit { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .rp-text-input { width: 210px; border: 1px solid var(--border-2); border-radius: 7px; padding: 5px 9px; font-size: 12.5px; background: var(--surface); }
 .rp-secret-value { font-size: 12px; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
@@ -3928,10 +3968,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-modal-field { margin-bottom: 14px; }
 .rp-modal-field label { display: block; font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 5px; }
 .rp-textarea { width: 100%; min-height: 86px; resize: vertical; border: 1px solid var(--border-2); border-radius: 9px; padding: 9px 11px; font-size: 13px; line-height: 1.6; background: var(--surface); }
-.rp-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(47, 107, 233, .12); }
+.rp-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .rp-modal-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .rp-modal-error { margin: -6px 0 10px; font-size: 12px; color: var(--red); }
-.rp-toast { position: absolute; z-index: 80; left: 50%; bottom: 26px; transform: translateX(-50%); background: #0f1014; color: #fff; font-size: 12.5px; line-height: 1.5; padding: 8px 14px; border-radius: 9px; box-shadow: 0 8px 28px rgba(0,0,0,.45); max-width: 80vw; }
+.rp-toast { position: absolute; z-index: 80; left: 50%; bottom: 26px; transform: translateX(-50%); background: #43454a; color: #fff; font-size: 12.5px; line-height: 1.5; padding: 8px 14px; border: 1px solid var(--border-2); border-radius: 9px; box-shadow: 0 8px 28px rgba(0,0,0,.45); max-width: 80vw; }
 
 /* toast-free helper */
 .rp-spacer { flex: 1; }
@@ -3957,7 +3997,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
   .rp-page { padding: 22px 18px 56px; }
   .rp-now-grid { flex-direction: column; gap: 16px; }
   .rp-now-side { width: 100%; padding-left: 0; padding-top: 14px; border-left: none; border-top: 1px solid var(--border); }
-  .rp-group-grid { grid-template-columns: 1fr; }
   .rp-plan-head { flex-direction: column; }
   .rp-fcoverage { width: 96px; }
   .rp-fowner { display: none; }
@@ -5677,7 +5716,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               ? null
               : h('div', { className: 'relay-text is-warn' }, `${t('acceptedRestsTitle')} ${acceptedRests.map(feature => `${feature.id} ${feature.title ?? ''}（${feature.coverage}，${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('acceptedByHuman')}）${feature.rest && typeof feature.rest === 'object' ? `${feature.rest.what} → ${feature.rest.kind === 'feature' ? `${t('featuresLabel')} ${feature.rest.ref}` : feature.rest.ref}` : t('restMissing')}`).join('；')}`),
             typeof review?.summary === 'string' && review.summary.length > 0
-              ? h('div', { className: 'relay-feature-line' }, h('span', {}, review.summary))
+              ? h('div', { className: 'relay-feature-line' }, h('span', {}, `${review.limitReached === true ? t('rpReviewFinalVerdict') : ''}${review.summary}`))
               : null,
             awaiting && openProblems.length > 0
               ? h('div', { className: 'relay-text is-warn' }, `${t('openProblemsTitle')} ${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)
@@ -5904,9 +5943,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('div', { className: 'rp-group-grid' }, groups.map((group, index) => h('div', { key: group.id, className: `rp-group-card${waiting.has(index) ? ' rp-waiting' : ''}` },
               h('div', { className: 'rp-gc-head' },
                 h('span', { className: 'rp-gc-id' }, group.id ?? `G${index + 1}`),
-                h('span', { className: 'rp-gc-title' }, group.title),
                 waiting.has(index) ? h('span', { className: 'rp-gc-state' }, t('rpWaiting')) : null,
               ),
+              h('div', { className: 'rp-gc-title' }, group.title),
               h('div', { className: 'rp-gc-iso' },
                 h('div', { className: 'rp-iso-toggle', role: 'group', 'aria-label': t('launchTitle') },
                   ['shared', 'worktree'].map(mode => h('button', {
@@ -5953,13 +5992,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               return h('div', { key: result.id, className: `rp-group-card${result.waiting === true ? ' rp-waiting' : ''}` },
                 h('div', { className: 'rp-gc-head' },
                   h('span', { className: 'rp-gc-id' }, result.id),
-                  h('span', { className: 'rp-gc-title' }, group?.title ?? result.id),
                   result.waiting === true
                     ? rpPill(t('rpWaiting'), 'amber')
                     : result.launched === true
                       ? rpPill(shortId(result.sessionId ?? '') || t('rpSessionRunning'), 'blue')
                       : rpPill(String(result.reason ?? t('rpFailed')), 'red'),
                 ),
+                h('div', { className: 'rp-gc-title' }, group?.title ?? result.id),
                 h('div', { className: 'rp-gc-iso' },
                   h('span', { className: 'rp-hint' }, worktree ? t('launchWorktreeNote') : t('launchSharedNote')),
                   merged ? rpPill(t('mergedLabel'), 'green') : null,
@@ -5982,19 +6021,21 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('span', { className: 'rp-gf-title' }, feature?.title ?? ''),
                     feature?.passes === true ? rpIcon('check', 'sm') : null)
                 })),
-                h('div', { className: 'rp-card-foot' },
-                  h('div', { className: 'rp-card-actions' },
-                  worktree && result.launched === true && !merged && typeof onAct === 'function'
-                    ? h(RpConfirmButton, { label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true, onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } })
-                    : null,
-                  result.launched === false && result.waiting !== true && !taken && typeof onAct === 'function'
-                    ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup'))
-                    : null,
-                  worktree && result.launched === true && !merged && typeof onAct === 'function'
-                    ? h(CandidateControl, { chain, result, onAct, busy })
-                    : null,
-                  ),
-                ),
+                (() => {
+                  const actions = []
+                  if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
+                    actions.push(h(RpConfirmButton, { key: 'merge', label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true, onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } }))
+                  }
+                  if (result.launched === false && result.waiting !== true && !taken && typeof onAct === 'function') {
+                    actions.push(h('button', { key: 'relaunch', type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup')))
+                  }
+                  if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
+                    actions.push(h(CandidateControl, { key: 'candidate', chain, result, onAct, busy }))
+                  }
+                  return actions.length === 0
+                    ? null
+                    : h('div', { className: 'rp-card-foot' }, h('div', { className: 'rp-card-actions' }, actions))
+                })(),
               )
             }),
           )
@@ -6086,7 +6127,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 className: 'relay-finish',
                 onSubmit: (event) => {
                   event.preventDefault()
-                  if (words.trim().length > 0) void onAct('relay/sayToSession', { chainId, sessionId: owner, text: words.trim(), seen: JSON.stringify(blocker), target })
+                  if (words.trim().length > 0) void onAct('relay/sayToSession', { chainId, sessionId: owner, text: words.trim(), seen: blockerSeen(blocker), target })
                 },
               },
                 h('input', {
@@ -6108,7 +6149,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 className: `relay-btn is-small${index === recIndex ? ' is-primary' : ''}`,
                 disabled: busy,
                 title: index === recIndex ? `${t('recommended')}: ${recommend.why ?? ''}` : undefined,
-                onClick: () => { void onAct('relay/answerBlocker', { chainId, sessionId: owner, choice: index }) },
+                onClick: () => { void onAct('relay/answerBlocker', { chainId, sessionId: owner, choice: index, seen: blockerSeen(blocker) }) },
               }, `${t('answerOption')} ${index + 1}: ${optionLabel(option)}${index === recIndex ? `（${t('recommended')}）` : ''}`))),
               recommend !== null ? h('div', { className: 'relay-text' }, `${t('recommended')}：${recommend.why ?? ''}`) : null,
             )
@@ -6117,7 +6158,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             className: 'relay-finish',
             onSubmit: (event) => {
               event.preventDefault()
-              void onAct('relay/clearBlocker', { chainId, ...(owner === null ? {} : { sessionId: owner }), note: note.trim() })
+              void onAct('relay/clearBlocker', { chainId, ...(owner === null ? {} : { sessionId: owner }), seen: blockerSeen(blocker), note: note.trim() })
             },
           },
             owner === null
@@ -7786,6 +7827,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.6v-2.6h-2z' }]],
           clock: [['circle', { cx: 8, cy: 8, r: 5.8 }], ['path', { d: 'M8 4.8V8l2.2 1.4' }]],
           doc: [['path', { d: 'M4 2.5h5.2L12 5.3v8.2H4z' }], ['path', { d: 'M9 2.5v3h3' }]],
+          chart: [['path', { d: 'M3.2 13V9.4M8 13V6.4M12.8 13V3.4' }]],
+          history: [['path', { d: 'M2.8 8.2a5.3 5.3 0 1 0 1.6-3.8L2.8 5.9' }], ['path', { d: 'M2.8 2.7v3.2h3.2' }], ['path', { d: 'M8 5.2v2.9l1.9 1.1' }]],
+          clipboard: [['path', { d: 'M5.4 3.2H4.2a1 1 0 0 0-1 1v8.6a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V4.2a1 1 0 0 0-1-1h-1.2' }], ['rect', { x: 5.4, y: 1.9, width: 5.2, height: 2.6, rx: 1 }], ['path', { d: 'M5.6 7.4h5.6M5.6 10.2h3.8' }]],
+          fileText: [['path', { d: 'M4 2.5h5.2L12 5.3v8.2H4z' }], ['path', { d: 'M9 2.5v3h3' }], ['path', { d: 'M6 8.4h4M6 10.8h2.8' }]],
+          flag: [['path', { d: 'M4 13.4V2.6' }], ['path', { d: 'M4 3.4l7.8 2.5L4 8.4z' }]],
+          shield: [['path', { d: 'M8 2.2l4.6 1.7v3.5c0 3-1.8 5.2-4.6 6.4-2.8-1.2-4.6-3.4-4.6-6.4V3.9z' }], ['path', { d: 'M5.8 7.9l1.5 1.5 3-3' }]],
+          log: [['path', { d: 'M6 4.1h7M6 8h7M6 11.9h7' }], ['circle', { cx: 3.1, cy: 4.1, r: 1, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 3.1, cy: 8, r: 1, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 3.1, cy: 11.9, r: 1, fill: 'currentColor', stroke: 'none' }]],
           circle: [['circle', { cx: 8, cy: 8, r: 5.4 }]],
           handoff: [['path', { d: 'M2.5 5.5h9l-2.3-2.3M13.5 10.5h-9l2.3 2.3' }]],
           limit: [['path', { d: 'M3.2 10.8l4.8-5.8 4.8 5.8' }], ['path', { d: 'M3 13h10' }]],
@@ -7835,6 +7883,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           && typeof feature.coverage === 'string' && feature.coverage !== 'full'
           && !coverageAccepted(feature)
 
+        /** GitHub #124 5.1: what brought a delivery to the person: a review that let it through, or no review of the code as it is now. */
+        function rpReviewEndText(review) {
+          if (review?.limitReached === true) return t('rpAcceptSummaryLimit').replace('{n}', String(review.failedRounds ?? review.round ?? '?'))
+          if (review?.skipped != null) return t('rpReviewEndSkipped').replace('{why}', t(review.skipped === 'disabled' ? 'rpReviewSkippedDisabledShort' : 'rpReviewSkippedUnavailableShort'))
+          return t('rpReviewEndDone')
+        }
+
         /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
         function rpChainStatus(chain, detail, chainItems) {
           const pendingAct = chainItems.filter(item => item.tier === 'act')
@@ -7870,7 +7925,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           if (chain.status === 'awaiting_acceptance') {
             const skipped = chain.review?.skipped !== undefined || (chain.review?.outcome !== undefined && chain.review?.outcome !== 'passed' && chain.review?.outcome !== 'uncovered')
-            return { ...base, label: t('rpAwaiting'), pill: 'act', barCls: 'done', sentence: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence'), canPause: false }
+            const sentence = chain.review?.limitReached === true
+              ? t('rpAwaitingSentenceLimit').replace('{n}', String(chain.review.failedRounds ?? chain.review.round ?? '?'))
+              : skipped ? t('rpAwaitingSentenceSkipped') : t('rpAwaitingSentence')
+            return { ...base, label: t('rpAwaiting'), pill: 'act', barCls: 'done', sentence, railChip: t('rpAwaiting'), railChipCls: 'accept', railSub: sentence, canPause: false }
           }
           if (chain.status === 'reviewing') {
             const review = chain.review ?? null
@@ -8001,13 +8059,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             } else if (chain.blocker != null) {
               const blocker = chain.blocker
               const goalOwned = typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
-              push('act', 'blocker', { priority: 0, summary: blocker.action || label('blocker', blocker.kind), blocker, goalOwned })
+              // GitHub #124 5.9: a head's blocker that waits on a session asks nothing of the person while the chain goes on;
+              // a planning chain is the exception (its plan is not launched past it) and shows it here.
+              const modelsOwn = blocker.kind !== 'external' && blocker.who !== 'human' && typeof blocker.userWords !== 'string'
+                && !(Array.isArray(blocker.options) && blocker.options.length >= 2) && chain.status !== 'planning' && !(chain.status === 'paused' && chain.pausedBy === 'blocked')
+              if (!modelsOwn) push('act', 'blocker', { priority: 0, summary: blocker.action || label('blocker', blocker.kind), blocker, goalOwned })
             }
             if (chain.launchPending === true) {
               push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
             }
             if (chain.status === 'awaiting_acceptance') {
-              push('accept', 'accept', { summary: chain.review?.skipped !== undefined ? t('rpAcceptSummarySkipped') : t('rpAcceptSummary') })
+              push('accept', 'accept', { summary: rpReviewEndText(chain.review) })
             }
             if (detail !== null) {
               const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
@@ -8711,7 +8773,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-btn { transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .18s ease, transform .14s ease; }
 .rp-btn:not(.rp-btn-ghost):hover:not(:disabled) { transform: translateY(-1px); }
 .rp-btn:not(.rp-btn-ghost):hover:not(:disabled) { box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
-.rp-btn-primary:hover:not(:disabled) { box-shadow: 0 5px 14px color-mix(in srgb, var(--accent-strong) 45%, transparent); }
+.rp-btn-primary:hover:not(:disabled) { box-shadow: 0 5px 14px rgba(0, 0, 0, .4); }
 .rp-btn:active:not(:disabled) { transform: translateY(0) scale(.97); }
 .rp-link-btn { transition: color .15s ease, opacity .15s ease; }
 .rp-link-btn:active { opacity: .6; }
@@ -9733,7 +9795,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   [t('rpSessionGoal'), goalText],
                   [t('rpSessionContext'), loaded ? `${pct(session.pressureRatio)}%${usage}` : label('state', 'unloaded')],
                   [t('rpSessionPeak'), `${pct(session.peakRatio)}%`],
-                  [t('rpSessionCompactions'), `${session.compactions ?? 0}${lasted.length > 0 ? ` · ${lasted}` : ''}`],
+                  [t('rpSessionCompactions'), String(session.compactions ?? 0)],
+                  [t('rpSessionDuration'), lasted.length > 0 ? lasted : '—'],
                   [t('rpSessionRetire'), retireText],
                 ]
                 return h('div', { key: session.sessionId, className: `rp-session-card${state === 'running' ? ' rp-session-running' : state === 'idle' ? ' rp-session-idle' : ''}` },
@@ -9812,18 +9875,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           const groups = [
             { id: 'progress', label: t('rpRecGroupProgress'), entries: [
-              { id: 'progress', icon: 'doc', label: t('rpRecProgress') },
-              { id: 'handoff', icon: 'doc', label: t('rpRecHandoff') },
-              { id: 'history', icon: 'doc', label: t('rpRecHistory') },
+              { id: 'progress', icon: 'chart', label: t('rpRecProgress') },
+              { id: 'handoff', icon: 'handoff', label: t('rpRecHandoff') },
+              { id: 'history', icon: 'history', label: t('rpRecHistory') },
             ] },
             { id: 'plan', label: t('rpRecGroupPlan'), entries: [
-              { id: 'plan', icon: 'doc', label: t('rpRecPlan') },
-              ...(detail.mode === 'cluster' ? [{ id: 'spec', icon: 'doc', label: t('rpRecSpec') }] : []),
-              { id: 'decisions', icon: 'doc', label: t('rpRecDecisions') },
-              { id: 'traps', icon: 'doc', label: t('rpRecTraps') },
-              { id: 'rulings', icon: 'sliders', label: t('rpRecRulings') },
+              { id: 'plan', icon: 'clipboard', label: t('rpRecPlan') },
+              ...(detail.mode === 'cluster' ? [{ id: 'spec', icon: 'fileText', label: t('rpRecSpec') }] : []),
+              { id: 'decisions', icon: 'flag', label: t('rpRecDecisions') },
+              { id: 'traps', icon: 'alert', label: t('rpRecTraps') },
+              { id: 'rulings', icon: 'shield', label: t('rpRecRulings') },
             ] },
-            { id: 'audit', label: t('rpRecGroupAudit'), entries: [{ id: 'audit', icon: 'clock', label: t('rpRecAudit') }] },
+            { id: 'audit', label: t('rpRecGroupAudit'), entries: [{ id: 'audit', icon: 'log', label: t('rpRecAudit') }] },
             { id: 'sessions', label: t('rpRecGroupSessions'), entries: [{ id: 'sessions', icon: 'chat', label: t('rpRecSessions') }] },
           ]
           let content = null
@@ -10062,7 +10125,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
               title: chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined,
               onClick: () => { void ctx.act('relay/setPaused', { chainId: chain.chainId, paused: !paused }) },
-            }, rpIcon(paused ? 'play' : 'pause', 'sm'), h('span', {}, paused ? t('resume') : t('pause'))))
+            }, rpIcon(paused ? 'play' : 'pause', 'sm'), h('span', {}, paused ? t('resume') : chain.status === 'reviewing' ? t('rpPauseCancelReview') : t('pause'))))
           }
           if (chain.currentSessionId && chain.status !== 'done') {
             controls.push(h('button', { key: 'session', type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openSession(chain.currentSessionId) },
@@ -10286,7 +10349,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             (counts.uncovered ?? 0) > 0 ? h('span', { key: 'uncovered', className: 'rp-pill rp-amber' }, `${t('verdict_uncovered')} ${counts.uncovered}`) : null,
           ]
           const failedNames = [...new Set((Array.isArray(finishProgress?.failed) ? finishProgress.failed : []).flatMap(item => (Array.isArray(item?.features) && item.features.length > 0 ? item.features : [t('rpVerifyFull')])))]
-          const finishable = allPass && pendingCoverage.length === 0 && !doneStatus && !awaiting && !reviewing && !failedStart && !failed && chain.tamper == null
+          // GitHub #124 5.10: a chain paused by a human, a handoff limit or a blocker cannot be finished from here until resumed.
+          const finishBlocked = status === 'paused' && !['session', 'blocked'].includes(chain.pausedBy ?? '')
+          const finishable = allPass && pendingCoverage.length === 0 && !doneStatus && !awaiting && !reviewing && !failedStart && !failed && chain.tamper == null && !finishBlocked
           const editableVerify = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(status)
 
           const gate1State = allPass && pendingCoverage.length === 0 ? 'done' : (failed ? 'fail' : (allPass ? 'doing' : 'doing'))
@@ -10320,11 +10385,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (review.limitReached === true) gate2Desc.push(t('reviewLimit').replace('{n}', String(review.round ?? 0)))
             if (verdicts !== null) gate2Desc.push(h('div', { key: 'verdicts', className: 'rp-pill-row', style: { marginTop: '5px' } }, ...verdicts))
             if (typeof review.summary === 'string' && review.summary.length > 0) {
+              const summaryText = `${review.limitReached === true ? t('rpReviewFinalVerdict') : ''}${review.summary}`
               gate2Desc.push(review.summary.length > 180
                 ? h('details', { key: 'summary', className: 'rp-review-details', style: { marginTop: '5px' } },
                   h('summary', {}, t('rpReviewSummary')),
-                  h('div', { className: 'rp-review-text' }, review.summary))
-                : h('div', { key: 'summary', style: { marginTop: '5px' } }, review.summary))
+                  h('div', { className: 'rp-review-text' }, summaryText))
+                : h('div', { key: 'summary', style: { marginTop: '5px' } }, summaryText))
             }
             if (reviewer !== null) gate2Desc.push(h('div', { key: 'reviewer', style: { marginTop: '5px' } }, rpLink(`${t('rpOpenReviewer')} ${shortId(reviewer.sessionId)} ↗`, () => ctx.openSession(reviewer.sessionId))))
           } else if (!doneStatus && !awaiting) {
@@ -10416,7 +10482,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('div', { className: 'rp-modal-field', style: { marginBottom: '10px' } },
               h('textarea', { className: 'rp-textarea', placeholder: t('rpFinishPlaceholder'), 'aria-label': t('rpFinishPlaceholder'), value: ctx.finishEvidence, onChange: event => ctx.setFinishEvidence(event.target.value) })),
             h('div', { className: 'rp-card-actions' }, rpBtn(t('rpStartFinish'), () => { void ctx.act('relay/finishChain', { chainId: chain.chainId, evidence: String(ctx.finishEvidence ?? '').trim() }) }, 'rp-btn-primary', { disabled: ctx.busy || String(ctx.finishEvidence ?? '').trim().length === 0 })),
-          ) : null
+          ) : (!doneStatus && !awaiting && !reviewing && !failedStart && !failed && chain.tamper == null && allPass && pendingCoverage.length === 0 && finishBlocked)
+            ? h('div', { className: 'rp-card rp-notice rp-amber', style: { marginTop: '12px' } }, rpIcon('info'), h('span', { className: 'rp-grow' }, t('rpFinishPaused')))
+            : null
           const reviewRestart = (reviewing || failedStart)
             ? h('div', { className: 'rp-gate-actions rp-compat', style: { padding: '0 0 10px 32px' } },
               h(ConfirmButton, {
@@ -10492,7 +10560,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             body = h(React.Fragment, null,
               h('ul', { className: 'rp-modal-list' },
                 h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalFeatures').replace('{done}', String(chain?.featuresDone ?? 0)).replace('{total}', String(chain?.featuresTotal ?? features.length)), partial.length > 0 ? `（${t('rpPartialCount').replace('{n}', String(partial.length))}）` : '')),
-                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalReview'), ' ', review === null || review.skipped !== undefined ? t('rpStatNoReview') : t('rpStatReview').replace('{n}', String(review.round ?? '?')))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalReview'), ' ', review === null || review.skipped !== undefined || review.limitReached === true ? rpReviewEndText(review) : t('rpStatReview').replace('{n}', String(review.round ?? '?')))),
                 h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalFinal'))),
               ),
               h('div', { className: 'rp-modal-warn' }, rpIcon('alert', 'sm'), h('span', {}, t('rpAcceptModalWarn'))),
