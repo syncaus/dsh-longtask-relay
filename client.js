@@ -44,9 +44,14 @@ window.__ModuleLoader__.load({
       updateNow: '更新到 v{version}',
       updating: '更新中…',
       updateDone: '已更新，正在重载…',
-      updateManual: '已更新，请到插件页重载一次',
+      updateManual: '已更新（旧提交 {commit}），请到插件页重载一次',
       updateDirty: '工作区有未提交改动，先提交再更新',
       updateFailed: '更新失败',
+      updateFailedWhy: '更新失败：{reason}',
+      updateUpToDate: '已是最新，不用重载',
+      updateRestart: '已拉取新代码（旧提交 {commit}），这个宿主不能热重载，重启 DSH 后生效',
+      updateReloadFailed: '已拉取新代码，但重载失败：{reason}。旧提交是 {commit}；要回退，运行 git -C "{root}" reset --hard {commit}，再到插件页启用一次',
+      updateForeign: '插件放在另一个 git 项目（{root}）里，「更新」不会去拉那个项目。请在插件页重新安装新版本，或把插件目录换成插件自己的 git 克隆',
       updateHint: '从 git 上游拉取最新提交',
       updateBanner: '插件有新版本 v{latest}（当前 v{current}），更新后会自动重载',
       checkingUpdate: '检查更新…',
@@ -627,9 +632,14 @@ window.__ModuleLoader__.load({
       updateNow: 'Update to v{version}',
       updating: 'Updating…',
       updateDone: 'Updated; reloading…',
-      updateManual: 'Updated; reload the plugin from its page once',
+      updateManual: 'Updated (previous commit {commit}); reload the plugin from its page once',
       updateDirty: 'The working tree has uncommitted changes; commit them first',
       updateFailed: 'Update failed',
+      updateFailedWhy: 'Update failed: {reason}',
+      updateUpToDate: 'Already up to date; nothing to reload',
+      updateRestart: 'Pulled the new code (previous commit {commit}); this host cannot reload plugins live, so it applies after DSH restarts',
+      updateReloadFailed: 'Pulled the new code, but the reload failed: {reason}. The previous commit is {commit}; to go back, run git -C "{root}" reset --hard {commit} and enable the plugin once on its page',
+      updateForeign: 'The plugin sits inside another git project ({root}); updating will not pull that project. Reinstall the new version from the plugin page, or make the plugin directory its own git clone',
       updateHint: 'Pull the newest commits from the git upstream',
       updateBanner: 'A newer plugin build is available: v{latest} (current v{current}); updating reloads it',
       checkingUpdate: 'Checking for updates…',
@@ -4159,6 +4169,80 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const messageOf = failure => (failure instanceof Error ? failure.message : String(failure))
 
         /**
+         * M47: the panel's one poller. Every view that keeps data fresh subscribes a job with its period; one timer runs
+         * the jobs that are due, and only while the page is visible: a hidden tab stops it, and showing the tab again runs
+         * every job at once.
+         */
+        const rpPoll = { jobs: new Set(), timer: null, watching: false }
+        const rpVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+        const rpRunJob = (entry) => {
+          entry.ticks = 0
+          try { entry.job() } catch { /* one failing view does not stop the others */ }
+        }
+        function rpPollSync() {
+          const want = rpPoll.jobs.size > 0 && rpVisible()
+          if (want && rpPoll.timer === null) {
+            rpPoll.timer = setInterval(() => {
+              if (!rpVisible()) { rpPollSync(); return }
+              // A job runs every `every` ticks of POLL_MS.
+              for (const entry of rpPoll.jobs) {
+                entry.ticks += 1
+                if (entry.ticks >= entry.every) rpRunJob(entry)
+              }
+            }, POLL_MS)
+          } else if (!want && rpPoll.timer !== null) {
+            clearInterval(rpPoll.timer)
+            rpPoll.timer = null
+          }
+        }
+        /**
+         * Run `job` now and then every `periodMs` while the page is visible.
+         * @returns {() => void} unsubscribe.
+         */
+        function rpSubscribe(job, periodMs = POLL_MS) {
+          if (!rpPoll.watching && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+            rpPoll.watching = true
+            document.addEventListener('visibilitychange', () => {
+              rpPollSync()
+              if (rpVisible()) for (const entry of rpPoll.jobs) rpRunJob(entry)
+            })
+          }
+          const entry = { job, every: Math.max(1, Math.round(periodMs / POLL_MS)), ticks: 0 }
+          rpPoll.jobs.add(entry)
+          if (rpVisible()) rpRunJob(entry)
+          rpPollSync()
+          return () => {
+            rpPoll.jobs.delete(entry)
+            rpPollSync()
+          }
+        }
+
+        /**
+         * M47: read through the one poller's cache. Reads that are the same call share one request while it runs. The
+         * Host's revisioned reads (listChains, chainDetail, sessionView) get the revision of the last answer back: while
+         * nothing changed the Host answers `{ unchanged: true }` without the content, and the caller gets the very
+         * object it had (React keeps the page as it is).
+         */
+        const rpReads = { inflight: new Map(), revisions: new Map() }
+        const RP_REVISIONED = new Set(['relay/listChains', 'relay/chainDetail', 'relay/sessionView'])
+        function rpRead(endpoint, args = {}, { share = true } = {}) {
+          const key = `${endpoint} ${JSON.stringify(args)}`
+          // A read after an action (share false) must not take an answer asked for before the action.
+          const running = share ? rpReads.inflight.get(key) : undefined
+          if (running !== undefined) return running
+          const kept = RP_REVISIONED.has(endpoint) ? rpReads.revisions.get(key) : undefined
+          const read = call(endpoint, kept === undefined ? args : { ...args, since: kept.revision })
+            .then((answer) => {
+              if (kept !== undefined && answer?.unchanged === true && answer.revision === kept.revision) return kept.value
+              if (RP_REVISIONED.has(endpoint) && typeof answer?.revision === 'string') rpReads.revisions.set(key, { revision: answer.revision, value: answer })
+              return answer
+            })
+            .finally(() => { rpReads.inflight.delete(key) })
+          rpReads.inflight.set(key, read)
+          return read
+        }
+
+        /**
          * Open this bundle's page in the Plugins panel.
          * `pluginNavigation` needs the Plugins page mounted, so the fallback
          * only switches to the panel itself.
@@ -4506,15 +4590,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             let cancelled = false
             const load = async () => {
               try {
-                const listed = await call('relay/listChains')
+                const listed = await rpRead('relay/listChains')
                 if (!cancelled && Array.isArray(listed?.chains)) { setChains(listed.chains); setHostInbox(Array.isArray(listed.inbox) ? listed.inbox : []) }
               } catch {
                 /* keep the last known count; the panel shows read errors itself */
               }
             }
-            void load()
-            const timer = setInterval(() => { void load() }, POLL_MS)
-            return () => { cancelled = true; clearInterval(timer) }
+            const stop = rpSubscribe(() => { void load() })
+            return () => { cancelled = true; stop() }
           }, [])
           const count = attentionCountOf(chains, decisions, hostInbox)
           if (count <= 0) return null
@@ -4589,9 +4672,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
             const wake = () => { void load() }
             accountBalanceWaiters.add(wake)
-            void load()
-            const timer = setInterval(() => { void load() }, 60000)
-            return () => { cancelled = true; accountBalanceWaiters.delete(wake); clearInterval(timer) }
+            const stop = rpSubscribe(() => { void load() }, 60000)
+            return () => { cancelled = true; accountBalanceWaiters.delete(wake); stop() }
           }, [active])
           return balance
         }
@@ -5466,7 +5548,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             let live = true
             setRecords(auditCache.get(chainId) ?? null)
             const load = () => {
-              call('relay/chainAudit', { chainId, limit: 100 })
+              rpRead('relay/chainAudit', { chainId, limit: 100 })
                 .then((value) => {
                   if (!live) return
                   const next = Array.isArray(value) ? value : []
@@ -5476,9 +5558,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 })
                 .catch((failure) => { if (live) setError(messageOf(failure)) })
             }
-            load()
-            const timer = setInterval(load, 10_000)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load, 10_000)
+            return () => { live = false; stop() }
           }, [chainId])
           const all = records === null ? [] : records.slice().reverse()
           const isKey = record => auditTone(record.kind) === 'is-key'
@@ -6917,7 +6998,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setView(sessionViewCache.get(sessionId))
             loadThresholds()
             const load = () => {
-              call('relay/sessionView', { sessionId })
+              rpRead('relay/sessionView', { sessionId })
                 .then((value) => {
                   if (!live) return
                   const next = value ?? null
@@ -6927,9 +7008,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 })
                 .catch((failure) => { if (live) setError(messageOf(failure)) })
             }
-            load()
-            const timer = setInterval(load, POLL_MS)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load)
+            return () => { live = false; stop() }
           }, [sessionId])
           return { view, error }
         }
@@ -7275,16 +7355,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             // Two independent reads: a failed check must not hide the bar, it only
             // disables the start button until the next poll.
             const load = () => {
-              call('relay/chainDetail', { chainId: chain.chainId })
+              rpRead('relay/chainDetail', { chainId: chain.chainId })
                 .then((next) => { if (live) setDetail(next ?? null) })
                 .catch(() => { /* the next poll retries */ })
-              call('relay/previewCluster', { chainId: chain.chainId })
+              rpRead('relay/previewCluster', { chainId: chain.chainId })
                 .then((preview) => { if (live) setChecked(preview ?? {}) })
                 .catch(() => { if (live) setChecked({ failed: true }) })
             }
-            load()
-            const timer = setInterval(load, POLL_MS)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load)
+            return () => { live = false; stop() }
           }, [pending, chain?.chainId, outcome])
           useEffect(() => {
             if (!armed) return undefined
@@ -7629,7 +7708,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                       onClick: () => { void runUpdate() },
                     }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
                   )
-                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`))
+                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`, updateNote === null ? null : ` · ${updateNote}`))
               : null,
             body,
           )
@@ -7641,9 +7720,46 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          */
         const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, inbox: null }
 
+        /** L21: why a plugin inside another project's git tree does not update, and how to update it instead. */
+        const rpForeignNote = root => t('updateForeign').replace('{root}', () => root ?? '?')
+
+        /**
+         * M45: pull the upstream commits and reload the plugin with one `setPluginEnabled(id, true)` (the Host reloads
+         * the files of an entry enabled again; a disable first would leave the plugin off when the second call failed).
+         * A reload that does not apply names the commit before the pull and the command that goes back to it.
+         * @returns {Promise<{ note: string, reload: boolean }>} what to tell the person; reload: the page reloads.
+         */
+        async function rpApplyUpdate() {
+          let result
+          try {
+            result = await call('relay/applyUpdate')
+          } catch (failure) {
+            return { note: t('updateFailedWhy').replace('{reason}', () => messageOf(failure)), reload: false }
+          }
+          if (result?.ok !== true) {
+            if (result?.reason === 'dirty') return { note: t('updateDirty'), reload: false }
+            if (result?.reason === 'foreign-repo') return { note: rpForeignNote(result.repoRoot), reload: false }
+            return { note: t('updateFailedWhy').replace('{reason}', () => result?.message ?? result?.reason ?? '?'), reload: false }
+          }
+          if (result.upToDate === true) return { note: t('updateUpToDate'), reload: false }
+          const commit = typeof result.previousCommit === 'string' ? result.previousCommit.slice(0, 12) : '?'
+          const back = (key, reason = '') => t(key).replace('{reason}', () => reason).replaceAll('{commit}', commit).replace('{root}', () => result.repoRoot ?? '.')
+          if (typeof result.entryId !== 'string') return { note: back('updateManual'), reload: false }
+          let change
+          try {
+            change = await call('pluginManager/setPluginEnabled', { id: result.entryId, enabled: true })
+          } catch (failure) {
+            return { note: back('updateReloadFailed', messageOf(failure)), reload: false }
+          }
+          if (change?.application === 'applied') return { note: t('updateDone'), reload: true }
+          if (change?.application === 'restart-required') return { note: back('updateRestart'), reload: false }
+          const why = change?.error === undefined ? String(change?.application ?? '?') : `${change.error.code}${change.error.diagnostic ? ` (${change.error.diagnostic})` : ''}`
+          return { note: back('updateReloadFailed', why), reload: false }
+        }
+
         /**
          * Shared plugin self-update state: checks once per mount, then applies a
-         * fast-forward and toggles the profile entry so the Host reloads it.
+         * fast-forward and reloads the plugin (rpApplyUpdate).
          * @param {boolean} [enabled] - false skips the git check entirely, so a
          *   detail action mounted on other plugins' pages does not fetch.
          */
@@ -7655,7 +7771,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (!enabled) return undefined
             let live = true
             call('relay/checkUpdate')
-              .then((value) => { if (live) setUpdate(value) })
+              .then((value) => {
+                if (!live) return
+                setUpdate(value)
+                if (value?.reason === 'foreign-repo') setNote(rpForeignNote(value.repoRoot))
+              })
               .catch(() => { /* an update check never breaks the panel */ })
             return () => { live = false }
           }, [enabled])
@@ -7663,28 +7783,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setBusy(true)
             setNote(null)
             try {
-              const result = await call('relay/applyUpdate')
-              if (result?.ok !== true) {
-                setNote(result?.reason === 'dirty' ? t('updateDirty') : t('updateFailed'))
-                return
-              }
-              setNote(t('updateDone'))
-              const entryId = result.entryId
-              if (typeof entryId !== 'string') {
-                setNote(t('updateManual'))
-                return
-              }
-              // Toggle the profile entry so the Host loads the pulled code.
-              try {
-                await call('pluginManager/setPluginEnabled', { entryId, enabled: false })
-                await new Promise(resolve => setTimeout(resolve, 400))
-                await call('pluginManager/setPluginEnabled', { entryId, enabled: true })
-                window.location.reload()
-              } catch {
-                setNote(t('updateManual'))
-              }
-            } catch {
-              setNote(t('updateFailed'))
+              const { note: said, reload } = await rpApplyUpdate()
+              setNote(said)
+              if (reload) window.location.reload()
             } finally {
               setBusy(false)
             }
@@ -9741,7 +9842,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           useEffect(() => {
             let live = true
             setError(null)
-            const load = () => call('relay/chainAudit', { chainId, limit })
+            const load = () => rpRead('relay/chainAudit', { chainId, limit })
               .then((value) => {
                 if (!live) return
                 const next = Array.isArray(value) ? value : []
@@ -9751,9 +9852,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 setLoadingMore(false)
               })
               .catch((failure) => { if (live) { setError(messageOf(failure)); setLoadingMore(false) } })
-            load()
-            const timer = setInterval(load, 15_000)
-            return () => { live = false; clearInterval(timer) }
+            const stop = rpSubscribe(load, 15_000)
+            return () => { live = false; stop() }
           }, [chainId, limit])
           const all = records === null ? [] : records.slice().reverse()
           const isKey = record => auditTone(record.kind) === 'is-key'
@@ -11044,9 +11144,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             flashRef.current = setTimeout(() => { setFlash(current => (current === text ? null : current)) }, 3200)
           }, [])
 
-          const refresh = useCallback(async () => {
+          const refresh = useCallback(async (polled) => {
+            // M47: the poller's reads share a running request; a refresh after an action asks anew.
+            const share = polled === true
             try {
-              const listed = await call('relay/listChains')
+              const listed = await rpRead('relay/listChains', {}, { share })
               const next = Array.isArray(listed?.chains) ? listed.chains : []
               const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
               let wanted = selectedRef.current
@@ -11072,21 +11174,23 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const merged = rpKeepDetails(previous, needed)
               await Promise.all([...needed].map(async (chainId) => {
                 try {
-                  const answer = await call('relay/chainDetail', { chainId })
+                  const answer = await rpRead('relay/chainDetail', { chainId }, { share })
                   if (answer !== null && typeof answer === 'object') merged[chainId] = answer
                 } catch {
                   /* keep the previous detail for this chain */
                 }
               }))
+              // M47: details that did not change keep the very object, so the page is not drawn again for them.
+              const details = Object.keys(merged).length === Object.keys(previous).length && Object.keys(merged).every(chainId => merged[chainId] === previous[chainId]) ? previous : merged
               panelCache.chains = next
               panelCache.inbox = nextInbox
               panelCache.deleted = nextDeleted
-              panelCache.details = merged
-              panelCache.detail = wanted !== null && wanted !== undefined ? (merged[wanted] ?? null) : null
+              panelCache.details = details
+              panelCache.detail = wanted !== null && wanted !== undefined ? (details[wanted] ?? null) : null
               setChains(next)
               setHostInbox(nextInbox)
               setDeleted(nextDeleted)
-              setDetails(merged)
+              setDetails(details)
               setError(null)
               setLoading(false)
             } catch (failure) {
@@ -11123,11 +11227,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             focus.chainId = null
             focus.listeners.add(openChain)
             loadThresholds()
-            void refresh()
-            const timer = setInterval(() => { void refresh() }, POLL_MS)
+            const stop = rpSubscribe(() => { void refresh(true) })
             return () => {
               focus.listeners.delete(openChain)
-              clearInterval(timer)
+              stop()
               if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
           }, [openChain, refresh])

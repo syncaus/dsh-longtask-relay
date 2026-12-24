@@ -5955,8 +5955,8 @@ async function updateFixture() {
   const remoteDir = join(base, 'origin.git')
   const workDir = join(base, 'work')
   const peerDir = join(base, 'peer')
-  const pkgRel = 'dsh-longtask-relay-1.1.0/package'
-  const pkgDir = join(workDir, pkgRel)
+  // L21: the package is the repository itself; one inside another project's tree does not update.
+  const pkgDir = workDir
   mkdirSync(pkgDir, { recursive: true })
   writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.0.0' }))
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', windowsHide: true })
@@ -5968,7 +5968,7 @@ async function updateFixture() {
   git(workDir, 'remote', 'add', 'origin', remoteDir)
   git(workDir, 'push', '-u', 'origin', 'main')
   git(base, 'clone', remoteDir, peerDir)
-  writeFileSync(join(peerDir, pkgRel, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.1.0' }))
+  writeFileSync(join(peerDir, 'package.json'), JSON.stringify({ name: 'dsh-longtask-relay', version: '1.1.0' }))
   git(peerDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '-A')
   git(peerDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'v1.1.0')
   git(peerDir, 'push')
