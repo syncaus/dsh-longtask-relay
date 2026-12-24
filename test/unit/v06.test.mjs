@@ -3,7 +3,7 @@
 // exits or crashes.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -561,4 +561,44 @@ test('H15 P35: a DSH with Feishu off does not hold the Feishu duty; the DSH star
   // Feishu turned off there: the next tick gives the duty up.
   configured.config = { ...configured.config, feishuEnabled: false }
   assert.ok(await waitFor(() => dutyHolder(first.host.home, 'feishu-') !== second.engine.claims.instance, 5000), 'the DSH with Feishu turned off still holds the duty')
+})
+
+test('H15 P36: a DSH whose claim another DSH took over writes nothing more to that chain; the DSH that took it writes as before', async (t) => {
+  const first = await firstHost()
+  t.after(() => first.host.dispose())
+  const second = secondHost(first.host)
+  t.after(() => second.dispose())
+  const { chainId } = first
+  // The first DSH was suspended long enough to be taken for gone: the second took the chain over, then the first resumed.
+  rmSync(claimFile(first.host.home, chainId))
+  assert.equal(second.engine.claims.claim(chainId), true)
+  assert.equal(first.host.engine.claims.holds(chainId), false)
+
+  const elsewhere = (error) => {
+    assert.equal(error.code, 'chain_elsewhere', String(error))
+    assert.match(error.message, /driven by another DSH on this computer \(pid \d+\)/)
+    return true
+  }
+  const stale = first.host.engine
+  const { store } = stale.findChain(chainId)
+  assert.throws(() => store.update(chainId, (record) => { record.objective = 'written by the stale DSH' }), elsewhere, 'chain store')
+  assert.throws(() => store.appendAudit(chainId, { kind: 'stale.write', actor: 'host' }), elsewhere, 'audit')
+  assert.throws(() => stale.seals.update(chainId, (entry) => { entry.trustedCommands = { 'stale': true } }), elsewhere, 'seal')
+  assert.throws(() => stale.fingerprints.set(chainId, [{ id: 'F-stale', title: 'stale' }]), elsewhere, 'fingerprint')
+  await assert.rejects(stale.groupCandidate(chainId, 'G1'), elsewhere, 'delivery')
+
+  // Nothing the stale DSH tried landed; the DSH that took the chain over writes as before.
+  const fresh = second.engine
+  const taken = fresh.findChain(chainId).store
+  assert.notEqual(taken.readChain(chainId).objective, 'written by the stale DSH')
+  assert.equal(fresh.seals.get(chainId)?.trustedCommands?.stale, undefined)
+  assert.equal(fresh.fingerprints.get(chainId), undefined)
+  taken.update(chainId, (record) => { record.objective = 'written by the holder' })
+  taken.appendAudit(chainId, { kind: 'holder.write', actor: 'host' })
+  fresh.seals.update(chainId, (entry) => { entry.trustedCommands = { holder: true } })
+  fresh.fingerprints.set(chainId, [{ id: 'F1', title: 'one' }])
+  assert.equal(taken.readChain(chainId).objective, 'written by the holder')
+  assert.equal(fresh.seals.get(chainId).trustedCommands.holder, true)
+  assert.deepEqual(fresh.fingerprints.get(chainId).features, [{ id: 'F1', title: 'one' }])
+  await assert.rejects(fresh.groupCandidate(chainId, 'G1'), (error) => error.code !== 'chain_elsewhere', 'the holder reaches the delivery itself')
 })
