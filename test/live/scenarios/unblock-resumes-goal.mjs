@@ -3,8 +3,8 @@
 // (2) With the blocker raised the host restarts; the human clears it in the panel and then talks to the head, whose first
 // evaluation runs at a step boundary: the goal resumes and goes on. (1.15.0: the resume is made inside the session/event
 // listener and refused; the mark was cleared first, so nothing tries again and the goal stays stopped.)
-import { frozenChain, turn } from '../chain-kit.mjs'
-import { chainOf } from '../lib.mjs'
+import { turn } from '../chain-kit.mjs'
+import { chainOf, feature, startChain } from '../lib.mjs'
 
 export const sources = ['H06']
 export const config = { requireCommandApproval: false, featureReview: false }
@@ -16,8 +16,8 @@ const goalRounds = (kit, sessionId, since) => kit.model.requests.filter(record =
 export const phases = [
   async (kit) => {
     const { model, check, waitFor, goal, save, sleep, log, ctx } = kit
-    const { agent, chainId, isHead } = await frozenChain(kit)
-    model.play(isHead, [block('grant access to the staging box'), { text: 'blocked, waiting' }])
+    const { agent, chainId, isHead } = await startChain(kit, [feature('F001'), feature('F002')])
+    model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, block('grant access to the staging box'), { text: 'blocked, waiting' }])
     check(await turn(kit, agent, 'deploy to staging'), 'the head raised its blocker')
     check(await waitFor(() => goal(agent)?.phase !== 'active', 'the goal stops', 10000), 'the goal stopped for the blocker', goal(agent))
     check(chainOf(kit, chainId).goalPausedByRelay != null, 'the plugin marked it for resuming')

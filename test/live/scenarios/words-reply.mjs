@@ -2,8 +2,8 @@
 // Each time the turn they start asks the model, the session still takes what the user types after, and after a restart
 // the session opens and goes on. (1.15.0: the words go in without a source; the turn breaks on `reading 'kind'` with no
 // model request, every later prompt breaks the same way, and the log does not open again.)
-import { frozenChain, turn } from '../chain-kit.mjs'
-import { chainOf } from '../lib.mjs'
+import { turn } from '../chain-kit.mjs'
+import { chainOf, feature, startChain } from '../lib.mjs'
 import { actOnCard } from '../../../lib/feishu-actions.js'
 
 export const sources = ['H08']
@@ -27,9 +27,9 @@ async function answered(kit, agent, words, send) {
 export const phases = [
   async (kit) => {
     const { model, check, save } = kit
-    const { agent, chainId, isHead } = await frozenChain(kit)
+    const { agent, chainId, isHead } = await startChain(kit, [feature('F001'), feature('F002')])
     save({ head: agent.id, chainId })
-    model.play(isHead, [blocker('我授权部署'), { text: 'waiting for the words' }])
+    model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, blocker('我授权部署'), { text: 'waiting for the words' }])
     check(await turn(kit, agent, 'deploy when I say so'), 'the head asked for the words')
     check(chainOf(kit, chainId).blocker?.userWords === '我授权部署', 'the chain waits for the user\'s words', chainOf(kit, chainId).blocker)
     model.play(isHead, [{ text: 'deploying now' }])

@@ -2,8 +2,8 @@
 // its next model request, not only after its turn ends. (2) A worker running tool after tool with its context nearly full
 // gets its wrap-up within that same turn. (1.15.0: both are handed in from inside the session/event listener, which DSH
 // refuses with "session append cannot reenter"; the notice waits for the turn's end, the worker's wrap-up never comes.)
-import { frozenChain, isWorkerBody, proposeCluster } from '../chain-kit.mjs'
-import { chainOf, feature } from '../lib.mjs'
+import { isWorkerBody, proposeCluster } from '../chain-kit.mjs'
+import { chainOf, feature, startChain } from '../lib.mjs'
 
 export const sources = ['H06']
 export const config = { requireCommandApproval: false, featureReview: false, compactTokenLimit: 50000 }
@@ -11,10 +11,10 @@ export const timeout = 150
 export const phases = [
   async (kit) => {
     const { model, log, waitFor, check, textOf, engine } = kit
-    const { agent, isHead } = await frozenChain(kit)
+    const { agent, isHead } = await startChain(kit, [feature('F001'), feature('F002')])
     const steps = Array.from({ length: 14 }, () => ({ tool: 'read', input: { file_path: 'src/a.js' }, delay: 400 }))
-    model.play(isHead, [...steps, { text: 'done with the reads' }])
-    await kit.say(agent.id, 'read the source a few times')
+    model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, ...steps, { text: 'done with the reads' }])
+    await kit.say(agent.id, 'freeze the list, then read the source a few times')
     await waitFor(() => kit.requestsOf(agent.id) >= 6, 'a few steps into the turn', 20000)
     const at = model.requests.length
     check(engine.notifySession(agent.id, 'MID-TURN NOTICE: the worker of F002 reported back'), 'the notice was taken')

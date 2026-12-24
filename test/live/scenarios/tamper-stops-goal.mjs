@@ -4,8 +4,7 @@
 // round on a chain that refuses its writes, and after the adopt nothing resumes it.)
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { frozenChain } from '../chain-kit.mjs'
-import { featuresOf, playChain } from '../lib.mjs'
+import { feature, featuresOf, playChain, startChain } from '../lib.mjs'
 
 export const sources = ['H06']
 export const config = { requireCommandApproval: false, featureReview: false }
@@ -13,10 +12,10 @@ export const timeout = 120
 
 export default async (kit) => {
   const { model, check, waitFor, goal, sleep, log, engine } = kit
-  const { agent, chainId, dir, isHead } = await frozenChain(kit)
+  const { agent, chainId, dir, isHead } = await startChain(kit, [feature('F001'), feature('F002')])
   // The head works without reporting: its goal keeps sending rounds.
   model.fallback = () => ({ text: 'looking around', delay: 300 })
-  model.play(isHead, [{ text: 'starting' }])
+  model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { text: 'starting' }])
   await kit.say(agent.id, 'go on with the features')
   check(await waitFor(() => goal(agent)?.phase === 'active' && goal(agent)?.activation === 'armed', 'an armed goal', 10000), 'the goal is armed')
   await sleep(1500)
