@@ -2,12 +2,14 @@
 // the prompts say one thing about who accepts partial coverage. Cases are named by the review item they cover.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createHost } from '../host.mjs'
 import * as plugin from '../../index.js'
+import { relayMessage } from '../../lib/engine.js'
+import { tmpdir } from '../tmp.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = path => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n')
@@ -98,6 +100,54 @@ test('N11 budgetLeft and coverageUnderReview are gone (nothing read them, by nam
 
 test('N11 lib/engine-review.js no longer reads the Claude edition\'s maxChainCostUsd (depends on R01 rewriting lookAfterReviewer)', () => {
   assert.ok(!read('lib/engine-review.js').includes('maxChainCostUsd'))
+})
+
+/** A final reviewer on a chain whose estimated cost is 100 USD of legacy estimates, under `config`. */
+async function cappedReviewer(config) {
+  const host = createHost({ plugin, config: { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, ...config } })
+  const cwd = mkdtempSync(join(tmpdir(), 'relay-r07-'))
+  execFileSync('git', ['init', '-q'], { cwd })
+  const drive = host.open({ id: 's1', cwd })
+  host.say('s1', 'start a chain')
+  drive.step()
+  const started = await host.callTool('s1', 'relay_start', { objective: 'ship the thing' })
+  assert.equal(started.ok, true, JSON.stringify(started))
+  const { chainId } = started
+  const { store } = host.engine.findChain(chainId)
+  store.update(chainId, (record) => {
+    record.estimates = { spent: 100 }
+    record.status = 'reviewing'
+    record.review = { sessionId: 'r1', round: 1, startedAt: new Date().toISOString() }
+    record.sessions.push({ sessionId: 'r1', role: 'reviewer', index: record.sessions.length, joinedAt: new Date().toISOString(), parentSessionId: null })
+  })
+  host.engine.statusCache = null
+  const reviewer = host.open({ id: 'r1', cwd })
+  reviewer.agent.followup(relayMessage('<relay_review>review it</relay_review>'))
+  reviewer.step({ text: 'reading' })
+  return { host, store, chainId, reviewer }
+}
+
+test('N11 a reviewer on a chain past maxChainCostCny is not asked again, and the stop says to raise the cap', async (t) => {
+  const { host, store, chainId, reviewer } = await cappedReviewer({ maxChainCostCny: 1 })
+  t.after(() => host.dispose())
+  assert.equal(host.engine.config.maxChainCostCny, 1)
+  assert.deepEqual(await reviewer.endTurn(), { continued: false }, 'no extra step is spent past the cap')
+  const chain = store.readChain(chainId)
+  assert.equal(chain.pausedBy, 'review-failed')
+  assert.match(chain.lastError, /maxChainCostCny 上限已用完，先在面板设置里调高/)
+})
+
+test('N11 the Claude edition setting maxChainCostUsd reaches the reviewer as maxChainCostCny', async (t) => {
+  const { host, store, chainId, reviewer } = await cappedReviewer({ maxChainCostUsd: 1 })
+  t.after(() => host.dispose())
+  assert.deepEqual(await reviewer.endTurn(), { continued: false })
+  assert.match(store.readChain(chainId).lastError, /maxChainCostCny 上限已用完/)
+})
+
+test('N11 under the cap the reviewer is still asked once', async (t) => {
+  const { host, reviewer } = await cappedReviewer({ maxChainCostCny: 1e6 })
+  t.after(() => host.dispose())
+  assert.deepEqual(await reviewer.endTurn(), { continued: true })
 })
 
 test('N11 strings that reach the model or a person do not name relayd', () => {
