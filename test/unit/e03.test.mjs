@@ -20,6 +20,7 @@ const goalOf = (world, id = 's1') => world.host.services.goals.get(world.host.dr
 
 /** The head goes idle once more and the plugin looks at it. */
 async function idleLook(world) {
+  await settle()
   await drain(world)
   world.engine.statsFor('s1').lastEvaluatedAt = 0
   await world.engine.evaluate(world.drive.agent)
