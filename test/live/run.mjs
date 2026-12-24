@@ -8,6 +8,7 @@
 // A scenario (test/live/scenarios/<name>.mjs) exports:
 //   default(kit) or phases: [kit => ..., ...]  each phase is a new host process over the same DSH_HOME (a restart)
 //   hosts       how many hosts run each phase at once over the same DSH_HOME (default 1); kit.hostIndex tells them apart
+//   startAfter  { <host index>: <signal> }: that host starts only once another host gave kit.signal(<signal>)
 //   config      the plugin's row config      timeout   seconds per phase (default 120)      sources   review ids it covers
 import { execFileSync, spawn } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -127,7 +128,13 @@ const killTree = (pid) => {
 }
 
 /** One host process running one phase of a scenario. */
-async function runHost({ name, run, phase, index, timeout }) {
+async function runHost({ name, run, phase, index, timeout, after }) {
+  if (after !== undefined) {
+    const signal = join(run, `signal-${after}`)
+    const until = Date.now() + timeout * 1000
+    while (!existsSync(signal) && Date.now() < until) await new Promise(done => setTimeout(done, 200))
+    if (!existsSync(signal)) return { problems: [`host ${index} phase ${phase}: signal ${after} never came, so the host did not start`], cleaned: 0 }
+  }
   const port = await freePort()
   const log = join(run, `host-${index}-${phase}.log`)
   const started = Date.now()
@@ -178,7 +185,7 @@ async function runScenario(name) {
   const problems = []
   let cleaned = 0
   for (let phase = 1; phase <= phases && problems.length === 0; phase += 1) {
-    const results = await Promise.all(Array.from({ length: hosts }, (_, at) => runHost({ name, run, phase, index: at + 1, timeout })))
+    const results = await Promise.all(Array.from({ length: hosts }, (_, at) => runHost({ name, run, phase, index: at + 1, timeout, after: scenario.startAfter?.[at + 1] })))
     for (const result of results) {
       problems.push(...result.problems)
       cleaned += result.cleaned
