@@ -211,6 +211,8 @@ export function apply(ctx, config) {
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
+        // H07: the look at the idle that follows decides whether the goal the driver stopped goes on.
+        engine.noteTurnEnd(session.id, reason)
         try {
           engine.reviewerTurnEnded(session.id, reason)
         } catch (error) {
