@@ -43,13 +43,26 @@ export function usageService() {
   }
 }
 
+/** The host's tokenMeter: context pressure per session, set by the test. */
+export function pressureService(window = 100_000) {
+  const ratios = new Map()
+  return {
+    set: (sessionId, ratio) => ratios.set(sessionId, ratio),
+    service: {
+      contextPressure: session => ({ pressureTokens: Math.round((ratios.get(session.id) ?? 0) * window), contextWindow: window }),
+      measure: () => ({ totalTokens: 0 }),
+    },
+  }
+}
+
 /**
  * A host with the plugin and a chain started by s1; `frozen` writes two features and freezes the list.
  * The head's first turn is left open (s1 is running) unless `idle`.
  */
 export async function chainWorld({ config = {}, services = {}, features = [feature('F001'), feature('F002')], frozen = true, idle = true, cluster = false } = {}) {
   const meter = usageService()
-  const host = createHost({ plugin, config: { ...BASE_CONFIG, ...config }, services: { sessionProjections: meter.service, ...services } })
+  const pressure = pressureService()
+  const host = createHost({ plugin, config: { ...BASE_CONFIG, ...config }, services: { sessionProjections: meter.service, tokenMeter: pressure.service, ...services } })
   const cwd = workspace()
   const drive = host.open({ id: 's1', cwd })
   host.say('s1', 'start a chain')
@@ -68,8 +81,16 @@ export async function chainWorld({ config = {}, services = {}, features = [featu
     assert.notEqual(result.ok, false, JSON.stringify(result))
   }
   if (idle) await drive.endTurn()
-  return { host, drive, cwd, chainId, store, dir, meter, engine: host.engine, chain: () => store.readChain(chainId) }
+  return { host, drive, cwd, chainId, store, dir, meter, pressure, engine: host.engine, chain: () => store.readChain(chainId) }
 }
+
+/** Let what DSH runs after an event's publication (microtasks, immediates) happen, as its awaits between steps do. */
+export const settle = (times = 1) => new Promise(async (resolve) => {
+  for (let at = 0; at < times; at += 1) await new Promise(next => setImmediate(next))
+  resolve()
+})
+
+export const texts = messages => messages.map(item => item.content.map(part => part.text ?? '').join('')).join('\n')
 
 /** Uncaught exceptions and unhandled rejections raised while `work` runs and a little after (the host exits on them). */
 export async function uncaught(work, settleMs = 50) {

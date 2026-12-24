@@ -73,6 +73,17 @@ export function apply(ctx, config) {
     }
   }
 
+  /** H06: run `work` once the session event being published is out, where DSH takes deliveries and goal changes again. */
+  const afterEvent = (session, work) => {
+    queueMicrotask(() => {
+      try {
+        work()
+      } catch (error) {
+        engine.warn(`could not supervise ${session.id} after its event: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    })
+  }
+
   const remote = new RelayRemote(engine)
   provideRelay(ctx, remote)
 
@@ -181,17 +192,20 @@ export function apply(ctx, config) {
       }
       // A head can stay in one turn for hundreds of tool steps; judge the context at step
       // boundaries too, so the wrap-up line is reached mid-turn instead of after the turn ends.
+      // H06: DSH refuses a delivery (steer, followup, inject) or a goal change made while one of the session's events is
+      // being published; the step's work runs right after the publication, before the next step claims its inbox.
       if ((event.type === 'assistant/message' || event.type === 'tool/result') && engine.members.has(session.id)) {
-        const live = ctx.get('agents')?.get?.(session.id)
-        if (live !== undefined && live.status !== 'idle') {
+        afterEvent(session, () => {
+          const live = ctx.get('agents')?.get?.(session.id)
+          if (live === undefined || live.status === 'idle') return
           // Deliver held notices at the next step boundary: actionable ones by steer, informational
           // ones by inject, instead of each waiting for (and waking) a separate follow-up turn.
           engine.flushNotices(session.id)
-          if (event.type === 'tool/result') queueMicrotask(() => engine.pruneToolResults(live, { blocks: event.data?.message?.content }))
+          if (event.type === 'tool/result') engine.pruneToolResults(live, { blocks: event.data?.message?.content })
           void engine.evaluate(live, { step: true }).catch((error) => {
             engine.warn(`step supervision failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
           })
-        }
+        })
       }
       if (event.type === 'user/message' && event.data?.source?.kind === 'user') engine.clearUserInterrupt(session.id)
       if (event.type === 'turn/end') {
@@ -209,12 +223,8 @@ export function apply(ctx, config) {
       }
       if (event.type === 'goal/change') {
         // Resuming or clearing a blocked goal must clear the chain's mirrored
-        // blocker at once; no idle event follows a goal change.
-        try {
-          engine.reconcileGoalBlockerForSession(session.id)
-        } catch (error) {
-          engine.warn(`could not reconcile the goal blocker of ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
-        }
+        // blocker at once; no idle event follows a goal change. Pausing the chain may pause the goal: after the event.
+        afterEvent(session, () => engine.reconcileGoalBlockerForSession(session.id))
         return
       }
       if (event.type !== 'compaction/end') return
