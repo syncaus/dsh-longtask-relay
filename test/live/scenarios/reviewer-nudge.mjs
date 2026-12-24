@@ -22,10 +22,10 @@ export default async (kit) => {
   const answered = body => /"ok":\s*true/.test(lastText(kit, body)) && /tool_result/.test(lastText(kit, body))
   const asked = { mapping: 0, feature: {}, final: {} }
   // The first final reviewer stays silent; the one the person starts again from the panel answers.
-  let firstFinal
+  let restarted = false
   const done = { text: 'done for this turn' }
   model.delay = 100
-  model.fallback = (body, record) => {
+  model.fallback = (body) => {
     const first = firstText(kit, body)
     if (/<relay_mapping_review>/.test(first)) {
       if (answered(body)) return done
@@ -42,8 +42,7 @@ export default async (kit) => {
       return { tool: 'relay_review', input: { verdicts: [{ id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session', setup: { data: 'real', peer: 'real' } }], summary: 'matches' } }
     }
     if (/<relay_review>/.test(first)) {
-      firstFinal ??= record.session
-      const round = record.session === firstFinal ? 1 : 2
+      const round = restarted ? 2 : 1
       if (answered(body)) return done
       if (!due(body)) return { text: 'I read the delivery; nothing more for now.' }
       asked.final[round] = (asked.final[round] ?? 0) + 1
@@ -83,6 +82,7 @@ export default async (kit) => {
   check(!audit.some(line => line.startsWith('feature-review.timeout')), 'no feature review timed out')
 
   log('the person runs the review again from the panel')
+  restarted = true
   await kit.panel('restartReview', chainId)
   const delivered = await waitFor(() => chainOf(kit, chainId)?.status === 'awaiting_acceptance' && chainOf(kit, chainId), 'the second final review', 40000)
   check(delivered?.review?.outcome === 'passed', 'the second final review passed after its reminder', { status: chainOf(kit, chainId)?.status, review: chainOf(kit, chainId)?.review })

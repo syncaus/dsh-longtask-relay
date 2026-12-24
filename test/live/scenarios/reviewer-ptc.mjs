@@ -20,10 +20,11 @@ export default async (kit) => {
   let chainId
   const answered = body => /"ok":\s*true/.test(lastText(kit, body)) && /tool_result/.test(lastText(kit, body))
   const done = { text: 'done for this turn' }
-  /** Per reviewer session: the tool names of its first request, and what its write attempt got back. */
+  /** Per kind of reviewer: the tool names of its first request, and what its write attempt got back. */
   const reviewers = {}
   const reviewerStep = (kind, body, record, verdict) => {
-    const seen = reviewers[record.session] ??= { kind, firstTools: (body.tools ?? []).map(tool => tool.name), writeResult: undefined }
+    // One reviewer of each kind here; keyed by kind, not by the request's session (which the driver guesses).
+    const seen = reviewers[kind] ??= { kind, firstTools: (body.tools ?? []).map(tool => tool.name), writeResult: undefined }
     const last = lastText(kit, body)
     if (seen.writeResult === undefined && seen.tried) seen.writeResult = last.slice(0, 300)
     if (!seen.tried) {
@@ -62,8 +63,8 @@ export default async (kit) => {
   check(delivered?.status === 'awaiting_acceptance' && delivered.review?.outcome === 'passed', 'the chain is delivered: every review gave its verdict', { status: chainOf(kit, chainId)?.status, pausedBy: chainOf(kit, chainId)?.pausedBy, lastError: chainOf(kit, chainId)?.lastError })
   const kinds = Object.values(reviewers).map(item => item.kind).sort()
   equal([...new Set(kinds)], ['feature', 'final', 'mapping'], 'all three kinds of reviewer ran')
-  for (const [session, seen] of Object.entries(reviewers)) {
-    const what = `${seen.kind} reviewer ${session.slice(0, 16)}`
+  for (const seen of Object.values(reviewers)) {
+    const what = `the ${seen.kind} reviewer`
     check(seen.firstTools.includes('relay_review') && !seen.firstTools.includes('run_code'), `${what} has relay_review as a tool of its own, not run_code`, seen.firstTools)
     check(!seen.firstTools.some(name => ['write', 'edit', 'apply_patch', 'bash', 'pwsh'].includes(name)), `${what} is offered no write or shell tool from its first request`, seen.firstTools)
     check(/not available|unknown tool|not offered|reviewer_read_only|denied|refused/i.test(seen.writeResult ?? ''), `${what} could not write a file`, seen.writeResult)
