@@ -126,15 +126,25 @@ test('H18 换棒失败：出一条待办（不再另出一条报错），「继�
 
 test('H18 规划中的链报 blocked=true：出待办，答复发给链头并清掉', async (t) => {
   const { host, chainId, change } = await chainHost(t)
-  change((record) => { record.status = 'planning'; record.lastError = 'which database?' })
+  change((record) => { record.status = 'planning' })
+  const result = await host.callTool('s1', 'relay_checkpoint', { blocked: true, note: 'which database?' })
+  assert.notEqual(result.ok, false, JSON.stringify(result))
+  host.engine.statusCache = null
   const items = scan(host, chainId)
   assert.equal(ofKind(items, 'error').length, 0)
   const [item] = ofKind(items, 'planning-blocked')
   assert.ok(item)
-  assert.ok(item.buttons === undefined || true)
   await press(host, item, 'planning-note', 'use sqlite')
   assert.equal(host.engine.findChain(chainId).chain.lastError, null)
   assert.equal(ofKind(scan(host, chainId), 'planning-blocked').length, 0)
+})
+
+test('P2 规划中链的其他 lastError（换棒失败）出报错条目，不当成链头卡住', async (t) => {
+  const { host, chainId, change } = await chainHost(t)
+  change((record) => { record.status = 'planning'; record.lastError = 'handoff failed: no session place' })
+  const items = scan(host, chainId)
+  assert.equal(ofKind(items, 'planning-blocked').length, 0)
+  assert.equal(ofKind(items, 'error').length, 1)
 })
 
 test('H18 任务文件目录不见了：出待办，按钮删掉这条链', async (t) => {
