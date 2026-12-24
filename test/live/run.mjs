@@ -1,7 +1,8 @@
 // Run live scenarios: the real DSH host, the real plugin, a fake model in the host process (test/live/driver).
 // usage: node test/live/run.mjs <scenario...> | --all | --list
 // Exit 0 when every scenario's expectations hold, 1 when one does not (its log is printed and its run directory kept),
-// 75 when no host is installed (node test/live/install.mjs; DSH_LIVE_HOST says where).
+// 75 when no host is installed (node test/live/install.mjs; DSH_LIVE_HOST says where), or when a scenario that drives a
+// browser (export browser = true; test/live/browser.mjs) finds no Edge or Chrome (LIVE_BROWSER says where).
 // Env: DSH_LIVE_HOST, DSH_LIVE_NODE (a node other than the host's), LIVE_PLUGIN (another plugin tree, e.g. an old
 // release, instead of this repository), LIVE_KEEP=1 (keep run directories after a pass).
 //
@@ -16,6 +17,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { findHost, here, repo } from './paths.mjs'
+import { findBrowser } from './browser.mjs'
 
 const scenariosDir = join(here, 'scenarios')
 const listScenarios = () => readdirSync(scenariosDir).filter(name => name.endsWith('.mjs')).map(name => name.slice(0, -4)).sort()
@@ -37,6 +39,13 @@ for (const name of names) {
   if (!existsSync(join(scenariosDir, `${name}.mjs`))) {
     console.log(`no scenario ${name}; there are: ${listScenarios().join(', ')}`)
     process.exit(2)
+  }
+}
+for (const name of names) {
+  const scenario = await import(pathToFileURL(join(scenariosDir, `${name}.mjs`)).href)
+  if (scenario.browser === true && findBrowser() === undefined) {
+    console.log(`live scenario ${name} cannot run: it drives a browser and no Edge or Chrome was found (set LIVE_BROWSER)`)
+    process.exit(75)
   }
 }
 const found = findHost()

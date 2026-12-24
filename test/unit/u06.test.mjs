@@ -1,7 +1,7 @@
 // U06: panel actions. Each case is named after the source item it proves (M42, M43, X02, P52 of
 // .relay/sets/review-1.15.0.md; U06b adds M44, L22, X07).
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -155,6 +155,23 @@ test('P52 不在评审中的链按暂停直接暂停', () => {
   const page = rpChainPage(ctx, chain, { chainId: 'A', sessions: [], features: [] })
   buttons(page).find(node => node.key === 'pause' || node.props.key === 'pause').props.onClick()
   assert.deepEqual(plain(calls.act), [['relay/setPaused', { chainId: 'A', paused: true }]])
+})
+
+// ---- U06a: the browser the live scenario drives ------------------------------------------------------------------
+
+test('U06a 真浏览器场景找不到 Edge/Chrome 时 run.mjs 退 75 并说明', () => {
+  const runner = join(import.meta.dirname, '..', 'live', 'run.mjs')
+  const result = spawnSync(process.execPath, [runner, 'panel-actions'], { env: { ...process.env, LIVE_BROWSER: join(tmpdir(), 'no-such-browser.exe') }, encoding: 'utf8' })
+  assert.equal(result.status, 75, result.stdout + result.stderr)
+  assert.match(result.stdout, /panel-actions cannot run: it drives a browser and no Edge or Chrome was found \(set LIVE_BROWSER\)/)
+})
+
+test('U06a CDP 客户端不依赖 npx 缓存或外部包', () => {
+  const source = readFileSync(join(import.meta.dirname, '..', 'live', 'browser.mjs'), 'utf8')
+  const imports = [...source.matchAll(/from '([^']+)'/g)].map(match => match[1])
+  assert.ok(imports.length > 0)
+  assert.deepEqual(imports.filter(name => !name.startsWith('node:')), [], 'only Node built-ins')
+  assert.doesNotMatch(source, /require\(|import\(|puppeteer|playwright|chrome-remote-interface/, 'no package loaded another way')
 })
 
 // ---- P52 (host) -----------------------------------------------------------------------------------------------------

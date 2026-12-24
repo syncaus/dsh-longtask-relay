@@ -101,10 +101,15 @@ export function apply(ctx) {
       events.push({ at: Date.now(), session: session.id, type: event.type, data: event.data })
     }
   })
+  // What the host prints on its console (the login URL among it): test/live/browser.mjs loginUrl reads it.
+  const printed = []
+  const print = console.log
+  console.log = (...parts) => { printed.push(parts.map(String).join(' ')); return print.apply(console, parts) }
+  ctx.effect(() => () => { console.log = print }, 'printed lines')
   const failures = []
   const statePath = join(RUN, 'state.json')
   const kit = {
-    ctx, relay, engine, model, log, sleep, events, warnings, textOf,
+    ctx, relay, engine, model, log, sleep, events, warnings, textOf, printed,
     ws: join(RUN, 'ws'), run: RUN, phase: PHASE, hostIndex: HOST,
     /** Record a failed expectation; the scenario goes on, and the run fails. */
     check(ok, what, detail) {
