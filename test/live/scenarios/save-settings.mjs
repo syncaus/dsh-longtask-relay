@@ -3,7 +3,8 @@
 // verify command runs to its end and its result is recorded, and the new value applies. L16: the profile patch then holds
 // only the settings that differ from their defaults.
 // Then the cap of a chain whose final review the cap stopped (paused/review-failed) is raised from its to-do
-// (raise-budget): the budget item goes, the review can be restarted, and the plugin is not restarted either.
+// (raise-budget): the budget item goes, the budget blocker is cleared and the review runs again (P38: no second press),
+// and the plugin is not restarted either.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chainOf, featuresOf, feature, startChain } from '../lib.mjs'
@@ -95,9 +96,12 @@ export default async function scenario(kit) {
   check(answer?.error === undefined, 'raise-budget pressed', answer)
   check(kit.ctx.get('relay')?.engine === engine, 'the plugin was not restarted by raise-budget')
   check(engine.config.maxChainTokens === budget.action.to, 'the cap is raised at once', { maxChainTokens: engine.config.maxChainTokens, to: budget.action.to })
+  // P38: one to-do at the cap (the budget blocker is not listed beside it), and the raise lets the review go on.
+  check(!(await kit.panel('listChains')).inbox.some(item => item.chainId === chainId && item.kind === 'blocker'), 'P38: no blocker to-do beside the budget item')
   const after = await waitFor(async () => {
     const inbox = (await kit.panel('listChains')).inbox.filter(item => item.chainId === chainId)
-    return !inbox.some(item => item.kind === 'budget') && inbox.some(item => item.action?.type === 'restart-review') && inbox
-  }, 'the budget item goes and a restart of the review is offered', 20000)
-  check(after !== undefined, 'the budget item went and the review can be restarted', (await kit.panel('listChains')).inbox.filter(item => item.chainId === chainId).map(item => item.key))
+    const chain = chainOf(kit, chainId)
+    return !inbox.some(item => item.kind === 'budget' || item.kind === 'blocker') && chain?.status === 'reviewing' && (chain.blocker ?? null) === null && inbox
+  }, 'the budget item goes and the review runs again', 20000)
+  check(after !== undefined, 'P38: the budget item went, the budget blocker is cleared and the review runs again', { status: chainOf(kit, chainId)?.status, blocker: chainOf(kit, chainId)?.blocker, inbox: (await kit.panel('listChains')).inbox.filter(item => item.chainId === chainId).map(item => item.key) })
 }

@@ -295,3 +295,44 @@ test('L14: without a holiday table (2028) a weekday night is off-peak, its worki
   assert.equal(isDeepSeekOffPeak(beijing('2026-10-01T10:00:00')), true, 'a listed holiday (2026) is off-peak all day')
   assert.equal(isDeepSeekOffPeak(beijing('2026-12-28T10:00:00')), false, 'a 2026 working day at 10:00')
 })
+
+// E08c (P38): at the cap of a planning chain or a final review the panel lists one to-do, the budget item with its raise
+// button (not the budget blocker beside it); raising the cap from it clears the budget blocker and the chain goes on.
+const configEditor = () => ({ entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (entry, build) => { build(entry) } })
+const itemsOf = world => world.host.remote.listChains().inbox.filter(item => item.chainId === world.chainId && (item.kind === 'budget' || item.kind === 'blocker' || item.kind === 'review'))
+
+test('P38: a planning chain at its budget lists one to-do (raise the cap); raising it clears the budget blocker and the head goes on', async (t) => {
+  const world = await chainWorld({ config: { maxChainTokens: 1000, cooldownMs: 0 }, services: { configEditor: configEditor() }, cluster: true, frozen: false, idle: false })
+  t.after(() => world.host.dispose())
+  spend(world, 's1', 5000)
+  await settle(3)
+  assert.equal(world.chain().blocker?.budget, true, 'the budget blocker is set')
+  const items = itemsOf(world)
+  assert.deepEqual(items.map(item => item.kind), ['budget'], `one to-do, the budget item: ${JSON.stringify(items.map(item => item.key))}`)
+  assert.equal(items[0].action?.type, 'raise-budget')
+  assert.equal(world.drive.agent.status, 'idle')
+  await world.host.remote.inboxAct(items[0].key, 'raise-budget')
+  await settle(3)
+  assert.equal(world.chain().blocker ?? null, null, 'the budget blocker is cleared by the raise, no second press')
+  assert.equal(world.chain().status, 'planning')
+  assert.ok(world.engine.config.maxChainTokens > 5000, 'the cap is raised')
+  assert.deepEqual(itemsOf(world), [], 'nothing left to press')
+  assert.equal(world.drive.agent.status, 'running', 'the planning head is told and goes on')
+})
+
+test('P38: a final review stopped at its budget lists one to-do; raising the cap from it runs the review again', async (t) => {
+  const world = await reviewing({ maxChainTokens: 1_000_000 })
+  t.after(() => world.host.dispose())
+  world.host.services.configEditor = configEditor()
+  const reviewer = world.chain().review.sessionId
+  raise(world, (world.chain().tokens ?? 0) + 1000)
+  spend(world, 's1', 5000)
+  await settle(3)
+  assert.equal(world.chain().pausedBy, 'review-failed')
+  assert.equal(world.chain().blocker?.budget, true)
+  const items = itemsOf(world)
+  assert.deepEqual(items.map(item => item.kind), ['budget'], `one to-do, the budget item: ${JSON.stringify(items.map(item => item.key))}`)
+  await world.host.remote.inboxAct(items[0].key, 'raise-budget')
+  await until(() => world.chain().status === 'reviewing' && typeof world.chain().review?.sessionId === 'string' && world.chain().review.sessionId !== reviewer, 'a new reviewer')
+  assert.equal(world.chain().blocker ?? null, null, 'the budget blocker is cleared')
+})

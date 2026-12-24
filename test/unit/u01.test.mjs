@@ -101,7 +101,8 @@ test('H18 规划中、评审中预算到顶：出待办，「调高上限」写�
   const saved = []
   const configEditor = { entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (_entry, fn) => { saved.push(fn()) } }
   const { host, chainId, change } = await chainHost(t, { maxChainTokens: 100 }, { configEditor })
-  for (const status of ['planning', 'reviewing']) {
+  // Planning last: pressing the raise there puts the new cap into the running settings (P38), under which 500 is no longer at it.
+  for (const status of ['reviewing', 'planning']) {
     change((record) => { record.status = status; record.tokens = 500 })
     const [item] = ofKind(scan(host, chainId), 'budget')
     assert.ok(item, `${status}: the reached cap is a to-do`)
