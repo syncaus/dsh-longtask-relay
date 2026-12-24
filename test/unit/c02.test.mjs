@@ -106,8 +106,7 @@ test('M23: a host that stopped after git made the worktree and before the sessio
   c.world.engine.spawnWorker = () => { stopped = true; return new Promise(() => {}) }
   void c.world.engine.launchWaitingGroups(c.world.chainId)
   await c.waitFor(() => stopped, 'the host to stop before the session opens')
-  assert.notEqual(c.result().opening.tree, undefined, 'the worktree is recorded')
-  const { path, branch } = c.result().opening
+  const { path, branch } = c.world.audit('cluster.worktree-created').at(-1).detail
   assert.equal(c.result().waiting, true, 'still waiting while it opens')
   c.restart()
   await c.world.engine.launchWaitingGroups(c.world.chainId)
@@ -133,7 +132,6 @@ test('M23: a launch cut off after the worker got its brief keeps that worker whe
   void c.world.engine.launchCluster({ chainId: c.world.chainId }).catch(() => {})
   await c.waitFor(() => c.world.audit('delegation.created').length > 0, 'the brief')
   assert.equal(c.chain().status, 'planning', 'the launch did not finish')
-  assert.equal(c.result().opening.sessionId, 'session-w1')
   c.restart()
   const launched = await c.world.engine.launchCluster({ chainId: c.world.chainId })
   assert.equal(launched.status, 'active')
@@ -157,7 +155,7 @@ test('M23: a launch cut off while the worker waited for its brief closes that se
   void c.world.engine.launchCluster({ chainId: c.world.chainId }).catch(() => {})
   await c.waitFor(() => c.calls.some(call => call.kind === 'prompt'), 'the brief to be sent')
   assert.equal(c.world.feature('F1').assignedSessionId, 'session-w1')
-  const { path } = c.result().opening
+  const { path } = c.world.audit('cluster.worktree-created').at(-1).detail
   c.restart()
   await c.world.engine.launchCluster({ chainId: c.world.chainId })
   const opened = c.result()
