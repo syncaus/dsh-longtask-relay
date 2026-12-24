@@ -239,7 +239,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `inputCnyPerMillion` / `cachedCnyPerMillion` / `outputCnyPerMillion` | `0` | 估算费用用的每百万 token 高峰单价（人民币元） |
 | `notifyEnabled` | `true` | 是否启用 Webhook / 本机命令 / 飞书外部通知开关（站内面板不受影响） |
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送。地址带令牌，存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_WEBHOOK`），配置文件里没有明文 |
-| `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，`RELAY_NOTICE_*` 环境变量带内容 |
+| `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。不要在命令行里写 `%RELAY_NOTICE_TEXT%`：Windows 的 cmd 先把变量展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；保存这种写法时设置页给警告，Windows 上插件不执行它 |
 | `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
 | `aftercareEnabled` | `false` | 链变为 `done` 后自动开一个跟进会话，见「链完成后的跟进会话」 |
 | `aftercarePromptFile` | 空 | 跟进会话的提示词文件（UTF-8）；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`；开启时必填 |

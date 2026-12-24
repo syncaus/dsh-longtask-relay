@@ -9,9 +9,10 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 /**
  * @param {string[]} names - functions declared beside `RelayNavCount` in client.js.
+ * @param {{ rpc?: (endpoint: string, args: object) => Promise<object> }} [options] - what the Host's `/api` answers (default: no chains).
  * @returns {Record<string, Function>} them, from one boot of the bundle.
  */
-export function loadClient(names) {
+export function loadClient(names, { rpc } = {}) {
   const source = readFileSync(join(here, '..', '..', 'client.js'), 'utf8')
   const anchor = '        function RelayNavCount('
   if (source.split(anchor).length !== 2) throw new Error('client.js: RelayNavCount not found once')
@@ -26,7 +27,7 @@ export function loadClient(names) {
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => undefined],
   }
   const context = {
-    connection: { rpc: { call: () => Promise.resolve({ ok: true, value: { chains: [] } }) } },
+    connection: { rpc: { call: (_path, endpoint, payload) => (rpc === undefined ? Promise.resolve({ ok: true, value: { chains: [] } }) : rpc(endpoint, payload?.args)) } },
     slots: { inject: (_owner, factory) => factory(), register: () => () => undefined },
     locale: { register: () => undefined, bind: () => key => key },
     layout: { selectPanel: () => undefined },

@@ -26,7 +26,11 @@ export function apply(ctx) {
     const service = startFeishuWatch(ctx, engine, relay, relayHome())
     // H14: the Feishu card and the rest of the waterfall (DSH's web card, the head) wait at once; the first answer counts.
     const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, next, { remote: (pending, signal) => service.authorize(pending, signal) }), { prepend: true })
+    // L17: the settings page's 「发送测试卡片」 reaches this sidecar through the relay service (relay/feishuTest).
+    const tester = () => service.sendTest()
+    relay.feishuTester = tester
     return () => {
+      if (relay.feishuTester === tester) relay.feishuTester = null
       try { offApproval() } catch { /* already disposed */ }
       service.dispose()
     }

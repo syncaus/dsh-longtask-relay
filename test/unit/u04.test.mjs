@@ -2,7 +2,7 @@
 // L13, L17 of .relay/sets/review-1.15.0.md).
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
@@ -10,6 +10,7 @@ import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
 import { HELD_MS, inboxScan } from '../../lib/inbox.js'
 import { actOnCard } from '../../lib/feishu-actions.js'
+import { loadClient } from './client-kit.mjs'
 
 const BASE = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false }
 
@@ -115,4 +116,176 @@ test('M35 P3 没能真重开时不回「已重开」，说明原因，待办留�
   await assert.rejects(host.remote.inboxAct(item.key, 'retry-review'), /F9 已不在清单里/)
   assert.equal(queued, false)
   assert.equal(ofKind(scan(host, chainId), 'review-fault').length, 1)
+})
+
+// ---- U04b -----------------------------------------------------------------------------------------------------------
+
+const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve)) }
+
+/** The notification watch over the real notifier, posting to a webhook that answers as `answer` says. */
+async function webhookWorld(t, answer) {
+  const world = await chainHost(t)
+  world.host.engine.config.notifyWebhook = 'https://example.invalid/hook'
+  const posts = []
+  const clock = { at: Date.parse('2026-12-24T08:00:00Z') }
+  const { createNotifier } = await import('../../lib/notify.js')
+  const notifier = createNotifier({
+    config: () => world.host.engine.config, warn: () => {}, now: () => clock.at,
+    fetchImpl: async (url, init) => { const body = JSON.parse(init.body); posts.push(body); return answer(body) },
+  })
+  const { startNotificationWatch } = await import('../../lib/notify-watch.js')
+  const stop = startNotificationWatch(world.host.ctx, world.host.engine, mkdtempSync(join(tmpdir(), 'relay-u04-notify-')), { now: () => clock.at, notifier })
+  t.after(() => stop())
+  const run = async () => { world.host.engine.statusCache = null; stop.run(); await settle() }
+  return { ...world, posts, clock, run }
+}
+const OK = { ok: true, status: 200, json: async () => ({}) }
+const DOWN = { ok: false, status: 502, json: async () => ({}) }
+
+test('M39 Webhook 失败后按退避重试，不是每次扫描都重发；发出去之后同一件事不再发', async (t) => {
+  let up = false
+  const { posts, clock, run, change } = await webhookWorld(t, () => (up ? OK : DOWN))
+  change((record) => { record.status = 'awaiting_acceptance'; record.review = { summary: 'all good', submittedAt: '2026-12-24T08:00:00Z' } })
+  await run()
+  const accepts = () => posts.filter(post => post.kind === 'accept').length
+  assert.equal(accepts(), 1)
+  const start = clock.at
+  for (const ms of [5_000, 10_000, 14_000]) { clock.at = start + ms; await run() }
+  assert.equal(accepts(), 1, 'scans inside the first 15 s send nothing')
+  clock.at = start + 15_000
+  await run()
+  assert.equal(accepts(), 2)
+  clock.at = start + 30_000
+  await run()
+  assert.equal(accepts(), 2, 'the second wait is 30 s')
+  up = true
+  clock.at = start + 45_000
+  await run()
+  assert.equal(accepts(), 3, 'tried again and got through')
+  for (const ms of [60_000, 15 * 60_000, 31 * 60_000, 3 * 60 * 60_000]) { clock.at = start + ms; await run() }
+  assert.equal(accepts(), 3, 'the same thing is not sent again once it went out')
+})
+
+test('M39 写盘失败按故障首次时间计 key：连续失败只通知一次，恢复后再坏才再通知', async (t) => {
+  const { host, chainId, posts, run } = await webhookWorld(t, () => OK)
+  const faults = () => posts.filter(post => post.kind === 'write-fault').length
+  host.engine.noteWriteFault(chainId, 'PROGRESS.md', new Error('ENOSPC: no space left on device'))
+  await run()
+  assert.equal(faults(), 1)
+  for (let i = 0; i < 4; i += 1) {
+    host.engine.noteWriteFault(chainId, i % 2 === 0 ? 'HANDOFF.md' : 'PROGRESS.md', new Error('ENOSPC: no space left on device'))
+    await run()
+  }
+  assert.equal(faults(), 1, 'more failures of the same fault are not more notices')
+  host.engine.dismissWriteFault({ chainId })
+  await run()
+  await new Promise(resolve => setTimeout(resolve, 5))
+  host.engine.noteWriteFault(chainId, 'PROGRESS.md', new Error('ENOSPC: no space left on device'))
+  await run()
+  assert.equal(faults(), 2, 'a new fault after it was cleared is told')
+})
+
+test('M41 通知命令里直接写 %RELAY_NOTICE_TEXT%：保存时给警告，设置仍保存', async (t) => {
+  const saved = []
+  const configEditor = { entries: () => [{ options: { id: 'longtask-relay' } }], edit: async (_entry, fn) => { saved.push(fn({}, {})) } }
+  const host = createHost({ plugin, config: { ...BASE }, services: { configEditor } })
+  t.after(() => host.dispose())
+  const { config, revision } = host.remote.getConfig()
+  const answer = await host.remote.saveConfig({ ...config, notifyCommand: 'msg * "%RELAY_NOTICE_TEXT%"' }, revision)
+  assert.equal(saved.length, 1, 'the setting is saved')
+  assert.ok(Array.isArray(answer.warnings) && answer.warnings.length === 1, JSON.stringify(answer))
+  assert.match(answer.warnings[0], /%RELAY_NOTICE_TEXT%/)
+  assert.match(answer.warnings[0], /脚本里读/)
+  const clean = await host.remote.saveConfig({ ...host.remote.getConfig().config, notifyCommand: 'node notify.mjs' }, host.remote.getConfig().revision)
+  assert.deepEqual(clean.warnings ?? [], [])
+})
+
+test('M41 Windows 上命令行直接引用 %RELAY_NOTICE_*% 时不执行，正文不会被当命令；在脚本里读环境变量的照常执行', async () => {
+  const { createNotifier } = await import('../../lib/notify.js')
+  const spawned = []
+  const warnings = []
+  const settings = { notifyCommand: 'msg * %RELAY_NOTICE_TEXT%' }
+  const spawnImpl = (command, options) => {
+    spawned.push({ command, env: options.env })
+    const handlers = {}
+    const child = { pid: 1, on: (name, fn) => { handlers[name] = fn; return child } }
+    setImmediate(() => handlers.exit?.(0))
+    return child
+  }
+  const notifier = createNotifier({ config: () => settings, warn: text => warnings.push(text), spawnImpl, platform: 'win32' })
+  const notice = { key: 'k1', kind: 'blocker', chainId: 'chain-x', title: 't', text: 'x & echo hi> injected.txt' }
+  assert.equal(await notifier.deliver(notice), 'failed')
+  assert.equal(spawned.length, 0, 'cmd would expand the text into the command line: not run')
+  assert.match(warnings.join('\n'), /RELAY_NOTICE_TEXT.*脚本里读/)
+  settings.notifyCommand = 'node notify.mjs'
+  assert.equal(await notifier.deliver({ ...notice, key: 'k2' }), 'sent')
+  assert.equal(spawned.length, 1)
+  assert.equal(spawned[0].env.RELAY_NOTICE_TEXT, notice.text, 'the text goes in the environment')
+})
+
+test('M41 README 与设置页提示：在脚本里读环境变量，不在命令行里引用', () => {
+  const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8')
+  const row = readme.split('\n').find(line => line.startsWith('| `notifyCommand`'))
+  assert.match(row, /脚本里读/)
+  assert.match(row, /不要.*%RELAY_NOTICE_TEXT%/)
+  const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
+  const hint = source.split('\n').find(line => line.includes("key: 'notifyCommand'"))
+  assert.match(hint, /脚本里读/)
+})
+
+test('L17 设置页「发送测试卡片」：Remote feishuTest 经飞书侧挂调到 sendTest，回成功或失败原因', async (t) => {
+  const { host } = await chainHost(t)
+  const { METHODS } = await import('../../lib/remote.js')
+  assert.ok(METHODS.includes('feishuTest'))
+  const missing = await host.remote.feishuTest()
+  assert.equal(missing.ok, false)
+  assert.match(missing.message, /飞书侧挂/)
+  // The sidecar as the Host mounts it: it hands its sendTest to the relay service.
+  const sidecar = await import('../../feishu/index.js')
+  const disposers = []
+  const sideCtx = { get: name => (name === 'relay' ? host.remote : undefined), effect: (fn) => { disposers.push(fn()) }, on: () => () => {} }
+  sidecar.apply(sideCtx)
+  t.after(() => { for (const dispose of disposers) dispose?.() })
+  host.engine.config.feishuAppId = ''
+  const answer = await host.remote.feishuTest()
+  assert.deepEqual(answer, { ok: false, message: '先在设置里填 feishuAppId 和 feishuAppSecret' }, 'the reason comes from the sidecar sendTest')
+  for (const dispose of disposers.splice(0)) dispose?.()
+  assert.match((await host.remote.feishuTest()).message, /飞书侧挂/, 'gone with the sidecar')
+})
+
+test('L17 设置页有「发送测试卡片」按钮，按了调 relay/feishuTest 并显示结果', async () => {
+  const calls = []
+  const { RpFeishuTest } = loadClient(['RpFeishuTest'], { rpc: (endpoint) => { calls.push(endpoint); return Promise.resolve({ ok: true, value: { ok: false, message: '飞书应用还没连上' } }) } })
+  const tree = RpFeishuTest({})
+  const find = (node, test) => (node === null || typeof node !== 'object' ? null : test(node) ? node : (node.children ?? []).flat(Infinity).map(child => find(child, test)).find(Boolean) ?? null)
+  const button = find(tree, node => node.type === 'button')
+  assert.ok(button, 'a button')
+  assert.equal(JSON.stringify(button.children).includes('rpFeishuTest'), true)
+  await button.props.onClick()
+  assert.deepEqual(calls, ['relay/feishuTest'])
+})
+
+test('L13 panel-20 RelayError 是宿主认得的 RemoteError：网关不再归成 gateway/internal，面板只显示原因', async () => {
+  const { RelayError } = await import('../../lib/chain-store.js')
+  const error = new RelayError('invalid', '命令、用途或脚本已变化，请刷新后重新确认。')
+  // The Gateway's test (dsh-typert-protocol remoteErrorOf): the structural marker and a string code.
+  assert.equal(error.isDSHRemoteError, true)
+  assert.equal(typeof error.code, 'string')
+  assert.equal(error.code, 'invalid', 'the engine still reads its own code')
+  const { call: rpCall } = loadClient(['call'], { rpc: () => Promise.resolve({ ok: false, error: { code: error.code, message: error.message, details: error.details } }) })
+  await assert.rejects(rpCall('relay/approveCommands', {}), (failure) => {
+    assert.equal(failure.message, '命令、用途或脚本已变化，请刷新后重新确认。')
+    return true
+  })
+  const { call: hostCall } = loadClient(['call'], { rpc: () => Promise.resolve({ ok: false, error: { code: 'remote-access/denied', message: 'denied', details: {} } }) })
+  await assert.rejects(hostCall('relay/x', {}), /remote-access\/denied: denied/, 'a Host failure keeps its code')
+})
+
+test('P13 换棒次数到顶时链状态行显示「已到交接上限」，不是通用阻塞句', () => {
+  const { rpChainStatus } = loadClient(['rpChainStatus'])
+  const chain = { chainId: 'chain-p', title: 'p', status: 'paused', pausedBy: 'handoff-limit', handoffCount: 3, maxHandoffs: 3, cwd: 'D:/w', sessionsDetail: [], waitingOn: [], lastError: 'handoff limit reached',
+    blocker: { kind: 'external', who: 'human', action: 'raise maxHandoffs above 3, then resume the chain' } }
+  const state = rpChainStatus(chain, null, [])
+  assert.equal(state.label, 'rpPausedLimit')
+  assert.doesNotMatch(state.sentence, /raise maxHandoffs/)
 })

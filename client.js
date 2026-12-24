@@ -205,6 +205,8 @@ window.__ModuleLoader__.load({
       save: '保存',
       reset: '还原',
       saved: '已保存，插件正在用新配置重载',
+      rpFeishuTest: '发送测试卡片',
+      rpFeishuTestHint: '按当前已保存的飞书设置发一张测试卡片到飞书会话；没发出去会写明原因',
       readonlyHost: '当前 Host 不能编辑 profile 配置',
       ratioOrder: '收尾比例必须低于强制交接比例',
       zoneWork: '正常工作',
@@ -786,6 +788,8 @@ window.__ModuleLoader__.load({
       save: 'Save',
       reset: 'Reset',
       saved: 'Saved; the plugin is reloading with the new configuration',
+      rpFeishuTest: 'Send test card',
+      rpFeishuTestHint: 'Sends a test card to the Feishu chat with the saved Feishu settings; says why when it does not go out',
       readonlyHost: 'This Host cannot edit profile configuration',
       ratioOrder: 'The wrap-up ratio must be lower than the forced handoff ratio',
       zoneWork: 'Working',
@@ -1321,7 +1325,7 @@ window.__ModuleLoader__.load({
           { key: 'outputCnyPerMillion', label: '输出单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算输出；DeepSeek 官方渠道闲时按此价一半' },
           { key: 'notifyEnabled', label: '启用外部通知', kind: 'boolean', hint: '有待办时通过 Webhook 或本机命令提醒；站内面板始终显示' },
           { key: 'notifyWebhook', label: '通知 Webhook', kind: 'text', secret: true, hint: 'POST JSON；飞书/Lark 自定义机器人地址会自动按文本消息格式发送。地址存进 DSH 凭据服务，不写进配置文件。清空即关闭；不改请保持 (set)' },
-          { key: 'notifyCommand', label: '通知命令', kind: 'text', secret: true, hint: '有待办时以 shell 执行；RELAY_NOTICE_* 环境变量带上内容。清空即关闭；不改请保持 (set)' },
+          { key: 'notifyCommand', label: '通知命令', kind: 'text', secret: true, hint: '有待办时以 shell 执行，内容在 RELAY_NOTICE_* 环境变量里：调用一个脚本，在脚本里读环境变量（PowerShell $env:RELAY_NOTICE_TEXT），不要在命令行里写 %RELAY_NOTICE_TEXT%（Windows 会把正文当命令执行，插件不执行这种命令）。清空即关闭；不改请保持 (set)' },
           { key: 'feishuEnabled', label: '飞书侧挂（待办卡片与远程授权）', kind: 'boolean', hint: '用自建飞书应用把接力待办和 DSH 工具授权发成交互卡片，按钮经长连接回到本机；未连接或未配置审批人时回退到 DSH 原生界面' },
           { key: 'feishuAppId', label: '飞书 App ID', kind: 'text', hint: '飞书开放平台自建应用的 App ID（cli_…）' },
           { key: 'feishuAppSecret', label: '飞书 App Secret', kind: 'text', secret: true, hint: '飞书应用密钥，存进 DSH 凭据服务，不写进配置文件；留空即清除，不改请保持 (set)' },
@@ -4130,7 +4134,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          */
         const call = (endpoint, args) => ctx.connection.rpc.call('/api', endpoint, { args: args ?? {} })
           .then((result) => {
-            if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+            // L13 panel-20: the plugin's own refusals (a bare code, lib/chain-store.js RelayError) say why in their
+            // message; a Host failure keeps its namespaced code (gateway/…, remote-access/…).
+            if (!result.ok) throw new Error(result.error.details?.source === 'longtask-relay' || !String(result.error.code).includes('/') ? result.error.message : `${result.error.code}: ${result.error.message}`)
             return result.value
           })
 
@@ -7501,8 +7507,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               }
             }
             try {
-              await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
-              setStatus({ kind: 'ok', text: t('saved') })
+              const answer = await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
+              // M41: saved, with what the plugin warns about (a notify command that names %RELAY_NOTICE_TEXT%).
+              const warnings = Array.isArray(answer?.warnings) ? answer.warnings : []
+              setStatus(warnings.length === 0 ? { kind: 'ok', text: t('saved') } : { kind: 'error', text: [t('saved'), ...warnings].join('；') })
               await load()
             } catch (failure) {
               setStatus({ kind: 'error', text: messageOf(failure) })
@@ -7947,7 +7955,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const sentence = t('rpPausedReviewSentence').replace('{reason}', reason).trim()
               return { ...base, label: t('rpPausedReview'), pill: 'act', barCls: 'muted', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: t('rpPausedReview'), canPause: true }
             }
-            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
+            // P13: the engine pauses at the cap with an external blocker of its own; the line still says the cap.
+            if (chain.pausedBy === 'handoff-limit') {
               const sentence = t('rpPausedLimitSentence').replace('{n}', String(chain.handoffCount ?? chain.maxHandoffs ?? 0))
               return { ...base, label: t('rpPausedLimit'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: sentence, canPause: true }
             }
@@ -10715,6 +10724,31 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /* ───────── settings & trash pages ───────── */
         /** The plugin settings page: same fields, validation and save path as the bundle config card, in the new workbench layout. */
+        /** L17: the settings page's Feishu test card (relay/feishuTest → the sidecar's sendTest): sent, or why not. */
+        function RpFeishuTest() {
+          const [busy, setBusy] = useState(false)
+          const [result, setResult] = useState(null)
+          const send = async () => {
+            setBusy(true)
+            setResult(null)
+            try {
+              const answer = await call('relay/feishuTest')
+              setResult({ ok: answer?.ok === true, text: String(answer?.message ?? '') })
+            } catch (failure) {
+              setResult({ ok: false, text: messageOf(failure) })
+            } finally {
+              setBusy(false)
+            }
+          }
+          return h('div', { className: 'rp-set-row' },
+            h('div', { className: 'rp-set-left' },
+              h('div', { className: 'rp-set-label' }, t('rpFeishuTest')),
+              h('div', { className: 'rp-set-help' }, t('rpFeishuTestHint')),
+              result === null ? null : h('div', { className: `rp-rulings-note rp-${result.ok ? 'ok' : 'err'}`, role: 'status' }, result.text)),
+            h('div', { className: 'rp-set-ctl' },
+              h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy, onClick: send }, t('rpFeishuTest'))))
+        }
+
         function RpSettingsForm({ ctx }) {
           const [config, setConfig] = useState(() => configCache.value)
           const [editable, setEditable] = useState(() => configCache.editable)
@@ -10765,8 +10799,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               }
             }
             try {
-              await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
-              setStatus({ kind: 'ok', text: t('saved') })
+              const answer = await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
+              // M41: saved, with what the plugin warns about (a notify command that names %RELAY_NOTICE_TEXT%).
+              const warnings = Array.isArray(answer?.warnings) ? answer.warnings : []
+              setStatus(warnings.length === 0 ? { kind: 'ok', text: t('saved') } : { kind: 'error', text: [t('saved'), ...warnings].join('；') })
               await load()
             } catch (failure) {
               setStatus({ kind: 'error', text: messageOf(failure) })
@@ -10806,6 +10842,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   field.hint ? h('div', { className: 'rp-set-help' }, field.hint) : null),
                 h('div', { className: 'rp-set-ctl' }, control(field)),
               )),
+              group.fields.some(field => field.key === 'feishuAppId') ? h(RpFeishuTest, { key: 'feishu-test' }) : null,
             )),
             dirty || busy || status !== null
               ? h('div', { className: 'rp-set-bar' },
