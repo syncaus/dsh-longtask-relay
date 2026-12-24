@@ -12352,7 +12352,9 @@ await checkAsync('#121 M1: a chain\'s audit says the plugin version and settings
   w.engine.record(w.store, w.chainId, { kind: 'progress.note' })
   assert.deepEqual(contexts().map(detail => detail.settings.verifyTimeoutSeconds), [900, 1200])
   assert.deepEqual(w.audit().slice(-3).map(record => record.kind), ['chain.context', 'progress.note', 'progress.note'], 'before the first event it holds for')
-  // A restart alone is no change.
+  // A restart alone is no change. H15 / P36: a restart ends the relayd before it (its claims go), else the new one is a
+  // second DSH on a chain the first still holds and writes nothing to it.
+  w.engine.claims.releaseAll()
   const again = new RelayEngine(w.ctx, resolveConfig({ ...w.engine.config }), {
     chainIndex: new ChainIndex(w.home), trashIndex: new ChainTrashIndex(w.home), fingerprints: new ChainFingerprints(w.home), seals: w.seals, runsAs: { plugin: '1.0.0' },
   })
