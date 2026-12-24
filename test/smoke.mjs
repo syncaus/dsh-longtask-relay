@@ -154,7 +154,8 @@ check('truth keys are absolute paths under the chain directory', () => {
   // directory pushed a prompt whose own text had not grown past the limit.
   const text = prompt.replaceAll(store.paths(chainId).dir, '<truth>').replaceAll(workspace, '<workspace>')
   // 2100: the panel-wait rule (PANEL_ACTION_RULE) keeps its full sentence here so a head does not hold a question popup.
-  assert.ok(text.length < 2100, `handoff prompt is ${text.length} chars without its paths`)
+  // +130 (H07, E04b): the line telling the head not to mark its goal complete, which stops the chain's goal rounds.
+  assert.ok(text.length < 2230, `handoff prompt is ${text.length} chars without its paths`)
 })
 
 check('wrapup prompt names the progress and forbids new features', () => {
