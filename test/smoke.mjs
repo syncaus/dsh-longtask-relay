@@ -246,6 +246,12 @@ function freezeList(world) {
   world.engine.fingerprints.set(world.chain.chainId, world.local.readFeatures(world.chain.chainId).features.map(feature => ({ id: feature.id, title: feature.title })))
 }
 
+/** A review session is named by the plugin (session-<uuid>) before the host creates it; never the fake host's 'session-new'. */
+const isReviewerId = id => /^session-[0-9a-f]{8}-/.test(id ?? '')
+const reviewPrompt = call => call.kind === 'prompt' && isReviewerId(call.sessionId)
+/** The id the chain recorded for its (one) review session of the given kind. */
+const reviewerIdOf = (world, pick = session => session.role === 'reviewer') => world.local.readChain(world.chain.chainId).sessions.find(pick)?.sessionId
+
 function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}) {
   const config = resolveConfig({
     ...LEGACY_GATES,
@@ -275,14 +281,17 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
     followup(message) { calls.push({ kind: 'followup', text: message.content[0].text }) },
     inject(message) { calls.push({ kind: 'inject', text: message.content[0].text }) },
   }
-  const newAgent = {
-    id: newSessionId,
-    session: { id: newSessionId, header: { cwd: workspaceDir }, events: [] },
+  const agentFor = id => ({
+    id,
+    session: { id, header: { cwd: workspaceDir }, events: [] },
     status: 'idle',
     inbox: { nextTurn: [], nextStep: [] },
     followup() {},
-    inject(message) { calls.push({ kind: 'inject', sessionId: newSessionId, text: message.content[0].text }) },
-  }
+    inject(message) { calls.push({ kind: 'inject', sessionId: id, text: message.content[0].text }) },
+  })
+  const newAgent = agentFor(newSessionId)
+  // A session the plugin named before creating it (a review session, L03) is created under that name, as the Host does.
+  const named = new Map()
   let ratio = 0.2
   let goal
   const projectedUsage = new Map()
@@ -300,12 +309,14 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
         },
       }),
     },
-    agents: { get: id => (id === newSessionId ? newAgent : id === 'session-old' ? oldAgent : undefined) },
+    agents: { get: id => (id === newSessionId ? newAgent : id === 'session-old' ? oldAgent : named.get(id)) },
     sessions: { flush: async () => true },
     sessionController: {
       async create(request) {
         calls.push({ kind: 'create', cwd: request.cwd })
-        return { sessionId: newSessionId }
+        if (typeof request.sessionId !== 'string') return { sessionId: newSessionId }
+        if (!named.has(request.sessionId)) named.set(request.sessionId, agentFor(request.sessionId))
+        return { sessionId: request.sessionId }
       },
       async prompt(request) {
         calls.push({ kind: 'prompt', sessionId: request.sessionId, text: request.content[0].text })
@@ -369,7 +380,7 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
     next.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
     return next
   }
-  return { engine, calls, oldAgent, newAgent, local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage), setProjectedBilling: (id, billing) => projectedBilling.set(id, billing) }
+  return { engine, calls, oldAgent, newAgent, named, lastNamed: () => [...named.values()].at(-1), local, chain, rebuild, setRatio: value => { ratio = value }, setGoal: value => { goal = value }, setProjectedUsage: (id, usage) => projectedUsage.set(id, usage), setProjectedBilling: (id, billing) => projectedBilling.set(id, billing) }
 }
 
 await checkAsync('crossing the wrapup ratio starts the wrap-up without handing off', async () => {
@@ -6775,15 +6786,16 @@ await checkAsync('a verified finish opens a read-only review session instead of 
   assert.equal(result.review.started, true)
   const chain = world.local.readChain(world.chain.chainId)
   const reviewer = chain.sessions.find(session => session.role === 'reviewer')
-  assert.equal(reviewer.sessionId, 'session-new')
+  assert.equal(chain.review.sessionId, reviewer.sessionId, 'the chain records the id the plugin named')
+  assert.ok(isReviewerId(reviewer.sessionId), reviewer.sessionId)
   assert.equal(chain.currentSessionId, 'session-old', 'the review does not take over the chain')
-  assert.equal(chain.review.sessionId, 'session-new')
-  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  assert.equal(world.lastNamed().id, reviewer.sessionId)
+  const prompt = world.calls.find(call => reviewPrompt(call))
   assert.match(prompt.text, /<relay_review>/)
   assert.match(prompt.text, /SPEC\.md/)
   assert.match(prompt.text, /- F001 — first/)
   // The window opens by itself, so its first message has to say what it is.
-  const notice = world.calls.find(call => call.kind === 'inject' && call.sessionId === 'session-new')
+  const notice = world.calls.find(call => call.kind === 'inject' && call.sessionId === reviewer.sessionId)
   assert.ok(notice, 'the review session gets an opening notice')
   assert.match(notice.text, /<relay_review_notice>/)
   assert.match(notice.text, /第 1 轮独立评审/)
@@ -6801,7 +6813,7 @@ await checkAsync('the reviewer only judges: it cannot write, and only it may sub
   const world = gateWorld()
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
-  const reviewer = { agent: world.newAgent }
+  const reviewer = { agent: world.lastNamed() }
   const write = await world.tool('relay_checkpoint').execute({ note: 'looks fine' }, reviewer)
   assert.equal(write.code, 'reviewer_read_only')
   const control = await world.tool('relay_control').execute({ action: 'pause' }, reviewer)
@@ -6824,19 +6836,20 @@ await checkAsync('OPT11: a feature that passes is reviewed on its own by a read-
   const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(passed.ok, true, JSON.stringify(passed))
   const until = async (predicate) => { for (let i = 0; i < 200 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
-  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const prompt = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  await until(() => world.calls.some(call => reviewPrompt(call)))
+  const prompt = world.calls.find(call => reviewPrompt(call))
   assert.match(prompt.text, /<relay_feature_review>/)
   assert.match(prompt.text, /Feature F001 — first/)
-  const reviewer = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
-  assert.equal(reviewer.role, 'reviewer')
+  const reviewer = world.local.readChain(world.chain.chainId).sessions.find(session => session.role === 'reviewer')
+  assert.ok(isReviewerId(reviewer.sessionId), reviewer.sessionId)
+  assert.equal(reviewer.sessionId, world.lastNamed().id)
   assert.equal(reviewer.featureReview, 'F001')
   // Read-only like the final review, and it judges its one feature only.
-  await assert.rejects(async () => world.engine.checkpoint({ agent: world.newAgent, note: 'x' }), error => error.code === 'reviewer_read_only')
-  const two = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 's', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  await assert.rejects(async () => world.engine.checkpoint({ agent: world.lastNamed(), note: 'x' }), error => error.code === 'reviewer_read_only')
+  const two = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 's', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(two.ok, false)
   assert.match(two.message, /exactly one verdict/)
-  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'SPEC asks for paging; src/list.js returns everything' }], summary: 'differs', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'SPEC asks for paging; src/list.js returns everything' }], summary: 'differs', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'mismatch')
   assert.equal(world.feature('F001').passes, false)
@@ -6846,14 +6859,14 @@ await checkAsync('OPT11: a feature that passes is reviewed on its own by a read-
   const audit = world.engine.audit(world.chain.chainId)
   assert.ok(audit.some(record => record.kind === 'feature-review.failed' && record.detail.id === 'F001'))
   assert.ok(audit.some(record => record.kind === 'feature.reopened' && record.detail.by === 'feature-review'))
-  assert.ok(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').retiredAt, 'the feature reviewer retires after its verdict')
+  assert.ok(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === reviewer.sessionId).retiredAt, 'the feature reviewer retires after its verdict')
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   // Judged a match (a fresh chain: the fake host hands out one session id): recorded, the feature stays passed.
   const other = gateWorld({ featureReview: true })
   other.remote.approveCommands(other.chain.chainId, [FLAG_CMD])
   await other.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, other.head)
-  await until(() => other.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.newAgent })
+  await until(() => other.calls.some(call => reviewPrompt(call)))
+  const again = await other.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: other.lastNamed() })
   assert.equal(again.outcome, 'match', JSON.stringify(again))
   assert.equal(other.feature('F001').passes, true)
   assert.ok(other.engine.audit(other.chain.chainId).some(record => record.kind === 'feature-review.passed'))
@@ -6877,9 +6890,9 @@ await checkAsync('GitHub #19: a feature review that finds every session place ta
   }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 300 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(refusals, 0)
-  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'), 'the review opened once a place was free')
+  assert.ok(world.calls.some(call => reviewPrompt(call)), 'the review opened once a place was free')
   assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
 
   const broken = gateWorld({ featureReview: true })
@@ -6912,12 +6925,12 @@ await checkAsync('GitHub #93: a feature review waits for a session place for as 
     world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
     await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
     assert.deepEqual(world.local.readChain(world.chain.chainId).reviewsOwed, ['F001'], 'owed while it waits')
-    for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+    for (let i = 0; i < 300 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   } finally {
     Date.now = realNow
   }
   assert.equal(refusals, 0)
-  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'), 'the review opened once a place was free')
+  assert.ok(world.calls.some(call => reviewPrompt(call)), 'the review opened once a place was free')
   assert.equal(world.engine.audit(world.chain.chainId).some(record => record.kind === 'feature-review.skipped'), false)
 })
 
@@ -6942,14 +6955,14 @@ await checkAsync('GitHub #93: a review a relayd before this one owed and never o
   await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
   await world.tool('relay_checkpoint').execute({ note: 'still waiting' }, world.head)
   full = false
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')?.text ?? '', /Feature F001/)
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => reviewPrompt(call))?.text ?? '', /Feature F001/)
   assert.deepEqual(world.local.readChain(world.chain.chainId).reviewsOwed, ['F001'])
   // Asked again while it runs: not a second review either.
   await world.tool('relay_checkpoint').execute({ note: 'again' }, world.head)
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 1)
-  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   assert.equal(world.local.readChain(world.chain.chainId).reviewsOwed, undefined)
@@ -6987,7 +7000,8 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   const controller = world.engine.ctx.get('sessionController')
   const opened = []
   const retired = []
-  controller.create = async request => { opened.push(request.cwd); return { sessionId: 'session-new' } }
+  const create = controller.create.bind(controller)
+  controller.create = async request => { opened.push(request.cwd); return create(request) }
   controller.retire = id => retired.push(id)
   const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
   mkdirSync(join(tree, 'app'))
@@ -7001,10 +7015,10 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   world.oldAgent.session.header.cwd = join(tree, 'app')
   const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(passed.outsideGroup, undefined)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(opened, [join(tree, 'app')])
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /branch relay\/g1/)
-  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').reviewCwd, tree)
+  assert.match(world.calls.find(call => reviewPrompt(call)).text, /branch relay\/g1/)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === world.lastNamed().id).reviewCwd, tree)
   // The prompt is refused: the session is retired now, not after the timeout, and the queue moves on.
   const failing = gateWorld({ featureReview: true })
   const other = failing.engine.ctx.get('sessionController')
@@ -7014,15 +7028,17 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   failing.remote.approveCommands(failing.chain.chainId, [FLAG_CMD])
   await failing.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, failing.head)
   await failing.engine.featureReviewQueues.get(failing.chain.chainId)
-  assert.deepEqual(gone, ['session-new'])
-  assert.equal(failing.local.readChain(failing.chain.chainId).sessions.find(session => session.sessionId === 'session-new').retireReason, 'feature-review-failed')
+  assert.deepEqual(gone, [failing.lastNamed().id])
+  assert.ok(isReviewerId(gone[0]), gone[0])
+  assert.equal(failing.local.readChain(failing.chain.chainId).sessions.find(session => session.sessionId === gone[0]).retireReason, 'feature-review-failed')
 })
 
 await checkAsync('GitHub #55: a group feature passed from outside its unmerged worktree is reviewed where it was passed from, told of the worktree, and the session is warned', async () => {
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   const opened = []
-  controller.create = async request => { opened.push(request.cwd); return { sessionId: 'session-new' } }
+  const create = controller.create.bind(controller)
+  controller.create = async request => { opened.push(request.cwd); return create(request) }
   const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
   world.local.update(world.chain.chainId, record => {
     record.launchPlan = { groups: [{ id: 'G1', isolation: 'worktree', features: ['F001'] }], results: [{ id: 'G1', launched: true, sessionId: 'relay-retired', worktree: { path: tree, branch: 'relay/g1' } }] }
@@ -7032,34 +7048,38 @@ await checkAsync('GitHub #55: a group feature passed from outside its unmerged w
   const passed = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   assert.equal(passed.outsideGroup.length, 1)
   assert.match(passed.outsideGroup[0], /^F001 belongs to worktree group G1 \(branch relay\/g1, .*\), not merged yet: its verify runs in that worktree, not here\. .*cherry-pick/)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.deepEqual(opened, [here])
-  const text = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text
+  const text = world.calls.find(call => reviewPrompt(call)).text
   assert.ok(text.includes(`passed from ${here}, where it was reworked`), text)
   assert.ok(text.includes(`git -C "${tree}" log and diff`), text)
   assert.doesNotMatch(text, /your working folder is that worktree/)
-  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new').reviewCwd, undefined)
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === world.lastNamed().id).reviewCwd, undefined)
 })
 
 await checkAsync('OPT11: the final review lets a feature review still open go: retired in the chain and in the host', async () => {
   const world = gateWorld({ featureReview: true })
   world.engine.featureReviewConcurrency = 1
   const controller = world.engine.ctx.get('sessionController')
-  const ids = ['session-feature', 'session-final']
+  const ids = []
   const retired = []
-  controller.create = async () => ({ sessionId: ids.shift() })
+  const create = controller.create.bind(controller)
+  controller.create = async request => { const made = await create(request); ids.push(made.sessionId); return made }
   controller.retire = id => retired.push(id)
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-feature'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[0]); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(finished.ok, true, JSON.stringify(finished))
-  for (let i = 0; i < 200 && !world.local.readChain(world.chain.chainId).sessions.some(session => session.sessionId === 'session-final'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !(ids.length === 2 && world.local.readChain(world.chain.chainId).sessions.some(session => session.sessionId === ids[1])); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(ids.length, 2, 'a feature review and a final review were opened')
+  assert.ok(ids.every(isReviewerId), ids.join())
+  const [featureId, finalId] = ids
   const sessions = world.local.readChain(world.chain.chainId).sessions
-  assert.ok(sessions.find(session => session.sessionId === 'session-feature').retiredAt)
-  assert.ok(!sessions.find(session => session.sessionId === 'session-final').retiredAt)
-  assert.deepEqual([...new Set(retired)], ['session-feature'])
+  assert.ok(sessions.find(session => session.sessionId === featureId).retiredAt)
+  assert.ok(!sessions.find(session => session.sessionId === finalId).retiredAt)
+  assert.deepEqual([...new Set(retired)], [featureId])
   await world.engine.featureReviewQueues.get(world.chain.chainId)
 })
 
@@ -7068,14 +7088,15 @@ await checkAsync('GitHub #30: the final review lets an open feature review go be
   world.engine.featureReviewConcurrency = 1
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
-  const ids = ['session-feature', 'session-final']
+  const ids = []
   const live = new Set()
+  const create = controller.create.bind(controller)
   let refusals = 0
   // Two places: the head and one more. A worker elsewhere takes the second place twice before it frees.
   let busy = 0
   const realNow = Date.now
   let waitingSeen = null
-  controller.create = async () => {
+  controller.create = async request => {
     if (live.size + (busy > 0 ? 1 : 0) >= 1) {
       refusals += 1
       // GitHub #93: no time limit (each refusal half an hour later), and the wait is on the record while it lasts.
@@ -7085,25 +7106,26 @@ await checkAsync('GitHub #30: the final review lets an open feature review go be
       if (busy > 0) busy -= 1
       throw new Error('后台会话已有 2 个在运行，再开 1 个会超过上限 2（maxConcurrentSessions）。')
     }
-    const id = ids.shift()
-    live.add(id)
-    return { sessionId: id }
+    const made = await create(request)
+    ids.push(made.sessionId)
+    live.add(made.sessionId)
+    return made
   }
   controller.retire = id => live.delete(id)
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-feature'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[0]); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   busy = 2
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(finished.ok, true, JSON.stringify(finished))
-  for (let i = 0; i < 300 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-final'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 300 && !(ids.length === 2 && world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[1])); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   Date.now = realNow
   const chain = world.local.readChain(world.chain.chainId)
   assert.equal(chain.status, 'reviewing', chain.lastError)
   assert.match(waitingSeen?.reason ?? '', /maxConcurrentSessions/)
   assert.equal(chain.review.waitingForPlace, undefined, 'gone once the review opened')
-  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-final'), 'the final review opened once a place was free')
+  assert.ok(world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[1]), 'the final review opened once a place was free')
   assert.equal(refusals, 2, 'the feature review was let go first: only the worker\'s place was waited for')
   const audit = world.engine.audit(world.chain.chainId)
   assert.equal(audit.filter(record => record.kind === 'review.waiting').length, 1)
@@ -7115,9 +7137,9 @@ await checkAsync('OPT11: a feature verdict that arrives after the chain went on 
   const world = gateWorld({ featureReview: true })
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   world.local.update(world.chain.chainId, record => { record.status = 'reviewing' })
-  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'missing', findings: 'no code' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'missing', findings: 'no code' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(late.outcome, 'superseded', JSON.stringify(late))
   assert.equal(world.feature('F001').passes, true)
 })
@@ -7135,7 +7157,7 @@ await checkAsync('a mismatch sends the feature back with the findings and wakes 
     ],
     uncovered: ['SPEC: export as CSV'],
     summary: 'one feature differs, one requirement is missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'failed')
   assert.equal(world.status(), 'active')
@@ -7163,7 +7185,7 @@ await checkAsync('K25: the review reads the finish evidence; all features matchi
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     uncovered: ['Task 11 live run'],
     summary: 'built as designed; one requirement has no feature', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.equal(result.outcome, 'uncovered')
   await finalRunSettled(world)
@@ -7187,7 +7209,7 @@ await checkAsync('an all-match review waits for a human; only the panel confirms
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'passed')
   await finalRunSettled(world)
   assert.equal(world.status(), 'awaiting_acceptance')
@@ -7205,7 +7227,7 @@ await checkAsync('a human rejection needs a reason and sends the chain back with
   const world = gateWorld()
   await passAll(world)
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
-  await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'ok', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'ok', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   await finalRunSettled(world)
   assert.throws(() => world.remote.rejectChain(world.chain.chainId, '  '), /needs a reason/)
   const followups = []
@@ -7223,7 +7245,7 @@ await checkAsync('after the review budget is spent the chain goes to a human ins
   await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'missing', findings: 'no code for it' }],
     summary: 'one missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   const pass = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
   assert.equal(pass.ok, true)
   const creates = world.calls.filter(call => call.kind === 'create').length
@@ -7256,7 +7278,7 @@ await checkAsync('pausing a review cancels it and retires the reviewer', async (
   assert.equal(chain.status, 'paused')
   assert.equal(chain.review.outcome, 'cancelled')
   assert.ok(chain.sessions.find(session => session.role === 'reviewer').retiredAt)
-  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
+  const late = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'late', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.lastNamed() })
   assert.equal(late.ok, false, 'a cancelled reviewer cannot submit')
 })
 
@@ -7284,7 +7306,8 @@ await checkAsync('a final reviewer aborted by its parent pauses the chain as rev
   const before = world.local.readChain(world.chain.chainId)
   assert.equal(before.status, 'reviewing')
   const reviewerId = before.review.sessionId
-  assert.equal(reviewerId, 'session-new')
+  assert.ok(isReviewerId(reviewerId), reviewerId)
+  assert.equal(reviewerId, world.lastNamed().id, 'the chain records the id the plugin named')
   assert.equal(world.engine.reviewerStopped(reviewerId, { kind: 'aborted', reason: { kind: 'parent' } }), true)
   const chain = world.local.readChain(world.chain.chainId)
   assert.equal(chain.status, 'paused')
@@ -7331,7 +7354,7 @@ await checkAsync('a final reviewer that stops without a verdict is handled; one 
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'built as designed',
     requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: submitted.newAgent })
+  }, { agent: submitted.lastNamed() })
   assert.equal(verdict.outcome, 'passed')
   await finalRunSettled(submitted)
   // DSH cancels the reviewer's turn once the verdict is in: that turn/end must not turn the delivery into a failure.
@@ -7939,16 +7962,16 @@ await checkAsync('feature review re-review carries the previous findings and ask
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   const until = async (predicate) => { for (let i = 0; i < 300 && !predicate(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(predicate()) }
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  await until(() => world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const first = world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  await until(() => world.calls.some(call => reviewPrompt(call)))
+  const first = world.calls.find(call => reviewPrompt(call))
   assert.equal(first.text.includes('Earlier reviews sent this feature back'), false, 'a first review has no previous findings')
-  const failed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'prior finding: the newline is not rendered' }], summary: 'differs', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const failed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'prior finding: the newline is not rendered' }], summary: 'differs', requirementsCheck: 'checked' }, { agent: world.lastNamed() })
   assert.equal(failed.ok, true, JSON.stringify(failed))
   await world.engine.featureReviewQueues.get(world.chain.chainId)
   const before = world.calls.length
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  await until(() => world.calls.slice(before).some(call => call.kind === 'prompt' && call.sessionId === 'session-new'))
-  const second = world.calls.slice(before).find(call => call.kind === 'prompt' && call.sessionId === 'session-new')
+  await until(() => world.calls.slice(before).some(call => reviewPrompt(call)))
+  const second = world.calls.slice(before).find(call => reviewPrompt(call))
   assert.match(second.text, /Earlier reviews sent this feature back/)
   assert.ok(second.text.includes('prior finding: the newline is not rendered'))
   assert.match(second.text, /Check each of these first/)
@@ -7973,7 +7996,7 @@ await checkAsync('feature review: a match submitted after a feature file changed
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await until(() => started() === 1)
   writeFileSync(join(world.chain.cwd, 'src', 'a.js'), 'export const a = 2\n')
-  const stale = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'looks fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const stale = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1' }], summary: 'looks fine', requirementsCheck: 'checked' }, { agent: world.lastNamed() })
   assert.equal(stale.ok, true, JSON.stringify(stale))
   assert.equal(stale.outcome, 'stale')
   const audit = world.engine.audit(chainId)
@@ -8003,7 +8026,7 @@ await checkAsync('final review carries a feature only while the whole workspace 
   await world.engine.verifyIdle(chainId)
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await until(() => world.engine.audit(chainId).some(record => record.kind === 'feature-review.started' && record.detail.id === 'F001'))
-  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.newAgent })
+  const reviewed = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/a.js:1', setup: { data: 'real', peer: 'real' } }], summary: 'fine', requirementsCheck: 'checked' }, { agent: world.lastNamed() })
   assert.equal(reviewed.outcome, 'match', JSON.stringify(reviewed))
   const carried = async () => world.engine.carriedReviews(world.local.readChain(chainId), world.local, world.local.readFeatures(chainId))
   assert.equal((await carried()).has('F001'), true, 'unchanged workspace lets the reviewed feature be carried')
@@ -8105,8 +8128,8 @@ await checkAsync('OPT15: a feature review relayd no longer waits on (it restarte
   await world.tool('relay_checkpoint').execute({ note: 'still going' }, world.head)
   assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-orphan').retireReason, 'feature-review-orphaned')
   assert.ok(retired.includes('session-orphan'))
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /Feature F001/)
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => reviewPrompt(call)).text, /Feature F001/)
 })
 
 await checkAsync('kadda F004: a feature review a relayd restart carried over and that still runs is kept with its verdict; one that does not run is closed', async () => {
@@ -8150,16 +8173,20 @@ await checkAsync('OPT11: a feature review whose session opened after the chain w
   const controller = world.engine.ctx.get('sessionController')
   const retired = []
   controller.retire = id => retired.push(id)
-  controller.create = async () => {
+  const create = controller.create.bind(controller)
+  let lateId
+  controller.create = async (request) => {
+    lateId = request.sessionId
     world.local.update(world.chain.chainId, record => { record.status = 'reviewing' })
-    return { sessionId: 'session-late' }
+    return create(request)
   }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   await world.engine.featureReviewQueues.get(world.chain.chainId)
-  assert.ok(!world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-late'))
-  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-late').retireReason, 'feature-review-superseded')
-  assert.deepEqual(retired, ['session-late'])
+  assert.ok(isReviewerId(lateId), lateId)
+  assert.ok(!world.calls.some(call => call.kind === 'prompt' && call.sessionId === lateId))
+  assert.equal(world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === lateId).retireReason, 'feature-review-superseded')
+  assert.deepEqual(retired, [lateId])
 })
 
 await checkAsync('OPT6: an approved command is run once before the work; one that already passes is recorded, marked, and the head is told to propose a stricter one', async () => {
@@ -8323,8 +8350,8 @@ await checkAsync('OPT22: the reviews are handed the test files and verify script
   // The feature review is handed them too.
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
-  for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === 'session-new'); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
-  assert.match(world.calls.find(call => call.kind === 'prompt' && call.sessionId === 'session-new').text, /- test\/list\.test\.mjs/)
+  for (let i = 0; i < 200 && !world.calls.some(call => reviewPrompt(call)); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.match(world.calls.find(call => reviewPrompt(call)).text, /- test\/list\.test\.mjs/)
   assert.equal(renderReviewPrompt({ chain, truthDir: '/t', round: 1, baseCommit: null, features: [], evidence: '' }).includes('found by the plugin'), false)
   // OPT18: relay_diff from a feature reviewer of a worktree feature shows that worktree, not the workspace.
   run('add', '.')
@@ -8880,7 +8907,9 @@ await checkAsync('the review session gets a title and keeps the DSH naming hook'
   await passAll(world)
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(finished.ok, true, JSON.stringify(finished))
-  assert.ok(titles.some(([id, title]) => id === 'session-new' && /独立评审 第1轮/.test(title)), `no review title in ${JSON.stringify(titles)}`)
+  const reviewerId = reviewerIdOf(world)
+  assert.ok(isReviewerId(reviewerId), reviewerId)
+  assert.ok(titles.some(([id, title]) => id === reviewerId && /独立评审 第1轮/.test(title)), `no review title in ${JSON.stringify(titles)}`)
 })
 
 const commandInvocation = (agent, rawInput) => ({
@@ -11538,7 +11567,7 @@ await checkAsync('aftercare: a reviewed chain waiting for a human triggers nothi
     await world.tool('relay_review').execute({
       verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
       summary: 'built as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-    }, { agent: world.newAgent })
+    }, { agent: world.lastNamed() })
     await finalRunSettled(world)
     assert.equal(world.status(), 'awaiting_acceptance')
     await new Promise(resolve => setTimeout(resolve, 25))
@@ -11771,7 +11800,7 @@ await checkAsync('#120 1: a finish result lists the open problems; problems repo
   const failed = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'F001 is not done' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'not yet', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(failed.outcome, 'failed')
   assert.equal(world.status(), 'active')
   await until(() => world.calls.some(call => call.kind === 'followup' && /<relay_problems>/.test(call.text ?? '') && /held bug/.test(call.text ?? '')))
@@ -11787,7 +11816,7 @@ await checkAsync('#120 1: a reviewer reports problems with its review; the accep
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
     problems: [{ what: 'dead code in util', where: 'src/util.js unused', evidence: 'nothing imports it' }],
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.ok, true, JSON.stringify(result))
   assert.deepEqual(result.problemsReported, ['P1'])
   await finalRunSettled(world)
@@ -11898,7 +11927,7 @@ await checkAsync('#120 2: review send-backs count, and the final review send-bac
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'mismatch', findings: 'F001 is not done' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'not yet', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'failed')
   assert.equal(world.local.readChain(chainId).attempts.F001.reviews, 3)
   assert.equal(world.local.readChain(chainId).attempts.F001.hold, 'replan')
@@ -11919,7 +11948,7 @@ await checkAsync('#120 3.1: finish asks the independent review first, runs no co
   const result = await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   assert.equal(result.outcome, 'passed')
   assert.equal(result.status, 'reviewing')
   assert.equal(result.finalRun, 'started')
@@ -11943,7 +11972,7 @@ await checkAsync('#120 3.1: a passed review is not asked again on the same code;
   await world.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: world.newAgent })
+  }, { agent: world.lastNamed() })
   await until(() => world.status() === 'active' || world.status() === 'awaiting_acceptance')
   assert.equal(world.status(), 'active', 'the final run after the review failed verifyFull')
   const failed = world.engine.audit(world.chain.chainId).filter(record => record.kind === 'chain.final-failed').at(-1)
@@ -11965,7 +11994,7 @@ await checkAsync('#120 3.1: a passed review is not asked again on the same code;
   const verdict = await changed.tool('relay_review').execute({
     verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'match', evidence: 'src/feature.js:1' }],
     summary: 'as designed', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
-  }, { agent: changed.newAgent })
+  }, { agent: changed.lastNamed() })
   assert.equal(verdict.outcome, 'passed')
   await until(() => changed.status() !== 'reviewing')
   assert.equal(changed.status(), 'active')
@@ -12762,14 +12791,19 @@ await checkAsync('0.2.147 #124 1.3 (DSH native): a reviewer turn ending without 
   await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(world.status(), 'reviewing')
   const followups = []
-  world.newAgent.followup = message => followups.push(message?.content?.[0]?.text ?? String(message))
-  assert.equal(world.engine.reviewerTurnEnded('session-new', { kind: 'completed' }), true)
+  const reviewerId = world.local.readChain(world.chain.chainId).review.sessionId
+  assert.ok(isReviewerId(reviewerId), reviewerId)
+  assert.equal(world.lastNamed().id, reviewerId)
+  // H13 (45fab63): the ask happens at the host's turn-stopping boundary, as a steer that keeps the turn going.
+  world.lastNamed().steer = message => followups.push(message?.content?.[0]?.text ?? String(message))
+  assert.equal(world.engine.reviewerTurnStopping(world.lastNamed()), true)
+  assert.equal(world.engine.reviewerTurnStopping(world.lastNamed()), false, 'asked once only')
   assert.equal(world.status(), 'reviewing', 'the chain still waits for the verdict')
   assert.equal(followups.filter(text => text.includes('<relay_review_due>')).length, 1)
   assert.ok(world.engine.audit(world.chain.chainId).some(record => record.kind === 'review.nudged'))
-  const asked = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === 'session-new')
+  const asked = world.local.readChain(world.chain.chainId).sessions.find(session => session.sessionId === reviewerId)
   assert.equal(typeof asked.verdictAskedAt, 'string')
-  assert.equal(world.engine.reviewerTurnEnded('session-new', { kind: 'completed' }), true)
+  assert.equal(world.engine.reviewerTurnEnded(reviewerId, { kind: 'completed' }), true)
   assert.equal(world.status(), 'paused')
   assert.equal(world.local.readChain(world.chain.chainId).pausedBy, 'review-failed')
   assert.match(world.local.readChain(world.chain.chainId).lastError, /ended without a verdict/)
