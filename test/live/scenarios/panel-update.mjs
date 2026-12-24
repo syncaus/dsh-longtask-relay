@@ -4,8 +4,9 @@
 // pluginManager/setPluginEnabled: the relay service the host runs afterwards is the new code (the marker), and the
 // reloaded page shows the new version. (1.15.0: the call named its argument `entryId`, the Gateway refused it and the
 // old code kept running.)
-// The live driver depends on the relay service, so the plugin's reload restarts this scenario too: the new driver
-// instance goes on from the state saved before the press, with the browser the first one opened.
+// The live driver depends on the relay service, so the plugin's reload applies it again; the driver does not run the
+// scenario a second time but points kit.relay, kit.engine and kit.ctx at the new instance, so this scenario waits for
+// kit.relay to change and goes on in the same run, with the same browser.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,11 +20,8 @@ const VERSION = '9.9.9-live'
 const MARKER = 'reloaded-by-panel-update'
 
 export default async function scenario(kit) {
-  const saved = kit.load()
-  if (saved.pressed !== undefined) return afterReload(kit, saved.pressed)
   const { check, waitFor, log } = kit
-  const failures = []
-  const note = (ok, what, detail) => { if (!kit.check(ok, what, detail)) failures.push(what); return ok }
+  const note = kit.check
 
   // The plugin copy the host loads, made a working tree with an upstream (run/upstream.git) one commit ahead.
   const pluginDir = join(kit.run, 'home', 'profiles', 'web', 'node_modules', 'dsh-longtask-relay')
@@ -60,7 +58,7 @@ export default async function scenario(kit) {
   note(url !== undefined, 'the host printed its login URL on the console', kit.printed)
   if (url === undefined) return
   const { page, close } = await launchBrowser(kit.run)
-  globalThis.__panelUpdateBrowser = { page, close }
+  const oldRelay = kit.relay
   try {
     await page.goto(url)
     await openRelay(kit, page)
@@ -70,26 +68,25 @@ export default async function scenario(kit) {
     note(typeof button === 'string' && button.includes(VERSION), 'the settings page shows 「更新到 v…」', button)
     // Marks this document: a reloaded page no longer has it.
     await page.evaluate('window.__beforeUpdate = true')
-    kit.save({ pressed: { failures, before, target } })
-    log('pressing 更新; this driver instance goes with the reload')
+    log('pressing 更新')
     await page.evaluate(`document.querySelector('.rp-update button').click()`)
   } catch (error) {
     check(false, `before the reload: ${error.message}`)
     await close()
     throw error
   }
-  // The next driver instance finishes the run; this one waits for the process to end.
-  const gone = await waitFor(() => kit.load().reloaded === true, 'the reloaded driver took over', 60000)
-  if (gone !== undefined) await new Promise(() => {})
-  check(false, 'the plugin was not reloaded after 「更新」: the old driver instance is still the only one', await page.evaluate('document.body.innerText.slice(0, 600)').catch(() => '-'))
-  await close()
+  // The reload applies the driver again, which points kit.relay at the new plugin instance.
+  const reloaded = await waitFor(() => kit.relay !== oldRelay, 'the plugin reloaded', 60000)
+  if (reloaded === undefined) {
+    check(false, 'the plugin was not reloaded after 「更新」: kit.relay is still the old instance', await page.evaluate('document.body.innerText.slice(0, 600)').catch(() => '-'))
+    await close()
+    return
+  }
+  await afterReload(kit, { before, target, page, close })
 }
 
-async function afterReload(kit, { failures, before, target }) {
-  const { check, waitFor, log } = kit
-  kit.save({ pressed: { failures, before, target }, reloaded: true })
-  for (const what of failures) check(false, `before the reload: ${what}`)
-  const { page, close } = globalThis.__panelUpdateBrowser ?? {}
+async function afterReload(kit, { before, target, page, close }) {
+  const { check, log } = kit
   try {
     const pluginDir = join(kit.run, 'home', 'profiles', 'web', 'node_modules', 'dsh-longtask-relay')
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: pluginDir, encoding: 'utf8' }).trim()
@@ -98,7 +95,6 @@ async function afterReload(kit, { failures, before, target }) {
     const now = await relay.checkUpdate()
     check(now.liveMarker === MARKER, 'M45: the relay service the host runs now is the pulled code (its marker answers)', now)
     check(now.available === false && now.currentVersion === VERSION, 'nothing more to update; the version is the new one', now)
-    if (page === undefined) { check(false, 'the browser of the first driver instance is not there'); return }
     const reloaded = await page.waitFor('window.__beforeUpdate === undefined && document.readyState === "complete" ? true : null', 30000)
     check(reloaded === true, 'the page reloaded after the plugin did')
     await openRelay(kit, page)

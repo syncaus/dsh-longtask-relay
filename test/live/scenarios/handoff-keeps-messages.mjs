@@ -4,8 +4,9 @@
 // reports ready while the person speaks to it: the handoff waits until it has answered. (2) The person stops the new head, a notice is held for it, and the settings are saved
 // (the plugin reloads): the notice reaches the head once the person speaks to it again. (1.15.0: the retired head's
 // inbox and held notices were cleared with it, and a reload dropped the notices held in memory.)
-// The live driver depends on the relay service, so the reload restarts this scenario too: part (2) goes on from the
-// state saved before the reload, with the failures of part (1).
+// The live driver depends on the relay service, so the reload applies it again; the driver does not run the scenario a
+// second time but points kit.relay, kit.engine and kit.ctx at the new instance: part (2) waits for kit.relay to change
+// and goes on in the same run.
 import { brief, feature, startChain } from '../lib.mjs'
 
 export const sources = ['H17']
@@ -20,12 +21,9 @@ const RELOADED = 'RELOAD-NOTICE: worker w-9 asks whether to bump the lockfile'
 const said = (record, text) => JSON.stringify(record.body.messages).includes(text)
 
 export default async (kit) => {
-  const saved = kit.load()
-  if (saved.reloading !== undefined) return afterReload(kit, saved.reloading)
   const { model, check, waitFor } = kit
-  const failures = []
   const dump = () => { for (const record of model.requests) kit.log('request', ((record.at - model.requests[0].at) / 1000).toFixed(1), (record.session ?? 'title').slice(8, 16), JSON.stringify(record.step ?? {}).slice(0, 70), ['HELD-', 'PERSON-STARTED', 'PERSON-QUEUED', 'relay_handoff_carried'].filter(text => said(record, text)).join(',')) }
-  const note = (ok, what, detail) => { if (!check(ok, what, detail)) failures.push(what); return ok }
+  const note = check
   const { agent, chainId, dir, isHead } = await startChain(kit, [feature('F001')])
   const chain = () => kit.ctx.get('relay')?.engine?.findChain(chainId)?.chain
   model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { text: 'frozen' }])
@@ -95,20 +93,19 @@ export default async (kit) => {
   note(engine.notifySession(successor, `<relay_worker_blocked>\n${RELOADED}\n</relay_worker_blocked>`), 'the reload notice was taken')
   note((engine.pendingNotices.get(successor) ?? []).length === 1, 'and held for the stopped head')
   dump()
-  kit.save({ reloading: { chainId, successor, failures } })
   const relay = kit.ctx.get('relay')
+  const oldRelay = kit.relay
   const { config: current, revision } = relay.getConfig()
   // M26: a numeric setting is committed hot (no reload); a text setting still reloads the plugin. This one only matters
   // when a worktree group opens, which this chain never does.
   await relay.saveConfig({ ...current, worktreeSymlinkDirectories: 'node_modules' }, revision)
-  // This driver instance goes with the reload; the next one finishes the run.
-  await new Promise(() => {})
+  // The reload applies the driver again, which points kit.relay at the new plugin instance.
+  if (!check(await waitFor(() => kit.relay !== oldRelay, 'the plugin reloaded', 60000), 'saving the settings reloaded the plugin')) return
+  await afterReload(kit, { chainId, successor })
 }
 
-async function afterReload(kit, { chainId, successor, failures }) {
+async function afterReload(kit, { chainId, successor }) {
   const { model, check, waitFor, log, textOf } = kit
-  for (const what of failures) check(false, `before the reload: ${what}`)
-  check(true, 'saving the settings reloaded the plugin')
   const chain = () => kit.ctx.get('relay')?.engine?.findChain(chainId)?.chain
   check(JSON.stringify(chain()?.untold ?? []).includes(RELOADED), 'the held notice was kept as untold', chain()?.untold)
   await kit.say(successor, 'go on')
