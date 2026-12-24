@@ -27,10 +27,13 @@ export function apply(ctx) {
     // H14: the Feishu card and the rest of the waterfall (DSH's web card, the head) wait at once; the first answer counts.
     const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, next, { remote: (pending, signal) => service.authorize(pending, signal) }), { prepend: true })
     // L17: the settings page's 「发送测试卡片」 reaches this sidecar through the relay service (relay/feishuTest).
-    const tester = () => service.sendTest()
+    // P42: on the Host `relay` is a cordis traceable proxy whose reads wrap a function in a new Proxy each time, so the
+    // tester is recognised by a mark read through that Proxy, not by identity.
+    const mark = Symbol('longtask-relay feishu tester')
+    const tester = Object.assign(() => service.sendTest(), { [mark]: true })
     relay.feishuTester = tester
     return () => {
-      if (relay.feishuTester === tester) relay.feishuTester = null
+      if (relay.feishuTester?.[mark] === true) relay.feishuTester = null
       try { offApproval() } catch { /* already disposed */ }
       service.dispose()
     }
