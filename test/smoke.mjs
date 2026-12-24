@@ -8917,13 +8917,13 @@ await checkAsync('/relay start begins a new chain from a session whose chain is 
   assert.notEqual(world.engine.locate(world.oldAgent.session).chain.chainId, chainId)
 })
 
-await checkAsync('/relay pause acts as the human: the goal pauses and the audit actor is the host', async () => {
+await checkAsync('/relay pause acts as the human: the goal pauses and the audit actor is the human (P44)', async () => {
   const world = fakeWorld()
   const goals = withGoals(world, { 'session-old': goalView() })
   const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'pause'))
   assert.equal(result.kind, 'success', result.text)
   assert.equal(goals.views.get('session-old').phase, 'paused')
-  assert.equal(auditOf(world, 'chain.paused')[0].actor, 'host')
+  assert.equal(auditOf(world, 'chain.paused')[0].actor, 'human')
   world.engine.dispose()
 })
 
