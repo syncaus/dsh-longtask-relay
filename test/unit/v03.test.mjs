@@ -230,3 +230,147 @@ test('M27: with verifySandbox on, the command runs through the host\'s shell und
   assert.equal(refused.exitCode, null, 'no shell to sandbox it: not run outside the sandbox instead')
   assert.match(refused.outputTail, /not run: verifySandbox is on/)
 })
+
+// ---- M28 (V03c): the shell a verify command runs in ----
+
+const pwshProgram = () => ({ dialect: 'pwsh', executable: verify.defaultPwsh() })
+/** A world whose chain was started under the host's PowerShell (what beginChain records on Windows). */
+function pwshWorld(options = {}) {
+  const world = gitWorld(options)
+  world.services.shell = { program: pwshProgram() }
+  world.local.update(world.chainId, (record) => { record.verifyShell = 'pwsh' })
+  return world
+}
+const chainOf = world => world.local.readChain(world.chainId)
+
+test('M28: a command written for PowerShell runs in the host\'s PowerShell as the pwsh tool runs it; exit codes and UTF-8 come through', { skip: !win && 'the host gives the model PowerShell on Windows only' }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'v03-pwsh-'))
+  writeFileSync(join(dir, 'probe.txt'), 'x')
+  const tried = `if (Test-Path probe.txt) { $env:RELAY_X = '1'; & node -e "process.exit(process.env.RELAY_X === '1' ? 0 : 5)" } else { exit 3 }`
+  for (const subprocess of host.subprocess === undefined ? [undefined] : [undefined, host.subprocess]) {
+    const how = subprocess === undefined ? 'Node spawn' : 'host subprocess'
+    const run = await verify.runVerifyCommand(tried, { cwd: dir, timeoutMs: 30_000, pwsh: verify.defaultPwsh(), subprocess })
+    assert.equal(run.exitCode, 0, `${how}: ${run.outputTail}`)
+    assert.equal(run.shell, 'pwsh')
+    const missing = await verify.runVerifyCommand('node -e "process.exit(75)"', { cwd: dir, timeoutMs: 30_000, pwsh: verify.defaultPwsh(), subprocess })
+    assert.equal(missing.exitCode, 75, `${how}: a native program's own code, not pwsh's 1: ${missing.outputTail}`)
+    const text = await verify.runVerifyCommand("Write-Output '中文输出'", { cwd: dir, timeoutMs: 30_000, pwsh: verify.defaultPwsh(), subprocess })
+    assert.match(text.outputTail, /中文输出/, how)
+  }
+  // 1.15.0 ran it in Git Bash, where it is a syntax error.
+  const bash = await verify.runVerifyCommand(tried, { cwd: dir, timeoutMs: 30_000 })
+  assert.notEqual(bash.exitCode, 0, bash.outputTail)
+})
+
+test('M28: a chain started on Windows under the host\'s PowerShell records it, and the initializer is told which shell runs its commands', { skip: !win && 'Windows only' }, async () => {
+  const { RelayEngine } = await import(new URL('../../lib/engine.js', import.meta.url).href)
+  const { ChainIndex, ChainTrashIndex } = await import(new URL('../../lib/chain-store.js', import.meta.url).href)
+  const { ChainFingerprints } = await import(new URL('../../lib/fingerprints.js', import.meta.url).href)
+  const { resolveConfig } = await import(new URL('../../lib/config.js', import.meta.url).href)
+  const started = []
+  for (const shell of [{ program: pwshProgram() }, undefined]) {
+    const home = mkdtempSync(join(tmpdir(), 'v03-start-home-'))
+    const cwd = mkdtempSync(join(tmpdir(), 'v03-start-ws-'))
+    const sent = []
+    const agent = { id: 'session-initial', session: { id: 'session-initial', header: { cwd } }, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, followup(message) { sent.push(message.content[0].text) }, inject() {} }
+    const services = { agents: { get: id => (id === 'session-initial' ? agent : undefined) }, sessions: { flush: async () => true }, shell }
+    const engine = new RelayEngine({ logger: { warn: () => {} }, get: name => services[name] }, resolveConfig({}), { chainIndex: new ChainIndex(home), trashIndex: new ChainTrashIndex(home), fingerprints: new ChainFingerprints(home) })
+    const { chainId } = engine.start({ agent, objective: 'shell' })
+    started.push({ verifyShell: engine.findChain(chainId).chain.verifyShell, prompt: sent.join('\n') })
+    engine.dispose()
+  }
+  assert.equal(started[0].verifyShell, 'pwsh')
+  assert.match(started[0].prompt, /through the host's PowerShell/)
+  assert.match(started[0].prompt, /try it with that tool before you record it/)
+  assert.equal(started[1].verifyShell, undefined, 'no host PowerShell: the plugin\'s platform shell, as before')
+  assert.match(started[1].prompt, /through Git Bash/)
+})
+
+test('M28: the engine runs a PowerShell chain\'s command in PowerShell and seals the shell with the approval; a chain from before keeps Git Bash for its commands', { skip: !win && 'Windows only' }, async () => {
+  const tried = 'if (Test-Path ok.txt) { exit 0 } else { exit 1 }'
+  const legacy = gitWorld({ files: { 'ok.txt': 'x' }, document: { features: [{ id: 'F1', title: 'one', verify: tried, files: ['src'] }] } })
+  legacy.services.shell = { program: pwshProgram() }
+  const old = await legacy.engine.runCommand(tried, { cwd: legacy.cwd, timeoutMs: 30_000, env: {}, chain: chainOf(legacy) })
+  assert.equal(old.shell, 'git-bash', 'a chain started before keeps the shell it ran its commands in')
+  assert.notEqual(old.exitCode, 0)
+  legacy.approveAll()
+  assert.equal(legacy.engine.guard.commandShells(legacy.chainId)[tried], 'sh', 'the approval sealed the shell it was approved in')
+  // Were the chain's shell to change, the approved command keeps the shell it was approved with.
+  legacy.local.update(legacy.chainId, (record) => { record.verifyShell = 'pwsh' })
+  assert.equal((await legacy.engine.runCommand(tried, { cwd: legacy.cwd, timeoutMs: 30_000, env: {}, chain: chainOf(legacy) })).shell, 'git-bash')
+
+  const world = pwshWorld({ files: { 'ok.txt': 'x' }, document: { features: [{ id: 'F1', title: 'one', verify: tried, files: ['src'] }] } })
+  world.approveAll()
+  assert.equal(world.engine.guard.commandShells(world.chainId)[tried], 'pwsh')
+  const result = await world.call('relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence: 'tried in pwsh' }] })
+  assert.equal(world.feature('F1').passes, true, JSON.stringify(result))
+})
+
+test('M28: a command that never passed and failed on its shell\'s syntax is not counted, and the corrected one replaces it without a proposal', async () => {
+  // Written for the other shell: bash on a PowerShell chain (Windows), PowerShell on sh elsewhere.
+  const bad = win ? 'if [ -f ok.txt ]; then exit 0; fi' : 'if (Test-Path ok.txt) { exit 0 }'
+  const good = win ? 'if (Test-Path ok.txt) { exit 0 } else { exit 1 }' : 'test -f ok.txt'
+  const options = { files: { 'ok.txt': 'x' }, document: { features: [{ id: 'F1', title: 'one', verify: bad, files: ['src'] }, { id: 'F2', title: 'two', verify: 'node -e "process.exit(1)"', files: ['src'] }] } }
+  const world = win ? pwshWorld(options) : gitWorld(options)
+  world.approveAll()
+  const failed = await world.call('relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence: 'tried' }] })
+  assert.equal(failed.code, 'verify_failed', JSON.stringify(failed))
+  assert.ok(verify.shellSyntaxError(failed.items?.[0]?.outputTail), failed.items?.[0]?.outputTail)
+  assert.equal(chainOf(world).attempts?.F1?.verifies ?? 0, 0, 'the syntax failure is not counted')
+  assert.match(failed.message, /could not parse it, and it never passed: not counted/)
+  const replaced = await world.call('relay_checkpoint', { features: [{ id: 'F1', verify: good }] })
+  assert.deepEqual(replaced.verifyApproved, ['F1'], JSON.stringify(replaced))
+  assert.equal(world.feature('F1').verify, good)
+  assert.equal(chainOf(world).verifyProposals?.F1, undefined, 'no proposal waits for a human')
+  world.approveAll()
+  const passed = await world.call('relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence: 'fixed' }] })
+  assert.equal(world.feature('F1').passes, true, JSON.stringify(passed))
+  assert.ok(chainOf(world).verifyGreen.includes(good), 'the passing command is noted, so a later syntax failure of it counts')
+
+  // A failure that is not the shell's: counted, and a new command waits for a human as before.
+  const other = await world.call('relay_checkpoint', { features: [{ id: 'F2', passes: true, evidence: 'tried' }] })
+  assert.equal(other.code, 'verify_failed')
+  assert.equal(chainOf(world).attempts.F2.verifies, 1)
+  const proposed = await world.call('relay_checkpoint', { features: [{ id: 'F2', verify: 'node -e "process.exit(0)"' }] })
+  assert.deepEqual(proposed.verifyProposed, ['F2'], JSON.stringify(proposed))
+})
+
+test('M28: the prompt names the shell: the host\'s PowerShell, Git Bash for a chain from before on Windows, sh elsewhere', async () => {
+  const { verifyShellLines, renderInitializerPrompt } = await import(new URL('../../lib/prompts.js', import.meta.url).href)
+  assert.match(verifyShellLines('pwsh').join('\n'), /host's PowerShell .*\n.*pwsh tool/)
+  assert.match(verifyShellLines(undefined).join('\n'), win ? /through Git Bash .*\n.*bash\.exe' -c/ : /through sh/)
+  for (const shell of ['pwsh', undefined]) assert.match(verifyShellLines(shell).join('\n'), /never passed and failed because its shell could not parse it/)
+  const prompt = renderInitializerPrompt({ truthDir: tmpdir(), objective: 'x', verifyShell: 'pwsh' })
+  assert.match(prompt, /through the host's PowerShell/)
+  assert.doesNotMatch(prompt, /the shell of your Bash tool/)
+})
+
+test('L09 (V03c): on the Windows default path (the host\'s PowerShell) a detached service is gone after the command ends and after its time limit; Git Bash says it is not', { skip: (!win && 'Windows only') || skipHost }, async () => {
+  const world = pwshWorld()
+  world.services.subprocess = host.subprocess
+  const { dir, file } = daemonScript()
+  const ended = await world.engine.runCommand(`& '${nodePath}' '${file}'`, { cwd: dir, timeoutMs: 60_000, env: {}, chain: chainOf(world) })
+  const timed = await world.engine.runCommand(`& '${nodePath}' '${file}' wait`, { cwd: dir, timeoutMs: 3000, env: {}, chain: chainOf(world) })
+  const pids = [ended, timed].map(run => Number(/daemon (\d+)/.exec(run.outputTail)?.[1]))
+  try {
+    assert.equal(ended.shell, 'pwsh')
+    assert.equal(ended.exitCode, 0, ended.outputTail)
+    assert.equal(timed.timedOut, true, timed.outputTail)
+    for (const pid of pids) assert.ok(pid > 0)
+    assert.equal(alive(pids[0]), false, 'the service is gone after the command ended')
+    assert.equal(alive(pids[1]), false, 'the service is gone after the time limit')
+    assert.match(ended.outputTail, /left processes running/)
+  } finally {
+    for (const pid of pids) try { process.kill(pid) } catch { /* gone */ }
+  }
+  const legacy = gitWorld()
+  legacy.services.subprocess = host.subprocess
+  const old = await legacy.engine.runCommand(`"${nodePath}" "${file}"`, { cwd: dir, timeoutMs: 60_000, env: {}, chain: chainOf(legacy) })
+  const pid = Number(/daemon (\d+)/.exec(old.outputTail)?.[1])
+  try {
+    assert.equal(old.shell, 'git-bash')
+    assert.match(old.outputTail, /ran through Git Bash.*not stopped when it ends/)
+  } finally {
+    try { process.kill(pid) } catch { /* gone */ }
+  }
+})
