@@ -30,7 +30,7 @@ import { handleRelayCommand } from '../lib/command.js'
 import { sessionTitle } from '../lib/labels.js'
 import { applyPluginUpdate, checkPluginUpdate } from '../lib/update.js'
 import { continuityLines, evidenceGaps } from '../lib/continuity.js'
-import { applyNativeToolPolicy } from '../lib/dsh-tool-policy.js'
+import { applyNativeToolPolicy, truthPathGuard } from '../lib/dsh-tool-policy.js'
 import { attentionItems } from '../lib/notify-watch.js'
 import { createInboxWatch, pickProposals, waitingItems } from '../lib/inbox.js'
 import { actOnCard } from '../lib/feishu-actions.js'
@@ -10877,25 +10877,13 @@ await checkAsync('ensureHeadGoal gives a single-chain head a native goal and lea
   assert.equal(world.calls.filter(call => call.kind === 'goal-create').length, 1)
 })
 
-check('DSH port: every chain member gets a native guard refusing direct writes to sealed truth files', () => {
-  const world = fakeWorld({ workerMcp: 'relay', cooldownMs: 0 })
+check('DSH port: the root truth guard refuses direct writes to sealed truth files, whoever calls', () => {
+  const world = sealedWorld({ workerMcp: 'relay', cooldownMs: 0 })
   const chainId = world.chain.chainId
-  const guards = []
-  const agent = {
-    id: 'session-old',
-    session: { id: 'session-old', header: { cwd: world.chain.cwd } },
-    ctx: { get: name => (name === 'tools' ? {
-      getAll: () => ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'].map(name => ({ name })),
-      names: () => ({ restrictable: ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'] }),
-      restrict: () => () => {},
-      guard: guard => { guards.push(guard); return () => {} },
-    } : undefined) },
-  }
-  world.engine.members.set('session-old', { chainId, truthDir: world.local.truthDir })
-  applyNativeToolPolicy(world.engine.ctx, world.engine, agent)
+  const agent = { id: 'session-any', session: { id: 'session-any', header: { cwd: world.chain.cwd } } }
+  const root = truthPathGuard(world.engine.ctx, world.engine)
+  const guard = input => root({ agent, ...input })
   const truthDir = join(world.chain.cwd, '.relay', chainId)
-  const guard = guards.at(-1)
-  assert.equal(typeof guard, 'function')
   assert.match(guard({ name: 'write', arguments: { file_path: join(truthDir, 'features.json') } }), /truth_source_protected/)
   assert.match(guard({ name: 'edit', arguments: { file_path: join(truthDir, 'features.json') } }), /truth_source_protected/)
   assert.match(guard({ name: 'write', arguments: { file_path: join(truthDir, 'relay.json') } }), /truth_source_protected/)
@@ -11173,22 +11161,11 @@ await checkAsync('baseline trial skips feature commands whose test is not writte
 })
 
 check('truth guard follows the session current working directory and trimmed patch headers', () => {
-  const world = fakeWorld({ cooldownMs: 0 })
+  const world = sealedWorld({ cooldownMs: 0 })
   const chainId = world.chain.chainId
-  const guards = []
-  const agent = {
-    id: 'session-old',
-    session: { id: 'session-old', header: { cwd: world.chain.cwd } },
-    ctx: { get: name => (name === 'tools' ? {
-      getAll: () => ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'].map(name => ({ name })),
-      names: () => ({ restrictable: ['read', 'write', 'edit', 'apply_patch', 'relay_checkpoint'] }),
-      restrict: () => () => {},
-      guard: guard => { guards.push(guard); return () => {} },
-    } : undefined) },
-  }
-  world.engine.members.set('session-old', { chainId, truthDir: world.local.truthDir })
-  applyNativeToolPolicy(world.engine.ctx, world.engine, agent)
-  const guard = guards.at(-1)
+  const agent = { id: 'session-old', session: { id: 'session-old', header: { cwd: world.chain.cwd } } }
+  const root = truthPathGuard(world.engine.ctx, world.engine)
+  const guard = input => root({ agent, ...input })
   const truthDir = join(world.chain.cwd, '.relay', chainId)
   assert.match(guard({ name: 'apply_patch', arguments: { input: `*** Begin Patch\n  *** Update File: .relay/${chainId}/features.json\n@@\n` } }), /truth_source_protected/, 'an indented patch header is still recognised')
   const originalGet = world.engine.ctx.get

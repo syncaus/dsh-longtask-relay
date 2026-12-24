@@ -92,7 +92,7 @@ test('plan mode is reached only through the preset', () => {
   assert.equal(agent.ctx.get('planMode'), undefined)
   const planMode = host.ctx.get('agentPresets').serviceFor(agent, 'planMode')
   planMode.set(agent, true)
-  assert.equal(planMode.get(agent), true)
+  assert.deepEqual(planMode.get(agent), { active: true })
 })
 
 test('goals, sessionController and agents offer exactly the methods of DSH 0.3.0-rc.4', () => {

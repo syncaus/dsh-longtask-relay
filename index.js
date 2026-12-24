@@ -12,7 +12,7 @@ import { relayHome } from './lib/home.js'
 import { relaySessionProjection, relayUsageProjection } from './lib/projection.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
-import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
+import { applyNativeToolPolicy, installTruthGuard } from './lib/dsh-tool-policy.js'
 import { handleApprovalRequest } from './lib/head-approval.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
 import { join } from 'node:path'
@@ -41,6 +41,7 @@ export function apply(ctx, config) {
   } catch { /* an installation without a readable manifest notes no version */ }
   const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
+  ctx.effect(() => installTruthGuard(ctx, engine), 'longtask-relay truth guard')
   ctx.effect(() => startNotificationWatch(ctx, engine, relayHome()), 'longtask-relay notifications')
 
   /** Read DSH's replay-aware cumulative token usage for one session, if available. */

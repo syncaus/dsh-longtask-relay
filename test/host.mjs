@@ -7,6 +7,7 @@
 //   and every goal change, called straight from a `session/event` listener, throw.
 // - a message without `source.kind` throws when it is handed in (the real host throws when its turn reads it).
 // - `tools.names(scope).restrictable` is a Set; `restrict` only works on an agent's own tools service.
+// - a tools.guard() registered at the root is checked for every agent's calls (dsh-tools checkGuards: global layer).
 // - plan mode lives in the preset: neither the root context nor `agent.ctx` has it; only `agentPresets.serviceFor`.
 // - goals, sessionController and agents offer exactly the methods in ./host-surface.mjs.
 // - a session that is not loaded is not in `agents.get`; `sessionController.resolveAgent` loads it, except a native
@@ -97,7 +98,9 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
       id,
       header: data.header,
       events: data.events,
-      append(event) {
+      /** append(type, data) as dsh-session Session.append; the fake's own callers pass one { type, data } object. */
+      append(event, payload) {
+        if (typeof event === 'string') event = { type: event, data: payload }
         if (publishing) throw new Error(REENTER)
         const entry = { seq: data.events.length + 1, at: new Date().toISOString(), ...event }
         data.events.push(entry)
@@ -152,13 +155,15 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
         guards.push(fn)
         return () => guards.splice(guards.indexOf(fn), 1)
       },
+      /** Root guards first: as dsh-tools checkGuards, a guard registered at the root is checked for every agent. */
       checkGuards(execution) {
-        for (const fn of guards) {
+        for (const fn of [...(agent === undefined ? [] : rootTools.guards), ...guards]) {
           const denied = fn(execution)
           if (typeof denied === 'string') return denied
         }
         return undefined
       },
+      guards,
     }
     // run_code is a PTC root's program entry: restrict() cannot name it, so no restriction hides it.
     const admitted = name => (ptc && name === 'run_code') || restrictions.every(allow => allow.has(name))
@@ -198,7 +203,14 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
       id,
       options: { preset },
       session,
-      model: { current: () => ({ model: 'fake-model', provider: 'fake' }) },
+      // As dsh-agent AgentModel: a recorded `model/selection` wins over the session's options.
+      model: {
+        current: () => {
+          const selected = session.events.filter(event => event.type === 'model/selection').at(-1)?.data
+          return selected === undefined ? { model: 'fake-model', provider: 'fake' } : { ...selected }
+        },
+        select: (selection) => { session.append('model/selection', { ...selection }) },
+      },
       inbox,
       get status() { return status },
       ctx: agentCtx,
@@ -393,7 +405,15 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
     const key = `${agent.id}:planMode`
     if (!presetServices.has(key)) {
       let on = false
-      presetServices.set(key, { get: () => on, set: (_agent, value) => { on = value === true } })
+      // As dsh-plan-mode PlanModeController: get answers { active }, set answers what happened.
+      presetServices.set(key, {
+        get: () => ({ active: on }),
+        set: (_agent, value) => {
+          if (on === (value === true)) return 'noop'
+          on = value === true
+          return 'committed'
+        },
+      })
     }
     return presetServices.get(key)
   }
@@ -489,7 +509,7 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
     /** Run a tool as a model call would, guards first. */
     async callTool(id, name, input = {}) {
       const drive = loaded.get(id)
-      const execution = { agent: drive.agent, name, input, parent: null }
+      const execution = { agent: drive.agent, name, arguments: input, parent: null }
       if (!drive.tools.admitted(name)) return { denied: `${name} is not offered to this session` }
       const denied = drive.tools.checkGuards(execution)
       if (denied !== undefined) return { denied }
