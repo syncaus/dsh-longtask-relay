@@ -63,7 +63,7 @@ export default async (kit) => {
     // F001: tried with the model's own shell tool first, in the workspace.
     if (id === 'F001' && !triedAsked) {
       triedAsked = true
-      return { tool: SHELL_TOOL, input: { command: TRIED } }
+      return { tool: SHELL_TOOL, input: { command: TRIED, description: 'Try the verify command' } }
     }
     // F002: once its first run failed on the shell's syntax, the model sends the corrected command.
     if (id === 'F002') {

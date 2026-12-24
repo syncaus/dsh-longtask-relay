@@ -336,7 +336,9 @@ test('M28: a command that never passed and failed on its shell\'s syntax is not 
 })
 
 test('M28: the prompt names the shell: the host\'s PowerShell, Git Bash for a chain from before on Windows, sh elsewhere', async () => {
-  const { verifyShellLines, renderInitializerPrompt } = await import(new URL('../../lib/prompts.js', import.meta.url).href)
+  const { verifyShellLines, verifyShellShort, renderInitializerPrompt } = await import(new URL('../../lib/prompts.js', import.meta.url).href)
+  assert.match(verifyShellShort('pwsh'), /PowerShell, as your pwsh tool/)
+  assert.match(verifyShellShort(undefined), win ? /Git Bash/ : /sh/)
   assert.match(verifyShellLines('pwsh').join('\n'), /host's PowerShell .*\n.*pwsh tool/)
   assert.match(verifyShellLines(undefined).join('\n'), win ? /through Git Bash .*\n.*bash\.exe' -c/ : /through sh/)
   for (const shell of ['pwsh', undefined]) assert.match(verifyShellLines(shell).join('\n'), /never passed and failed because its shell could not parse it/)
@@ -365,10 +367,12 @@ test('L09 (V03c): on the Windows default path (the host\'s PowerShell) a detache
   }
   const legacy = gitWorld()
   legacy.services.subprocess = host.subprocess
-  const old = await legacy.engine.runCommand(`"${nodePath}" "${file}"`, { cwd: dir, timeoutMs: 60_000, env: {}, chain: chainOf(legacy) })
+  // At its time limit, what Git Bash started may have broken away from the kill: the result says so.
+  const old = await legacy.engine.runCommand(`"${nodePath}" "${file}" wait`, { cwd: dir, timeoutMs: 3000, env: {}, chain: chainOf(legacy) })
   const pid = Number(/daemon (\d+)/.exec(old.outputTail)?.[1])
   try {
     assert.equal(old.shell, 'git-bash')
+    assert.equal(old.timedOut, true, old.outputTail)
     assert.match(old.outputTail, /ran through Git Bash.*not stopped when it ends/)
   } finally {
     try { process.kill(pid) } catch { /* gone */ }

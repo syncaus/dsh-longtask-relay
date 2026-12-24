@@ -289,12 +289,15 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
 - 验证命令在 Host 进程里执行，默认不受会话沙箱约束（`verifySandbox` 打开后受链头会话的沙箱约束，见下）：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
 
-**验证命令的执行环境（审查 1.15.0 M27、L08、L09）**：
+**验证命令的执行环境（审查 1.15.0 M27、M28、L08、L09）**：
+
+- **用哪个壳**：Windows 上宿主给模型的是 PowerShell（`pwsh` 工具），所以在 Windows 上新开的链（开链时宿主的壳是 PowerShell）记下 `verifyShell: "pwsh"`，验证命令按宿主 `pwsh` 工具的方式执行（同一个 PowerShell、`-NoLogo -NoProfile -NonInteractive -Command`、同样的 UTF-8 输出设置）；模型在 `pwsh` 工具里试通的命令原样记下即可。最后一条原生程序的退出码原样传出（`exit 75` 仍表示缺前置条件）。之前开的链照旧用 Git Bash（没装时 cmd.exe），Linux、macOS 用 `sh`；开链提示、交接与派活提示都写明这条链用哪个壳。批准命令时把它当时用的壳一起封存，此后这条命令一直在那个壳里跑。
+- **壳语法错的命令直接换**：一条从没成功跑过的命令，失败原因是壳解析不了它（bash 的 `syntax error`、PowerShell 的 `ParserError`、cmd 的 `was unexpected at this time`），这次失败不计入失败次数；模型用 `features[].verify` 交上改正后的写法，直接替换旧命令，不走等人批准的提案。`requireCommandApproval` 开着时，新命令第一次执行前仍要人批准（与任何新命令一样）。
 
 - **清掉的环境变量**：名字里含 `KEY`、`PASSWORD`、`SECRET`、`TOKEN`（不分大小写）的变量，和所有 `DSH_` 开头的变量，验证命令都拿不到（宿主的模型接口密钥 `DEEPSEEK_API_KEY` 就在其中）；规则与宿主给自己子进程用的 `scrubbedParentEnv` 相同。`PATH`、`HOME`、语言区域、代理变量照常保留。`RELAY_BASE`（链起点提交）由插件显式传入。
 - **需要时怎么放行**：在设置里把变量名写进 `verifyPassEnv`（例如 `["NPM_TOKEN", "GH_TOKEN"]`），插件按名字从宿主环境取值显式传给验证命令；只按名字放行，插件不记录、不打印变量的值。
 - **批准封存什么**：批准卡里每条命令列出这次封存的文件（`sealedFiles`：命令行上直接写到的脚本，`npm test` 这类是 `package.json`）。这些文件内容变了，命令要人重新批准。没列出的文件——脚本 `import` / `require` 的模块、测试目录里的用例、依赖包、数据文件——改了**不会**再问；要连它们一起把关，就把它们写在命令行上，或打开 `verifySandbox` 限制命令能碰的范围。
-- **进程清理**：宿主有 `subprocess` 服务时（Linux、macOS 上按 `sh` 执行的命令），命令和它启动的全部进程在宿主的受管范围里跑，超时或命令结束后连脱离父进程的后台服务一起停掉，结果末尾写明 `the command left processes running … stopped`。Windows 上按 Git Bash / cmd.exe 执行的命令仍用 `taskkill /T` 杀进程树：Git Bash（msys）启动的程序会脱离宿主的 Job，父进程已退出的后台服务清不掉。找不到 `taskkill` 时只结束命令自己的进程，宿主不退出，日志告警。
+- **进程清理**：宿主有 `subprocess` 服务时（Linux、macOS 上按 `sh` 执行的命令，Windows 上按宿主 PowerShell 执行的命令），命令和它启动的全部进程在宿主的受管范围里跑，超时或命令结束后连脱离父进程的后台服务一起停掉，结果末尾写明 `the command left processes running … stopped`。Windows 上仍按 Git Bash / cmd.exe 执行的命令（旧链、按 Git Bash 批准的命令）用 `taskkill /T` 杀进程树：Git Bash（msys）启动的程序会脱离宿主的 Job，父进程已退出的后台服务**清不掉**；超时、或命令退出后仍有进程占着输出时，结果末尾写明 `ran through Git Bash … a background service it started is not stopped when it ends`（不占输出的脱离进程插件看不出来，不另提示）。找不到 `taskkill` 时只结束命令自己的进程，宿主不退出，日志告警。
 - **`verifySandbox` 的限制**：命令由宿主的壳解释——Windows 上是 PowerShell，按 Git Bash 语法写的命令（`VAR=x cmd`、`test -f`）会失败；Windows 沙箱只做到部分隔离；要写家目录、工作区外（链头会话目录、本次运行目录和它的临时目录以外）或联网的命令会被沙箱拒绝；每条命令多约 1 秒启动开销。宿主没有 `shell` 或 `sandboxPolicy` 服务时命令不执行（记为失败并说明原因），不会退回沙箱外执行。
 - 插件验证只证明 verify 命令退出码为 0，命令本身测得够不够由人在批准命令时把关；评审会话的结论仍是模型判断，最后由人工终验兜底。
 - 评审会话通过 DSH 原生 `tools.restrict` 只保留只读工具与评审工具，并叠加计划模式；没有工具服务时仍会降级到只读提示词约束。
