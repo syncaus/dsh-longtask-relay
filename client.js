@@ -588,6 +588,9 @@ window.__ModuleLoader__.load({
       hint_noChecks: '没看到测试或构建调用',
       hint_textOnly: '只读文件文本找关键字，没执行它（证明文件这么写，不证明它能跑）',
       hint_scriptChanged: '命令没变，引用的脚本改过，要重新批准',
+      commandSealed: '封存',
+      commandSealedRest: '没列出的文件（import 的模块、测试用例、依赖包）改了不会再问',
+      commandSealedNone: '无',
       continueWorker: '继续这个工作会话',
       continueWorkerTitle: '让空闲的工作会话立刻继续做它手上的功能',
       acceptedRestsTitle: '已接受的部分覆盖，没验到的部分去向：',
@@ -1171,6 +1174,9 @@ window.__ModuleLoader__.load({
       hint_noChecks: 'no test or build call seen',
       hint_textOnly: 'only reads file text for words; it does not run anything (proves what the file says, not that it works)',
       hint_scriptChanged: 'the command is unchanged but a script it runs has changed; approve it again',
+      commandSealed: 'Sealed',
+      commandSealedRest: 'a file not listed (an imported module, a test case, a dependency) can change without asking again',
+      commandSealedNone: 'none',
       continueWorker: 'Continue this worker',
       continueWorkerTitle: 'Wake an idle worker to go on with the features it holds right now',
       acceptedRestsTitle: 'Accepted reduced coverage, and where each unverified part goes:',
@@ -5609,6 +5615,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   ]
                   return notes.length === 0 ? null : h('div', { className: 'relay-feature-line is-warn' }, notes.join('；'))
                 })(),
+                // Review of 1.15.0 (M27): which files the approval seals, so the human sees what a later edit asks again for.
+                Array.isArray(entry.sealedFiles) ? h('div', { className: 'relay-feature-line' }, `${t('commandSealed')}：${entry.sealedFiles.join(t('sep')) || t('commandSealedNone')}；${t('commandSealedRest')}`) : null,
               ),
             ))),
             missing.length > 0
@@ -8235,6 +8243,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('code', {}, `$ ${entry.command}`),
                     h('span', { className: 'rp-cmd-use', title: useLabel(entry) }, useLabel(entry))),
                   notes.length > 0 ? h('div', { className: 'rp-evidence-note rp-amber-text' }, notes.join('；')) : null,
+                  // Review of 1.15.0 (M27): which files the approval seals, so the human sees what a later edit asks again for.
+                  Array.isArray(entry.sealedFiles) ? h('div', { className: 'rp-evidence-note' }, `${t('commandSealed')}：${entry.sealedFiles.join(t('sep')) || t('commandSealedNone')}；${t('commandSealedRest')}`) : null,
                 )
               }),
               item.missing.length > 0 ? h('div', { className: 'rp-evidence-note' }, `${t('commandsMissing')}: ${item.missing.join(', ')}`) : null,

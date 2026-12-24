@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { findHost } from '../live/paths.mjs'
 import { tmpdir } from '../tmp.mjs'
 
@@ -200,6 +200,26 @@ test('M27: the approval card lists the files the approval seals; an imported fil
   assert.equal(changed.approved, false, 'the script written on the command line changed: asked again')
   assert.deepEqual(changed.changedScripts, ['scripts/check.mjs'])
   assert.match(world.engine.unapprovedNow(world.local.readChain(world.chainId), 'node scripts/check.mjs') ?? '', /changed after it was approved/)
+})
+
+test('M27 (V03b): the inbox item for commands waiting (and the Feishu card made from it) names the files each approval seals', async () => {
+  const world = gitWorld({
+    files: { 'scripts/check.mjs': "import './lib.mjs'\nprocess.exit(0)\n", 'scripts/lib.mjs': 'export const ok = 1\n', 'package.json': '{"scripts":{"test":"node scripts/check.mjs"}}\n' },
+    document: { features: [{ id: 'F1', title: 'one', verify: 'node scripts/check.mjs', files: ['src'] }, { id: 'F2', title: 'two', verify: 'npm test', files: ['src'] }] },
+    config: { requireCommandApproval: true },
+  })
+  const { waitingItems } = await import('../../lib/inbox.js')
+  const status = world.engine.status().find(chain => chain.chainId === world.chainId)
+  const item = waitingItems([status], { detail: id => world.engine.detail(id), headGone: () => false }).find(candidate => candidate.kind === 'commands')
+  assert.ok(item, 'the commands waiting make an inbox item')
+  assert.match(item.text, /封存：scripts\/check\.mjs；没列出的文件（import 的模块、测试用例、依赖包）改了不会再问/)
+  assert.match(item.text, /封存：package\.json；/)
+  assert.doesNotMatch(item.text, /lib\.mjs/, 'the imported module is not listed as sealed')
+})
+
+test('M27 (V03b): both approval cards in the pane render each command\'s sealed files (test/hooks-render.mjs)', () => {
+  const out = execFileSync(process.execPath, [fileURLToPath(new URL('../hooks-render.mjs', import.meta.url))], { encoding: 'utf8' })
+  assert.match(out, /render check passed/)
 })
 
 test('M27: with verifySandbox on, the command runs through the host\'s shell under the chain head\'s sandbox policy', async () => {

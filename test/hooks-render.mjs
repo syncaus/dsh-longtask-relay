@@ -339,6 +339,29 @@ function boot(options = {}) {
   assert.equal(approveCall.args.chainId, 'chain-1')
 }
 
+/* ───────── review of 1.15.0 (M27, V03b): the approval card names the files each approval seals ───────── */
+{
+  const detail = {
+    chain: { chainId: 'chain-1', status: 'active', title: 'demo', objective: 'ship it', cwd: 'D:/demo', featuresTotal: 2, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1, currentSessionId: 'session-1', commandsPending: 2, waitingOn: ['commands'] },
+    features: [{ id: 'F001', title: 'first', passes: false, verify: 'node scripts/check.mjs', coverage: 'full', acceptance: ['works'] }, { id: 'F002', title: 'second', passes: false, verify: 'grep -q x y', coverage: 'full', acceptance: ['works'] }],
+    commands: [
+      { command: 'node scripts/check.mjs', features: ['F001'], approved: false, sealedFiles: ['scripts/check.mjs', 'scripts/other.mjs'] },
+      { command: 'grep -q x y', features: ['F002'], approved: false, sealedFiles: [] },
+    ],
+    sessions: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+    truthDir: 'D:/demo/.relay/chain-1',
+    handoff: null,
+  }
+  const app = boot({ detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  const tree = await app.react.settle(panel.component, {})
+  const text = collectText(tree)
+  assert.ok(text.includes('rpCommandsQuestion'), 'the inbox shows the commands card')
+  const sealed = text.filter(part => typeof part === 'string' && part.startsWith('commandSealed'))
+  assert.ok(sealed.some(part => part.includes('scripts/check.mjs') && part.includes('scripts/other.mjs')), `the card names the sealed files of each command (saw ${JSON.stringify(sealed)})`)
+  assert.ok(sealed.some(part => part.includes('commandSealedNone')), 'a command that seals nothing says so')
+}
+
 /* ───────── new panel: feature progress grid, features tab, drawer ───────── */
 {
   const app = boot()
