@@ -9,7 +9,7 @@ import { createHost } from '../host.mjs'
 import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
 import { applyPluginUpdate, checkPluginUpdate } from '../../lib/update.js'
-import { loadClient } from './client-kit.mjs'
+import { loadClient, loadPlugin } from './client-kit.mjs'
 
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe', windowsHide: true, encoding: 'utf8' })
 const head = cwd => git(cwd, 'rev-parse', 'HEAD').trim()
@@ -274,3 +274,126 @@ async function frozenChain(t) {
   const { store } = host.engine.findChain(chainId)
   return { host, chainId, store }
 }
+
+// ---- L19 ------------------------------------------------------------------------------------------------------------
+
+/** Every string a rendered tree shows (text, title, placeholder, aria-label), function components rendered in place. */
+function textsOf(node, out = []) {
+  if (node === null || node === undefined || typeof node === 'boolean') return out
+  if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out }
+  if (Array.isArray(node)) { for (const child of node) textsOf(child, out); return out }
+  if (typeof node.type === 'function') return textsOf(node.type({ ...(node.props ?? {}), children: node.children }), out)
+  if (node.type === 'style') return out
+  for (const prop of ['title', 'placeholder', 'aria-label']) if (typeof node.props?.[prop] === 'string') out.push(node.props[prop])
+  return textsOf(node.children, out)
+}
+const CJK = /[㐀-鿿！-～　-〿]/
+
+/** The settings page and the plugin page's settings card, rendered with the Host locale answering `lang`. */
+function settingsTexts(lang) {
+  let dict
+  const client = loadClient(['ALL_STRINGS', 'ALL_STRINGS_EN', 'rpSettingsPage', 'PluginConfigCard', 'cache: () => configCache'], { lookup: key => dict?.[key] })
+  dict = lang === 'en' ? client.ALL_STRINGS_EN : undefined
+  client.cache().value = { wrapupRatio: 0.5, handoffRatio: 0.7, workerApproval: 'inherit' }
+  client.cache().editable = true
+  return [...textsOf(client.rpSettingsPage({})), ...textsOf({ type: client.PluginConfigCard, props: {}, children: [] })]
+}
+
+test('L19 中英两套界面文案的键一致（含设置页每个分组、字段名和说明）', () => {
+  const { ALL_STRINGS, ALL_STRINGS_EN } = loadClient(['ALL_STRINGS', 'ALL_STRINGS_EN'])
+  const zh = Object.keys(ALL_STRINGS).sort()
+  const en = Object.keys(ALL_STRINGS_EN).sort()
+  assert.ok(zh.filter(key => key.startsWith('cfg')).length > 100, 'the settings strings are in the dictionaries')
+  assert.deepEqual(zh.filter(key => !en.includes(key)), [], 'keys without English')
+  assert.deepEqual(en.filter(key => !zh.includes(key)), [], 'keys without Chinese')
+  for (const key of en) assert.ok(typeof ALL_STRINGS_EN[key] === 'string' && ALL_STRINGS_EN[key].length > 0, `${key} is empty in English`)
+})
+
+test('L19 英文界面里设置页（设置页与插件页的设置卡）没有中文', () => {
+  const english = settingsTexts('en')
+  assert.ok(english.includes('Wrap-up ratio') && english.includes('Budget and notifications'), 'the settings form was rendered in English')
+  assert.deepEqual(english.filter(text => CJK.test(text)), [])
+  const chinese = settingsTexts('zh')
+  assert.ok(chinese.includes('收尾比例') && chinese.includes('预算与通知'), 'the Chinese interface keeps its Chinese labels')
+})
+
+// ---- L20 ------------------------------------------------------------------------------------------------------------
+
+/**
+ * Host services that outlive one apply, as in a page that is not reloaded: a locale service that throws on a second
+ * register of a namespace and returns a disposer (dsh-client-locale rc.4 `register`), and uiSession.pendingInteractions.
+ */
+function hostServices() {
+  const dicts = new Map()
+  const locale = {
+    register(ns, byLocale) {
+      if (dicts.has(ns)) throw new Error(`locale namespace "${ns}" already has locale "zh"`)
+      dicts.set(ns, byLocale)
+      return () => { if (dicts.get(ns) === byLocale) dicts.delete(ns) }
+    },
+    bind: ns => key => dicts.get(ns)?.en?.[key] ?? key,
+    getSnapshot: () => ({ active: 'en' }),
+  }
+  let snapshot = new Map()
+  const listeners = new Set()
+  const uiSession = {
+    pendingInteractions: {
+      getSnapshot: () => snapshot,
+      subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    },
+  }
+  const publish = (next) => { snapshot = next; for (const listener of [...listeners]) listener() }
+  return { locale, uiSession, publish, listeners, dicts }
+}
+
+/** Apply the plugin to a fresh context over `services`; dispose() runs what its effects return, as disabling does. */
+function enable(plugin, services) {
+  const disposers = []
+  const slots = []
+  const effect = (fn) => { const dispose = fn(); if (typeof dispose === 'function') disposers.push(dispose) }
+  const ctx = {
+    connection: { rpc: { call: async () => ({ ok: true, value: { chains: [] } }) } },
+    slots: { inject: (_name, factory) => factory(), register: (meta, component) => { slots.push({ meta, component }); return () => undefined } },
+    locale: services.locale,
+    layout: { selectPanel: () => undefined },
+    get: () => undefined,
+    effect,
+    inject(names, callback) {
+      if (!names.every(name => name in services)) return
+      callback({ ...services, effect })
+    },
+  }
+  plugin.apply(ctx)
+  return { slots, dispose: () => { for (const dispose of disposers.splice(0).reverse()) dispose() } }
+}
+
+test('L20 不刷新页面停用再启用插件后，界面仍是英文', () => {
+  const { plugin } = loadPlugin()
+  const services = hostServices()
+  const first = enable(plugin, services)
+  const label = run => run.slots.find(slot => slot.meta.name === 'sidebar.panellist').meta.label()
+  assert.equal(label(first), 'Long-task relay')
+  first.dispose()
+  assert.equal(services.dicts.has('relay'), false, 'disabling unregisters the dictionaries')
+  const second = enable(plugin, services)
+  assert.equal(label(second), 'Long-task relay')
+})
+
+test('L20 提问提醒读宿主的 uiSession.pendingInteractions，停用再启用后照常出现', () => {
+  const { plugin, exposed } = loadPlugin({ expose: ['decisions: () => [...pendingDecisions.values()]'] })
+  const services = hostServices()
+  const first = enable(plugin, services)
+  assert.equal(services.listeners.size, 1)
+  first.dispose()
+  assert.equal(services.listeners.size, 0, 'disabling drops the subscription')
+  enable(plugin, services)
+  assert.equal(services.listeners.size, 1, 're-enabling subscribes again')
+  services.publish(new Map([
+    ['s1', { key: 'question:1', kind: 'question', sessionId: 's1', questions: [{ question: 'Which database?' }, { question: 'Port?' }] }],
+    ['s2', { key: 'approval:1', kind: 'approval', sessionId: 's2', toolName: 'shell', displayReason: { en: 'Run the tests', zh: '跑测试' } }],
+  ]))
+  const decisions = JSON.parse(JSON.stringify(exposed().decisions()))
+  assert.deepEqual(decisions.map(entry => [entry.kind, entry.sessionId, entry.title]), [['question', 's1', 'Which database?'], ['approval', 's2', 'Run the tests']])
+  services.publish(new Map())
+  assert.deepEqual(exposed().decisions().length, 0, 'an answered question leaves the list')
+})

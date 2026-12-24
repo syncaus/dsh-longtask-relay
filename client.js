@@ -1240,6 +1240,7 @@ window.__ModuleLoader__.load({
     /** Editable settings, grouped for the plugin page card. */
     const CONFIG_GROUPS = [
       {
+        id: 'trigger',
         title: '交接触发',
         fields: [
           { key: 'wrapupRatio', label: '收尾比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '上下文占用到这个比例时让会话开始收尾，必须低于强制交接比例' },
@@ -1255,6 +1256,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'behavior',
         title: '交接行为',
         fields: [
           { key: 'autoHandoff', label: '自动交接', kind: 'boolean', hint: '允许自动收尾与交接；关掉后只能手动操作' },
@@ -1263,6 +1265,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'goals',
         title: '目标与计划',
         fields: [
           { key: 'inheritGoal', label: '新会话继承目标', kind: 'boolean', hint: '交接时新会话沿用你为旧会话设置的 goal 目标，轮次只给剩余部分；关掉后新会话改用链目标新建 goal。自动续行统一由原生 goal 驱动' },
@@ -1276,6 +1279,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'verify',
         title: '验收与阻塞',
         fields: [
           { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
@@ -1303,6 +1307,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'environment',
         title: '环境',
         fields: [
           { key: 'truthDir', label: '真理源目录', kind: 'text', hint: '相对工作区的目录' },
@@ -1317,6 +1322,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'aftercare',
         title: '链结束后的跟进会话',
         fields: [
           { key: 'aftercareEnabled', label: '链完成后自动触发', kind: 'boolean', hint: '任务链真正变为已完成（done）后，自动开一个全新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话' },
@@ -1326,6 +1332,7 @@ window.__ModuleLoader__.load({
         ],
       },
       {
+        id: 'budget',
         title: '预算与通知',
         fields: [
           { key: 'maxChainTokens', label: '单链 Token 上限', kind: 'int', min: 0, hint: '累计 DSH 会话上报的输入（含缓存）与输出 token；0 表示不限' },
@@ -1344,6 +1351,163 @@ window.__ModuleLoader__.load({
         ],
       },
     ]
+
+    /** L19: settings text goes through t(): Chinese from CONFIG_GROUPS, English below, both keyed by group id and field key. */
+    const CONFIG_STRINGS = {}
+    for (const group of CONFIG_GROUPS) {
+      CONFIG_STRINGS[`cfgGroup_${group.id}`] = group.title
+      for (const field of group.fields) {
+        CONFIG_STRINGS[`cfgLabel_${field.key}`] = field.label
+        if (field.hint) CONFIG_STRINGS[`cfgHint_${field.key}`] = field.hint
+      }
+    }
+    const CONFIG_STRINGS_EN = {
+      cfgGroup_trigger: 'Handoff triggers',
+      cfgLabel_wrapupRatio: 'Wrap-up ratio',
+      cfgHint_wrapupRatio: 'Context usage at which a session starts wrapping up; must be below the forced handoff ratio',
+      cfgLabel_handoffRatio: 'Forced handoff ratio',
+      cfgHint_handoffRatio: 'Still at this ratio after wrap-up, the session is handed off; must be below the DSH auto-compaction threshold (default 0.8)',
+      cfgLabel_handoffAfterCompactions: 'Compactions before wrap-up',
+      cfgHint_handoffAfterCompactions: 'After this many compactions, reaching the ratio below also starts wrap-up',
+      cfgLabel_compactedRatioFloor: 'Wrap-up ratio after compaction',
+      cfgHint_compactedRatioFloor: 'Lowest ratio that starts wrap-up in a session that has been compacted',
+      cfgLabel_hardCompactions: 'Compactions for immediate handoff',
+      cfgHint_hardCompactions: 'After this many compactions the session is handed off without waiting for a boundary',
+      cfgLabel_compactTokenLimit: 'Token limit for early wrap-up',
+      cfgHint_compactTokenLimit: '0 uses the model context window; a smaller value starts wrap-up earlier without changing the model\'s own compaction settings',
+      cfgLabel_wrapupTimeoutMinutes: 'Wrap-up timeout (minutes)',
+      cfgHint_wrapupTimeoutMinutes: 'Idle this many minutes after wrap-up, the session is handed off anyway',
+      cfgLabel_staleHandoffMinutes: 'Stale handoff grace (minutes)',
+      cfgHint_staleHandoffMinutes: 'Grace given when HANDOFF is still stale after wrap-up',
+      cfgLabel_stallMinutes: 'No-progress notice (minutes)',
+      cfgHint_stallMinutes: 'When the head keeps running this long without writing the truth source or taking any action (messages, tool calls, background job events), the panel shows "no progress for N minutes"; it only notes it, it neither pauses nor hands off',
+      cfgLabel_cooldownMs: 'Check interval (ms)',
+      cfgHint_cooldownMs: 'Shortest interval between two checks of the same session',
+      cfgGroup_behavior: 'Handoff behavior',
+      cfgLabel_autoHandoff: 'Automatic handoff',
+      cfgHint_autoHandoff: 'Allow automatic wrap-up and handoff; turned off, only manual actions remain',
+      cfgLabel_maxHandoffs: 'Handoff limit',
+      cfgHint_maxHandoffs: 'Default handoff limit for new chains; for a running chain use "Raise handoff limit +8" in the panel detail (a count passed explicitly when the chain starts wins)',
+      cfgLabel_notifyOldSession: 'Leave a note in the old session',
+      cfgHint_notifyOldSession: 'After a handoff, leave a retirement note in the old session',
+      cfgGroup_goals: 'Goals and planning',
+      cfgLabel_inheritGoal: 'New session inherits the goal',
+      cfgHint_inheritGoal: 'On handoff the new session keeps the goal you set for the old one, with only the remaining rounds; turned off, it gets a new goal from the chain objective. Continuation is always driven by native goals',
+      cfgLabel_goalRoundsPerHandoff: 'Round limit of a new goal',
+      cfgHint_goalRoundsPerHandoff: 'Goal continuation rounds given to the head, workers and the session after a handoff',
+      cfgLabel_rearmGoalOnReload: 'Resume goals after restart',
+      cfgHint_rearmGoalOnReload: 'After DSH restarts or the plugin reloads, resume continuation of goals this plugin created; turned off, a human resumes them in the input box (goals you created yourself are not affected)',
+      cfgLabel_pauseGoalOnRetire: 'Pause the old goal on retirement',
+      cfgHint_pauseGoalOnRetire: 'Pause the old session\'s goal after a handoff',
+      cfgLabel_inheritPlanMode: 'New session inherits plan mode',
+      cfgHint_inheritPlanMode: 'When the old session is in plan mode, relay sessions and workers also start in plan mode; turned off, new sessions leave plan mode',
+      cfgLabel_maxClusterSessions: 'Most groups in a cluster',
+      cfgHint_maxClusterSessions: 'How many parallel sessions cluster mode opens at most in one launch',
+      cfgLabel_autoContinue: 'Continue the head without a goals service',
+      cfgHint_autoContinue: 'Only when the host has no native goals service: the plugin reminds an idle head that still has work to go on; with a goals service, goal rounds do this and this switch has no effect',
+      cfgLabel_maxAutoContinues: 'Automatic continue limit',
+      cfgHint_maxAutoContinues: 'With the option above: how many times the plugin reminds a chain to continue (also only on hosts without a goals service)',
+      cfgGroup_verify: 'Verification and blockers',
+      cfgLabel_pluginVerify: 'Plugin runs verification',
+      cfgHint_pluginVerify: 'The plugin runs the verify command when a feature is marked passing and again at finish; turned off, the old rule of reading evidence text applies',
+      cfgLabel_requireCommandApproval: 'Verify commands need approval',
+      cfgHint_requireCommandApproval: 'Each verify command must be approved in the panel before its first run (the plugin runs commands outside the session sandbox)',
+      cfgLabel_verifyTimeoutSeconds: 'Verify command timeout (seconds)',
+      cfgHint_verifyTimeoutSeconds: 'Timeout of one verify command; on timeout the process tree is killed and the run counts as failed',
+      cfgLabel_baselineTrialTimeoutSeconds: 'Trial run timeout (seconds)',
+      cfgHint_baselineTrialTimeoutSeconds: 'Time limit of the trial run after a command is approved and before work on the feature starts; a command whose test file is not written yet skips the trial. verifyFull still uses the verify command timeout',
+      cfgLabel_autoPickRecommended: 'Take the recommended option without prompts',
+      cfgHint_autoPickRecommended: 'When a session runs with the full-access preset (no approval prompts), a blocker that needs a human choice takes the session\'s recommended option at once; the pick is recorded as a user-visible ruling you can overturn among the rulings to confirm. Options that accept partial coverage or waive full verification still wait for a human',
+      cfgLabel_finishMinFreeGiB: 'Free space needed to finish (GiB)',
+      cfgHint_finishMinFreeGiB: 'When finishing a chain, if the workspace drive has less free space than this, the re-verification is skipped with an explanation, so a full disk halfway through does not look like a regression; 0 disables the check',
+      cfgLabel_finishStopEarly: 'Re-verify last failures first',
+      cfgHint_finishStopEarly: 'When finishing, run the commands that failed last time first; if they still fail, stop there without running the rest (they need fixing first), saving a full round',
+      cfgLabel_verifyLanePerWorktree: 'Run worktree group verification in parallel',
+      cfgHint_verifyLanePerWorktree: 'Turned on, worktree groups no longer wait in the chain\'s verification queue and run alongside other verification; projects whose tests use a fixed port or the same database will collide, so it is off by default',
+      cfgLabel_independentReview: 'Independent review',
+      cfgHint_independentReview: 'After finish, open a read-only review session that checks the delivery against SPEC / PLAN',
+      cfgLabel_featureReview: 'Feature review',
+      cfgHint_featureReview: 'After each feature passes, open a read-only session to review it alone and reopen it on a mismatch (needs independent review)',
+      cfgLabel_requireAcceptance: 'Require acceptance items',
+      cfgHint_requireAcceptance: 'Every feature needs at least one acceptance item (an observable result) when the list is frozen or extended',
+      cfgLabel_maxReviewRounds: 'Review round limit',
+      cfgHint_maxReviewRounds: 'After this many failing reviews in a row the decision goes to a human',
+      cfgLabel_requireHumanFinish: 'Human confirms completion',
+      cfgHint_requireHumanFinish: 'After the review passes, wait for a human to confirm completion in the panel; turned off, a passing review completes the chain',
+      cfgLabel_autoMergeOnFinish: 'Merge worktree groups at finish',
+      cfgHint_autoMergeOnFinish: 'When every feature passes and only merging is left, the finish merges them; turned off, merge each group in the panel',
+      cfgLabel_requireStrongEvidence: 'Require command output as evidence',
+      cfgHint_requireStrongEvidence: 'A passing feature must carry evidence that looks like a command result; projects whose verification prints free text can turn this off',
+      cfgLabel_requireHumanAcceptedCoverage: 'Partial coverage needs human acceptance',
+      cfgHint_requireHumanAcceptedCoverage: 'Features verified only partially must be accepted by a human before the chain can complete',
+      cfgLabel_pauseOnExternalBlocker: 'Pause while waiting for a human',
+      cfgHint_pauseOnExternalBlocker: 'Pause the chain on a blocker only a human can clear, so it uses no more handoffs',
+      cfgLabel_inheritPermission: 'New session inherits the permission preset',
+      cfgHint_inheritPermission: 'Relay sessions and workers keep the previous session\'s permission preset (sandbox mode + approval policy); turned off, new sessions use the default preset from DSH settings',
+      cfgLabel_workerApproval: 'Approval for plugin-opened sessions',
+      cfgHint_workerApproval: 'Overrides the approval policy after the inherited preset: inherit keeps it; ask asks every time and waits forever when nobody is there; never does not ask, and operations that need more permission fail and are recorded as blockers',
+      cfgLabel_headApprovesWorkers: 'Head may approve workers\' escalation requests',
+      cfgHint_headApprovesWorkers: 'Turned on, tool calls of worker sessions waiting for approval are also told to the head, which can approve or deny them with relay_control; only this chain\'s workers, not questions, and never a standing rule. Production data, credentials, the main branch, deploys and releases should still be left to a human. The panel and Feishu can still approve; the first answer counts. Off by default.',
+      cfgLabel_maxConcurrentSessions: 'Background session limit',
+      cfgHint_maxConcurrentSessions: 'How many relay, worker and review sessions the plugin itself keeps open at once; your own first session does not count. When full, requests queue and retry automatically',
+      cfgLabel_workerMcp: 'MCP in worker sessions',
+      cfgHint_workerMcp: 'relay: worker sessions load none of your MCP tools (smaller context, faster start) and keep DSH built-in tools; all: load everything',
+      cfgGroup_environment: 'Environment',
+      cfgLabel_truthDir: 'Truth source directory',
+      cfgHint_truthDir: 'Directory relative to the workspace',
+      cfgLabel_commitTruth: 'Require committing the truth source',
+      cfgHint_commitTruth: 'Whether wrap-up and initialization prompts ask for the truth source to be committed',
+      cfgLabel_agentPreset: 'Preset for new sessions',
+      cfgHint_agentPreset: 'Empty inherits the current session',
+      cfgLabel_worktreeRoot: 'Worktree directory',
+      cfgHint_worktreeRoot: 'Empty places them beside the repository; an absolute path outside the repository also works',
+      cfgLabel_worktreeSymlinkDirectories: 'Directories linked into group worktrees',
+      cfgHint_worktreeSymlinkDirectories: 'Directories relative to the repository root, separated by commas or spaces (such as node_modules dist); a new group worktree links them from the main checkout, as junctions on Windows, unlinked before removal',
+      cfgLabel_worktreeSparsePaths: 'Sparse checkout paths of group worktrees',
+      cfgHint_worktreeSparsePaths: 'Directories relative to the repository root, separated by commas or spaces; when set, cone mode checks out only these; empty checks out everything',
+      cfgLabel_worktreeReserveGiB: 'Reserved disk space (GiB)',
+      cfgHint_worktreeReserveGiB: 'Keep at least this much free space on the volume holding worktrees',
+      cfgLabel_worktreeBudgetGiB: 'Budget per worktree (GiB)',
+      cfgHint_worktreeBudgetGiB: 'Estimated use per group, for working out how many worktrees fit at once',
+      cfgLabel_worktreeConcurrency: 'Worktree concurrency limit',
+      cfgHint_worktreeConcurrency: 'How many separate worktree groups each chain keeps active at once; without enough space or slots they queue and retry automatically',
+      cfgGroup_aftercare: 'Follow-up session after a chain ends',
+      cfgLabel_aftercareEnabled: 'Start when a chain completes',
+      cfgHint_aftercareEnabled: 'After a chain really becomes done, open a fresh session that runs the prompt below; waiting for review or acceptance does not count. Several finished chains queue, and only one follow-up session runs at a time',
+      cfgLabel_aftercarePromptFile: 'Prompt file',
+      cfgHint_aftercarePromptFile: 'UTF-8 text file delivered verbatim to the new session; a relative path is relative to <DSH_HOME>/longtask-relay/aftercare',
+      cfgLabel_aftercareCwd: 'Working directory of the new session',
+      cfgHint_aftercareCwd: 'Absolute path; empty uses the workspace of the chain that just ended',
+      cfgLabel_aftercareAgentPreset: 'Preset of the new session',
+      cfgHint_aftercareAgentPreset: 'Empty uses the host default preset',
+      cfgGroup_budget: 'Budget and notifications',
+      cfgLabel_maxChainTokens: 'Token limit per chain',
+      cfgHint_maxChainTokens: 'Total input (cache included) and output tokens reported by DSH sessions; 0 means no limit',
+      cfgLabel_maxChainCostCny: 'Cost limit per chain (CNY, estimated)',
+      cfgHint_maxChainCostCny: 'Estimated from DSH\'s native token usage at the peak prices below (the official DeepSeek channel halves them off-peak automatically); not a billed amount; 0 means no limit',
+      cfgLabel_inputCnyPerMillion: 'Input price (peak, CNY per million tokens)',
+      cfgHint_inputCnyPerMillion: 'Used to estimate uncached input; the official DeepSeek channel charges half off-peak',
+      cfgLabel_cachedCnyPerMillion: 'Cached input price (peak, CNY per million tokens)',
+      cfgHint_cachedCnyPerMillion: 'Used to estimate cache reads; the official DeepSeek channel charges half off-peak',
+      cfgLabel_outputCnyPerMillion: 'Output price (peak, CNY per million tokens)',
+      cfgHint_outputCnyPerMillion: 'Used to estimate output; the official DeepSeek channel charges half off-peak',
+      cfgLabel_notifyEnabled: 'External notifications',
+      cfgHint_notifyEnabled: 'Remind through the webhook or a local command when something waits; the in-app panel always shows it',
+      cfgLabel_notifyWebhook: 'Notification webhook',
+      cfgHint_notifyWebhook: 'POST JSON; a Feishu/Lark custom bot address is sent as a text message automatically. The address is stored in the DSH credential service, not in the config file. Clear it to turn off; keep (set) to leave it unchanged',
+      cfgLabel_notifyCommand: 'Notification command',
+      cfgHint_notifyCommand: 'Run in a shell when something waits, with the content in RELAY_NOTICE_* environment variables: call a script and read the variables there (PowerShell $env:RELAY_NOTICE_TEXT); do not write %RELAY_NOTICE_TEXT% on the command line (Windows would run the text as a command, and the plugin refuses such a command). Clear it to turn off; keep (set) to leave it unchanged',
+      cfgLabel_feishuEnabled: 'Feishu companion (to-do cards and remote approval)',
+      cfgHint_feishuEnabled: 'A self-built Feishu app sends relay to-dos and DSH tool approvals as interactive cards whose buttons come back to this machine over a long connection; when not connected or without approvers, the native DSH interface is used',
+      cfgLabel_feishuAppId: 'Feishu App ID',
+      cfgHint_feishuAppId: 'App ID (cli_…) of the self-built app on the Feishu open platform',
+      cfgLabel_feishuAppSecret: 'Feishu App Secret',
+      cfgHint_feishuAppSecret: 'Feishu app secret, stored in the DSH credential service, not in the config file; clear it to remove, keep (set) to leave it unchanged',
+      cfgLabel_feishuChatId: 'Feishu chat ID',
+      cfgHint_feishuChatId: 'Group oc_… or person ou_…; empty finds the group the bot is in automatically',
+      cfgLabel_feishuApprovers: 'Feishu approver open_ids',
+      cfgHint_feishuApprovers: 'Feishu open_ids (ou_…) allowed to press card buttons and approve remotely, comma-separated; when empty, remote approval falls back to the native DSH interface',
+    }
 
     const CSS = `
 /* One spacing scale for every surface: blocks are separated by --relay-gap,
@@ -2066,7 +2230,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOverturnModalSub": "告诉链头应该怎么做。它会收到你的新做法，并在后续实现与功能复查里落实。",
           "rpOverturnNote": "你的做法（必填）",
           "rpOverturnPlaceholder": "例如：保留 v1 回调兼容层，至少覆盖旧版 iOS 客户端。",
-          "rpOverturnNoteLegacy": "推翻说明",
           "rpTagLaunch": "确认启动方案",
           "rpLaunchQuestion": "启动方案已就绪：{n} 组，启动吗？",
           "rpLaunchWhy": "主会话把需求拆成了可并行的组。打开方案可以调整分组与隔离方式，再确认启动。",
@@ -2151,7 +2314,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpDecisionApproval": "会话在等你批准",
           "rpDecisionQuestion": "会话在等你回答",
           "rpSession": "会话",
-          "rpGoSessionLegacy": "打开会话",
           "rpNativeApprovalNote": "在会话里完成原生审批或回答；面板只做提醒",
           "rpNoVerifyYet": "还没有登记验证命令；会话标记通过时可以补一条。",
           "rpFirstRunNeedsApproval": "第一次运行前需要你在待办里批准；命令在会话沙箱之外执行。",
@@ -2259,7 +2421,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRejectedChain": "已驳回并退回修改，评审轮数清零",
           "rpHandoffModalTitle": "立即交接一次？",
           "rpHandoffModalSub": "当前会话会先收尾，插件会开一个干净的新会话并把交接说明投递过去。",
-          "rpHandoffModalOld": "立即交接",
           "rpPauseCancelsReview": "暂停评审中的链会取消这轮评审；恢复后重新评审",
           "rpPauseReviewTitle": "暂停会取消正在跑的评审",
           "rpPauseReviewCancels": "这轮评审会停下作废，评审会话退出；作废的这轮不计入评审失败轮数。",
@@ -2284,7 +2445,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpWaiveReason": "豁免理由（必填）",
           "rpWaivePlaceholder": "例如：CI 外部服务今天不可用，失败与本次改动无关。",
           "rpWaivedOnce": "整体校验已豁免一次",
-          "rpWaiveOnceLegacy": "豁免整体校验",
           "rpHumanConfirm": "人工确认",
           "rpGateDone": "功能完成",
           "rpGateReview": "独立评审",
@@ -2317,7 +2477,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAcceptanceReviewFailSub": "独立评审没有给出结论，链已暂停；可以重新评审。",
           "rpStatusOfAcceptance": "当前状态",
           "rpNeedKnow": "需要你知道的情况",
-          "rpViewLegacy": "查看",
           "rpNoRisks": "没有需要特别说明的未验证部分或风险。",
           "rpVerifySettings": "验证设置（高级）",
           "rpVerifyLocked": "评审中、待验收、已完成或失败时不能修改验证命令。",
@@ -2579,8 +2738,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTrashNote": "永久删除会移除链目录与记录，无法找回；正在运行会话的链要先暂停并等会话停下，才能删除。",
           "rpTrashProgress": "删除时已通过",
           "rpDeletedAt": "删除",
-          "rpSessionLegacy": "会话",
-          "rpVerifyFullLegacy": "整体校验",
           "rpWaitApproval": "等你批准 {n} 条验证命令",
           "rpWaitCoverage": "{n} 项只验证了一部分，等你确认接受",
           "rpOpenChain": "打开这条链",
@@ -4088,13 +4245,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
     return {
       inject: ['connection', 'slots', 'locale', 'layout', 'uiWorkspace', 'remote'],
       apply(ctx) {
-        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS }
-        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN }
+        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS, ...CONFIG_STRINGS }
+        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN, ...CONFIG_STRINGS_EN }
         /** Locale lookup when the service accepted the namespace; null otherwise. */
         let lookup = null
         try {
           if (typeof ctx.locale?.register === 'function') {
-            ctx.locale.register('relay', { zh: ALL_STRINGS, en: ALL_STRINGS_EN })
+            // L20: the host throws on a second register of the same namespace; the effect
+            // unregisters on disable so re-enabling without a page reload registers again.
+            ctx.effect(() => ctx.locale.register('relay', { zh: ALL_STRINGS, en: ALL_STRINGS_EN }), 'relay: locale dictionaries')
             if (typeof ctx.locale?.bind === 'function') {
               const bound = ctx.locale.bind('relay')
               if (typeof bound === 'function') lookup = bound
@@ -4495,65 +4654,59 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
         }
 
-        /** The session id a remote-event handler runs for, when resolvable. */
-        function scopeSessionId(scope) {
-          try {
-            return ctx.get('sessions')?.scopeOf?.(scope) ?? null
-          } catch {
-            return null
+        /** One host pending interaction (approval, question, plan review) as a panel decision entry. */
+        function decisionOf(interaction) {
+          if (interaction?.kind === 'approval') {
+            const shown = interaction.displayReason
+            const active = ctx.locale?.getSnapshot?.()?.active
+            const localized = shown !== null && typeof shown === 'object' ? (shown[active] ?? shown.en) : shown
+            return {
+              key: interaction.key,
+              kind: 'approval',
+              sessionId: interaction.sessionId,
+              title: String(localized ?? interaction.reason ?? interaction.toolName ?? ''),
+              detail: interaction.toolName ?? '',
+            }
+          }
+          const questions = Array.isArray(interaction?.questions) ? interaction.questions : []
+          const first = questions[0]
+          return {
+            key: interaction.key,
+            kind: 'question',
+            sessionId: interaction.sessionId,
+            title: first === undefined ? t('attnQuestion') : String(first.question ?? first.title ?? ''),
+            detail: questions.length > 1 ? `${questions.length} ${t('questions')}` : '',
           }
         }
 
         /**
-         * Track approval and question requests for every session.
-         * `next()` delegates to the built-in answerer, so this never takes
-         * the decision away from the composer; the entry drops when it settles.
+         * L20: read the host's own list of pending approvals and questions
+         * (uiSession.pendingInteractions, one per session: the one its composer answers)
+         * instead of intercepting the request events. The subscription lives in an
+         * injecting scope, so disabling the plugin drops it and re-enabling subscribes again.
          */
         function watchDecisions() {
-          let remote
-          try {
-            remote = ctx.get('remote')
-          } catch {
-            return
-          }
-          if (remote === undefined || typeof remote.$on !== 'function') return
-
-          const track = (key, entry, next) => {
-            pendingDecisions.set(key, entry)
-            publishDecisions()
-            const settled = typeof next === 'function' ? next() : undefined
-            const drop = () => {
-              if (pendingDecisions.delete(key)) publishDecisions()
-            }
-            if (settled !== undefined && typeof settled.finally === 'function') settled.finally(drop)
-            else drop()
-            return settled
-          }
-
-          remote.$on('approval/request', function (request, next) {
-            const sessionId = scopeSessionId(this)
-            const key = `approval:${sessionId ?? 'unknown'}:${request?.callId ?? Math.random().toString(36).slice(2)}`
-            return track(key, {
-              key,
-              kind: 'approval',
-              sessionId,
-              title: request?.displayReason ?? request?.reason ?? request?.toolName ?? '',
-              detail: request?.toolName ?? '',
-            }, next)
-          })
-
-          remote.$on('user-questions/request', function (request, next) {
-            const sessionId = scopeSessionId(this)
-            const questions = Array.isArray(request?.questions) ? request.questions : []
-            const key = `question:${sessionId ?? 'unknown'}:${Date.now().toString(36)}`
-            const first = questions[0]
-            return track(key, {
-              key,
-              kind: 'question',
-              sessionId,
-              title: first === undefined ? t('attnQuestion') : String(first.question ?? first.title ?? ''),
-              detail: questions.length > 1 ? `${questions.length} ${t('questions')}` : '',
-            }, next)
+          if (typeof ctx.inject !== 'function') return
+          ctx.inject(['uiSession'], (scope) => {
+            scope.effect(() => {
+              const source = scope.uiSession?.pendingInteractions
+              if (source === undefined || typeof source.subscribe !== 'function') return () => {}
+              const sync = () => {
+                pendingDecisions.clear()
+                for (const interaction of source.getSnapshot().values()) {
+                  const entry = decisionOf(interaction)
+                  pendingDecisions.set(entry.key, entry)
+                }
+                publishDecisions()
+              }
+              const stop = source.subscribe(sync)
+              sync()
+              return () => {
+                stop()
+                pendingDecisions.clear()
+                publishDecisions()
+              }
+            }, 'relay: pending decisions')
           })
         }
 
@@ -7661,14 +7814,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return h('div', {},
               h(ZoneBar, { wrapup, handoff }),
               CONFIG_GROUPS.map(group => h('div', { key: group.title, className: 'relay-group' },
-                h('div', { className: 'relay-group-title' }, group.title),
+                h('div', { className: 'relay-group-title' }, t(`cfgGroup_${group.id}`)),
                 group.fields.map(field => h('div', { key: field.key, className: 'relay-field' },
                   h('label', { className: 'relay-field-label', htmlFor: `relay-field-${field.key}` },
                     h('span', { className: 'relay-field-name' },
-                      field.label,
+                      t(`cfgLabel_${field.key}`),
                       h('span', { className: 'relay-field-key' }, field.key),
                     ),
-                    field.hint ? h('span', { className: 'relay-field-hint' }, field.hint) : null,
+                    field.hint ? h('span', { className: 'relay-field-hint' }, t(`cfgHint_${field.key}`)) : null,
                   ),
                   control(field),
                 )),
@@ -10983,11 +11136,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             disordered ? h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, t('ratioOrder'))) : null,
             !editable ? h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info', 'sm'), h('div', { className: 'rp-grow' }, t('readonlyHost'))) : null,
             CONFIG_GROUPS.map(group => h('section', { key: group.title, className: 'rp-sg' },
-              h('div', { className: 'rp-sg-head' }, h('h2', { className: 'rp-sg-title' }, group.title)),
+              h('div', { className: 'rp-sg-head' }, h('h2', { className: 'rp-sg-title' }, t(`cfgGroup_${group.id}`))),
               group.fields.map(field => h('div', { key: field.key, className: 'rp-set-row' },
                 h('div', { className: 'rp-set-left' },
-                  h('label', { className: 'rp-set-label', htmlFor: `rp-set-field-${field.key}` }, field.label),
-                  field.hint ? h('div', { className: 'rp-set-help' }, field.hint) : null),
+                  h('label', { className: 'rp-set-label', htmlFor: `rp-set-field-${field.key}` }, t(`cfgLabel_${field.key}`)),
+                  field.hint ? h('div', { className: 'rp-set-help' }, t(`cfgHint_${field.key}`)) : null),
                 h('div', { className: 'rp-set-ctl' }, control(field)),
               )),
               group.fields.some(field => field.key === 'feishuAppId') ? h(RpFeishuTest, { key: 'feishu-test' }) : null,
