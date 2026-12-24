@@ -1494,7 +1494,7 @@ check('GitHub #88: the blocker action names the panel\'s reopen of a group among
   const registered = new Map()
   registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { checkpoint: () => ({ ok: true }) })
   const action = registered.get('relay_checkpoint').parameters.properties.blocker.properties.action.description
-  assert.match(action, /「重开组 G2」/)
+  assert.match(action, /「重开这一组」/)
 })
 
 await checkAsync('relay_checkpoint refuses weak evidence and unexplained additions', async () => {
@@ -6551,8 +6551,8 @@ await checkAsync('GitHub #57: a verifyFull that timed out says so, is not run ag
   const first = await finish()
   assert.equal(first.code, 'verify_failed', JSON.stringify(first))
   assert.match(first.message, /verifyFull timed out: it was still running after 900 s \(verifyTimeoutSeconds\) and was killed, so it neither passed nor failed/)
-  assert.match(first.message, /「verify 命令超时（秒）」 on the settings page/)
-  assert.match(first.message, /「豁免整体验证一次」/)
+  assert.match(first.message, /「验证命令超时（秒）」 on the 「设置」 page/)
+  assert.match(first.message, /「豁免这一次」/)
   assert.equal(fullRuns, 1)
   const again = await finish()
   assert.equal(again.code, 'verify_failed')
@@ -8533,7 +8533,7 @@ await checkAsync('K45 (#15): a failing verifyFull is passed only by a waiver a h
   const finish = () => world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   const refused = await finish()
   assert.equal(refused.code, 'verify_failed')
-  assert.match(refused.message, /Only a human gets past it, in the relay panel: change the verifyFull command on the 功能 page, or waive it for one finish there with a reason \(「豁免整体验证一次」\).*Clearing a blocker does neither\./)
+  assert.match(refused.message, /Only a human gets past it, in the relay panel: change the verifyFull command under 「验证设置（高级）」 on the 「验收」 page, or waive it for one finish there with a reason \(「豁免这一次」\).*Clearing a blocker does neither\./)
   assert.throws(() => world.remote.waiveVerifyFull(world.chain.chainId, '  '), /a reason is required/)
   world.remote.waiveVerifyFull(world.chain.chainId, 'CI is down for billing')
   assert.equal(world.remote.chainDetail(world.chain.chainId).verifyFullWaiver.reason, 'CI is down for billing')
