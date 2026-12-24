@@ -183,3 +183,13 @@ test('H03-b: uncommitted changes in a submodule no feature owns void the pass', 
   assert.ok(world.ran.includes(f1), JSON.stringify(world.ran))
   noFakeRuns(world)
 })
+
+test('H03-a: the final run takes no pass from a checkpoint, even on the very code it passed on', async () => {
+  const { world, f1, f2 } = twoFeatures()
+  await pass(world, 'F1', 'F2')
+  world.ran.length = 0
+  const finished = await finish(world)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.ok(world.ran.includes(f1) && world.ran.includes(f2), `both commands run for real: ${JSON.stringify(world.ran)}`)
+  noFakeRuns(world)
+})
