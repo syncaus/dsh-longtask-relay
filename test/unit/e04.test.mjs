@@ -8,6 +8,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { execFileSync } from 'node:child_process'
+import { handleApprovalRequest } from '../../lib/head-approval.js'
 import { waitingItems } from '../../lib/inbox.js'
 import { chainWorld, feature, settle, texts } from './relay-world.mjs'
 
@@ -324,6 +326,75 @@ test('M19 P22 merge: groups merged for a dependent feature do not wake a stopped
   world.engine.mergeGroup = async () => { unmerged = false; return { merged: true } }
   await world.engine.mergeForDependents(world.chainId)
   await heldUntilSpoken(world, /G1/)
+})
+
+// ---- E04d (P26, P27) --------------------------------------------------------------------------------------------
+
+/** A worker for F001 a person stopped mid-turn: idle, its goal disarmed. */
+async function stoppedWorker(world) {
+  const worker = await spawnWorker(world)
+  const drive = world.host.drive(worker)
+  if (drive.agent.status === 'idle') world.host.goalRound(worker)
+  drive.step({ text: 'working' })
+  world.host.services.goals.disarm(drive.agent)
+  drive.agent.cancel({ kind: 'user' })
+  await settle(3)
+  assert.equal(drive.agent.status, 'idle')
+  return { worker, drive }
+}
+
+test('M19 P26 merge regressed: a feature the merge broke does not wake its stopped worker; 「继续」 hands it in', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  execFileSync('git', ['init', '-q'], { cwd: world.cwd })
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: world.cwd })
+  const { worker, drive } = await stoppedWorker(world)
+  const { chain, store } = world.engine.findChain(world.chainId)
+  const cluster = { ...chain, mode: 'cluster', launchPlan: { groups: [{ id: 'G1', features: ['F001'] }], results: [{ id: 'G1', sessionId: worker }] } }
+  const fake = Object.assign(Object.create(store), { readChain: () => cluster })
+  world.engine.commandsOf = (id, document) => ({ commands: [{ command: document.features.find(entry => entry.id === 'F001').verify, approved: true }] })
+  world.engine.runSerialized = (id, run) => run()
+  world.engine.runCommands = async (c, commands, cwd, x, reuse) => {
+    reuse.passed = []
+    return new Map(commands.map(command => [command, { exitCode: 1, outputTail: 'F001 broke in the merge' }]))
+  }
+  const doc = fake.readFeatures(world.chainId)
+  assert.equal(doc.features.find(entry => entry.id === 'F001').assignedSessionId, worker, 'F001 is the worker\'s')
+  await world.engine.reverifyGroup(cluster, fake, { id: 'G1', features: ['F001'] })
+  await settle(3)
+  assert.equal(drive.agent.status, 'idle', 'the notice does not wake the stopped worker')
+  assert.equal(drive.agent.inbox.nextTurn.length, 0, 'nothing is queued as its next turn')
+  assert.match((world.engine.pendingNotices.get(worker) ?? []).map(item => item.text).join('\n'), /<relay_merge_regressed>[\s\S]*F001 broke/, 'the notice is held')
+  const pressed = world.engine.continueWorker({ chainId: world.chainId, sessionId: worker })
+  assert.equal(pressed.sent, true, JSON.stringify(pressed))
+  const first = drive.step({ text: 'going on' })
+  await settle(3)
+  const second = drive.step({ text: 'read it' })
+  assert.match(texts([...first, ...second]), /<relay_merge_regressed>/, 'it goes in once 「继续」 is pressed')
+})
+
+test('M19 P27 worker approval: a stopped head is not woken by a worker\'s tool call; the panel or Feishu answers it', async (t) => {
+  const world = await chainWorld({ config: { headApprovesWorkers: true } })
+  t.after(() => world.host.dispose())
+  await ready(world)
+  const worker = await spawnWorker(world)
+  world.host.say('s1', 'wait')
+  world.drive.step({ text: 'waiting' })
+  world.drive.agent.cancel({ kind: 'user' })
+  await settle(3)
+  assert.equal(world.drive.agent.status, 'idle')
+  const request = { agent: world.host.drive(worker).agent, toolName: 'bash', callId: 'call-1', reason: 'run the tests', signal: new AbortController().signal }
+  let answerHuman
+  const outcome = handleApprovalRequest(world.engine.ctx, world.engine, request, () => new Promise((resolve) => { answerHuman = resolve }))
+  await settle(3)
+  assert.equal(world.drive.agent.status, 'idle', 'the stopped head is not woken')
+  assert.equal(world.drive.agent.inbox.nextTurn.length, 0, 'nothing is queued as its next turn')
+  assert.equal(audit(world, 'approval.told-head').length, 0, 'the head is away this time')
+  assert.doesNotMatch((world.engine.pendingNotices.get('s1') ?? []).map(item => item.text).join('\n'), /relay_worker_approval/, 'nor held for later: the call is the human\'s')
+  assert.equal(typeof answerHuman, 'function', 'the human answerer (panel card, Feishu) is asked')
+  answerHuman('allowed-once')
+  assert.equal(await outcome, 'allowed-once', 'the panel or Feishu answer settles it')
 })
 
 // ---- E04b -------------------------------------------------------------------------------------------------------
