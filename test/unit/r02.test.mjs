@@ -348,6 +348,54 @@ for (const [item, switched] of [['M14', { headApprovesWorkers: true }], ['X01', 
   })
 }
 
+// P33: a reload re-sets only what the plugin set and nobody changed since; inherit undoes the plugin's own override.
+test('P33: saving an unrelated setting keeps a person\'s own approval change on a running session; an unchanged one is not re-set', async (t) => {
+  const { services, knobs } = permissionServices()
+  const config = { ...baseConfig, workerApproval: 'ask' }
+  const { host, chainId, store } = await servicedChain(services, config)
+  t.after(() => host.dispose())
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F002'] })).ok, true)
+  const [byHand, untouched] = store.readChain(chainId).sessions.filter(session => session.role === 'worker').map(session => host.ctx.agents.get(session.sessionId))
+  assert.equal(knobs(byHand.session).approval, 'ask')
+  // The person switches one worker to a preset whose approval is never.
+  services.permissionPresets.set(byHand.session, 'danger-full-access')
+  assert.equal(knobs(byHand.session).approval, 'never')
+  const eventsOf = agent => agent.session.events.filter(event => event.type === 'approval/policy').length
+  const untouchedBefore = eventsOf(untouched)
+  host.reload({ ...config, stallMinutes: 45 })
+  assert.equal(knobs(byHand.session).approval, 'never')
+  assert.equal(knobs(untouched.session).approval, 'ask')
+  assert.equal(eventsOf(untouched), untouchedBefore, 'a policy that did not change is not set again')
+  // A change that does move the policy still reaches the session the person left alone, and not the other one.
+  const byHandBefore = eventsOf(byHand)
+  host.reload({ ...config, stallMinutes: 45, workerApproval: 'never' })
+  assert.equal(knobs(untouched.session).approval, 'never')
+  assert.equal(eventsOf(byHand), byHandBefore, 'the person\'s session is not written to')
+})
+
+test('P33: switched to inherit mid-chain, the plugin takes back its own override and leaves a person\'s change alone', async (t) => {
+  const { services, knobs } = permissionServices()
+  const config = { ...baseConfig, workerApproval: 'never' }
+  const { host, drive, chainId, store } = await servicedChain(services, config)
+  t.after(() => host.dispose())
+  // The first worker follows the head's ask; the plugin overrides it with never.
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
+  // The head is tightened to never before the second: it follows never, and the person later lets it ask.
+  drive.agent.session.append('approval/policy', { policy: 'never' })
+  assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F002'] })).ok, true)
+  const [overridden, byHand] = store.readChain(chainId).sessions.filter(session => session.role === 'worker').map(session => host.ctx.agents.get(session.sessionId))
+  assert.equal(knobs(overridden.session).approval, 'never')
+  assert.equal(knobs(byHand.session).approval, 'never')
+  byHand.session.append('approval/policy', { policy: 'ask' })
+  host.reload({ ...config, workerApproval: 'inherit' })
+  assert.equal(knobs(overridden.session).approval, 'ask', 'the plugin\'s never is taken back: the worker follows the head again')
+  assert.equal(knobs(byHand.session).approval, 'ask', 'the person\'s own change stays')
+  // Back to never later: the session the plugin gave back is not the plugin's any more, the person's stays theirs.
+  host.reload({ ...config, workerApproval: 'never' })
+  assert.equal(knobs(byHand.session).approval, 'ask')
+})
+
 test('X01: the settings page and README say when never would keep head approval and Feishu from being asked', () => {
   const read = name => readFileSync(join(import.meta.dirname, '..', '..', name), 'utf8')
   const client = read('client.js')
