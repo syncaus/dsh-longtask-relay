@@ -57,7 +57,7 @@ export default async function scenario(kit) {
       await clickWhere(page, `.rp-chain-item`, 'theme chain')
       const onChain = await page.waitFor(`[...document.querySelectorAll('.rp-page h1, .rp-page h2')].some(node => node.innerText.includes('theme chain')) || null`, 15000)
       check(onChain === true, `${scheme}: the chain page opened`)
-      const tabs = await page.evaluate(`[...document.querySelectorAll('.rp-page .rp-tab')].map(node => node.innerText.trim())`)
+      const tabs = await page.evaluate(`[...document.querySelectorAll('.rp-page .rp-tab')].map(node => node.innerText.trim().replace(/\\s+/g, ' '))`)
       views.push(['chain', await audit(page)])
       for (const [at, tab] of (tabs ?? []).entries()) {
         await page.evaluate(`document.querySelectorAll('.rp-page .rp-tab')[${at}]?.click()`)

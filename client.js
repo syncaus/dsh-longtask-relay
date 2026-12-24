@@ -3470,6 +3470,17 @@ body:not([data-ds-dark-theme]) .rp-app {
   --green: color-mix(in srgb, var(--dsw-alias-state-success-primary) 55%, var(--dsw-alias-label-primary));
   --amber: color-mix(in srgb, var(--dsw-alias-state-warn-label) 55%, var(--dsw-alias-label-primary));
 }
+/* The older relay-* cards inside the panel color their text with those host tokens directly; inside the panel they get
+   the deepened values (set on the descendants, where the panel variables are already resolved, so nothing refers back
+   to itself). */
+body:not([data-ds-dark-theme]) .rp-app * {
+  --dsw-alias-label-tertiary: var(--text-3);
+  --dsw-alias-link: var(--accent);
+  --dsw-alias-state-business-primary: var(--accent);
+  --dsw-alias-state-success-primary: var(--green);
+  --dsw-alias-state-warn-primary: var(--amber);
+  --dsw-alias-state-error-primary: var(--red);
+}
 .rp-app { position: relative; display: flex; height: 100%; min-height: 0; overflow: hidden; container: rp / inline-size; }
 .rp-shell { display: flex; width: 100%; height: 100%; min-height: 0; overflow: hidden; }
 
