@@ -217,7 +217,7 @@ test('M27 (V03b): the inbox item for commands waiting (and the Feishu card made 
   assert.doesNotMatch(item.text, /lib\.mjs/, 'the imported module is not listed as sealed')
 })
 
-test('M27 (V03b): both approval cards in the pane render each command\'s sealed files (test/hooks-render.mjs)', () => {
+test('M27 (V03b): the pane\'s approval card in the inbox renders each command\'s sealed files (test/hooks-render.mjs)', () => {
   const out = execFileSync(process.execPath, [fileURLToPath(new URL('../hooks-render.mjs', import.meta.url))], { encoding: 'utf8' })
   assert.match(out, /render check passed/)
 })
