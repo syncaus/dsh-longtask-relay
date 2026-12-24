@@ -1,10 +1,13 @@
 // V01 (review of 1.15.0, H03): the final run runs every command for real; what it carries over from an earlier final run
 // is judged by the whole workspace and the scripts the command runs.
-import { checkFile, git, gitWorld, tmp, write } from './verify-world.mjs'
+import { checkFile, git, gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+
+// checkFile commands only read file text, capped at smoke since M31 (V04b): these cases are about the final run.
+const gitWorld = (options = {}) => baseWorld({ ...options, config: { requireHumanAcceptedCoverage: false, ...(options.config ?? {}) } })
 
 const slash = path => path.split('\\').join('/')
 /** A command that fails while `flag` (outside the workspace) exists; `tag` keeps two of them apart. */

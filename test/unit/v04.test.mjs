@@ -93,3 +93,16 @@ test('L10: DSH_HOME with ~ resolves as the host\'s resolveDshHome does', () => {
     process.env.DSH_HOME = before
   }
 })
+
+test('M31: a verify command that only reads file text is capped at smoke and the result says why', async () => {
+  const world = gitWorld({
+    files: { 'src/a.txt': 'hello\n' },
+    document: { features: [{ id: 'F1', title: 'one', verify: `node -e "process.exit(require('fs').readFileSync('src/a.txt','utf8').includes('hello')?0:1)"`, files: ['src'] }] },
+  })
+  world.approveAll()
+  const result = await world.call('relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence: 'read it' }] })
+  assert.equal(world.feature('F1').passes, true, JSON.stringify(result))
+  assert.equal(world.feature('F1').coverage, 'smoke')
+  assert.deepEqual(result.coverageCapped, [{ id: 'F1', reason: 'text-only' }])
+  assert.match(result.coverageCappedNote, /^text-only: /)
+})
