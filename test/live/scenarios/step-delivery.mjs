@@ -40,11 +40,13 @@ export const phases = [
     const worker = await waitFor(() => chainOf(kit, chainId).sessions.find(session => session.role === 'worker'), 'the worker', 20000)
     check(worker !== undefined, 'a worker was opened')
     if (worker === undefined) return
-    const wrapped = await waitFor(() => model.requests.find(record => record.session === worker.sessionId && isWorkerBody(record.body)
+    // The worker's requests are told by their body: the recorded session is a guess that goes wrong while the head's
+    // goal rounds run beside the worker.
+    const wrapped = await waitFor(() => model.requests.find(record => isWorkerBody(record.body)
       && /<relay_worker_wrapup>/.test(textOf(record.body.messages.at(-1)?.content))), 'the worker wrap-up in a request', 40000)
     workerTurnEnds = events.filter(event => event.session === worker.sessionId && event.type === 'turn/end' && event.at < (wrapped?.at ?? Date.now())).length
     check(wrapped !== undefined, 'the worker got its wrap-up while it ran tool after tool')
     check(workerTurnEnds === 0, 'it came within the worker\'s first turn', { workerTurnEnds })
-    log('worker requests before its wrap-up', model.requests.filter(record => record.session === worker.sessionId && record.at <= (wrapped?.at ?? 0)).length)
+    log('worker requests before its wrap-up', model.requests.filter(record => isWorkerBody(record.body) && record.at <= (wrapped?.at ?? 0)).length)
   },
 ]
