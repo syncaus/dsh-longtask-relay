@@ -4150,6 +4150,10 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   // 3700: the code-map step, weak-acceptance rules and the DSH plan-review wording add to the list schema.
   // 4050: #120 4.1 added the size of a feature (9+ acceptance items split, keepWhole) to the schema.
   assert.ok(planning.length < 4900, `planning prompt is ${planning.length} chars`)
+  // M28: a chain started on Windows plans under the host's PowerShell, whose shell line is the longest.
+  const pwshPlanning = renderClusterPlanningPrompt({ truthDir, objective: 'build it', maxSessions: 3, verifyShell: 'pwsh' })
+  assert.ok(pwshPlanning.length < 4900, `pwsh planning prompt is ${pwshPlanning.length} chars`)
+  assert.match(pwshPlanning, /"verify" runs in PowerShell, as your pwsh tool: try it there\./)
   const notice = renderClusterLaunchedNotice({
     chainId: 'chain-x',
     truthDir,
