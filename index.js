@@ -9,7 +9,7 @@ import { Config, resolveConfig } from './lib/config.js'
 import { handleRelayCommand } from './lib/command.js'
 import { RelayEngine } from './lib/engine.js'
 import { relayHome } from './lib/home.js'
-import { relaySessionProjection, relayUsageProjection } from './lib/projection.js'
+import { relayUsageProjection } from './lib/projection.js'
 import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy, installTruthGuard } from './lib/dsh-tool-policy.js'
@@ -306,24 +306,17 @@ export function apply(ctx, config) {
   // already ready (or wrapped up) would sit still until someone typed again.
   engine.resumeEvaluations()
 
-  // The panel needs per-session compaction counts on every list row; the
-  // projection is optional so a composition without projections still runs.
+  // The cost estimate folds each attempt's usage; the projection is optional so a composition without projections
+  // still runs.
   ctx.inject(['sessionProjections'], (scope) => {
-    let handle
     let usageHandle
     scope.effect(() => {
-      void Promise.resolve(scope.sessionProjections.register(relaySessionProjection()))
-        .then((registered) => { handle = registered })
-        .catch((error) => {
-          engine.warn(`projection registration failed: ${error instanceof Error ? error.message : String(error)}`)
-        })
       void Promise.resolve(scope.sessionProjections.register(relayUsageProjection()))
         .then((registered) => { usageHandle = registered })
         .catch((error) => {
           engine.warn(`usage projection registration failed: ${error instanceof Error ? error.message : String(error)}`)
         })
       return () => {
-        handle?.dispose?.()
         usageHandle?.dispose?.()
       }
     }, 'longtask-relay projection')

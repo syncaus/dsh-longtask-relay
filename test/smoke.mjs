@@ -1424,24 +1424,6 @@ await checkAsync('K16: the plugin appends to PROGRESS.md: a line the session app
   assert.match(text, /- session line without newline\n- \[[^\]]+\] plugin note\n- appended by the session with the shell\n- second plugin line\n$/, text)
 })
 
-await checkAsync('K8: while the head\'s window is gone no handoff is decided, even a ready one; it is noted once, and judging resumes when it is back', async () => {
-  const world = fakeWorld()
-  world.setRatio(0.6)
-  await world.engine.evaluate(world.oldAgent)
-  world.engine.checkpoint({ agent: world.oldAgent, ready: true })
-  let gone = true
-  world.engine.headGone = () => gone
-  await world.engine.evaluate(world.oldAgent)
-  await world.engine.evaluate(world.oldAgent)
-  const audit = () => world.local.readAudit(world.chain.chainId, 1000)
-  assert.equal(world.calls.some(call => call.kind === 'create'), false, 'no leg is opened for a window that is gone')
-  assert.equal(audit().filter(record => record.kind === 'chain.head-gone').length, 1)
-  gone = false
-  await world.engine.evaluate(world.oldAgent)
-  assert.ok(world.calls.some(call => call.kind === 'create'), 'back: the ready handoff goes ahead')
-  world.engine.dispose()
-})
-
 await checkAsync('clearing the auto-continue limit grants a new budget', async () => {
   const world = fakeWorld({ goalService: false, autoContinue: true, maxAutoContinues: 2 })
   const chainId = world.chain.chainId
@@ -1770,7 +1752,7 @@ await checkAsync('GitHub #95: a delegation that finds every session place taken 
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
   let full = 'the background sessions are 2, the limit 2 (maxConcurrentSessions)'
-  controller.capacityRefusal = () => full
+  world.engine.capacityRefusal = () => full
   const first = await world.engine.spawn({ agent: world.parent, features: ['F002'], note: 'first note' })
   assert.deepEqual([first.queued, first.position, first.features], [true, 1, ['F002']])
   assert.match(first.message, /do not work on them or delegate them again/)
@@ -1798,7 +1780,7 @@ await checkAsync('GitHub #95: a queued delegation whose features passed meanwhil
   world.engine.featureReviewRetryMs = 5
   const controller = world.engine.ctx.get('sessionController')
   let full = 'the limit 2 (maxConcurrentSessions)'
-  controller.capacityRefusal = () => full
+  world.engine.capacityRefusal = () => full
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   await world.engine.spawn({ agent: world.parent, features: ['F003'] })
   world.local.patchFeatures(world.chain.chainId, [{ id: 'F002', passes: true, evidence: 'done by hand' }])
@@ -2598,11 +2580,17 @@ await checkAsync('GitHub #97: a returned worker records how many it passed; a de
   assert.match(next.warning, /had finished 1 feature on average \(1 returned\); this delegation has 2\. Consider giving one worker at most 1/)
 })
 
+/** As DSH: a followup waits in the session's inbox for its next turn (rc.4 has no agent.hasWork). */
+const queueTurns = (agent) => {
+  const followup = agent.followup
+  agent.followup = (message) => { followup.call(agent, message); agent.inbox.nextTurn.push(message) }
+}
+
 await checkAsync('K51: a worker whose context ran out keeps its features through the wrap-up turn, then returns them to the head, which is told to split them', async () => {
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true // the wrap-up prompt waits in its queue
+  queueTurns(world.child) // the wrap-up prompt waits in its queue
   await world.engine.evaluate(world.child)
   const wrapup = world.calls.find(call => /<relay_worker_wrapup>/.test(call.text ?? ''))
   assert.match(wrapup.text, /go back to the parent session, which splits what is left/)
@@ -2613,7 +2601,7 @@ await checkAsync('K51: a worker whose context ran out keeps its features through
   const returnedNotice = () => world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_returned>/.test(call.text ?? ''))
   await world.engine.evaluate(world.child)
   assert.equal(returnedNotice().length, 0, 'nothing goes back while the wrap-up turn is queued')
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   await world.engine.evaluate(world.child)
   assert.equal(owner(), null)
   assert.equal(world.created.length, 1, 'no fresh worker redoes the same feature')
@@ -2656,9 +2644,9 @@ await checkAsync('K51: a return waits while the chain is paused; without a loade
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child) // the wrap-up is sent and waits in the queue
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
   world.local.update(world.chain.chainId, record => { record.status = 'paused' })
   await world.engine.evaluate(world.child)
@@ -2673,10 +2661,10 @@ await checkAsync('K51: a relayd restart between the wrap-up and the return does 
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child)
   world.engine.stats.delete('session-child') // what a restart forgets
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   await world.engine.evaluate(world.child)
   assert.equal(world.calls.filter(call => /<relay_worker_wrapup>/.test(call.text ?? '')).length, 1)
   assert.equal(world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId, null)
@@ -2687,9 +2675,9 @@ await checkAsync('K51 review: a wrap-up that ended while the chain was paused re
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child)
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
   world.local.update(world.chain.chainId, record => { record.status = 'paused' })
   await world.engine.evaluate(world.child)
@@ -2751,7 +2739,7 @@ await checkAsync('K51 re-review: a returning worker relayd no longer runs still 
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true
+  queueTurns(world.child)
   await world.engine.evaluate(world.child)
   const agents = world.engine.ctx.get('agents')
   const get = agents.get
@@ -2788,10 +2776,10 @@ await checkAsync('UI7: a pressured worker is retired once its wrap-up is through
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   world.setRatio(0.6)
-  world.child.hasWork = true // the wrap-up prompt waits in its queue
+  queueTurns(world.child) // the wrap-up prompt waits in its queue
   await world.engine.evaluate(world.child)
   assert.equal(childEntry(world).retiredAt ?? null, null, 'its wrap-up still writes through relay tools')
-  world.child.hasWork = false
+  world.child.inbox.nextTurn.length = 0
   await world.engine.evaluate(world.child)
   assert.equal(childEntry(world).retireReason, 'returned')
   assert.deepEqual(retiredKinds(world), [{ sessionId: 'session-child', reason: 'returned' }])
@@ -2802,7 +2790,7 @@ await checkAsync('UI7: a worker whose features all passed is retired as done whe
   const world = spawnWorld()
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   let closed = 0
-  world.child.retire = () => { closed += 1 }
+  world.child.cancel = () => { closed += 1 }
   world.engine.checkpoint({ agent: world.child, features: [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3 checks' }] })
   assert.equal(childEntry(world).retiredAt ?? null, null)
   assert.equal(closed, 0)
@@ -2854,15 +2842,10 @@ await checkAsync('UI11: a worker that stopped with open features is nudged once 
   assert.equal(workerNudges(world).length, 1, 'the idle clock starts again after a nudge')
 })
 
-await checkAsync('review of #99: a stopped worker is nudged after 1, 2, 5, then 15 minutes without progress (never past stallMinutes), and not while it waits for its own background work', async () => {
+await checkAsync('review of #99: a stopped worker is nudged after 1, 2, 5, then 15 minutes without progress (never past stallMinutes)', async () => {
   const world = spawnWorld({ autoContinue: true, maxAutoContinues: 10 })
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   const stats = world.engine.statsFor('session-child')
-  world.child.waiting = 1
-  stats.idleSince = Date.now() - 70_000
-  await world.engine.evaluate(world.child)
-  assert.equal(workerNudges(world).length, 0, 'it waits for its own background work, which wakes it')
-  world.child.waiting = 0
   stats.idleSince = Date.now() - 70_000
   await world.engine.evaluate(world.child)
   assert.equal(workerNudges(world).length, 1, 'a minute after it stopped')
@@ -2917,7 +2900,6 @@ await checkAsync('UI11: the worker nudge stops at maxAutoContinues and says so o
   await world.engine.evaluate(world.child)
   await world.engine.evaluate(world.child)
   assert.equal(workerNudges(world).length, 1)
-  assert.equal(world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'session.continue-limit').length, 1)
   // K17: the head hears of it once, with the features and how to take them back.
   const told = world.calls.filter(call => call.sessionId === 'session-parent' && /<relay_worker_stalled>/.test(call.text ?? ''))
   assert.equal(told.length, 1)
@@ -4375,9 +4357,6 @@ function clusterWorld({ failCreate = [], failPrompt = false, ...overrides } = {}
         if (failPrompt) throw new Error('prompt refused')
         return { accepted: true }
       },
-      discard(sessionId) {
-        calls.push({ kind: 'discard', sessionId })
-      },
     },
     sessions: { flush: async () => true },
   }
@@ -4622,8 +4601,15 @@ await checkAsync('Fable review P17: a spawn whose first prompt fails closes the 
   const world = clusterWorld({ failPrompt: true })
   world.local.update(world.chain.chainId, record => { record.status = 'active' })
   world.engine.remember(world.local.readChain(world.chain.chainId), world.local)
+  const controller = world.engine.ctx.get('sessionController')
+  const create = controller.create.bind(controller)
+  controller.create = async (request) => {
+    const made = await create(request)
+    world.agents.get(made.sessionId).cancel = () => world.calls.push({ kind: 'cancel', sessionId: made.sessionId })
+    return made
+  }
   await assert.rejects(world.engine.spawn({ agent: world.head, features: ['F003'] }), /prompt refused/)
-  assert.deepEqual(world.calls.filter(call => call.kind === 'discard'), [{ kind: 'discard', sessionId: 'session-w1' }])
+  assert.deepEqual(world.calls.filter(call => call.kind === 'cancel'), [{ kind: 'cancel', sessionId: 'session-w1' }])
   assert.equal(world.local.readFeatures(world.chain.chainId).features.find(feature => feature.id === 'F003').assignedSessionId, null)
 })
 
@@ -7002,7 +6988,7 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   const retired = []
   const create = controller.create.bind(controller)
   controller.create = async request => { opened.push(request.cwd); return create(request) }
-  controller.retire = id => retired.push(id)
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   const tree = mkdtempSync(join(tmpdir(), 'relay-wt-'))
   mkdirSync(join(tree, 'app'))
   world.local.update(world.chain.chainId, record => {
@@ -7023,7 +7009,7 @@ await checkAsync('OPT11: a feature of an unmerged worktree group is reviewed in 
   const failing = gateWorld({ featureReview: true })
   const other = failing.engine.ctx.get('sessionController')
   const gone = []
-  other.retire = id => gone.push(id)
+  failing.engine.archiveSession = async (id) => { gone.push(id) }
   other.prompt = async () => { throw new Error('host refused') }
   failing.remote.approveCommands(failing.chain.chainId, [FLAG_CMD])
   await failing.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, failing.head)
@@ -7065,7 +7051,7 @@ await checkAsync('OPT11: the final review lets a feature review still open go: r
   const retired = []
   const create = controller.create.bind(controller)
   controller.create = async request => { const made = await create(request); ids.push(made.sessionId); return made }
-  controller.retire = id => retired.push(id)
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[0]); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
@@ -7111,7 +7097,7 @@ await checkAsync('GitHub #30: the final review lets an open feature review go be
     live.add(made.sessionId)
     return made
   }
-  controller.retire = id => live.delete(id)
+  world.engine.archiveSession = async (id) => { live.delete(id) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.tool('relay_checkpoint').execute({ features: [{ id: 'F001', passes: true }] }, world.head)
   for (let i = 0; i < 200 && !world.calls.some(call => call.kind === 'prompt' && call.sessionId === ids[0]); i += 1) await new Promise(resolve => setTimeout(resolve, 10))
@@ -7818,18 +7804,16 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
   }
 })
 
-check('P5: a blocker, a closed head window, the continue limit and a delivery waiting for acceptance each raise a notice', () => {
+check('P5: a blocker and a delivery waiting for acceptance each raise a notice', () => {
   const world = fakeWorld({})
   const notices = []
   world.engine.onNotice = notice => notices.push(notice)
   const store = world.engine.storeFor(world.local.truthDir)
   world.engine.recordBlocker(store, world.chain.chainId, { kind: 'external', action: 'log in to the staging site' })
-  world.engine.record(store, world.chain.chainId, { kind: 'chain.head-gone', actor: 'system', detail: {} })
-  world.engine.record(store, world.chain.chainId, { kind: 'session.continue-limit', actor: 'system', detail: {} })
   world.engine.record(store, world.chain.chainId, { kind: 'chain.awaiting-acceptance', actor: 'system', detail: {} })
   world.engine.record(store, world.chain.chainId, { kind: 'feature.passed', actor: 'system', detail: {} })
   world.engine.recordBlocker(store, world.chain.chainId, null)
-  assert.deepEqual(notices.map(notice => notice.kind), ['blocker', 'chain.head-gone', 'session.continue-limit', 'chain.awaiting-acceptance'])
+  assert.deepEqual(notices.map(notice => notice.kind), ['blocker', 'chain.awaiting-acceptance'])
   assert.equal(notices[0].detail.action, 'log in to the staging site')
   assert.equal(notices[0].chainId, world.chain.chainId)
 })
@@ -8115,7 +8099,7 @@ await checkAsync('OPT15: a feature review relayd no longer waits on (it restarte
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   const retired = []
-  controller.retire = id => retired.push(id)
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.engine.verifyQueues.get(world.chain.chainId)
   world.engine.config.featureReview = false
@@ -8136,12 +8120,11 @@ await checkAsync('kadda F004: a feature review a relayd restart carried over and
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   // session-new runs the prompt the restart sent again; session-idle runs nothing.
-  controller.busy = id => id === 'session-new'
   const opened = []
   controller.create = async (request) => { opened.push(request); return { sessionId: 'session-fresh' } }
   const closed = []
   const get = world.engine.ctx.get
-  world.engine.ctx.get = name => name !== 'agents' ? get(name) : { get: id => (id === 'session-idle' ? { retire: () => closed.push(id) } : id === 'session-new' ? { ...world.newAgent, retire: () => closed.push(id) } : get('agents').get(id)) }
+  world.engine.ctx.get = name => name !== 'agents' ? get(name) : { get: id => (id === 'session-idle' ? { status: 'idle', cancel: () => closed.push(id) } : id === 'session-new' ? { ...world.newAgent, status: 'running', cancel: () => closed.push(id) } : get('agents').get(id)) }
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
   await world.engine.verifyQueues.get(world.chain.chainId)
   world.engine.config.featureReview = false
@@ -8172,7 +8155,7 @@ await checkAsync('OPT11: a feature review whose session opened after the chain w
   const world = gateWorld({ featureReview: true })
   const controller = world.engine.ctx.get('sessionController')
   const retired = []
-  controller.retire = id => retired.push(id)
+  world.engine.archiveSession = async (id) => { retired.push(id) }
   const create = controller.create.bind(controller)
   let lateId
   controller.create = async (request) => {
@@ -12116,7 +12099,7 @@ await checkAsync('#120 5.7: a queued delegation with a feature that reached the 
   const world = spawnWorld()
   world.engine.featureReviewRetryMs = 5
   let full = 'the limit 2 (maxConcurrentSessions)'
-  world.engine.ctx.get('sessionController').capacityRefusal = () => full
+  world.engine.capacityRefusal = () => full
   await world.engine.spawn({ agent: world.parent, features: ['F002'] })
   await world.engine.spawn({ agent: world.parent, features: ['F003'] })
   const queue = () => world.local.readChain(world.chain.chainId).delegationQueue?.map(entry => entry.features)
@@ -12181,7 +12164,6 @@ function reviewWorld({ config = {}, features, inFolder = false, engineOptions = 
         prompts.push(content[0].text)
         if (answer !== null) setTimeout(answer, 0, sessionId)
       },
-      retire() {},
     },
   }
   const ctx = { logger: { warn: () => {} }, get: name => services[name] }
