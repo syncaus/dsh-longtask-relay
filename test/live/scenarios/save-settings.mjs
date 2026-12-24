@@ -29,8 +29,13 @@ export default async function scenario(kit) {
     { tool: 'relay_checkpoint', input: { note: 'freeze the list' } },
     passF001,
     { tool: 'relay_checkpoint', input: { features: [{ id: 'F002', passes: true, evidence: 'ran node check.js for F002: exit 0', coverage: 'full' }] } },
-    // The final review then waits (its model never answers) and this turn's usage passes the cap.
-    { tool: 'relay_finish', input: { evidence: 'every feature passes; node check.js exits 0' }, usage: { input_tokens: 4_000_000, output_tokens: 20 } },
+    // The final review then waits (its model never answers); the head's next answer passes the cap once the reviewer
+    // works, so the cap cancels its turn (on the finish answer itself the usage can land before the reviewer starts).
+    { tool: 'relay_finish', input: { evidence: 'every feature passes; node check.js exits 0' } },
+    async () => {
+      await waitFor(() => chainOf(kit, chainId)?.sessions.some(entry => entry.role === 'reviewer' && typeof entry.featureReview !== 'string' && entry.retiredAt == null && kit.ctx.get('agents')?.get(entry.sessionId)?.status !== undefined && kit.ctx.get('agents').get(entry.sessionId).status !== 'idle'), 'the final reviewer works', 60000)
+      return { text: 'finished', usage: { input_tokens: 4_000_000, output_tokens: 20 } }
+    },
   ])
   await kit.say(agent.id, 'HEAD-SESSION: go on')
 
