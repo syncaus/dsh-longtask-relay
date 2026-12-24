@@ -8014,6 +8014,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const items = []
           for (const decision of decisions) {
             if (decision?.sessionId === undefined || decision?.sessionId === null) continue
+            // H14: a head's question the host lists as a to-do (answerable here) is not shown twice.
+            if (decision.kind === 'question' && (Array.isArray(inbox) ? inbox : []).some(item => item?.kind === 'question' && item.action?.sessionId === decision.sessionId)) continue
             const owner = chains.find(chain => (chain.sessionsDetail ?? []).some(session => session.sessionId === decision.sessionId)
               || (details[chain.chainId]?.sessions ?? []).some(session => session.sessionId === decision.sessionId))
             const approval = decision.kind === 'approval'

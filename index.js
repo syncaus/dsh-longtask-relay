@@ -14,6 +14,7 @@ import { RelayRemote, provideRelay } from './lib/remote.js'
 import { registerTools } from './lib/tools.js'
 import { applyNativeToolPolicy } from './lib/dsh-tool-policy.js'
 import { handleApprovalRequest } from './lib/head-approval.js'
+import { handleQuestionRequest } from './lib/head-questions.js'
 import { startNotificationWatch } from './lib/notify-watch.js'
 import { loadCredentials, watchCredentials } from './lib/secrets.js'
 import { join } from 'node:path'
@@ -97,6 +98,8 @@ export function apply(ctx, config) {
     registerTools(ctx, engine)
     const offJobs = engine.observeJobs?.(ctx.get('jobs'))
     const offApproval = ctx.on('approval/request', (request, next) => handleApprovalRequest(ctx, engine, request, () => next()), { prepend: true })
+    // H14: a head's ask_user_question also waits in the relay to-dos; the first answer counts.
+    const offQuestion = ctx.on('user-questions/request', (request, next) => handleQuestionRequest(engine, request, next), { prepend: true })
     const lookAfterFinished = () => {
       void engine.lookAfterFinishedChains().catch(error => engine.warn(`could not look after finished chains: ${error instanceof Error ? error.message : String(error)}`))
     }
@@ -272,6 +275,7 @@ export function apply(ctx, config) {
     return () => {
       offJobs?.()
       offApproval?.()
+      offQuestion?.()
       clearInterval(cleanupTimer)
       offCreated()
       offStatus()
