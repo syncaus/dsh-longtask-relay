@@ -42,8 +42,9 @@ function play(kit, chainId, { hang, heads }) {
     if (kind !== 'head') return { text: 'ok' }
     const chain = chainOf(kit, chainId())
     if (chain.status === 'initializing') {
-      if (chain.mappingReview?.status === 'running' && !/interrupted by a restart/.test(lastText(kit, body))) return { text: 'head: waiting for the mapping review', delay: 1000 }
-      return { tool: 'relay_checkpoint', input: { note: 'freeze the list' } }
+      // Only when asked to (the person, or the plugin after a restart): the list is written before that.
+      if (/freeze the list|interrupted by a restart/.test(lastText(kit, body)) && (chain.mappingReview?.status !== 'running' || /interrupted by a restart/.test(lastText(kit, body)))) return { tool: 'relay_checkpoint', input: { note: 'freeze the list' } }
+      return { text: 'head: waiting for the mapping review', delay: 1000 }
     }
     const open = featuresOf(kit, chainId()).features.filter(item => item.passes !== true && heads.includes(item.id))
     if (chain.status === 'active' && open.length > 0) return { tool: 'relay_checkpoint', input: { features: [{ id: open[0].id, passes: true, evidence: `ran node check.js for ${open[0].id}: exit 0`, coverage: 'full' }], note: `${open[0].id} done` } }

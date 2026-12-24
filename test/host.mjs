@@ -40,8 +40,11 @@ class GoalError extends Error {
  * @param {object} [options.services] - more root services (tokenMeter, sessionProjections, ...).
  * @param {string} [options.home] - DSH_HOME; a fresh temporary one by default.
  * @param {Map} [options.store] - session data kept across {@link restart}.
+ * @param {Array<string>} [options.hold] - root services DSH publishes only after the plugin started (the real host may
+ *   publish sessionController and subagents late); `host.publish(name)` publishes one.
  */
-export function createHost({ plugin, config, services: extra = {}, home, store } = {}) {
+export function createHost({ plugin, config, services: extra = {}, home, store, hold = [] } = {}) {
+  const held = new Set(hold)
   home ??= mkdtempSync(join(tmpdir(), 'relay-host-home-'))
   process.env.DSH_HOME = home
   /** Durable session data: id -> { header, events, goal }. */
@@ -429,7 +432,7 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
   const root = {
     get(name) {
       if (PRESET_ONLY.has(name)) return undefined
-      return services[name]
+      return held.has(name) ? undefined : services[name]
     },
     on,
     emit,
@@ -464,6 +467,8 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
     requests,
     home,
     stored,
+    /** Publish a root service held back at the start (`hold`). */
+    publish(name) { held.delete(name) },
     /** Make a session and load it, as opening it in the app does. */
     open({ id = `session-${randomUUID()}`, cwd = process.cwd(), origin, preset } = {}) {
       if (!stored.has(id)) stored.set(id, { header: { id, cwd, ...(origin === undefined ? {} : { origin }), ...(preset === undefined ? {} : { preset }) }, events: [], roundsStarted: 0, activation: 'disarmed' })

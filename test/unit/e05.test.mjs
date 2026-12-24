@@ -34,8 +34,8 @@ async function until(test, what, ms = 8000) {
 }
 
 /** The host process ends and starts again over the same data; the plugin is loaded again and nobody opens a session. */
-function restart(world) {
-  const host = world.host.restart()
+function restart(world, options) {
+  const host = world.host.restart(options)
   const { store } = host.engine.findChain(world.chainId)
   return { ...world, host, engine: host.engine, store, chain: () => store.readChain(world.chainId) }
 }
@@ -162,8 +162,8 @@ async function reviewWorld(config = {}) {
   return { ...world, subagents }
 }
 
-function restartReviewWorld(world) {
-  const next = restart(world)
+function restartReviewWorld(world, options) {
+  const next = restart(world, options)
   world.subagents.host = next.host
   return { ...next, subagents: world.subagents }
 }
@@ -349,14 +349,19 @@ async function sourcedWorld() {
   return { host, drive, cwd, chainId, store, dir, engine: host.engine, subagents, chain: () => store.readChain(chainId) }
 }
 
-test('H05 restart-review mapping: a mapping review open when DSH restarts is opened again and its verdict freezes the list', async (t) => {
+test('H05 restart-review mapping: a mapping review open when DSH restarts is opened again and its verdict freezes the list, also when DSH publishes its session services late', async (t) => {
   const before = await sourcedWorld()
   t.after(() => before.host.dispose())
   const mapping = world => world.chain().mappingReview ?? {}
   await until(() => typeof mapping(before).sessionId === 'string', 'a mapping reviewer', 15000)
   const lost = asNative(before, mapping(before).sessionId)
-  const world = restartReviewWorld(before)
+  // As on the real host: sessionController and subagents come after the plugin started.
+  const world = restartReviewWorld(before, { hold: ['sessionController', 'subagents'] })
   t.after(() => world.host.dispose())
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  assert.notEqual(mapping(world).status, 'skipped', 'not skipped for want of a way to open a session')
+  world.host.publish('sessionController')
+  world.host.publish('subagents')
   await until(() => typeof mapping(world).sessionId === 'string' && mapping(world).sessionId !== lost && world.host.drive(mapping(world).sessionId) !== undefined, 'the mapping review is opened again', 30000)
   const submitted = await world.host.callTool(mapping(world).sessionId, 'relay_review', { verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'match' }], summary: 'each feature carries its item' })
   assert.notEqual(submitted.ok, false, JSON.stringify(submitted))

@@ -1,7 +1,7 @@
 // H05 (gate-5): DSH restarts during the final run that follows a passed final review; after the restart nobody opens a
 // session. The plugin runs the final run again by itself and the chain settles (waits for the person's acceptance), or,
 // if that run fails, goes back to work with the head told. (1.15.0: the chain stood in review with no to-do.)
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { auditLines, chainOf, feature, playChain, startChain } from '../lib.mjs'
 
@@ -31,12 +31,13 @@ export const phases = [
     check(passed, 'the final review passed', chainOf(kit, chainId)?.review)
     await new Promise(resolve => setTimeout(resolve, 3000))
     check(chainOf(kit, chainId)?.status === 'reviewing', 'the final run is going on when the host stops', chainOf(kit, chainId)?.status)
+    // The run going on already read the flag; the one the next host starts at once must not.
+    rmSync(flagOf(kit))
     kit.save({ chainId })
   },
   async (kit) => {
     const { check, waitFor, log } = kit
     const { chainId } = kit.load()
-    if (existsSync(flagOf(kit))) rmSync(flagOf(kit))
     playChain(kit, () => ({ chainId }))
     const settled = await waitFor(() => ['awaiting_acceptance', 'done'].includes(chainOf(kit, chainId)?.status), 'the final run runs again', 60000)
     const chain = chainOf(kit, chainId)
