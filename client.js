@@ -120,7 +120,6 @@ window.__ModuleLoader__.load({
       peak: '峰值',
       compactions: '压缩',
       contextMix: '构成 系统 {system} / 工具 {tools} / 消息 {messages}',
-      pruneSaved: '已裁剪 {chars} 字符',
       noFeatures: '还没有功能清单',
       partialCoverage: '部分验证',
       acceptedByHuman: '人工接受',
@@ -700,7 +699,6 @@ window.__ModuleLoader__.load({
       peak: 'peak',
       compactions: 'Compactions',
       contextMix: 'Mix system {system} / tools {tools} / messages {messages}',
-      pruneSaved: 'Pruned {chars} chars',
       noFeatures: 'No features recorded yet',
       partialCoverage: 'Partial proof',
       acceptedByHuman: 'Accepted by human',
@@ -4946,9 +4944,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   .replace('{system}', mixText(mix.systemTokens))
                   .replace('{tools}', mixText(mix.toolsTokens))
                   .replace('{messages}', mixText(mix.messageTokens))
-              const pruneLine = session.pruneSavedChars
-                ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars))
-                : null
               const kids = kidsOf(session.sessionId)
               return h('li', {
                 key: session.sessionId,
@@ -4972,7 +4967,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   h('span', { className: 'relay-leg-line' }, first),
                   h('span', { className: 'relay-leg-line' }, second),
                   mixLine === null ? null : h('span', { className: 'relay-leg-line' }, mixLine),
-                  pruneLine === null ? null : h('span', { className: 'relay-leg-line' }, pruneLine),
                 ),
                 kids.length === 0 ? null : h('ul', { className: 'relay-kids' }, kids.map((kid) => {
                   const mine = owned(kid.sessionId)
@@ -9790,7 +9784,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 const mixLine = mix === null || mix === undefined
                   ? null
                   : t('contextMix').replace('{system}', mixText(mix.systemTokens)).replace('{tools}', mixText(mix.toolsTokens)).replace('{messages}', mixText(mix.messageTokens))
-                const pruneLine = session.pruneSavedChars ? t('pruneSaved').replace('{chars}', String(session.pruneSavedChars)) : null
                 const stats = [
                   [t('rpSessionGoal'), goalText],
                   [t('rpSessionContext'), loaded ? `${pct(session.pressureRatio)}%${usage}` : label('state', 'unloaded')],
@@ -9811,9 +9804,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('span', { className: 'rp-session-stat-k' }, name),
                     h('span', { className: 'rp-session-stat-v' }, value),
                   ))),
-                  mixLine === null && pruneLine === null
+                  mixLine === null
                     ? null
-                    : h('div', { className: 'rp-session-extra' }, mixLine === null ? null : h('span', {}, mixLine), pruneLine === null ? null : h('span', {}, pruneLine)),
+                    : h('div', { className: 'rp-session-extra' }, h('span', {}, mixLine)),
                 )
               })),
           )

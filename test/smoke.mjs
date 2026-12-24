@@ -10148,18 +10148,15 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
   const evaluated = []
   const flushed = []
-  const pruned = []
   const usageCalls = []
   const originalEvaluate = RelayEngine.prototype.evaluate
   const originalFlush = RelayEngine.prototype.flushNotices
-  const originalPrune = RelayEngine.prototype.pruneToolResults
   const originalQueueUsage = RelayEngine.prototype.queueUsage
   const originalNoteUsage = RelayEngine.prototype.noteUsage
   // Only this world's head counts: an earlier check's engine can still have an evaluation timer due (a wrap-up deadline)
   // that fires while the prototype is stubbed.
   RelayEngine.prototype.evaluate = function record(agent, options) { if (agent === world.head) evaluated.push([agent.id, options?.step === true]); return Promise.resolve() }
   RelayEngine.prototype.flushNotices = function record(sessionId) { flushed.push(sessionId); return false }
-  RelayEngine.prototype.pruneToolResults = function record(agent) { pruned.push(agent.id); return 0 }
   RelayEngine.prototype.queueUsage = function record(sessionId, report) { usageCalls.push(['queue', sessionId, report?.breakdown?.outputTokens]) }
   RelayEngine.prototype.noteUsage = function record(sessionId, report) { usageCalls.push(['immediate', sessionId, report?.breakdown?.outputTokens]) }
   try {
@@ -10173,13 +10170,11 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(evaluated.at(-1), ['session-head', true], 'an assistant message of a running relay head is judged as a step')
     assert.deepEqual(flushed, ['session-head'], 'held notices are flushed at the step boundary')
-    assert.equal(pruned.length, 0, 'no tool result has landed yet')
     const before = evaluated.length
     onEvent(world.head.session, { type: 'tool/call', data: { name: 'pwsh' } })
     assert.equal(evaluated.length, before, 'the step judgment runs once at its boundary, not on every event')
     onEvent(world.head.session, { type: 'tool/result', data: { turn: 1, step: 1 } })
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(pruned, ['session-head'], 'an oversized tool result is pruned through the native pruner')
     assert.equal(flushed.length, 2)
     assert.equal(evaluated.length, before + 1)
     assert.deepEqual(usageCalls, [['queue', 'session-head', 5]], 'assistant usage samples are buffered on the hot path')
@@ -10194,7 +10189,6 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
   } finally {
     RelayEngine.prototype.evaluate = originalEvaluate
     RelayEngine.prototype.flushNotices = originalFlush
-    RelayEngine.prototype.pruneToolResults = originalPrune
     RelayEngine.prototype.queueUsage = originalQueueUsage
     RelayEngine.prototype.noteUsage = originalNoteUsage
     if (previousHome === undefined) delete process.env.DSH_HOME
@@ -10332,24 +10326,6 @@ await checkAsync('retiring sessions cancels their active turn through DSH Agent.
   assert.equal(revCalls.length, 1)
   assert.equal(revCalls[0].cause.kind, 'hook')
   assert.match(revCalls[0].cause.reason, /feature-review-timeout/)
-})
-
-check('DSH native toolResultPruner is called for relay sessions and failures stay contained', () => {
-  const world = fakeWorld()
-  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  const seen = []
-  world.engine.ctx.get = name => name === 'toolResultPruner'
-    ? { pruneSession: session => { seen.push(session.id); return { charsRemoved: 123 } } }
-    : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 123)
-  assert.deepEqual(seen, ['session-old'])
-  const warned = []
-  world.engine.warn = message => warned.push(message)
-  world.engine.ctx.get = name => name === 'toolResultPruner'
-    ? { pruneSession: () => { throw new Error('prune failed') } }
-    : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 0)
-  assert.match(warned.join('\n'), /could not prune tool results for session-old: prune failed/)
 })
 
 check('cost config: legacy USD settings migrate to CNY peak rates; new fields win; bad values rejected', () => {
@@ -10651,31 +10627,33 @@ check('native jobs events keep chain job status incremental and wake an idle own
   assert.equal(world.engine.jobsObserved, false)
 })
 
-await checkAsync('native compaction fallback: /relay compact runs through agent.runMaintenance and reports a no-op', async () => {
+await checkAsync('native compaction fallback: /relay compact calls the host compactNow directly (it opens its own maintenance) and reports a no-op', async () => {
   const world = fakeWorld()
   const calls = []
   const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
   world.engine.ctx.get = name => name === 'compaction'
-    ? { async compactNow(agent, signal) { calls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { summary: [{ type: 'text', text: 'summary' }] } } }
+    ? { async compactNow(agent, signal, commandId) { calls.push({ agent: agent.id, aborted: signal?.aborted === true, commandId }); return { shadowedSeqs: [1, 2], shadowedTokenCount: 10, summarySeq: 3 } } }
     : originalGet(name)
   let maintenance = 0
   world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
   const result = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
   assert.equal(result.kind, 'success')
   assert.match(result.text, /Compacted session-old/)
-  assert.equal(maintenance, 1)
-  assert.deepEqual(calls, [{ agent: 'session-old', aborted: false }])
+  assert.equal(maintenance, 0, 'the plugin does not open a maintenance transaction around the host one')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].agent, 'session-old')
+  assert.equal(calls[0].aborted, false)
   world.engine.ctx.get = name => name === 'compaction' ? { async compactNow() { return null } } : originalGet(name)
   const none = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
   assert.equal(none.kind, 'success')
   assert.match(none.text, /Nothing to compact/)
-  world.oldAgent.runMaintenance = async () => { throw new Error('session is active') }
+  world.engine.ctx.get = name => name === 'compaction' ? { async compactNow() { throw new Error('session is active') } } : originalGet(name)
   const failed = await handleRelayCommand(world.engine, commandInvocation(world.oldAgent, 'compact'))
   assert.equal(failed.kind, 'error')
   assert.match(failed.text, /native compaction did not run: session is active/)
 })
 
-await checkAsync('retiring a session drops held notices and inbox; pruner skips small results and records savings', async () => {
+await checkAsync('retiring a session drops held notices and inbox', async () => {
   const world = fakeWorld()
   let inboxCleared = 0
   world.oldAgent.inbox.clear = () => { inboxCleared += 1 }
@@ -10686,100 +10664,53 @@ await checkAsync('retiring a session drops held notices and inbox; pruner skips 
   world.engine.cancelAgent('session-old', 'test retire')
   assert.equal(world.engine.pendingNotices.has('session-old'), false)
   assert.equal(inboxCleared, 1)
-
-  const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  let pruneCalls = 0
-  const pruner = {
-    config: { thresholdChars: 100, headChars: 50, tailChars: 20 },
-    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
-    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 500 } },
-  }
-  world.engine.ctx.get = name => name === 'toolResultPruner' ? pruner : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
-  assert.equal(pruneCalls, 0, 'a small result does not scan the whole surface')
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(200) }] }), 500)
-  assert.equal(pruneCalls, 1)
-  assert.deepEqual(world.engine.pruneStats.get('session-old'), { runs: 1, charsRemoved: 500 })
-  const snapshot = world.engine.sessionSnapshot({ sessionId: 'session-old', index: 0, role: 'initializer', joinedAt: new Date().toISOString() })
-  assert.equal(snapshot.pruneSavedChars, 500)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 500, 'a legacy call without blocks still scans')
-  assert.equal(pruneCalls, 2)
 })
 
-await checkAsync('scoped native services: pruner and compaction resolve from the agent preset context when the plugin root has none', async () => {
+await checkAsync('scoped native services: compaction resolves from the agent preset context when the plugin root has none', async () => {
   const world = fakeWorld()
   const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  world.engine.ctx.get = name => (name === 'toolResultPruner' || name === 'compaction') ? undefined : originalGet(name)
-  let pruneCalls = 0
-  const pruner = {
-    config: { thresholdChars: 10, headChars: 6, tailChars: 2 },
-    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
-    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 20 } },
-  }
+  world.engine.ctx.get = name => name === 'compaction' ? undefined : originalGet(name)
   const compactionCalls = []
   world.oldAgent.ctx = {
-    get: name => name === 'toolResultPruner'
-      ? pruner
-      : name === 'compaction'
-        ? { async compactNow(agent, signal) { compactionCalls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { summary: [] } } }
-        : undefined,
+    get: name => name === 'compaction'
+      ? { async compactNow(agent, signal) { compactionCalls.push({ agent: agent.id, aborted: signal?.aborted === true }); return { shadowedSeqs: [] } } }
+      : undefined,
   }
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
-  assert.equal(pruneCalls, 0, 'a small result skips the scoped pruner too')
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(20) }] }), 20)
-  assert.equal(pruneCalls, 1, 'the pruner comes from the agent preset scope, not the disabled root')
-  assert.deepEqual(world.engine.pruneStats.get('session-old'), { runs: 1, charsRemoved: 20 })
-  let maintenance = 0
-  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
   const compacted = await world.engine.compactNow({ agent: world.oldAgent })
   assert.equal(compacted.compacted, true)
   assert.equal(compacted.chainId, world.chain.chainId)
-  assert.equal(maintenance, 1)
   assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
   world.oldAgent.ctx = { get: () => { throw new Error('scope is torn down') } }
-  world.engine.ctx.get = originalGet
-  world.engine.ctx.get = name => name === 'toolResultPruner'
-    ? { ...pruner, pruneSession: () => ({ charsRemoved: 7 }) }
+  const rootCalls = []
+  world.engine.ctx.get = name => name === 'compaction'
+    ? { async compactNow(agent) { rootCalls.push(agent.id); return null } }
     : originalGet(name)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent), 7, 'a failing scoped lookup falls back to the root service')
+  assert.equal((await world.engine.compactNow({ agent: world.oldAgent })).compacted, false)
+  assert.deepEqual(rootCalls, ['session-old'], 'a failing scoped lookup falls back to the root service')
   world.engine.dispose()
 })
 
-await checkAsync('preset-isolated services: native agentPresets.serviceFor bridges the isolate realm to toolResultPruner and compaction', async () => {
+await checkAsync('preset-isolated services: native agentPresets.serviceFor bridges the isolate realm to compaction', async () => {
   const world = fakeWorld()
   const originalGet = world.engine.ctx.get.bind(world.engine.ctx)
-  let pruneCalls = 0
-  const pruner = {
-    config: { thresholdChars: 10, headChars: 6, tailChars: 2 },
-    measureContent: blocks => blocks.reduce((total, block) => total + (block.text?.length ?? 0), 0),
-    pruneSession: () => { pruneCalls += 1; return { charsRemoved: 20 } },
-  }
   const compactionCalls = []
   const agentPresets = {
     serviceFor(agent, name) {
       assert.equal(agent, world.oldAgent)
-      if (name === 'toolResultPruner') return pruner
       if (name === 'compaction') {
-        return { async compactNow(target, signal) { compactionCalls.push({ agent: target.id, aborted: signal?.aborted === true }); return { summary: [] } } }
+        return { async compactNow(target, signal) { compactionCalls.push({ agent: target.id, aborted: signal?.aborted === true }); return { shadowedSeqs: [] } } }
       }
       return undefined
     },
   }
   world.engine.ctx.get = name => name === 'agentPresets'
     ? agentPresets
-    : (name === 'toolResultPruner' || name === 'compaction') ? undefined : originalGet(name)
+    : name === 'compaction' ? undefined : originalGet(name)
   // The agent context is inside the preset scope's child chain and cannot reach an
   // isolated sibling service; the native registry's serviceFor is the bridge.
   world.oldAgent.ctx = { get: () => undefined }
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'x'.repeat(20) }] }), 20)
-  assert.equal(pruneCalls, 1)
-  assert.equal(world.engine.pruneToolResults(world.oldAgent, { blocks: [{ type: 'text', text: 'small' }] }), 0)
-  assert.equal(pruneCalls, 1)
-  let maintenance = 0
-  world.oldAgent.runMaintenance = async task => { maintenance += 1; return task({ aborted: false }) }
   const compacted = await world.engine.compactNow({ agent: world.oldAgent })
   assert.equal(compacted.compacted, true)
-  assert.equal(maintenance, 1)
   assert.deepEqual(compactionCalls, [{ agent: 'session-old', aborted: false }])
   world.engine.dispose()
 })

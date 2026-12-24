@@ -201,7 +201,6 @@ export function apply(ctx, config) {
           // Deliver held notices at the next step boundary: actionable ones by steer, informational
           // ones by inject, instead of each waiting for (and waking) a separate follow-up turn.
           engine.flushNotices(session.id)
-          if (event.type === 'tool/result') engine.pruneToolResults(live, { blocks: event.data?.message?.content })
           void engine.evaluate(live, { step: true }).catch((error) => {
             engine.warn(`step supervision failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
           })
