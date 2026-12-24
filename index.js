@@ -191,6 +191,7 @@ export function apply(ctx, config) {
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
+        else engine.turnEndedNormally(session.id)
         try {
           engine.reviewerTurnEnded(session.id, reason)
         } catch (error) {

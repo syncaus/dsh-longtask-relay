@@ -610,6 +610,9 @@ window.__ModuleLoader__.load({
       storageInfo: '可用并发 {available}，磁盘余量 {free} GiB，每组预算 {budget} GiB，保留 {reserve} GiB',
       storageShareable: '可改为共享目录的组：{groups}',
       waitSpace: '等待磁盘空间或工作树并发名额，稍后自动重试',
+      waitSlot: '等待空闲的后台会话名额（maxConcurrentSessions），有名额后自动打开',
+      waitClean: '等待主工作区未提交的改动提交或暂存（{files}），工作区干净后自动打开',
+      waitVerify: '等待插件的验证命令跑完（它临时改动了 {files}），跑完后自动打开',
         groupCandidatePreview: '预览候选提交',
         groupCandidateAgain: '预览新的变更',
       groupCandidateCommit: '确认提交候选',
@@ -1196,6 +1199,9 @@ window.__ModuleLoader__.load({
       storageInfo: 'Available places {available}, free disk {free} GiB, budget {budget} GiB each, reserve {reserve} GiB',
       storageShareable: 'Groups that could share the workspace: {groups}',
       waitSpace: 'Waiting for disk space or a worktree place; retries automatically',
+      waitSlot: 'Waiting for a free background session place (maxConcurrentSessions); opens automatically once one frees',
+      waitClean: 'Waiting for the workspace changes ({files}) to be committed or stashed; opens automatically once it is clean',
+      waitVerify: 'Waiting for a verify run of the plugin to finish (it changed {files} for a while); opens automatically after',
         groupCandidatePreview: 'Preview candidate commit',
         groupCandidateAgain: 'Preview new changes',
       groupCandidateCommit: 'Commit candidate',
@@ -6021,13 +6027,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     ? rpPill(`${t('rpMergeConflict')}: ${(result.merge.files ?? []).join(', ')}`, 'red')
                     : null,
                 ),
+                // X09: a wait for a session place or a commit is said in the panel's language; the engine's English reason is not shown for it.
                 typeof result.reason === 'string' && result.reason.length > 0 && result.launched !== true
+                  && !(result.waiting === true && (result.waitsForSlot === true || result.waitsForClean === true))
                   ? h('div', { className: 'rp-hint', style: { marginTop: '6px' } }, result.reason)
                   : null,
                 result.waiting === true
-                  ? h('div', { className: 'rp-gc-dep' }, rpIcon('clock', 'sm'), h('span', {}, result.waitsForSpace === true && (result.waitsFor ?? []).length === 0
-                    ? t('waitSpace')
-                    : `${t('launchWaitsFor')} ${(result.waitsFor ?? []).join(', ')}`))
+                  ? h('div', { className: 'rp-gc-dep' }, rpIcon('clock', 'sm'), h('span', {}, (result.waitsFor ?? []).length > 0
+                    ? `${t('launchWaitsFor')} ${result.waitsFor.join(', ')}`
+                    : result.waitsForSlot === true
+                      ? t('waitSlot')
+                      : result.waitsForClean === true
+                        ? t(result.duringVerify === true ? 'waitVerify' : 'waitClean').replace('{files}', (result.files ?? []).slice(0, 5).join(', '))
+                        : t('waitSpace')))
                   : null,
                 h('div', { className: 'rp-gc-feats' }, groupFeatures.map(id => {
                   const feature = features.find(entry => entry.id === id)
