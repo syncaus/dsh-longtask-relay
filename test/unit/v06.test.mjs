@@ -552,9 +552,13 @@ test('H15 P35: a DSH with Feishu off does not hold the Feishu duty; the DSH star
   const set = engine => Object.assign(Object.create(engine), { config: { ...engine.config, feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' } })
   // Started first, Feishu not set there.
   const off = startFeishuWatch({}, first.host.engine, first.host.remote, home, { loadSdk: async () => sdk })
-  const on = startFeishuWatch({}, set(second.engine), second.remote, home, { loadSdk: async () => sdk })
+  const configured = set(second.engine)
+  const on = startFeishuWatch({}, configured, second.remote, home, { loadSdk: async () => sdk })
   t.after(() => { on.dispose(); off.dispose(); first.host.dispose(); second.dispose() })
   await on.sync()
   assert.equal(dutyHolder(first.host.home, 'feishu-'), second.engine.claims.instance, 'the DSH with Feishu set does not hold the duty')
   assert.equal(sdk.started, 1, 'the DSH with Feishu set did not connect')
+  // Feishu turned off there: the next tick gives the duty up.
+  configured.config = { ...configured.config, feishuEnabled: false }
+  assert.ok(await waitFor(() => dutyHolder(first.host.home, 'feishu-') !== second.engine.claims.instance, 5000), 'the DSH with Feishu turned off still holds the duty')
 })
