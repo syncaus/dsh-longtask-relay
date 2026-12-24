@@ -2019,6 +2019,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpCommandsWhy": "插件会在会话之外执行它们，用退出码判定对应功能是否做完。命令能读写你的文件、运行测试。",
           "rpWorkDir": "工作目录",
           "rpApproveN": "批准这 {n} 条",
+          "rpApproveTrustedN": "批准这 {n} 条并信任",
           "rpViewEach": "逐条看",
           "rpCommandsRemembered": "批准的命令会被记住，换命令需要重新批准",
           "rpTrustSummary": "高级：在本任务内信任这组命令",
@@ -2249,7 +2250,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpHandoffModalTitle": "立即交接一次？",
           "rpHandoffModalSub": "当前会话会先收尾，插件会开一个干净的新会话并把交接说明投递过去。",
           "rpHandoffModalOld": "立即交接",
-          "rpPauseCancelsReview": "暂停评审中的链会取消这轮评审，并回到进行中",
+          "rpPauseCancelsReview": "暂停评审中的链会取消这轮评审；恢复后重新评审",
+          "rpPauseReviewTitle": "暂停会取消正在跑的评审",
+          "rpPauseReviewCancels": "这轮评审会停下作废，评审会话退出；作废的这轮不计入评审失败轮数。",
+          "rpPauseReviewReopens": "按「恢复」后会重新开一轮评审，不用链头再提交结束。",
+          "rpPausedReviewNotice": "已暂停，评审已取消；恢复后重新评审",
           "rpAcceptModalTitle": "确认完成「{title}」？",
           "rpAcceptModalSub": "你将要确认的：",
           "rpAcceptModalFeatures": "{done} / {total} 项功能通过",
@@ -2505,6 +2510,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_review_parts_resumed": "分项评审已恢复",
           "rpAudit_review_requested": "请求评审",
           "rpAudit_review_restarted": "重启评审",
+          "rpAudit_review_cancelled": "评审被暂停取消",
           "rpAudit_review_resumed": "评审已恢复",
           "rpAudit_review_skipped": "跳过评审",
           "rpAudit_review_started": "评审开始",
@@ -2668,6 +2674,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpCommandsWhy": "The plugin runs them outside the session and uses the exit code to decide whether a feature is done. Commands can read and write your files and run tests.",
           "rpWorkDir": "Working directory",
           "rpApproveN": "Approve {n}",
+          "rpApproveTrustedN": "Approve {n} as trusted",
           "rpViewEach": "Inspect each",
           "rpCommandsRemembered": "Approved commands are remembered; changing a command needs a new approval",
           "rpTrustSummary": "Advanced: trust this set of commands for this chain",
@@ -2895,7 +2902,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRejectedChain": "Rejected and sent back; review rounds reset",
           "rpHandoffModalTitle": "Hand off now?",
           "rpHandoffModalSub": "The current session wraps up first; the plugin opens a fresh session and delivers the handoff brief to it.",
-          "rpPauseCancelsReview": "Pausing a reviewing chain cancels this review round and resumes it as active work",
+          "rpPauseCancelsReview": "Pausing a reviewing chain cancels this review round; it is reviewed again on resume",
+          "rpPauseReviewTitle": "Pausing cancels the running review",
+          "rpPauseReviewCancels": "This review round stops and is dropped, and its reviewer session ends; the dropped round does not count as a failed one.",
+          "rpPauseReviewReopens": "Resume opens a new review round; the head does not need to finish again.",
+          "rpPausedReviewNotice": "Paused; the review was cancelled and runs again on resume",
           "rpAcceptModalTitle": "Confirm “{title}” as done?",
           "rpAcceptModalSub": "What you are confirming:",
           "rpAcceptModalFeatures": "{done} / {total} features passed",
@@ -3149,6 +3160,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_review_parts_resumed": "Review parts resumed",
           "rpAudit_review_requested": "Review requested",
           "rpAudit_review_restarted": "Review restarted",
+          "rpAudit_review_cancelled": "Review cancelled by a pause",
           "rpAudit_review_resumed": "Review resumed",
           "rpAudit_review_skipped": "Review skipped",
           "rpAudit_review_started": "Review started",
@@ -5389,6 +5401,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'review.failed':
             case 'review.skipped':
             case 'review.restarted':
+            case 'review.cancelled':
             case 'review.resumed':
             case 'review.waiting': return joined([detail.round !== undefined ? t('reviewRound').replace('{n}', String(detail.round)) : '', text(detail.reason ?? detail.error ?? '')])
             case 'review.part-started':
@@ -7892,6 +7905,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return '✓ ' + t('rpReviewPassedRound').replace('{n}', String(review.round ?? '?'))
         }
 
+        /** X02: a person's pause from the panel is written `manual` (lib/engine.js setPaused); older records said human, panel or nothing. */
+        const rpPausedByPerson = chain => ['manual', 'human', 'panel'].includes(chain.pausedBy) || chain.pausedBy == null
+
         /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
         function rpChainStatus(chain, detail, chainItems) {
           const pendingAct = chainItems.filter(item => item.tier === 'act')
@@ -7908,7 +7924,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             railChip: null,
             railChipCls: '',
             canPause: ['active', 'paused', 'reviewing'].includes(chain.status),
-            pausedByUser: chain.status === 'paused' && (chain.pausedBy === 'human' || chain.pausedBy === 'panel' || chain.pausedBy == null),
+            pausedByUser: chain.status === 'paused' && rpPausedByPerson(chain),
           }
           if (chain.status === 'planning') {
             const plan = detail?.launchPlan ?? null
@@ -7964,7 +7980,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const sentence = chain.blocker.action || chain.blocker.kind || chain.pauseReason || t('rpPausedSentence')
               return { ...base, label: t('rpPausedBlocker'), pill: 'act', barCls: 'warn', sentence, railChip: t('rpNeedYou'), railChipCls: 'paused', railSub: sentence, canPause: true }
             }
-            const manual = chain.pausedBy === 'human' || chain.pausedBy === 'panel' || chain.pausedBy == null
+            const manual = rpPausedByPerson(chain)
             const sentence = manual ? t('rpPausedByUser') : (chain.pauseReason || chain.lastError || t('rpPausedSentence'))
             return { ...base, label: t('rpPaused'), pill: 'pause', barCls: 'muted', sentence, railSub: sentence, canPause: true }
           }
@@ -8020,6 +8036,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * `inbox`, lib/inbox.js inboxScan) plus the pending approvals and questions. A kind the panel knows gets its rich
          * card; any other comes as a generic card with the item's text and buttons. The badge counts the same cards.
          */
+        /** M42: only the details of chains still needed are kept; a stale one would keep a handled to-do on the page. */
+        function rpKeepDetails(previous, needed) {
+          return Object.fromEntries([...needed].filter(chainId => previous[chainId] !== undefined).map(chainId => [chainId, previous[chainId]]))
+        }
+
         function rpBuildItems(chains, details, decisions, inbox) {
           const items = []
           for (const decision of decisions) {
@@ -8237,7 +8258,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpCommandsCard(item, ctx) {
           const pending = item.commands
           const withRefs = pending.every(entry => typeof entry.ref === 'string' && entry.ref.length > 0)
-          const [trusted, setTrusted] = [ctx.trust, ctx.setTrust]
+          const trusted = ctx.trust?.[item.chainId] === true
+          const setTrusted = value => ctx.setTrust(item.chainId, value)
           const chainDetail = ctx.details[item.chainId] ?? null
           const useLabel = (entry) => [
             ...(Array.isArray(entry.features) ? entry.features : []).map((id) => {
@@ -8270,7 +8292,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             ),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpApproveN').replace('{n}', String(pending.length)), () => {
+                rpBtn(t(trusted ? 'rpApproveTrustedN' : 'rpApproveN').replace('{n}', String(pending.length)), () => {
+                  setTrusted(false)
                   void ctx.act('relay/approveCommands', {
                     chainId: item.chainId,
                     commands: pending.map(entry => entry.command),
@@ -10161,7 +10184,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             controls.push(h('button', {
               key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
               title: chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined,
-              onClick: () => { void ctx.act('relay/setPaused', { chainId: chain.chainId, paused: !paused }) },
+              // P52: pausing a review cancels it; the person reads that, and that a resume reviews again, before it happens.
+              onClick: () => {
+                if (chain.status === 'reviewing') ctx.setModal({ type: 'pause-review', chainId: chain.chainId })
+                else void ctx.act('relay/setPaused', { chainId: chain.chainId, paused: !paused })
+              },
             }, rpIcon(paused ? 'play' : 'pause', 'sm'), h('span', {}, paused ? t('resume') : chain.status === 'reviewing' ? t('rpPauseCancelReview') : t('pause'))))
           }
           if (chain.currentSessionId && chain.status !== 'done') {
@@ -10619,6 +10646,27 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 rpBtn(t('rejectChain'), () => { void submitWith('relay/rejectChain', { chainId: modal.chainId, reason: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-danger', { disabled: ctx.busy }),
               ),
             )
+          } else if (modal.type === 'pause-review') {
+            title = t('rpPauseReviewTitle')
+            subtitle = ctx.chainsById.get(modal.chainId)?.title ?? ''
+            body = h(React.Fragment, null,
+              h('ul', { className: 'rp-modal-list' },
+                h('li', {}, rpIcon('alert', 'xs'), h('span', {}, t('rpPauseReviewCancels'))),
+                h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpPauseReviewReopens'))),
+              ),
+              fieldError,
+              h('div', { className: 'rp-modal-actions' },
+                rpBtn(t('cancel'), close, 'rp-btn-secondary'),
+                rpBtn(t('rpPauseCancelReview'), () => {
+                  void (async () => {
+                    const outcome = await ctx.act('relay/setPaused', { chainId: modal.chainId, paused: true })
+                    if (outcome?.ok !== true) { ctx.setModal(prev => (prev === null ? null : { ...prev, error: outcome?.failure || t('actionFailed') })); return }
+                    ctx.setModal(null)
+                    ctx.say(t('rpPausedReviewNotice'))
+                  })()
+                }, 'rp-btn-danger', { disabled: ctx.busy }),
+              ),
+            )
           } else if (modal.type === 'handoff') {
             title = t('rpHandoffModalTitle')
             subtitle = t('rpHandoffModalSub')
@@ -10966,7 +11014,16 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [featureFilter, setFeatureFilter] = useState('all')
           const [featureSearch, setFeatureSearch] = useState('')
           const [chainSearch, setChainSearch] = useState('')
-          const [trust, setTrust] = useState(false)
+          // M43: 「信任」 is ticked per chain and goes with one approval only.
+          const [trust, setTrustMap] = useState({})
+          const setTrust = useCallback((chainId, value) => {
+            setTrustMap((current) => {
+              const next = { ...current }
+              if (value) next[chainId] = true
+              else delete next[chainId]
+              return next
+            })
+          }, [])
           const [finishEvidence, setFinishEvidence] = useState('')
           const [refreshing, setRefreshing] = useState(false)
           const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
@@ -11012,7 +11069,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               // H18: a chain the host has a to-do for gets its detail, so its rich card has what it shows.
               for (const item of nextInbox) if (typeof item.chainId === 'string' && next.some(chain => chain.chainId === item.chainId && chain.status !== 'done' && chain.status !== 'failed')) needed.add(item.chainId)
               const previous = panelCache.details ?? detailsRef.current ?? {}
-              const merged = { ...previous }
+              const merged = rpKeepDetails(previous, needed)
               await Promise.all([...needed].map(async (chainId) => {
                 try {
                   const answer = await call('relay/chainDetail', { chainId })

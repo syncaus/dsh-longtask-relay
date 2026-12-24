@@ -7375,8 +7375,8 @@ await checkAsync('the head cannot cancel its own review; a cancelled review does
   assert.equal(world.status(), 'reviewing')
   for (let round = 0; round < 3; round += 1) {
     world.engine.setPaused({ chainId: world.chain.chainId, paused: true })
-    world.engine.setPaused({ chainId: world.chain.chainId, paused: false })
-    const again = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
+    // P52 (U06a): the resume opens the cancelled review again by itself.
+    const again = world.engine.setPaused({ chainId: world.chain.chainId, paused: false })
     assert.equal(again.status, 'reviewing', `cancelled rounds must not count (round ${round + 1}): ${JSON.stringify(again)}`)
   }
 })
