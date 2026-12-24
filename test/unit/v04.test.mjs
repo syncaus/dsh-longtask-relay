@@ -136,7 +136,7 @@ test('M30: relay_start with a relative cwd builds the chain under the session\'s
   const world = gitWorld({ files: { 'apps/web/index.js': '1\n' } })
   const { registerTools } = await import('../../lib/tools.js')
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: registry => { for (const definition of registry.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const agent = {
     id: 'session-m30',
     session: { id: 'session-m30', header: { cwd: world.root }, events: [] },

@@ -90,7 +90,7 @@ export function gitWorld({ files = {}, document = {}, config: overrides = {}, su
   local.writeText(local.paths(chain.chainId).spec, '# SPEC\n\n- first\n')
   engine.checkpoint({ agent: head, note: 'list ready' })
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, engine)
+  registerTools({ tools: { include: registry => { for (const definition of registry.getAll()) registered.set(definition.name, definition); return () => {} } } }, engine)
   const remote = new RelayRemote(engine)
   const ran = []
   const realRun = engine.runCommand

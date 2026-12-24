@@ -3,11 +3,14 @@
 // whose session commits while the plugin looks is not taken for merged.
 import { git, gitWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { chainWorld, settle, texts } from './relay-world.mjs'
+import { loadClient } from './client-kit.mjs'
 
 const { gitCounts } = await import(new URL('../../lib/git.js', import.meta.url).href)
+const { unlinkOutsideLinks } = await import(new URL('../../lib/worktree.js', import.meta.url).href)
 
 const GROUP = { title: 'group one', features: ['F1'], isolation: 'worktree', reason: 'own files' }
 
@@ -27,7 +30,7 @@ function clusterGit({ status = 'active', config = {} } = {}) {
     config: { requireCommandApproval: false, requireHumanAcceptedCoverage: false, worktreeRoot: trees, worktreeReserveGiB: 0, worktreeBudgetGiB: 0.1, ...config },
   })
   const agents = new Map([['session-old', world.head]])
-  const hold = { prompt: false }
+  const hold = { prompt: false, fail: false }
   const calls = []
   let created = 0
   world.services.agents = { get: id => agents.get(id) }
@@ -41,6 +44,7 @@ function clusterGit({ status = 'active', config = {} } = {}) {
     },
     async prompt(request) {
       calls.push({ kind: 'prompt', id: request.sessionId })
+      if (hold.fail) throw new Error('the brief was refused')
       if (hold.prompt) await new Promise(() => {})
       return { accepted: true }
     },
@@ -229,4 +233,138 @@ test('M25: a group whose session commits while the plugin looks is not recorded 
   assert.equal(await c.world.engine.adoptMergedBranches(c.chain(), c.world.local, { recheck: false }), 1, 'merged by hand: adopted')
   assert.equal(c.result().merge.status, 'merged')
   c.world.engine.clearChainTimers(c.chain())
+})
+
+// ---- C02b (review of 1.15.0, M17, L12, X09) ----
+
+/** Run a session's turns until it is idle. */
+async function drainSession(world, id) {
+  const drive = world.host.drive(id)
+  for (let at = 0; at < 10 && drive.agent.status !== 'idle'; at += 1) {
+    drive.step({ text: 'done' })
+    await drive.endTurn()
+    await settle()
+  }
+}
+
+/**
+ * A chain with one worker (F002), its goal paused by a round driver that does what DSH's goal-round-driver does: a goal
+ * paused while its session runs a turn it did not start itself is cancelled as a user cancel.
+ */
+async function workerWorld() {
+  const world = await chainWorld()
+  await drainSession(world, 's1')
+  const spawned = await world.host.callTool('s1', 'relay_spawn', { features: ['F002'] })
+  assert.notEqual(spawned.ok, false, JSON.stringify(spawned))
+  await settle(3)
+  const worker = world.chain().sessions.find(entry => entry.parentSessionId === 's1')?.sessionId
+  assert.equal(typeof worker, 'string', 'a worker was opened')
+  const goals = world.host.services.goals
+  const pause = goals.pause
+  goals.pause = function (agent, ref) {
+    const view = pause.call(this, agent, ref)
+    const agents = world.host.services.agents
+    if (agent.status === 'running' && agents.currentInitiator?.() !== agent) agent.cancel({ kind: 'user' }, { keepInbox: true })
+    return view
+  }
+  return { world, worker, entry: () => world.chain().sessions.find(item => item.sessionId === worker) }
+}
+
+test('M17: the plugin\'s own pause of a running worker is no person\'s interrupt; after the resume the worker gets its wrap-up', async (t) => {
+  const { world, worker, entry } = await workerWorld()
+  t.after(() => world.host.dispose())
+  const drive = world.host.drive(worker)
+  if (drive.agent.status !== 'running') world.host.say(worker, 'work on F002')
+  drive.step({ text: 'working on F002', toolResult: 'ran a tool' })
+  assert.equal(drive.agent.status, 'running', 'the worker is in a turn when the chain is paused')
+  world.host.remote.setPaused(world.chainId, true)
+  await settle(3)
+  assert.equal(world.host.services.goals.get(drive.agent).phase, 'paused', 'the worker\'s goal was paused by the plugin')
+  assert.equal(drive.agent.status, 'idle', 'the round driver cancelled its turn')
+  assert.equal(entry().userInterruptedAt ?? null, null, 'not recorded as a person stopping it')
+  world.host.remote.setPaused(world.chainId, false)
+  await settle(3)
+  await drainSession(world, worker)
+  assert.equal(entry().userInterruptedAt ?? null, null)
+  world.pressure.set(worker, 0.65)
+  world.engine.statsFor(worker).lastEvaluatedAt = 0
+  await world.engine.evaluate(drive.agent)
+  await settle(3)
+  const inbox = [...drive.agent.inbox.nextTurn, ...drive.agent.inbox.nextStep]
+  assert.ok(inbox.some(message => /<relay_worker_wrapup>/.test(texts([message]))), `the worker's inbox: ${texts(inbox).slice(0, 300)}`)
+})
+
+test('M17: resuming the chain clears the cancelled-turn marker of the workers too', async (t) => {
+  const { world, worker, entry } = await workerWorld()
+  t.after(() => world.host.dispose())
+  await drainSession(world, worker)
+  world.host.remote.setPaused(world.chainId, true)
+  await settle(3)
+  world.engine.noteUserInterrupt(worker)
+  assert.equal(typeof entry().userInterruptedAt, 'string', 'a person stopped the worker while the chain was paused')
+  world.host.remote.setPaused(world.chainId, false)
+  await settle(3)
+  assert.equal(entry().userInterruptedAt ?? null, null, 'the resume clears it')
+  assert.equal(world.engine.isUserInterrupted(world.chain(), worker), false)
+})
+
+test('L12: a group whose session could not be briefed takes that session out of the list (archived, its work stopped)', async () => {
+  const c = clusterGit({ status: 'planning' })
+  c.world.local.patchFeatures(c.world.chainId, [{ id: 'F0', passes: true }])
+  c.hold.fail = true
+  await c.world.engine.launchCluster({ chainId: c.world.chainId }).catch(() => {})
+  await c.waitFor(() => c.calls.some(call => call.kind === 'archive'), 'the opened session to be archived')
+  assert.deepEqual(c.calls.filter(call => call.kind === 'archive'), [{ kind: 'archive', id: 'session-w1', stopActivity: true }])
+  assert.equal(c.chain().sessions.some(session => session.sessionId === 'session-w1'), false, 'the chain keeps no such session')
+  assert.equal(c.world.feature('F1').assignedSessionId ?? null, null, 'its features are free again')
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('L12: links out of a worktree are removed without holding the event loop while a large folder is walked', async () => {
+  const root = tmp('relay-c02-links-')
+  const outside = tmp('relay-c02-outside-')
+  write(outside, 'keep.txt', 'not the worktree\'s\n')
+  for (let at = 0; at < 200; at += 1) write(root, `deep/d${at}/f.txt`, 'x\n')
+  const link = join(root, 'deep', 'd199', 'out')
+  symlinkSync(outside, link, 'junction')
+  const running = unlinkOutsideLinks(root)
+  assert.equal(typeof running?.then, 'function', 'it runs asynchronously')
+  let done = false
+  let turns = 0
+  void running.then(() => { done = true })
+  while (!done) {
+    await new Promise(next => setImmediate(next))
+    turns += 1
+  }
+  assert.ok(turns > 10, `the event loop turned ${turns} times during the walk`)
+  const result = await running
+  assert.equal(result.clear, true)
+  assert.deepEqual(result.links, [join('deep', 'd199', 'out')])
+  assert.equal(existsSync(link), false, 'the link is gone')
+  assert.equal(existsSync(join(outside, 'keep.txt')), true, 'what it pointed to stays')
+})
+
+test('X09: a group waiting for a session place or a commit says so in the panel\'s language', () => {
+  const { WaitingGroupsCard } = loadClient(['WaitingGroupsCard'], { lookup: () => undefined })
+  const text = (node) => {
+    if (node === null || node === undefined || node === false) return ''
+    if (typeof node === 'string' || typeof node === 'number') return String(node)
+    if (Array.isArray(node)) return node.map(text).join('')
+    return text(node.children ?? [])
+  }
+  const card = result => text(WaitingGroupsCard({
+    chain: { chainId: 'chain-x' },
+    detail: { launchPlan: { groups: [{ id: 'G1', title: 'group one', features: ['F1'], isolation: 'worktree' }], results: [result] }, features: [{ id: 'F1', title: 'F1' }] },
+    onAct: () => undefined,
+    busy: false,
+  }))
+  const slot = card({ id: 'G1', launched: false, waiting: true, waitsFor: [], waitsForSlot: true, reason: 'waits for a background session place: 2 of 2 in use' })
+  assert.match(slot, /后台会话名额/)
+  assert.doesNotMatch(slot, /waits for a background/)
+  const clean = card({ id: 'G1', launched: false, waiting: true, waitsFor: [], waitsForClean: true, files: ['src/a.js'], reason: 'waits for the workspace to be committed: src/a.js' })
+  assert.match(clean, /提交或暂存（src\/a\.js）/)
+  assert.doesNotMatch(clean, /waits for the workspace/)
+  const verify = card({ id: 'G1', launched: false, waiting: true, waitsFor: [], waitsForClean: true, duringVerify: true, files: ['src/a.js'], reason: 'waits for a verify run of the plugin to finish, which changed src/a.js' })
+  assert.match(verify, /验证命令跑完/)
+  assert.match(card({ id: 'G1', launched: false, waiting: true, waitsFor: ['F0'], reason: 'waits for F0 to pass' }), /等 F0/)
 })
