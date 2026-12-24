@@ -9991,6 +9991,8 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     assert.deepEqual(usageCalls, [['queue', 'session-head', 5]], 'assistant usage samples are buffered on the hot path')
     world.head.status = 'idle'
     handlers.get('agent/status')({ agent: world.head, status: 'idle' })
+    assert.equal(flushed.length, 2, 'P43: nothing is delivered while DSH publishes the idle status')
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(flushed, ['session-head', 'session-head', 'session-head'], 'held notices are delivered when the session turns idle')
     assert.deepEqual(evaluated.at(-1), ['session-head', false], 'the idle evaluation runs normally after the flush')
     usageCalls.length = 0
