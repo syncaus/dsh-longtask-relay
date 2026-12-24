@@ -469,6 +469,7 @@ window.__ModuleLoader__.load({
       execReviewingHint: '评审会话正在对照设计核验交付物',
       execVerifying: '收尾复验中',
       execVerifyingHint: '独立评审已通过，插件正在重跑验证命令',
+      execVerifyingHintLimit: '评审到了上限仍没通过，插件正在重跑验证命令',
       execAccept: '等待你验收',
       execAcceptHint: '评审已完成，确认后这条链才会真正结束',
       execPlanning: '规划中',
@@ -1049,6 +1050,7 @@ window.__ModuleLoader__.load({
       execReviewingHint: 'The reviewer is checking the delivery against the design',
       execVerifying: 'Final verification',
       execVerifyingHint: 'Review passed; the plugin is re-running the verify commands',
+      execVerifyingHintLimit: 'The review reached its limit without passing; the plugin is re-running the verify commands',
       execAccept: 'Waiting for your acceptance',
       execAcceptHint: 'Review is done; the chain finishes only after you confirm',
       execPlanning: 'Planning',
@@ -2078,6 +2080,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpStatFeatures": "{done} / {total} 功能通过",
           "rpStatNoReview": "未经独立评审",
           "rpStatReview": "独立评审 · 第 {n} 轮通过",
+          "rpStatReviewLimit": "独立评审 · 第 {n} 轮仍没通过（到上限）",
           "rpStatPartial": "{n} 项部分验证",
           "rpPartialCount": "{n} 项为部分验证",
           "rpTagWriteFault": "写盘失败",
@@ -2725,6 +2728,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpStatFeatures": "{done} / {total} features passed",
           "rpStatNoReview": "no independent review",
           "rpStatReview": "review round {n} passed",
+          "rpStatReviewLimit": "review round {n} did not pass (limit reached)",
           "rpStatPartial": "{n} partial coverage",
           "rpPartialCount": "{n} partial coverage",
           "rpTagWriteFault": "Write failed",
@@ -4462,33 +4466,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Count the same "needs your attention" items the panel lists: pending
-         * approvals/questions plus per-chain waits (blockers, command approvals,
-         * proposals, confirmations, worker blockers, errors). Kept in step with
-         * the attention list in RelayPage.
+         * H18, M36: the badge counts the cards the panel lists (rpBuildItems over the host's inbox), not a count of its own:
+         * the same list Feishu and the webhook tell. Information cards (a write fault) are not counted.
          */
-        function attentionCountOf(chains, decisions) {
-          let count = decisions.length
-          for (const chain of chains) {
-            if (chain.launchPending === true) count += 1
-            if (chain.blocker !== null && chain.blocker !== undefined) count += 1
-            if (chain.tamper !== null && chain.tamper !== undefined) count += 1
-            if (chain.pausedBy === 'review-failed') count += 1
-            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) count += 1
-            if (chain.status === 'awaiting_acceptance') count += 1
-            if ((chain.commandsPending ?? 0) > 0) count += 1
-            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('coverage')) count += 1
-            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('merge')) count += 1
-            if (chain.sourcesView?.needsConfirm != null) count += 1
-            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) count += 1
-            if (chain.noBaselinePending !== null && chain.noBaselinePending !== undefined) count += 1
-            if (chain.originGapsPending !== null && chain.originGapsPending !== undefined) count += 1
-            for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
-              if ((chain[field] ?? 0) > 0) count += 1
-            }
-            if (Array.isArray(chain.sessionsDetail)) count += chain.sessionsDetail.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
-          }
-          return count
+        function attentionCountOf(chains, decisions, inbox) {
+          return rpBuildItems(chains, {}, decisions, inbox).filter(item => item.tier !== 'info').length
         }
 
         /**
@@ -4499,12 +4481,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function RelayNavCount({ wide }) {
           const decisions = usePendingDecisions()
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
+          const [hostInbox, setHostInbox] = useState(() => panelCache.inbox ?? [])
           useEffect(() => {
             let cancelled = false
             const load = async () => {
               try {
                 const listed = await call('relay/listChains')
-                if (!cancelled && Array.isArray(listed?.chains)) setChains(listed.chains)
+                if (!cancelled && Array.isArray(listed?.chains)) { setChains(listed.chains); setHostInbox(Array.isArray(listed.inbox) ? listed.inbox : []) }
               } catch {
                 /* keep the last known count; the panel shows read errors itself */
               }
@@ -4513,7 +4496,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             const timer = setInterval(() => { void load() }, POLL_MS)
             return () => { cancelled = true; clearInterval(timer) }
           }, [])
-          const count = attentionCountOf(chains, decisions)
+          const count = attentionCountOf(chains, decisions, hostInbox)
           if (count <= 0) return null
           const text = t('navAttentionAria').replace('{n}', String(count))
           return h(React.Fragment, {},
@@ -6624,7 +6607,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           else if (chain.status === 'failed') execution = { tone: 'error', title: t('execFailed'), hint: errorOf(chain) ?? t('execFailedHint') }
           else if (isPaused) execution = { tone: 'warn', title: t('execPaused'), hint: blocker?.action ?? t('execPausedHint') }
           else if (isPlanning) execution = { tone: 'warn', title: t('execPlanning'), hint: t('execPlanningHint') }
-          else if (underReview && (chain.finishing === true || finishProgress !== null)) execution = { tone: 'brand', title: t('execVerifying'), hint: t('execVerifyingHint') }
+          else if (underReview && (chain.finishing === true || finishProgress !== null)) execution = { tone: 'brand', title: t('execVerifying'), hint: t(chain.review?.limitReached === true ? 'execVerifyingHintLimit' : 'execVerifyingHint') }
           else if (chain.status === 'reviewing') execution = { tone: 'brand', title: t('execReviewing'), hint: t('execReviewingHint') }
           else if (chain.status === 'awaiting_acceptance') execution = { tone: 'success', title: t('execAccept'), hint: t('execAcceptHint') }
           else if (blocker !== null) execution = { tone: 'error', title: t('execBlocked'), hint: blocker.action ?? blocker.kind ?? t('execBlockedHint') }
@@ -7632,7 +7615,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Last panel payload, so reopening the panel renders before the poll.
          * `chains === null` means nothing has loaded yet.
          */
-        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {} }
+        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, inbox: null }
 
         /**
          * Shared plugin self-update state: checks once per mount, then applies a
@@ -8012,7 +7995,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Everything waiting for a human, across chains, most actionable first.
          * Each descriptor carries what its card needs; actions call the Remote in `ctx`.
          */
-        function rpBuildItems(chains, details, decisions) {
+        /**
+         * H18: the panel's to-do cards, from the items the host scans for every place a person is told (listChains
+         * `inbox`, lib/inbox.js inboxScan) plus the pending approvals and questions. A kind the panel knows gets its rich
+         * card; any other comes as a generic card with the item's text and buttons. The badge counts the same cards.
+         */
+        function rpBuildItems(chains, details, decisions, inbox) {
           const items = []
           for (const decision of decisions) {
             if (decision?.sessionId === undefined || decision?.sessionId === null) continue
@@ -8027,6 +8015,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               decision,
             })
           }
+          const hostItems = Array.isArray(inbox) ? inbox : []
           for (const chain of chains) {
             const detail = details[chain.chainId] ?? null
             const base = { chainId: chain.chainId, chainTitle: chain.title || chain.chainId, repo: rpRepo(chain) }
@@ -8038,92 +8027,116 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const blockLabel = extra.blockLabel ?? (blocking ? t('rpBlocksProgress') : undefined)
               items.push({ tier, kind, id: `${kind}:${chain.chainId}${extra.suffix ?? ''}`, ...base, ...extra, ...(blockLabel !== undefined ? { blockLabel } : {}) })
             }
+            const own = hostItems.filter(item => item.chainId === chain.chainId)
+            const used = new Set()
+            /** The host's items this rich card stands for, taken when `ok` (its data is there); false when there are none. */
+            const claim = (pred, ok = true) => {
+              const found = own.filter(item => !used.has(item.key) && pred(item))
+              if (found.length === 0 || !ok) return false
+              for (const item of found) used.add(item.key)
+              return true
+            }
             const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
             const features = Array.isArray(detail?.features) ? detail.features : []
-            // A done or failed chain is history: its old commands, partial coverage or pending rulings no longer wait for anyone.
-            if (chain.status === 'done' || chain.status === 'failed') {
+            const finished = chain.status === 'done' || chain.status === 'failed'
+            if (finished) {
               const staleFault = chain.writeFault ?? null
               if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
-              continue
-            }
-            if (chain.tamper != null) {
-              push('act', 'tamper', {
-                priority: 0, summary: t('rpTamperSummary'),
-                files: Array.isArray(chain.tamper.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : []),
-              })
-            }
-            if (chain.status === 'paused' && chain.pausedBy === 'review-failed') {
-              push('act', 'reviewFailed', { priority: 0, summary: t('rpReviewFailedSummary'), reason: errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || '' })
-            } else if (chain.status === 'paused' && chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
-              push('act', 'handoffLimit', { priority: 0, summary: t('rpHandoffLimitSummary'), count: chain.handoffCount ?? 0, max: chain.maxHandoffs ?? 0 })
-            } else if (chain.blocker != null) {
-              const blocker = chain.blocker
-              const goalOwned = typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
-              // GitHub #124 5.9: a head's blocker that waits on a session asks nothing of the person while the chain goes on;
-              // a planning chain is the exception (its plan is not launched past it) and shows it here.
-              const modelsOwn = blocker.kind !== 'external' && blocker.who !== 'human' && typeof blocker.userWords !== 'string'
-                && !(Array.isArray(blocker.options) && blocker.options.length >= 2) && chain.status !== 'planning' && !(chain.status === 'paused' && chain.pausedBy === 'blocked')
-              if (!modelsOwn) push('act', 'blocker', { priority: 0, summary: blocker.action || label('blocker', blocker.kind), blocker, goalOwned })
-            }
-            if (chain.launchPending === true) {
-              push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
-            }
-            if (chain.status === 'awaiting_acceptance') {
-              push('accept', 'accept', { summary: rpReviewEndText(chain.review) })
-            }
-            if (detail !== null) {
-              const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
-              if (pendingCommands.length > 0) {
-                push('act', 'commands', { summary: t('rpWaitApproval').replace('{n}', String(pendingCommands.length)), commands: pendingCommands, all: Array.isArray(detail.commands) ? detail.commands : [], missing: Array.isArray(detail.missingVerify) ? detail.missingVerify : [] })
-              }
-              const proposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
-              if (proposals.length > 0) push('act', 'proposals', { summary: t('rpProposalsSummary').replace('{n}', String(proposals.length)), proposals })
-              const releases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
-              if (releases.length > 0) push('act', 'releases', { summary: t('rpReleasesSummary').replace('{n}', String(releases.length)), releases })
-              const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
-              if (disputes.length > 0) push('act', 'disputes', { summary: t('rpDisputesSummary').replace('{n}', String(disputes.length)), disputes })
-              const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
-              if (coverage.length > 0) {
-                push('act', 'coverage', { summary: t('rpWaitCoverage').replace('{n}', String(coverage.length)), features: coverage })
-              }
-              const rulings = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending' && ruling.userVisible === true)
-              if (rulings.length > 0) {
-                push('act', 'rulings', { summary: t('rpRulingsSummary').replace('{n}', String(rulings.length)), rulings })
-              }
-              const defaults = detail.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
-              if (defaults != null) push('act', 'defaults', { summary: t('rpDefaultsSummary'), pending: defaults })
-              const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending ?? null
-              if (noBaseline != null) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
-              const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
-              if (origin != null) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
-              const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
-              const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
-              for (const result of groups) {
-                if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
-                const group = (detail.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
-                const ids = Array.isArray(group?.features) ? group.features : []
-                if (ids.length > 0 && ids.every(id => passing.has(id)) && !items.some(item => item.id === `merge:${chain.chainId}:${result.id}`)) {
-                  push('accept', 'merge', { suffix: `:${result.id}`, summary: t('rpMergeSummary').replace('{id}', result.id), result, group })
-                }
-              }
-            }
-            const sourcesView = chain.sourcesView ?? detail?.sourcesView ?? null
-            if (sourcesView !== null && sourcesView !== undefined && sourcesView.needsConfirm !== null && sourcesView.needsConfirm !== undefined) {
-              push('act', 'sources', { summary: t('rpSourcesSummary'), view: sourcesView })
-            }
-            for (const session of sessions) {
-              if (session?.blocker != null && session.blockerGuidance !== true) {
-                push('act', 'worker', {
-                  suffix: `:${session.sessionId}`, priority: 1, summary: session.blocker.action || t('rpWorkerSummary'),
-                  session, blocker: session.blocker,
+            } else {
+              if (claim(item => item.kind === 'tamper' && item.action?.type !== 'delete-chain')) {
+                push('act', 'tamper', {
+                  priority: 0, summary: t('rpTamperSummary'),
+                  files: Array.isArray(chain.tamper?.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : []),
                 })
               }
+              if (claim(item => item.kind === 'review' && item.action?.type === 'restart-review')) {
+                push('act', 'reviewFailed', { priority: 0, summary: t('rpReviewFailedSummary'), reason: errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || '' })
+              }
+              if (claim(item => item.kind === 'handoff-limit', chain.pausedBy === 'handoff-limit')) {
+                push('act', 'handoffLimit', { priority: 0, summary: t('rpHandoffLimitSummary'), count: chain.handoffCount ?? 0, max: chain.maxHandoffs ?? 0 })
+              }
+              if (claim(item => item.kind === 'blocker' && item.action?.sessionId == null && item.action?.type !== 'resume-goal', chain.blocker != null)) {
+                push('act', 'blocker', { priority: 0, summary: chain.blocker.action || label('blocker', chain.blocker.kind), blocker: chain.blocker, goalOwned: false })
+              }
+              if (claim(item => item.kind === 'launch')) push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
+              if (claim(item => item.kind === 'review' && item.action?.type === 'accept')) push('accept', 'accept', { summary: rpReviewEndText(chain.review) })
+              if (detail !== null) {
+                const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
+                if (claim(item => item.kind === 'commands', pendingCommands.length > 0)) {
+                  push('act', 'commands', { summary: t('rpWaitApproval').replace('{n}', String(pendingCommands.length)), commands: pendingCommands, all: Array.isArray(detail.commands) ? detail.commands : [], missing: Array.isArray(detail.missingVerify) ? detail.missingVerify : [] })
+                }
+                const proposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
+                if (claim(item => item.kind === 'verify-proposal', proposals.length > 0)) push('act', 'proposals', { summary: t('rpProposalsSummary').replace('{n}', String(proposals.length)), proposals })
+                const releases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
+                if (claim(item => item.kind === 'source-release', releases.length > 0)) push('act', 'releases', { summary: t('rpReleasesSummary').replace('{n}', String(releases.length)), releases })
+                const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
+                if (claim(item => item.kind === 'review-dispute', disputes.length > 0)) push('act', 'disputes', { summary: t('rpDisputesSummary').replace('{n}', String(disputes.length)), disputes })
+                const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
+                if (claim(item => item.kind === 'coverage', coverage.length > 0)) push('act', 'coverage', { summary: t('rpWaitCoverage').replace('{n}', String(coverage.length)), features: coverage })
+                const rulings = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending')
+                if (claim(item => item.kind === 'rulings', rulings.length > 0)) push('act', 'rulings', { summary: t('rpRulingsSummary').replace('{n}', String(rulings.length)), rulings })
+                const defaults = detail.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
+                if (claim(item => item.kind === 'project-defaults', defaults != null)) push('act', 'defaults', { summary: t('rpDefaultsSummary'), pending: defaults })
+                const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending ?? null
+                if (claim(item => item.kind === 'no-baseline', noBaseline != null)) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
+                const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
+                if (claim(item => item.kind === 'origin-gaps', origin != null)) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
+                // Groups done and waiting for their merge: the panel's own (a merge is pressed here only).
+                const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
+                const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
+                for (const result of groups) {
+                  if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
+                  const group = (detail.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
+                  const ids = Array.isArray(group?.features) ? group.features : []
+                  if (ids.length > 0 && ids.every(id => passing.has(id)) && !items.some(item => item.id === `merge:${chain.chainId}:${result.id}`)) {
+                    push('accept', 'merge', { suffix: `:${result.id}`, summary: t('rpMergeSummary').replace('{id}', result.id), result, group })
+                  }
+                }
+              } else if (waitingOn.has('merge')) {
+                push('accept', 'merge', { suffix: ':?', summary: t('rpMergeSummary').replace('{id}', '') })
+              }
+              const sourcesView = chain.sourcesView ?? detail?.sourcesView ?? null
+              if (claim(item => item.kind === 'sources', sourcesView?.needsConfirm != null)) push('act', 'sources', { summary: t('rpSourcesSummary'), view: sourcesView })
+              for (const session of sessions) {
+                if (session?.blocker == null) continue
+                if (claim(item => item.kind === 'blocker' && item.action?.sessionId === session.sessionId)) {
+                  push('act', 'worker', { suffix: `:${session.sessionId}`, priority: 1, summary: session.blocker.action || t('rpWorkerSummary'), session, blocker: session.blocker })
+                }
+              }
+              const fault = detail?.writeFault ?? chain.writeFault ?? null
+              if (claim(item => item.kind === 'write-fault', fault != null)) push('info', 'writeFault', { summary: writeFaultText(fault).split('\n')[0], fault })
             }
-            const fault = detail?.writeFault ?? chain.writeFault ?? null
-            if (fault != null) push('info', 'writeFault', { summary: writeFaultText(fault).split('\n')[0], fault })
+            // Every other item the host tells (a head not loaded, a stopped goal, a failed handoff, a budget reached…):
+            // one generic card per kind and session, with the host's text and buttons.
+            const rest = new Map()
+            for (const item of own) {
+              if (used.has(item.key)) continue
+              const group = `${item.kind}:${item.action?.sessionId ?? ''}`
+              rest.set(group, [...(rest.get(group) ?? []), item])
+            }
+            for (const [group, list] of rest) {
+              push(list[0].kind === 'write-fault' ? 'info' : 'act', 'inbox', { suffix: `:${group}`, priority: 0, summary: String(list[0].text ?? '').split('\n')[0], hostItems: list })
+            }
           }
           const order = { act: 0, accept: 1, info: 2 }
           return items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+        }
+
+        /** H18: a to-do the host tells that has no card of its own here: its text, and its buttons (pressed through relay/inboxAct). */
+        function RpInboxCard({ item, ctx }) {
+          const [notes, setNotes] = useState({})
+          const list = Array.isArray(item.hostItems) ? item.hostItems : []
+          return h('article', { key: item.id, className: 'rp-card' },
+            rpCardHead(item, t('rpNeedYou'), 'amber'),
+            ...list.map(entry => h('div', { key: entry.key, className: 'rp-inbox-entry' },
+              h('p', { className: 'rp-card-why', style: { whiteSpace: 'pre-wrap' } }, String(entry.text ?? '')),
+              (entry.buttons ?? []).some(button => button.reason === true)
+                ? h('textarea', { className: 'rp-textarea', rows: 2, value: notes[entry.key] ?? '', disabled: ctx.busy, placeholder: (entry.buttons ?? []).find(button => button.reason === true)?.placeholder ?? '', 'aria-label': t('rpNeedYou'), onChange: event => setNotes(current => ({ ...current, [entry.key]: event.target.value })) })
+                : null,
+              h('div', { className: 'rp-card-foot' },
+                h('div', { className: 'rp-card-actions' },
+                  ...(entry.buttons ?? []).map(button => rpBtn(button.label, () => { void ctx.act('relay/inboxAct', { key: entry.key, act: button.act, reason: button.reason === true ? (notes[entry.key] ?? '') : '' }) }, button.style === 'primary' ? 'rp-btn-primary' : button.style === 'danger' ? 'rp-btn-danger' : 'rp-btn-secondary', { key: button.act, disabled: ctx.busy })),
+                  item.chainId != null ? rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost', { key: 'open' }) : null)))))
         }
 
         /** Feature progress state key for one feature (same data as the feature tab). */
@@ -8455,11 +8468,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const review = chain?.review ?? null
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
             rpCardHead(item, t('rpTagAccept'), 'green'),
-            h('h3', { className: 'rp-card-title' }, t('rpAcceptQuestion')),
+            // H18: a review that reached its limit, or none, did not pass: the card says what brought the delivery here.
+            h('h3', { className: 'rp-card-title' }, review?.limitReached === true || review?.skipped != null ? rpReviewEndText(review) : t('rpAcceptQuestion')),
             h('p', { className: 'rp-card-why' }, t('rpAcceptWhy').replace('{n}', String(features.length || chain?.featuresTotal || 0))),
             h('div', { className: 'rp-summary-chips' },
               h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), t('rpStatFeatures').replace('{done}', String(chain?.featuresDone ?? 0)).replace('{total}', String(chain?.featuresTotal ?? features.length))),
-              h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), review === null || review.skipped !== undefined ? t('rpStatNoReview') : t('rpStatReview').replace('{n}', String(review.round ?? '?'))),
+              h('span', { className: 'rp-chip-stat' }, rpIcon('check', 'xs'), review === null || review.skipped !== undefined ? t('rpStatNoReview') : review.limitReached === true ? t('rpStatReviewLimit').replace('{n}', String(review.failedRounds ?? review.round ?? '?')) : t('rpStatReview').replace('{n}', String(review.round ?? '?'))),
               partial.length > 0 ? h('span', { className: 'rp-chip-stat rp-amber' }, rpIcon('info', 'xs'), t('rpStatPartial').replace('{n}', String(partial.length))) : null,
             ),
             h('div', { className: 'rp-card-foot' },
@@ -8709,6 +8723,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'noBaseline': return rpNoBaselineCard(item, ctx)
             case 'origin': return rpOriginCard(item, ctx)
             case 'merge': return rpMergeCard(item, ctx)
+            case 'inbox': return h(RpInboxCard, { item, ctx })
             default: return rpGenericCard(item, ctx)
           }
         }
@@ -10883,6 +10898,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function RelayPage() {
           const initialFocus = focus.chainId ?? null
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
+          const [hostInbox, setHostInbox] = useState(() => panelCache.inbox ?? [])
           const [deleted, setDeleted] = useState(() => panelCache.deleted ?? [])
           const [details, setDetails] = useState(() => panelCache.details ?? {})
           const [selectedId, setSelectedId] = useState(() => initialFocus ?? panelCache.selectedId ?? null)
@@ -10925,6 +10941,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             try {
               const listed = await call('relay/listChains')
               const next = Array.isArray(listed?.chains) ? listed.chains : []
+              const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
               let wanted = selectedRef.current
               if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
@@ -10942,6 +10959,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const needed = new Set()
               if (wanted !== null && wanted !== undefined) needed.add(wanted)
               for (const chain of next) if (rpNeedsDetail(chain)) needed.add(chain.chainId)
+              // H18: a chain the host has a to-do for gets its detail, so its rich card has what it shows.
+              for (const item of nextInbox) if (typeof item.chainId === 'string' && next.some(chain => chain.chainId === item.chainId && chain.status !== 'done' && chain.status !== 'failed')) needed.add(item.chainId)
               const previous = panelCache.details ?? detailsRef.current ?? {}
               const merged = { ...previous }
               await Promise.all([...needed].map(async (chainId) => {
@@ -10953,10 +10972,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 }
               }))
               panelCache.chains = next
+              panelCache.inbox = nextInbox
               panelCache.deleted = nextDeleted
               panelCache.details = merged
               panelCache.detail = wanted !== null && wanted !== undefined ? (merged[wanted] ?? null) : null
               setChains(next)
+              setHostInbox(nextInbox)
               setDeleted(nextDeleted)
               setDetails(merged)
               setError(null)
@@ -11060,7 +11081,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return { ok: failure === null, value, failure }
           }, [refresh, say])
 
-          const inbox = rpBuildItems(chains, details, decisions)
+          const inbox = rpBuildItems(chains, details, decisions, hostInbox)
           useEffect(() => {
             if (loading || landedRef.current) return
             landedRef.current = true

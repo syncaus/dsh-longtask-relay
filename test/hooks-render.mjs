@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { waitingItems } from '../lib/inbox.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', 'client.js'), 'utf8')
@@ -239,7 +240,8 @@ function boot(options = {}) {
           requests.push({ endpoint, args: payload?.args })
           if (options.failSessionViewOnce && endpoint === 'relay/sessionView' && !failedOnce) { failedOnce = true; return Promise.reject(new Error('transport down')) }
           if (endpoint === 'relay/sessionView') return Promise.resolve({ ok: true, value: options.planning === true ? planningChainView : activeChainView })
-          if (endpoint === 'relay/listChains') return Promise.resolve({ ok: true, value: env.chains })
+          // H18: the host answers its inbox beside the chains, as lib/remote.js listChains does (lib/inbox.js waitingItems).
+          if (endpoint === 'relay/listChains') return Promise.resolve({ ok: true, value: { ...env.chains, inbox: env.chains.inbox ?? waitingItems(env.chains.chains ?? [], { detail: chainId => ((env.chains.chains ?? []).find(item => item.chainId === chainId)?.status === 'planning' || options.planning === true ? planningDetail : env.detail ?? defaultDetail) }).map(item => ({ ...item, buttons: [] })) } })
           if (endpoint === 'relay/listDeleted') return Promise.resolve({ ok: true, value: env.deleted })
           if (endpoint === 'relay/chainDetail') {
             const chain = (env.chains.chains ?? []).find(item => item.chainId === payload?.args?.chainId)
