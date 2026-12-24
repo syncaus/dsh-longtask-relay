@@ -11361,8 +11361,7 @@ check('no-baseline hold: instruction files are not design documents; documents a
   try {
     mkdirSync(join(dir, 'docs'), { recursive: true })
     for (const file of ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md', 'CLAUDE.md', 'README.md']) {
-      writeFileSync(join(dir, file), '# doc
-')
+      writeFileSync(join(dir, file), '# doc\n')
     }
     const text = '参照 docs/open-issues-backlog.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md、CLAUDE.md、README.md 完成'
     assert.deepEqual(namedDocuments(dir, text), ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md'])
