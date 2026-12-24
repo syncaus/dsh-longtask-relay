@@ -4276,7 +4276,8 @@ check('start still refuses in plan mode when the cluster entry exists', () => {
  * `failCreate` lists the 1-based create calls that must throw.
  */
 function clusterWorld({ failCreate = [], failPrompt = false, ...overrides } = {}) {
-  const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0, ...overrides })
+  // The worktree disk guard reads the real volume of tmpdir(): a small reserve keeps these checks independent of its free space.
+  const config = resolveConfig({ ...LEGACY_GATES, cooldownMs: 0, worktreeReserveGiB: 0, worktreeBudgetGiB: 0.1, ...overrides })
   const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-cluster-'))
   const indexHome = mkdtempSync(join(tmpdir(), 'relay-cluster-home-'))
   const local = ChainStore.forCwd(workspaceDir)
