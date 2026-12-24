@@ -5,11 +5,11 @@
 // leaves a to-do (1.15.0: the queue waited for it for good).
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { brief, chainOf, feature, featuresOf, firstText, lastText, startChain } from '../lib.mjs'
+import { auditLines, brief, chainOf, feature, featuresOf, firstText, lastText, startChain } from '../lib.mjs'
 import { waitingItems } from '../../../lib/inbox.js'
 
 export const sources = ['L01', 'L04']
-export const config = { requireCommandApproval: false, featureReview: false, aftercareEnabled: true, aftercarePromptFile: 'prompt.md' }
+export const config = { requireCommandApproval: false, featureReview: true, aftercareEnabled: true, aftercarePromptFile: 'prompt.md' }
 export const timeout = 240
 
 const HANG = { text: 'still on it', delay: 600_000 }
@@ -36,6 +36,7 @@ export default async (kit) => {
   const kindOf = (body) => {
     const first = firstText(kit, body)
     if (/【任务链结束触发】/.test(first)) return 'aftercare'
+    if (/<relay_feature_review>/.test(first)) return 'featureReviewer'
     if (/<relay_review>/.test(first)) return 'reviewer'
     if (/<relay_delegation>/.test(first)) return 'worker'
     if (/<relay_handoff>/.test(first)) return 'successor'
@@ -43,12 +44,27 @@ export default async (kit) => {
     return undefined
   }
   const seen = {}
+  // A reviewer runs either as a native subagent nested under the head (the Host records its creator as parentSession,
+  // origin 'subagent') or as a separate session; its header is read while it asks the model, before it is let go.
+  const headers = {}
+  const nativeParent = id => headers[id]?.origin === 'subagent' ? headers[id].parentSession : undefined
+  const inWorkspace = id => nativeParent(id) !== undefined ? members().includes(nativeParent(id)) : members().includes(id)
+  const reviewed = () => auditLines(kit, chainId, 400).filter(line => /^feature-review\.(passed|no-verdict) /.test(line))
   const answered = body => /"ok":\s*true/.test(lastText(kit, body)) && /tool_result/.test(lastText(kit, body))
   let phase = 'delegate'
   model.fallback = (body, record) => {
     const kind = kindOf(body)
     if (kind !== undefined && record.session !== undefined) (seen[kind] ??= new Set()).add(record.session)
     const chain = chainOf(kit, chainId)
+    if ((kind === 'reviewer' || kind === 'featureReviewer') && record.session !== undefined && headers[record.session] === undefined) {
+      const header = ctx.agents.get(record.session)?.session?.header
+      headers[record.session] = { origin: header?.origin, parentSession: header?.parentSession }
+    }
+    if (kind === 'featureReviewer') {
+      const id = /\b(F\d{3})\b/.exec(firstText(kit, body))?.[1]
+      if (answered(body)) return done
+      return { tool: 'relay_review', input: { verdicts: [{ id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session', setup: { data: 'real', peer: 'real' } }], summary: 'matches' } }
+    }
     if (kind === 'aftercare') return aftercareMode === 'hang' ? HANG : { text: 'looked back: nothing to fix' }
     if (kind === 'reviewer') {
       if (answered(body)) return done
@@ -66,6 +82,7 @@ export default async (kit) => {
     if (kind === 'successor') {
       const open = featuresOf(kit, chainId).features.filter(item => item.passes !== true)
       if (open.some(item => item.id === 'F001')) return { tool: 'relay_checkpoint', input: { features: [{ id: 'F001', passes: true, evidence: 'ran node check.js for F001: exit 0', coverage: 'full' }], note: 'F001 done' } }
+      if (!['F001', 'F002'].every(id => reviewed().some(line => line.includes(`"${id}"`)))) return done
       if (open.length === 0 && chain.status === 'active' && chain.review?.outcome === undefined) return { tool: 'relay_finish', input: { evidence: 'every feature passes; node check.js exits 0' } }
     }
     return done
@@ -90,9 +107,18 @@ export default async (kit) => {
   check(!archived().includes(agent.id), 'the session the person started the chain in is not archived')
   const delivered = await waitFor(() => ['awaiting_acceptance', 'paused', 'done'].includes(chainOf(kit, chainId)?.status) && chainOf(kit, chainId), 'the delivery', 100000)
   check(delivered?.status === 'awaiting_acceptance', 'the successor finished and the final review ran', { status: chainOf(kit, chainId)?.status, lastError: chainOf(kit, chainId)?.lastError })
-  const reviewer = chainOf(kit, chainId).sessions.find(session => session.role === 'reviewer')?.sessionId
-  check(typeof reviewer === 'string' && members().includes(reviewer), 'the final reviewer sits in the chain\'s workspace', { members: members(), reviewer })
-  check(await waitFor(() => archived().includes(reviewer), 'the reviewer archived', 10000), 'the reviewer is archived once it gave its verdict', archived())
+  const reviewers = chainOf(kit, chainId).sessions.filter(session => session.role === 'reviewer')
+  const reviewer = reviewers.find(session => session.featureReview === undefined)?.sessionId
+  check(typeof reviewer === 'string', 'a final reviewer was opened', reviewers)
+  const separate = reviewers.filter(session => nativeParent(session.sessionId) === undefined).map(session => session.sessionId)
+  log('reviewers', reviewers.map(session => ({ id: session.sessionId.slice(0, 16), feature: session.featureReview ?? 'final', ...headers[session.sessionId] })))
+  check(separate.length > 0, 'at least one reviewer ran as a separate session (covered with the feature reviews)', headers)
+  for (const session of reviewers) {
+    const what = session.featureReview === undefined ? 'the final reviewer' : `the reviewer of ${session.featureReview}`
+    const parent = nativeParent(session.sessionId)
+    check(inWorkspace(session.sessionId), parent === undefined ? `${what} (a separate session) sits in the chain's workspace` : `${what} (a native subagent) is nested under a session in the chain's workspace`, { members: members(), reviewer: session.sessionId, parent })
+  }
+  for (const id of separate) check(await waitFor(() => archived().includes(id), 'the reviewer archived', 10000), 'a separate reviewer is archived once it gave its verdict', { id, archived: archived() })
 
   // ---- L01: the follow-up after the acceptance ----------------------------------------------------------------------
   equal((await kit.panel('acceptChain', chainId))?.status, 'done', 'the person accepts the delivery')
@@ -109,7 +135,7 @@ export default async (kit) => {
   check(listed.find(session => session.sessionId === followUp)?.role === 'aftercare', 'the follow-up is listed as the follow-up')
 
   // ---- L04: a follow-up that never ends does not hold the next chain ----------------------------------------------
-  engine.aftercare.timeoutMs = 4000
+  engine.aftercare.timeoutMs = 15000
   aftercareMode = 'hang'
   const second = await startChain(kit, [feature('F001')], { tag: 'SECOND-HEAD' })
   // The second chain finishes and is accepted in its own right; the third finishes while the second's follow-up hangs.
@@ -124,7 +150,7 @@ export default async (kit) => {
   await finishOf(third.chainId)
   await kit.sleep(1000)
   check(chainOf(kit, third.chainId).aftercare === undefined, 'the third follow-up waits while the second runs within its time', chainOf(kit, third.chainId).aftercare)
-  check(await waitFor(() => chainOf(kit, third.chainId).aftercare?.sessionId, 'the third follow-up', 20000), 'once the second is overdue, the third chain\'s follow-up starts', engine.aftercare.state)
+  check(await waitFor(() => chainOf(kit, third.chainId).aftercare?.sessionId, 'the third follow-up', 30000), 'once the second is overdue, the third chain\'s follow-up starts', engine.aftercare.state)
   equal(chainOf(kit, second.chainId).aftercare?.outcome, 'timeout', 'the stuck follow-up is recorded as overdue on its chain')
   check(ctx.agents.get(stuck)?.status === 'running', 'the stuck follow-up still runs (nobody stopped it behind the person\'s back)', ctx.agents.get(stuck)?.status)
   const todo = waitingItems(kit.panel('listChains').chains, { detail: () => null, headGone: () => false }).find(item => item.kind === 'aftercare' && item.chainId === second.chainId)
