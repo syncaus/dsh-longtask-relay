@@ -1225,7 +1225,7 @@ window.__ModuleLoader__.load({
         title: '交接触发',
         fields: [
           { key: 'wrapupRatio', label: '收尾比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '上下文占用到这个比例时让会话开始收尾，必须低于强制交接比例' },
-          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接，必须低于 DSH 自动压缩的阈值（默认 0.8）' },
+          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接；宿主自动压缩线更低时（按窗口和输出预留算），插件自动把两条线压到它下面' },
           { key: 'handoffAfterCompactions', label: '压缩后收尾的次数', kind: 'int', min: 1, hint: '压缩过几次后，达到下面的比例也触发收尾' },
           { key: 'compactedRatioFloor', label: '压缩后收尾的比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '已压缩过的会话触发收尾的最低比例' },
           { key: 'hardCompactions', label: '直接交接的压缩次数', kind: 'int', min: 1, hint: '压缩达到几次后不等边界，直接交接' },

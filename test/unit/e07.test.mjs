@@ -4,7 +4,7 @@
 // transaction itself, so the plugin wrapping it in another runMaintenance made every call refuse as busy.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chainWorld, settle } from './relay-world.mjs'
+import { chainWorld, feature, settle } from './relay-world.mjs'
 
 const BIG = Array.from({ length: 600 }, (_, at) => `line ${String(at + 1).padStart(3, '0')} ${'x'.repeat(36)}`).join('\n')
 
@@ -91,4 +91,162 @@ test('M01: /relay compact runs the host compaction once, without an outer mainte
   assert.match(result.text, /^Compacted s1 on /)
   assert.equal(opened, 1, 'one maintenance transaction, the host\'s own')
   assert.deepEqual(calls, [{ target: 's1', signal: true, commandId: 'cmd-1' }])
+})
+
+/** The host's token meter for one window: the last request's usage and the host's own (larger) estimate. */
+function meterOf(window) {
+  const state = { usage: 0, estimate: 0 }
+  return {
+    state,
+    service: {
+      contextPressure: () => ({ pressureTokens: state.usage, contextWindow: window }),
+      measure: () => ({ totalTokens: state.estimate }),
+    },
+  }
+}
+
+/** compaction-basic as DSH resolves its config (defaults: thresholdRatio 0.8, headroomTokens 65,536, auto). */
+const hostCompaction = (config = {}) => ({ config: { thresholdRatio: 0.8, headroomTokens: 65_536, auto: true, modelPolicies: [], ...config } })
+
+/** resolveCompactSpec of compaction-basic 0.3.0-rc.4: the token count the host compacts at. */
+const hostLine = (window, reserve, ratio = 0.8, headroom = 65_536) => Math.floor(Math.min(window * ratio, window - reserve - headroom))
+
+for (const [window, reserve] of [[1_048_576, 256_000], [200_000, 32_000], [128_000, 8_000]]) {
+  test(`M21: on a ${window} window with ${reserve} reserved the wrap-up line is under the handoff line, the handoff line under the host's compaction line`, async (t) => {
+    const meter = meterOf(window)
+    const world = await chainWorld({ services: { tokenMeter: meter.service } })
+    t.after(() => world.host.dispose())
+    presetService(world, 'compaction', hostCompaction())
+    world.drive.agent.session.requestHeader = () => ({ config: { provider: 'fake', model: 'fake-model', maxTokens: reserve } })
+    const lines = world.engine.pressure(world.drive.agent.session)
+    const host = hostLine(window, reserve) / window
+    assert.equal(typeof lines.wrapupRatio, 'number', 'the plugin computes its wrap-up line for the session')
+    assert.equal(typeof lines.handoffRatio, 'number', 'and its handoff line')
+    assert.ok(lines.wrapupRatio < lines.handoffRatio, `wrap-up ${lines.wrapupRatio} < handoff ${lines.handoffRatio}`)
+    assert.ok(lines.handoffRatio < host, `handoff ${lines.handoffRatio} < host compaction ${host}`)
+    assert.ok(Math.abs(lines.compactRatio - host) < 1e-9, 'the host line is the host\'s formula')
+  })
+}
+
+test('M21: a model policy of compaction-basic and a host that does not compact automatically are followed', async (t) => {
+  const meter = meterOf(200_000)
+  const world = await chainWorld({ services: { tokenMeter: meter.service } })
+  t.after(() => world.host.dispose())
+  const compaction = hostCompaction({ modelPolicies: [{ provider: 'fake', model: 'fake-model', thresholdRatio: 0.3 }] })
+  presetService(world, 'compaction', compaction)
+  world.drive.agent.session.requestHeader = () => ({ config: { provider: 'fake', model: 'fake-model', maxTokens: 8_000 } })
+  const lines = world.engine.pressure(world.drive.agent.session)
+  assert.ok(lines.handoffRatio < 0.3 && lines.wrapupRatio < lines.handoffRatio, JSON.stringify(lines))
+  compaction.config = { ...compaction.config, auto: false }
+  const off = world.engine.pressure(world.drive.agent.session)
+  assert.deepEqual([off.wrapupRatio, off.handoffRatio], [0.5, 0.7], 'no automatic compaction: the configured lines')
+})
+
+test('M21: a head at 40 % of a 128k window (host compacts at 42.6 %) is wrapped up, judged on the host\'s own estimate', async (t) => {
+  const meter = meterOf(128_000)
+  const world = await chainWorld({ config: { cooldownMs: 0 }, services: { tokenMeter: meter.service } })
+  t.after(() => world.host.dispose())
+  await ready(world)
+  presetService(world, 'compaction', hostCompaction())
+  world.drive.agent.session.requestHeader = () => ({ config: { provider: 'fake', model: 'fake-model', maxTokens: 8_000 } })
+  // The last request reported 30 %; the host's estimate, which it compacts on, is at 40 %.
+  meter.state.usage = Math.round(128_000 * 0.3)
+  meter.state.estimate = Math.round(128_000 * 0.4)
+  assert.ok(meter.state.estimate < hostLine(128_000, 8_000), 'still under the host compaction line')
+  await world.engine.evaluate(world.drive.agent)
+  await settle(5)
+  const decisions = world.store.readAudit(world.chainId, 1000).filter(record => record.kind === 'supervisor.decision' && record.detail?.action === 'wrapup')
+  assert.equal(decisions.length, 1, 'the wrap-up was sent before the host compacts')
+  assert.equal(decisions[0].detail.by, 'pressure')
+})
+
+/** relay_spawn from the head; the worker passes its feature and, idle, is retired. Returns its id and cancel count. */
+async function retiredWorker(world) {
+  await ready(world)
+  const spawned = await world.host.callTool('s1', 'relay_spawn', { features: ['F001'] })
+  assert.notEqual(spawned.ok, false, JSON.stringify(spawned))
+  await settle(3)
+  const worker = world.chain().sessions.find(entry => entry.parentSessionId === 's1')?.sessionId
+  assert.equal(typeof worker, 'string', 'a worker was opened')
+  const drive = world.host.drive(worker)
+  const cancels = []
+  const cancel = drive.agent.cancel
+  drive.agent.cancel = (cause, options) => { cancels.push(cause?.reason); return cancel(cause, options) }
+  drive.step({ text: 'working' })
+  const passed = await world.host.callTool(worker, 'relay_checkpoint', { features: [{ id: 'F001', passes: true, evidence: 'node check.js exits 0', coverage: 'full' }] })
+  assert.notEqual(passed.ok, false, JSON.stringify(passed))
+  await drive.endTurn()
+  await settle(5)
+  await world.engine.evaluate(drive.agent)
+  await settle(5)
+  const entry = world.chain().sessions.find(item => item.sessionId === worker)
+  assert.equal(entry.retireReason, 'done', 'the worker is retired')
+  return { worker, drive, cancels }
+}
+
+for (const cluster of [false, true]) {
+  test(`M22: a person talking in a retired worker of a ${cluster ? 'cluster' : 'single'} chain gets whole answers; the retirement stopped it once`, async (t) => {
+    const world = await chainWorld({ features: [feature('F001'), feature('F002')] })
+    t.after(() => world.host.dispose())
+    if (cluster) world.store.update(world.chainId, (record) => { record.mode = 'cluster' })
+    const { drive, cancels } = await retiredWorker(world)
+    assert.deepEqual(cancels, ['worker retired (done)'], 'the retirement stops what the worker had, once')
+    for (const at of [1, 2, 3]) {
+      world.host.say(drive.agent.id, `human ${at}: why did you choose a table lock?`)
+      assert.equal(drive.agent.status, 'running')
+      drive.step({ text: `because ${at}` })
+      // Meanwhile the chain goes on: the head checkpoints and goes idle, which syncs every worker's goal.
+      await world.host.callTool('s1', 'relay_checkpoint', { note: `head note ${at}` })
+      await world.engine.evaluate(world.host.drive('s1').agent)
+      await settle(3)
+      assert.equal(drive.agent.status, 'running', `the answer to question ${at} is not cut off`)
+      drive.step({ text: `the whole answer ${at}` })
+      await drive.endTurn()
+      await settle(3)
+    }
+    const ends = drive.agent.session.events.filter(event => event.type === 'turn/end').slice(-3).map(event => event.data.reason.kind)
+    assert.deepEqual(ends, ['completed', 'completed', 'completed'])
+    assert.deepEqual(cancels, ['worker retired (done)'], 'no later sync cancels it again')
+  })
+}
+
+test('N09: a session event whose model did not change is not located on disk again', async (t) => {
+  const world = await chainWorld({ idle: false })
+  t.after(() => world.host.dispose())
+  const engine = world.engine
+  const locate = engine.locate.bind(engine)
+  let fromNoteModel = 0
+  engine.locate = (session) => {
+    if (new Error('x').stack.includes('noteModel')) fromNoteModel += 1
+    return locate(session)
+  }
+  world.drive.step({ text: 'one' })
+  await settle(3)
+  const first = fromNoteModel
+  for (let at = 0; at < 5; at += 1) world.drive.step({ text: `more ${at}`, toolResult: 'ok' })
+  await settle(5)
+  assert.ok(first <= 1, `the first event of the session may locate it (${first})`)
+  assert.equal(fromNoteModel, first, 'the same model on later events is answered from memory')
+})
+
+test('N09: a step boundary of the head does not sync the workers\' goals; the head going idle does', async (t) => {
+  const world = await chainWorld({ config: { cooldownMs: 0 } })
+  t.after(() => world.host.dispose())
+  const engine = world.engine
+  const sync = engine.syncWorkerGoals.bind(engine)
+  let syncs = 0
+  engine.syncWorkerGoals = (...args) => { syncs += 1; return sync(...args) }
+  await ready(world)
+  world.host.say('s1', 'work on the features')
+  assert.equal(world.drive.agent.status, 'running')
+  syncs = 0
+  for (let at = 0; at < 5; at += 1) {
+    world.drive.step({ text: `step ${at}`, toolResult: 'ok' })
+    await settle(5)
+  }
+  assert.equal(syncs, 0, 'no sync at step boundaries')
+  await world.drive.endTurn()
+  await settle(5)
+  await engine.evaluate(world.drive.agent)
+  assert.ok(syncs >= 1, 'the idle look syncs them')
 })

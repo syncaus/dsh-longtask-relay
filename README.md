@@ -185,7 +185,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `truthDir` | `.relay` | 真理源目录，相对工作区 |
 | `autoHandoff` | `true` | 是否允许自动交接 |
 | `wrapupRatio` | `0.50` | 进入收尾的上下文比例（留一半窗口给收尾本身） |
-| `handoffRatio` | `0.70` | 收尾后仍到这个比例就强制交接；**必须低于 `compaction-basic` 的 `thresholdRatio`** |
+| `handoffRatio` | `0.70` | 收尾后仍到这个比例就强制交接；宿主压缩线更低时插件自动下调（见下文「收尾线、换棒线与宿主压缩线」） |
 | `handoffAfterCompactions` | `1` | 压缩过几次后，低比例也触发收尾 |
 | `compactedRatioFloor` | `0.50` | 配合上一项的比例下限 |
 | `hardCompactions` | `2` | 压缩达到几次后不等边界直接交接 |
@@ -249,7 +249,22 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **费用估算口径**：DSH 只上报 token 用量，金额是插件估算，不是账单。`relayUsage` 会话投影按每次模型调用（同一 turn/step 的重试尝试替换一次，`llm/retry-started` 关闭旧尝试）归集用量，并用请求发起时刻（`step/start` 或重试开始）判定高峰/闲时。DeepSeek 官方渠道（`deepseek-account`、`deepseek-official`）适用官方峰谷规则：北京时间周一至周五（不含中国法定节假日）9:00–12:00、14:00–18:00 为高峰；其余时段以及周末、法定节假日全天为闲时，按配置单价的一半计费。其他渠道、拿不到时间或渠道的用量按配置的高峰单价固定计费。国家法定节假日表内置 2026–2027 年（国办发明电〔2025〕7号、〔2026〕10号），其他年份的工作日按高峰计费，每年国务院通知发布后在 `lib/pricing.js` 补表。金额内部是整数纳元（1e-9 元）。旧版本按 USD 单价估算的链保留原估算（按 1 CNY = 0.15 USD 折成人民币），只有升级后的新用量走新算法和当前单价；旧 USD 配置字段（`maxChainCostUsd`、`inputUsdPerMillion`、`cachedUsdPerMillion`、`outputUsdPerMillion`）仍可读，旧单价按“原值视为闲时价”换算成人民币高峰价（`× 2 / 0.15`），旧上限按 `÷ 0.15` 折算成人民币。
 
-**重要**：两个比例分工不同 —— `wrapupRatio`（默认 0.50）开始收尾，`handoffRatio`（默认 0.70）在收尾之后仍然到点就强制交接；前者必须小于后者，配置校验会拒绝反过来的组合。`compaction-basic` 默认在上下文窗口的 0.8 处压缩，如果它先压缩，压力会被降到很低，本插件就不会触发。请保证 `handoffRatio < compaction.thresholdRatio`（默认 0.70 < 0.80），或者把压缩阈值调到 0.9、把 `handoffRatio` 调到 0.78。
+**重要**：两个比例分工不同 —— `wrapupRatio`（默认 0.50）开始收尾，`handoffRatio`（默认 0.70）在收尾之后仍然到点就强制交接；前者必须小于后者，配置校验会拒绝反过来的组合。
+
+**收尾线、换棒线与宿主压缩线**：三条线必须是「收尾线 < 换棒线 < 宿主压缩线」——宿主先压缩的话，压力被降下去，插件就不再收尾、换棒。宿主 `compaction-basic` 的压缩线不是固定的 0.8，而是 `min(窗口 × thresholdRatio, 窗口 − 输出预留 − headroomTokens)`（默认 `thresholdRatio` 0.8、`headroomTokens` 65,536，输出预留是这次请求的 `maxTokens`），按它自己估的 token 数判断。插件每次评估时按同一公式、同一会话当前的模型路由（含 `modelPolicies` 里该模型的覆盖）算出宿主压缩线，并取宿主估数与上次请求用量中较大的一个作压力：
+
+- 换棒线 = `min(handoffRatio, 宿主压缩线 × 0.9)`（留一成给一步里突然变大的工具结果）；
+- 收尾线 = `min(wrapupRatio, 换棒线 × wrapupRatio / handoffRatio)`（保持配置的比例，默认 5/7）。
+
+默认配置下：
+
+| 窗口 / 输出预留 | 宿主压缩线 | 换棒线 | 收尾线 |
+|---|---|---|---|
+| 1,048,576 / 256,000 | 69.3 % | 62.4 % | 44.6 % |
+| 200,000 / 32,000 | 51.2 % | 46.1 % | 32.9 % |
+| 128,000 / 8,000 | 42.6 % | 38.3 % | 27.4 % |
+
+宿主关掉自动压缩（`auto: false`）或拿不到它的设置时，按配置的两个比例。`compactTokenLimit` 再把窗口压小时，两条线按压小后的窗口算，仍不高于宿主压缩线。
 
 ## 证据与阻塞的规矩
 
