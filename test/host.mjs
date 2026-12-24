@@ -54,6 +54,15 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
   const loaded = new Map()
   const disposers = []
   const registeredTools = new Map()
+  // As dsh-tools: an included registry is asked with the viewing Agent as scope; its unscoped view lists every tool.
+  const includedRegistries = []
+  const includedFor = (name, agent) => {
+    for (const registry of includedRegistries) {
+      const definition = registry.get(name, agent)
+      if (definition !== undefined) return definition
+    }
+    return undefined
+  }
 
   const on = (name, fn, { prepend = false } = {}) => {
     const list = listeners.get(name) ?? []
@@ -127,6 +136,10 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
         registeredTools.set(definition.name, definition)
         return () => registeredTools.delete(definition.name)
       },
+      include(registry) {
+        includedRegistries.push(registry)
+        return () => includedRegistries.splice(includedRegistries.indexOf(registry), 1)
+      },
       getAll() {
         if (ptc) return [{ name: 'run_code' }]
         return [...BASE_TOOLS.map(name => ({ name })), ...registeredTools.values()].filter(tool => admitted(tool.name))
@@ -135,7 +148,7 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
         return registeredTools.get(name) ?? (BASE_TOOLS.includes(name) ? { name } : undefined)
       },
       names() {
-        const restrictable = new Set([...BASE_TOOLS, ...registeredTools.keys()])
+        const restrictable = new Set([...BASE_TOOLS, ...registeredTools.keys(), ...includedRegistries.flatMap(registry => registry.getAll().map(tool => tool.name))])
         return { restrictable, known: new Set(restrictable) }
       },
       restrict(filter) {
@@ -506,14 +519,22 @@ export function createHost({ plugin, config, services: extra = {}, home, store }
       drive.agent.followup({ id: `goal-${randomUUID()}`, role: 'user', content: [{ type: 'text', text: data.goal.objective }], source: { kind: 'goal' } })
       return true
     },
+    /** The relay tool names an Agent's requests carry: registered ones plus what included registries show it. */
+    toolsOf(id) {
+      const agent = loaded.get(id).agent
+      return [...registeredTools.keys(), ...includedRegistries.flatMap(registry => registry.getAll(agent).map(tool => tool.name))].filter(name => name.startsWith('relay_'))
+    },
     /** Run a tool as a model call would, guards first. */
     async callTool(id, name, input = {}) {
       const drive = loaded.get(id)
       const execution = { agent: drive.agent, name, arguments: input, parent: null }
       if (!drive.tools.admitted(name)) return { denied: `${name} is not offered to this session` }
+      // An included tool this Agent does not see is unknown to it, as dsh-tools answers.
+      const included = includedFor(name, drive.agent)
+      if (included === undefined && registeredTools.get(name) === undefined && includedRegistries.some(registry => registry.get(name) !== undefined)) return { error: `unknown tool "${name}"` }
       const denied = drive.tools.checkGuards(execution)
       if (denied !== undefined) return { denied }
-      const definition = registeredTools.get(name)
+      const definition = registeredTools.get(name) ?? included
       if (definition === undefined) return { ok: true }
       return definition.execute(input, execution)
     },

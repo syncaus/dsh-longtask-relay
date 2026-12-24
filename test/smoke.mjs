@@ -1477,7 +1477,7 @@ await checkAsync('a code blocker does not pause the chain', async () => {
 check('relay_recall forwards the query to the engine', () => {
   const registered = new Map()
   registerTools(
-    { tools: { register: definition => registered.set(definition.name, definition) } },
+    { tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } },
     {
       recall: input => ({ ok: true, total: 1, matches: [{ file: 'traps.md', line: 2, text: input.query }] }),
     },
@@ -1492,14 +1492,14 @@ check('relay_recall forwards the query to the engine', () => {
 
 check('GitHub #88: the blocker action names the panel\'s reopen of a group among the actions that exist', () => {
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { checkpoint: () => ({ ok: true }) })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { checkpoint: () => ({ ok: true }) })
   const action = registered.get('relay_checkpoint').parameters.properties.blocker.properties.action.description
   assert.match(action, /「重开这一组」/)
 })
 
 await checkAsync('relay_checkpoint refuses weak evidence and unexplained additions', async () => {
   const registered = new Map()
-  const ctx = { tools: { register: definition => registered.set(definition.name, definition) } }
+  const ctx = { tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }
   registerTools(ctx, { checkpoint: () => ({ ok: true }) })
   const definition = registered.get('relay_checkpoint')
   const exec = { agent: { session: { header: {} } } }
@@ -1535,7 +1535,7 @@ await checkAsync('relay_checkpoint refuses weak evidence and unexplained additio
   // requireStrongEvidence=false：只要求长度与数字，不要求结果标记
   const relaxed = new Map()
   registerTools(
-    { tools: { register: definition => relaxed.set(definition.name, definition) } },
+    { tools: { include: source => { for (const definition of source.getAll()) relaxed.set(definition.name, definition); return () => {} } } },
     { checkpoint: () => ({ ok: true }), config: { requireStrongEvidence: false } },
   )
   const loose = relaxed.get('relay_checkpoint')
@@ -1563,7 +1563,7 @@ check('relay_status sends a compact summary instead of the panel payload', () =>
     ],
     head: { goal: null, planMode: false, goalHeld: false, goalPausedByRelay: false },
   }
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { status: () => [chain] })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => [chain] })
   const result = registered.get('relay_status').execute({}, { agent: { session: { header: {} } } })
   assert.equal(result.ok, true)
   const compact = result.chains[0]
@@ -1590,7 +1590,7 @@ check('relay_audit defaults to a bounded window and clips long details, with a f
     resolveChain: () => ({ chain: { chainId: 'chain-1' } }),
     audit: (_chainId, limit) => { seenLimit = limit; return records.slice(0, limit) },
   }
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, engine)
   const definition = registered.get('relay_audit')
   const exec = { agent: { session: { header: {} } } }
   const clipped = definition.execute({}, exec)
@@ -2065,7 +2065,7 @@ await checkAsync('a delegated worker only writes its own features', async () => 
 await checkAsync('the model cannot write acceptedBy itself', async () => {
   const world = fakeWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const definition = registered.get('relay_checkpoint')
   const result = await definition.execute({
     features: [{ id: 'F001', passes: true, evidence: 'npm test -> exit 0, 3/3 passed', acceptedBy: 'human' }],
@@ -5043,7 +5043,7 @@ check('detail, doc and the session view carry the cluster fields', () => {
 check('relay_start with mode cluster starts a planning chain', () => {
   const world = fakeWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const start = registered.get('relay_start')
   assert.deepEqual(start.parameters.properties.mode.enum, ['relay', 'cluster'])
   const { agent, sent } = plannerIn(world)
@@ -5062,7 +5062,7 @@ check('relay_start with mode cluster starts a planning chain', () => {
 check('relay_propose records a proposal, and refuses bad input and bad state', () => {
   const world = clusterWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const propose = registered.get('relay_propose')
   assert.equal(propose.presentCall({}).title, 'Propose the cluster launch')
   const exec = { agent: world.head }
@@ -5638,7 +5638,7 @@ check('scope fields are read leniently: a single string, mixed arrays, nothing u
 await checkAsync('relay_checkpoint addFeatures accepts files and dependsOn and stores them', async () => {
   const world = clusterWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const checkpoint = registered.get('relay_checkpoint')
   const item = checkpoint.parameters.properties.addFeatures.items.properties
   assert.deepEqual({ type: item.files.type, items: item.files.items }, { type: 'array', items: { type: 'string' } })
@@ -6247,7 +6247,7 @@ function gateWorld(overrides = {}, documentExtra = {}, engineOptions = {}) {
   world.local.writeText(world.local.paths(world.chain.chainId).spec, '# SPEC\n\n- first\n- second\n')
   world.engine.checkpoint({ agent: world.oldAgent, note: 'list ready' })
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const flagFile = join(world.chain.cwd, 'fail.flag')
   return {
     ...world,
@@ -7642,7 +7642,7 @@ await checkAsync('a lost fingerprint is rebuilt from the seal instead of resetti
 check('the status projection reports a review and a tamper, not just status active', () => {
   const world = sealedWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const read = () => registered.get('relay_status').execute({ chainId: world.chain.chainId }, {})
   const clean = read()
   assert.equal(clean.chains[0].review, null)
@@ -7741,7 +7741,7 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
   world.engine.members.set('session-lock-2', { chainId: world.chain.chainId, truthDir: world.local.truthDir })
   try {
     const registered = new Map()
-    registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+    registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
     const lock = registered.get('relay_lock')
     const first = await lock.execute({ action: 'acquire' }, asHead)
     assert.equal(first.held, true, JSON.stringify(first))
@@ -8683,7 +8683,7 @@ await checkAsync('a worker blocker that only asks to approve its pending verify 
 check('the status projection lists the commands waiting for approval', () => {
   const world = gateWorld()
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const read = () => registered.get('relay_status').execute({ chainId: world.chain.chainId }, {})
   assert.equal(read().chains[0].commandsPending, 1)
   world.remote.approveCommands(world.chain.chainId, [FLAG_CMD])
@@ -8975,7 +8975,7 @@ await checkAsync('the agent/created handler schedules an evaluation for every se
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
     inject: () => {},
-    tools: { register: () => () => {} },
+    tools: { register: () => () => {}, include: () => () => {} },
   }
   const scheduled = []
   const original = RelayEngine.prototype.scheduleEvaluate
@@ -9265,7 +9265,7 @@ check('DSH port: relay_status includeContext shows head-only next only to the cu
     record.sessions.push({ sessionId: 'session-reviewer-x', role: 'reviewer', index: 2, joinedAt: new Date().toISOString(), parentSessionId: null })
   })
   const registered = new Map()
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, world.engine)
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
   const tool = registered.get('relay_status')
   const head = tool.execute({ chainId, includeContext: true }, { agent: { id: world.oldAgent.id, session: { header: { delegationDepth: 0 } } } })
   assert.equal(head.context.continuity.next, 'head next step')
@@ -10122,7 +10122,7 @@ await checkAsync('DSH port: session events judge a running relay head at step bo
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
     inject: () => {},
-    tools: { register: () => () => {} },
+    tools: { register: () => () => {}, include: () => () => {} },
   }
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
@@ -10190,7 +10190,7 @@ await checkAsync('DSH port: a reviewer turn ending or session disposal reaches t
     effect: (fn) => { cleanups.push(fn()) },
     on: (event, handler) => { handlers.set(event, handler); return () => {} },
     inject: () => {},
-    tools: { register: () => () => {} },
+    tools: { register: () => () => {}, include: () => () => {} },
   }
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'relay-apply-home-'))
@@ -12037,7 +12037,7 @@ await check('#120 5.3: relay_status gives finished chains one line after the ope
   const registered = new Map()
   const chain = (chainId, status) => ({ chainId, title: chainId, objective: 'o', cwd: '/w', status, mode: 'relay', featuresTotal: 3, featuresDone: 3, currentSessionId: 's', currentRole: 'worker', sessions: 1, handoffCount: 0, maxHandoffs: 32, blocker: null, updatedAt: 'now', sessionsDetail: [], head: { goal: null } })
   const chains = [...Array.from({ length: 9 }, (_, index) => chain(`done-${index}`, 'done')), chain('open', 'active')]
-  registerTools({ tools: { register: definition => registered.set(definition.name, definition) } }, { status: () => chains })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => chains })
   const read = args => registered.get('relay_status').execute(args, { agent: { session: { header: {} } } })
   const all = read({})
   assert.deepEqual(all.chains.map(item => item.chainId), ['open'], 'finished chains do not crowd out an open one')
