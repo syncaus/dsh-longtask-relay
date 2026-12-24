@@ -368,6 +368,11 @@ window.__ModuleLoader__.load({
       role_initializer: '初始化',
       role_worker: '执行',
       role_reviewer: '复核',
+      role_aftercare: '跟进',
+      reason_aftercare_done: '跟进已结束',
+      reason_aftercare_timeout: '跟进超时',
+      reason_aftercare_failed: '跟进没能开始',
+      reason_aftercare_interrupted: '跟进被重启打断',
       role_leader: '统筹',
       coverage_full: '完整验证',
       coverage_partial: '部分验证',
@@ -432,7 +437,6 @@ window.__ModuleLoader__.load({
       audit_features_drift: '功能清单被改动',
       audit_features_frozen: '功能清单冻结',
       audit_session_continued: '自动续跑',
-      audit_session_continue_limit: '续跑次数到顶',
       continuityTitle: '链头笔记与证据缺口',
       continuityNone: '链头还没有写下笔记（revision 0）。',
       continuityCorrections: '用户纠正与约束',
@@ -822,6 +826,11 @@ window.__ModuleLoader__.load({
       role_initializer: 'Initializer',
       role_worker: 'Worker',
       role_reviewer: 'Reviewer',
+      role_aftercare: 'Follow-up',
+      reason_aftercare_done: 'follow-up finished',
+      reason_aftercare_timeout: 'follow-up timed out',
+      reason_aftercare_failed: 'follow-up could not start',
+      reason_aftercare_interrupted: 'follow-up cut off by a restart',
       role_leader: 'Leader',
       coverage_full: 'Full proof',
       coverage_partial: 'Partial proof',
@@ -886,7 +895,6 @@ window.__ModuleLoader__.load({
       audit_features_drift: 'Feature list drifted',
       audit_features_frozen: 'Feature list frozen',
       audit_session_continued: 'Auto-continued',
-      audit_session_continue_limit: 'Continue limit reached',
       continuityTitle: 'Head notes and evidence gaps',
       continuityNone: 'The head has not recorded notes yet (revision 0).',
       continuityCorrections: 'User corrections and constraints',
@@ -991,8 +999,6 @@ window.__ModuleLoader__.load({
           { key: 'pauseGoalOnRetire', label: '退役时暂停旧目标', kind: 'boolean', hint: '交接后暂停旧会话的 goal' },
           { key: 'inheritPlanMode', label: '新会话继承计划模式', kind: 'boolean', hint: '旧会话处于计划模式时，接力会话和子会话也以计划模式启动；关掉后新会话退出计划模式' },
           { key: 'maxClusterSessions', label: '集群最多分几组', kind: 'int', min: 1, max: 12, hint: '集群模式一次启动最多开几个并行会话' },
-          { key: 'autoContinue', label: '无目标服务时自动续跑链头', kind: 'boolean', hint: '只在宿主没有原生 goals 服务时生效：链头空闲且还有活时由插件提醒它继续；有 goals 服务时由目标续轮负责，这个开关不起作用' },
-          { key: 'maxAutoContinues', label: '自动续跑次数上限', kind: 'int', min: 1, hint: '配合上一项：每条链最多由插件提醒续跑几次（同样只在没有 goals 服务的宿主上生效）' },
         ],
       },
       {
@@ -1017,8 +1023,8 @@ window.__ModuleLoader__.load({
           { key: 'requireHumanAcceptedCoverage', label: '部分验证需人工接受', kind: 'boolean', hint: '只做到部分验证的功能，要人工接受后链才能完成' },
           { key: 'pauseOnExternalBlocker', label: '等待人工时暂停', kind: 'boolean', hint: '遇到只有人能解决的阻塞时暂停这条链，不再消耗交接次数' },
           { key: 'inheritPermission', label: '新会话继承权限预设', kind: 'boolean', hint: '接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略）；关掉后新会话用 DSH 设置里的默认预设' },
-          { key: 'workerApproval', label: '自建会话的审批', kind: 'select', options: ['inherit', 'ask', 'never'], hint: '在继承预设之后再覆盖审批策略：inherit 不覆盖；ask 每次询问，无人值守时会一直等；never 不询问，需要升级权限的操作直接失败并记为阻塞' },
-          { key: 'headApprovesWorkers', label: '链头可批准工作会话的越权请求', kind: 'boolean', hint: '开启后，工作会话等待批准的工具调用也会告诉链头，链头可用 relay_control 批准或拒绝；只限本链的工作会话，不含提问，不记成长期规则。生产数据、凭证、主分支、部署发版仍应留给人。面板和飞书照旧可批，先到先算。默认关闭。' },
+          { key: 'workerApproval', label: '自建会话的审批', kind: 'select', options: ['inherit', 'ask', 'never'], hint: '在继承预设之后再覆盖审批策略：inherit 不覆盖；ask 每次询问，无人值守时会一直等；never 不询问，需要升级权限的操作直接失败并记为阻塞；开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 ask，否则宿主不发审批请求、链头和飞书都收不到' },
+          { key: 'headApprovesWorkers', label: '链头可批准工作会话的越权请求', kind: 'boolean', hint: '开启后，工作会话等待批准的工具调用也会告诉链头，链头可用 relay_control 批准或拒绝；只限本链的工作会话，不含提问，不记成长期规则。生产数据、凭证、主分支、部署发版仍应留给人。面板和飞书照旧可批，先到先算。「自建会话的审批」为 never 时工作会话自动改用 ask；为 inherit 时跟链头，链头是 never 就不生效，要改成 ask。默认关闭。' },
           { key: 'maxConcurrentSessions', label: '后台会话并发上限', kind: 'int', min: 1, max: 16, hint: '插件自行开的接力/工作/评审会话最多同时几个；用户自己的初始会话不算。满了会排队并自动重试' },
           { key: 'workerMcp', label: '工作会话加载 MCP', kind: 'select', options: ['all', 'relay'], hint: 'relay：工作会话不加载用户 MCP 工具（更小上下文、更快启动），仍保留 DSH 内置工具；all：全部加载' },
         ],
@@ -1120,10 +1126,6 @@ window.__ModuleLoader__.load({
       cfgHint_inheritPlanMode: 'When the old session is in plan mode, relay sessions and workers also start in plan mode; turned off, new sessions leave plan mode',
       cfgLabel_maxClusterSessions: 'Most groups in a cluster',
       cfgHint_maxClusterSessions: 'How many parallel sessions cluster mode opens at most in one launch',
-      cfgLabel_autoContinue: 'Continue the head without a goals service',
-      cfgHint_autoContinue: 'Only when the host has no native goals service: the plugin reminds an idle head that still has work to go on; with a goals service, goal rounds do this and this switch has no effect',
-      cfgLabel_maxAutoContinues: 'Automatic continue limit',
-      cfgHint_maxAutoContinues: 'With the option above: how many times the plugin reminds a chain to continue (also only on hosts without a goals service)',
       cfgGroup_verify: 'Verification and blockers',
       cfgLabel_pluginVerify: 'Plugin runs verification',
       cfgHint_pluginVerify: 'The plugin runs the verify command when a feature is marked passing and again at finish; turned off, the old rule of reading evidence text applies',
@@ -1782,6 +1784,10 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagWriteFault": "写盘失败",
           "rpWriteFaultHint": "请检查磁盘空间。",
           "rpGotIt": "知道了",
+          "rpTagAftercare": "跟进会话",
+          "rpAftercareTimeout": "链结束后的跟进会话跑了 {min} 分钟还没结束，已不再占着跟进队列，后面结束的链照常跟进；去会话里看看它是不是卡在审批或提问上",
+          "rpAftercareFailed": "链结束后的跟进会话没能开始（试了 {n} 次）：{reason}；这条链不再自动跟进",
+          "rpAftercareInterrupted": "宿主重启打断了链结束后的跟进会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
           "rpTagTamper": "任务定义被改动",
           "rpTamperQuestion": "受保护的任务文件被改动，链已停住。要恢复原版，还是采用磁盘上的改动？",
           "rpTamperWhy": "这些文件被插件封存过；直接改文件不会生效。磁盘上的改动会原样保留作证据，由你决定恢复还是采用。",
@@ -2100,7 +2106,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_approval_told_head": "已告知链头审批",
           "rpAudit_blocker_answered": "已回复阻塞",
           "rpAudit_blocker_auto_picked": "自动采用推荐项",
-          "rpAudit_blocker_needs_user_words": "阻塞等你处理",
           "rpAudit_blocker_user_said": "你回复了阻塞",
           "rpAudit_chain_awaiting_acceptance": "等待验收",
           "rpAudit_chain_budget_stopped": "预算到顶停止",
@@ -2111,7 +2116,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_chain_finish_held": "收尾暂缓",
           "rpAudit_chain_finish_nudged": "提醒收尾",
           "rpAudit_chain_finish_requested": "发起收尾",
-          "rpAudit_chain_head_gone": "链头会话丢失",
           "rpAudit_chain_head_stopped": "链头会话停止",
           "rpAudit_chain_rejected": "验收驳回",
           "rpAudit_chain_restored": "恢复链",
@@ -2176,7 +2180,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_features_fingerprint_restored": "恢复功能清单指纹",
           "rpAudit_goal_released": "释放目标",
           "rpAudit_handoff_first_edit": "交接后首次编辑",
-          "rpAudit_handoff_foreground": "前台交接",
           "rpAudit_handoff_hosted": "托管交接",
           "rpAudit_handoff_hosted_refused": "托管交接被拒",
           "rpAudit_handoff_waiting": "等待交接",
@@ -2242,7 +2245,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_verify_uncovered": "验证未覆盖项",
           "rpAudit_verify_waited": "等待验证",
           "rpAudit_worker_answered": "已回复子会话阻塞",
-          "rpAudit_worker_reply_dispatched": "回复已送达子会话",
           "rpAudit_worker_retired": "子会话退役",
           "rpAudit_worker_returned": "子会话交还功能",
           "rpSessionRunning": "运行中",
@@ -2437,6 +2439,10 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagWriteFault": "Write failed",
           "rpWriteFaultHint": "Check the free disk space.",
           "rpGotIt": "Got it",
+          "rpTagAftercare": "Follow-up",
+          "rpAftercareTimeout": "The follow-up session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and chains finishing later are followed up as usual. Check whether it waits on an approval or a question",
+          "rpAftercareFailed": "The follow-up session after the finish could not start ({n} tries): {reason}; this chain is not followed up automatically any more",
+          "rpAftercareInterrupted": "A Host restart cut off the follow-up session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
           "rpTagTamper": "Protected files changed",
           "rpTamperQuestion": "Protected task files were changed and the chain is stopped. Restore the sealed version or adopt the files on disk?",
           "rpTamperWhy": "These files are sealed by the plugin; editing them directly does not take effect. Disk changes are kept as evidence for your decision.",
@@ -2755,7 +2761,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_approval_told_head": "Head notified of approval",
           "rpAudit_blocker_answered": "Blocker answered",
           "rpAudit_blocker_auto_picked": "Recommended option auto-picked",
-          "rpAudit_blocker_needs_user_words": "Blocker needs your words",
           "rpAudit_blocker_user_said": "You answered a blocker",
           "rpAudit_chain_awaiting_acceptance": "Awaiting acceptance",
           "rpAudit_chain_budget_stopped": "Stopped at budget limit",
@@ -2766,7 +2771,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_chain_finish_held": "Finish held",
           "rpAudit_chain_finish_nudged": "Finish nudged",
           "rpAudit_chain_finish_requested": "Finish requested",
-          "rpAudit_chain_head_gone": "Head session gone",
           "rpAudit_chain_head_stopped": "Head session stopped",
           "rpAudit_chain_rejected": "Acceptance rejected",
           "rpAudit_chain_restored": "Chain restored",
@@ -2831,7 +2835,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_features_fingerprint_restored": "Feature fingerprint restored",
           "rpAudit_goal_released": "Goal released",
           "rpAudit_handoff_first_edit": "First edit after handoff",
-          "rpAudit_handoff_foreground": "Foreground handoff",
           "rpAudit_handoff_hosted": "Hosted handoff",
           "rpAudit_handoff_hosted_refused": "Hosted handoff refused",
           "rpAudit_handoff_waiting": "Waiting to hand off",
@@ -2897,7 +2900,6 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_verify_uncovered": "Verification uncovered items",
           "rpAudit_verify_waited": "Waited for verification",
           "rpAudit_worker_answered": "Worker blocker answered",
-          "rpAudit_worker_reply_dispatched": "Reply delivered to worker",
           "rpAudit_worker_retired": "Worker retired",
           "rpAudit_worker_returned": "Worker returned features",
           "rpSessionRunning": "running",
@@ -4726,7 +4728,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'defaults.ignored':
             case 'defaults.invalid': return joined([text(detail.file ?? '', 100), text(detail.issue ?? '')])
             case 'session.ready':
-            case 'session.continue-limit': return joined([typeof detail.sessionId === 'string' ? shortId(detail.sessionId) : '', text(detail.reason ?? '')])
             default: return ''
           }
         }
@@ -4734,7 +4735,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Colour class for one audit kind. */
         function auditTone(kind) {
           if (typeof kind !== 'string') return ''
-          if (kind.endsWith('.failed') || kind.endsWith('.timed') || kind.endsWith('-timed') || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-gone' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
+          if (kind.endsWith('.failed') || kind.endsWith('.timed') || kind.endsWith('-timed') || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
           if (kind === 'feature.passed' || kind === 'chain.finished' || kind === 'handoff.completed' || kind === 'delegation.created' || kind === 'chain.awaiting-acceptance' || kind === 'commands.approved' || kind === 'rulings.set' || kind === 'coverage.accepted' || kind === 'verify.final' || kind === 'review.submitted' || kind === 'review.passed' || kind === 'cluster.merged' || kind === 'cluster.launched' || kind === 'chain.started' || kind === 'chain.restored') return 'is-key'
           if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'session.permission-denied' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
           return ''
@@ -6356,6 +6357,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (finished) {
               const staleFault = chain.writeFault ?? null
               if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
+              // L04: the follow-up after the finish timed out, failed or was cut off, until the person dismisses it.
+              const aftercare = chain.aftercare ?? null
+              if (claim(item => item.kind === 'aftercare', aftercare != null && aftercare.dismissedAt == null && ['timeout', 'failed', 'interrupted'].includes(aftercare.outcome))) {
+                const summary = aftercare.outcome === 'timeout'
+                  ? t('rpAftercareTimeout').replace('{min}', String(Math.round((aftercare.timeoutMs ?? 3600000) / 60000)))
+                  : t(aftercare.outcome === 'failed' ? 'rpAftercareFailed' : 'rpAftercareInterrupted').replace('{n}', String(aftercare.attempts ?? 3)).replace('{reason}', String(aftercare.reason ?? ''))
+                push('act', 'aftercare', { priority: 1, summary, sessionId: typeof aftercare.sessionId === 'string' ? aftercare.sessionId : null })
+              }
             } else {
               if (claim(item => item.kind === 'tamper' && item.action?.type !== 'delete-chain')) {
                 push('act', 'tamper', {
@@ -6817,6 +6826,20 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** L04: a finished chain's follow-up that timed out, failed or was cut off. */
+        function rpAftercareCard(item, ctx) {
+          return h('article', { key: item.id, className: 'rp-card rp-tight' },
+            rpCardHead(item, t('rpTagAftercare'), 'amber'),
+            h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
+              h('div', { className: 'rp-item-main' },
+                h('p', { className: 'rp-card-why', style: { marginBottom: '0', fontSize: '12.5px' } }, item.summary),
+              ),
+              item.sessionId ? rpBtn(t('rpGoSession'), () => ctx.openSession(item.sessionId), 'rp-btn-secondary rp-btn-sm') : null,
+              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissAftercare', { chainId: item.chainId }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+            ),
+          )
+        }
+
         function rpTamperCard(item, ctx) {
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, t('rpTagTamper'), 'red'),
@@ -7054,6 +7077,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'worker': return rpWorkerCard(item, ctx)
             case 'accept': return rpAcceptCard(item, ctx)
             case 'writeFault': return rpWriteFaultCard(item, ctx)
+            case 'aftercare': return rpAftercareCard(item, ctx)
             case 'tamper': return rpTamperCard(item, ctx)
             case 'reviewFailed': return rpReviewFailedCard(item, ctx)
             case 'handoffLimit': return h(RpHandoffLimitCard, { item, ctx })
