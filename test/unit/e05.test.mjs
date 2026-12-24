@@ -3,9 +3,13 @@
 // on; a load that fails leaves a to-do with the Host's reason and what to press; the panel's 「继续」 on a worker that is
 // not loaded loads it first instead of answering `not loaded`.
 import assert from 'node:assert/strict'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import * as plugin from '../../index.js'
+import { createHost } from '../host.mjs'
 import { waitingItems } from '../../lib/inbox.js'
-import { chainWorld, settle } from './relay-world.mjs'
+import { BASE_CONFIG, chainWorld, feature, pressureService, settle, texts, usageService, workspace } from './relay-world.mjs'
 
 /** Wait for the trial verify run the freeze started, then run s1 idle. */
 async function ready(world) {
@@ -123,6 +127,240 @@ test('H05: a worker that cannot be loaded gets its own to-do with the reason', a
   assert.match(own.action, /没能恢复工作会话/)
   assert.match(own.action, /session\/not-found/)
   assert.ok(todos(world).some(item => item.kind === 'blocker' && item.text.includes(worker.slice(0, 8))), 'listed as a to-do')
+})
+
+// ---- E05b: reviews, the final run and a rejection across a restart -------------------------------------------------
+
+/**
+ * DSH's native subagents, as the plugin opens reviewers: the child's session is marked origin=subagent, so after a
+ * restart sessionController.resolveAgent refuses it (session/agent-busy) and it never comes back. `end(id)` ends a
+ * child's activation as its last turn ending does.
+ */
+function nativeSubagents() {
+  const children = new Map()
+  const service = {
+    host: undefined,
+    children,
+    async startActivation({ childId, prompt, cwd }) {
+      service.host.open({ id: childId, cwd, origin: 'subagent' })
+      service.host.drive(childId).agent.followup({ id: `spawn-${childId}`, role: 'user', content: prompt, source: { kind: 'user' } })
+      let end
+      const result = new Promise((resolve) => { end = resolve })
+      children.set(childId, { end })
+      return { result, dispose: () => {} }
+    },
+    end(id, stopReason = 'completed') { children.get(id)?.end({ stopReason }) },
+  }
+  return service
+}
+
+/** A chain world whose reviewers are native subagents; `restart` keeps the service pointed at the new host. */
+async function reviewWorld(config = {}) {
+  const subagents = nativeSubagents()
+  const world = await chainWorld({ config: { independentReview: true, ...config }, services: { subagents } })
+  subagents.host = world.host
+  return { ...world, subagents }
+}
+
+function restartReviewWorld(world) {
+  const next = restart(world)
+  world.subagents.host = next.host
+  return { ...next, subagents: world.subagents }
+}
+
+/** Pass every feature, as the head does, and have it call relay_finish. */
+async function passAll(world) {
+  for (const id of ['F001', 'F002']) {
+    const result = await world.host.callTool('s1', 'relay_checkpoint', { features: [{ id, passes: true, evidence: `ran node check.js for ${id}: exit 0`, coverage: 'full' }] })
+    assert.notEqual(result.ok, false, JSON.stringify(result))
+  }
+}
+
+/**
+ * A reviewer the plugin opened as a separate session (beside a head that drives its goal) is DSH's native child on the
+ * real host when the head is idle; marked so, it does not come back after the restart either.
+ */
+function asNative(world, sessionId) {
+  world.host.stored.get(sessionId).header.origin = 'subagent'
+  return sessionId
+}
+
+const reviewOf = world => world.chain().review ?? {}
+const finalVerdicts = { verdicts: [{ id: 'F001', verdict: 'match', evidence: 'check.js:1' }, { id: 'F002', verdict: 'match', evidence: 'check.js:1' }], requirementsCheck: 'PLAN.md asks to do the features one by one: F001 and F002 are both in the list, each read in check.js', summary: 'the delivery matches the plan' }
+
+test('H05 restart-review final: a final review open when DSH restarts is opened again and its verdict settles the chain', async (t) => {
+  const before = await reviewWorld()
+  t.after(() => before.host.dispose())
+  await ready(before)
+  await passAll(before)
+  void before.host.callTool('s1', 'relay_finish', { evidence: 'every feature passes' })
+  await until(() => typeof reviewOf(before).sessionId === 'string' && before.subagents.children.has(reviewOf(before).sessionId), 'a native final reviewer', 30000)
+  const lost = reviewOf(before).sessionId
+  const world = restartReviewWorld(before)
+  t.after(() => world.host.dispose())
+  await until(() => typeof reviewOf(world).sessionId === 'string' && reviewOf(world).sessionId !== lost && world.host.drive(reviewOf(world).sessionId) !== undefined, 'the review is opened again', 30000)
+  assert.ok(audit(world, 'review.resumed').length > 0, 'the audit says it was opened again')
+  assert.equal(world.chain().sessions.find(entry => entry.sessionId === lost)?.retiredAt != null, true, 'the lost reviewer is retired')
+  const submitted = await world.host.callTool(reviewOf(world).sessionId, 'relay_review', finalVerdicts)
+  assert.notEqual(submitted.ok, false, JSON.stringify(submitted))
+  await until(() => ['awaiting_acceptance', 'done'].includes(world.chain().status), 'the chain settles after the verdict', 30000)
+})
+
+test('H05 #124 7.3: a final reviewer that ends while the task files are changed is opened again once that is settled', async (t) => {
+  const world = await reviewWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  await passAll(world)
+  void world.host.callTool('s1', 'relay_finish', { evidence: 'every feature passes' })
+  await until(() => typeof reviewOf(world).sessionId === 'string' && world.subagents.children.has(reviewOf(world).sessionId), 'a native final reviewer', 30000)
+  const lost = reviewOf(world).sessionId
+  appendFileSync(join(world.dir, 'PLAN.md'), '\nOne more line, typed by hand.\n')
+  world.host.say('s1', 'I added a line to the plan')
+  world.drive.step({ text: 'noted' })
+  await world.drive.endTurn()
+  await settle(3)
+  assert.deepEqual(world.engine.guard.tamperOf(world.chainId)?.files, ['PLAN.md'], 'the change is caught')
+  // The native reviewer's last turn ends meanwhile, and DSH lets its child go.
+  world.subagents.end(lost)
+  world.host.unload(lost)
+  await settle(5)
+  world.engine.resolveTamper({ chainId: world.chainId, action: 'restore' })
+  await until(() => typeof reviewOf(world).sessionId === 'string' && reviewOf(world).sessionId !== lost && world.host.drive(reviewOf(world).sessionId) !== undefined, 'the review is opened again', 30000)
+  assert.equal(world.chain().status, 'reviewing')
+  const submitted = await world.host.callTool(reviewOf(world).sessionId, 'relay_review', finalVerdicts)
+  assert.notEqual(submitted.ok, false, JSON.stringify(submitted))
+  await until(() => ['awaiting_acceptance', 'done'].includes(world.chain().status), 'the chain settles after the verdict', 30000)
+})
+
+test('H05 restart-final after review: a final run cut by the restart runs again by itself and the chain settles', async (t) => {
+  const before = await reviewWorld()
+  t.after(() => before.host.dispose())
+  await ready(before)
+  await passAll(before)
+  // The final run after the review is still going when DSH stops.
+  const run = before.engine.finishVerified.bind(before.engine)
+  before.engine.finishVerified = input => (input.afterReview ? new Promise(() => {}) : run(input))
+  void before.host.callTool('s1', 'relay_finish', { evidence: 'every feature passes' })
+  await until(() => typeof reviewOf(before).sessionId === 'string' && before.host.drive(reviewOf(before).sessionId) !== undefined, 'a final reviewer', 30000)
+  const submitted = await before.host.callTool(reviewOf(before).sessionId, 'relay_review', finalVerdicts)
+  assert.notEqual(submitted.ok, false, JSON.stringify(submitted))
+  await until(() => reviewOf(before).outcome === 'passed', 'the review passed')
+  assert.equal(before.chain().status, 'reviewing', 'the final run is going on')
+  const world = restartReviewWorld(before)
+  t.after(() => world.host.dispose())
+  await until(() => ['awaiting_acceptance', 'done'].includes(world.chain().status), 'the final run runs again and the chain settles', 30000)
+})
+
+test('H05 restart-final without review: a final run cut by the restart leaves the head going on to finish again', async (t) => {
+  const before = await chainWorld()
+  t.after(() => before.host.dispose())
+  await ready(before)
+  await passAll(before)
+  before.engine.finishVerified = () => new Promise(() => {})
+  before.engine.config.finishReplyMs = 1
+  const replied = await before.host.callTool('s1', 'relay_finish', { evidence: 'every feature passes' })
+  assert.equal(replied.status, 'finishing', JSON.stringify(replied))
+  const world = restart(before)
+  t.after(() => world.host.dispose())
+  await until(() => world.host.drive('s1') !== undefined, 'the head is loaded')
+  const drive = world.host.drive('s1')
+  // The head does what it is told: it calls relay_finish when its prompt says so.
+  for (const at = Date.now(); Date.now() - at < 20000 && !['awaiting_acceptance', 'done'].includes(world.chain().status);) {
+    if (drive.agent.status !== 'idle') {
+      const seen = texts(drive.step({ text: 'reading' }))
+      if (/relay_finish_ready/.test(seen)) await world.host.callTool('s1', 'relay_finish', { evidence: 'every feature passes' })
+      if (drive.turnActive) await drive.endTurn()
+    } else world.host.goalRound('s1')
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.ok(['awaiting_acceptance', 'done'].includes(world.chain().status), `the chain settles (${world.chain().status}; audit ${audit(world, 'chain.done').length})`)
+})
+
+test('H05 restart-reject: a delivery rejected after a restart, with the head not loaded: the reason is kept as untold and reaches the head', async (t) => {
+  const before = await chainWorld({ config: { requireHumanFinish: true } })
+  t.after(() => before.host.dispose())
+  await ready(before)
+  await passAll(before)
+  const finished = await before.host.callTool('s1', 'relay_finish', { evidence: 'every feature passes' })
+  assert.equal(before.chain().status, 'awaiting_acceptance', JSON.stringify(finished))
+  const world = restart(before)
+  t.after(() => world.host.dispose())
+  await settle(5)
+  const reason = 'the export button writes an empty file'
+  // Kept while the head is not there to hear it.
+  const unload = world.engine.reviveSession.bind(world.engine)
+  let held = true
+  world.engine.reviveSession = (...args) => (held ? Promise.resolve({ ok: false, reason: 'held by the test' }) : unload(...args))
+  world.engine.rejectChain({ chainId: world.chainId, reason })
+  assert.equal(world.chain().status, 'active')
+  assert.ok((world.chain().untold ?? []).some(item => item.to === 'head' && item.text.includes(reason)), 'the reason is kept as untold')
+  held = false
+  world.engine.reviveSessions(world.chainId)
+  await until(() => world.host.drive('s1') !== undefined, 'the head is loaded')
+  const drive = world.host.drive('s1')
+  await until(() => drive.agent.status !== 'idle' || world.host.goalRound('s1'), 'the head gets a turn')
+  const first = texts(drive.step({ text: 'reading' }))
+  assert.match(first, new RegExp(reason), 'the head hears the reason first')
+  assert.doesNotMatch(first, /relay_finish_ready/, 'and is not told to finish the same code again')
+  await until(() => (world.chain().untold ?? []).length === 0, 'nothing is left untold')
+})
+
+test('H05 restart-review feature: a feature review open when DSH restarts is opened again and takes its verdict', async (t) => {
+  const before = await reviewWorld({ featureReview: true })
+  t.after(() => before.host.dispose())
+  await ready(before)
+  const passed = await before.host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F001', passes: true, evidence: 'ran node check.js for F001: exit 0', coverage: 'full' }] })
+  assert.notEqual(passed.ok, false, JSON.stringify(passed))
+  const reviewerOf = world => world.chain().sessions.find(entry => entry.featureReview === 'F001' && entry.retiredAt == null)?.sessionId
+  await until(() => reviewerOf(before) !== undefined, 'a feature reviewer', 15000)
+  const lost = asNative(before, reviewerOf(before))
+  const world = restartReviewWorld(before)
+  t.after(() => world.host.dispose())
+  await until(() => { const id = reviewerOf(world); return id !== undefined && id !== lost && world.host.drive(id) !== undefined }, 'the feature review is opened again', 30000)
+  const reviewer = reviewerOf(world)
+  const submitted = await world.host.callTool(reviewer, 'relay_review', { verdicts: [{ id: 'F001', verdict: 'match', evidence: 'check.js:1 exits 0', setup: { data: 'real', peer: 'real' } }], summary: 'matches' })
+  assert.notEqual(submitted.ok, false, JSON.stringify(submitted))
+  await until(() => (world.chain().reviewsOwed ?? []).length === 0, 'no review is owed any more', 15000)
+  assert.equal(world.store.readFeatures(world.chainId).features.find(item => item.id === 'F001').passes, true, 'F001 still passes')
+})
+
+/** A chain started on a source baseline: its freeze runs the mapping review, whose reviewer is a native subagent. */
+async function sourcedWorld() {
+  const subagents = nativeSubagents()
+  const host = createHost({ plugin, config: { ...BASE_CONFIG, independentReview: true }, services: { subagents, sessionProjections: usageService().service, tokenMeter: pressureService().service } })
+  subagents.host = host
+  const cwd = workspace()
+  mkdirSync(join(cwd, '.relay', 'sets'), { recursive: true })
+  writeFileSync(join(cwd, '.relay', 'sets', 'demo.md'), '- [S1] first thing\n  do the first thing\n  bar: it is done\n- [S2] second thing\n  do the second thing\n  bar: it is done\n')
+  const drive = host.open({ id: 's1', cwd })
+  host.say('s1', 'start a chain')
+  drive.step()
+  const started = await host.callTool('s1', 'relay_start', { objective: 'ship the thing', sources: '.relay/sets/demo.md' })
+  assert.equal(started.ok, true, JSON.stringify(started))
+  const chainId = started.chainId
+  const { store } = host.engine.findChain(chainId)
+  const dir = join(store.truthDir, chainId)
+  const doc = JSON.parse(readFileSync(join(dir, 'features.json'), 'utf8'))
+  writeFileSync(join(dir, 'features.json'), JSON.stringify({ ...doc, verifyFull: 'node check.js', features: [feature('F001', { sources: ['S1'] }), feature('F002', { sources: ['S2'] })] }, null, 2))
+  writeFileSync(join(dir, 'PLAN.md'), '# Plan\n\nDo the features one by one.\n')
+  const froze = await host.callTool('s1', 'relay_checkpoint', { note: 'freeze the list' })
+  assert.equal(froze.mappingReview?.status, 'running', JSON.stringify(froze))
+  await drive.endTurn()
+  return { host, drive, cwd, chainId, store, dir, engine: host.engine, subagents, chain: () => store.readChain(chainId) }
+}
+
+test('H05 restart-review mapping: a mapping review open when DSH restarts is opened again and its verdict freezes the list', async (t) => {
+  const before = await sourcedWorld()
+  t.after(() => before.host.dispose())
+  const mapping = world => world.chain().mappingReview ?? {}
+  await until(() => typeof mapping(before).sessionId === 'string', 'a mapping reviewer', 15000)
+  const lost = asNative(before, mapping(before).sessionId)
+  const world = restartReviewWorld(before)
+  t.after(() => world.host.dispose())
+  await until(() => typeof mapping(world).sessionId === 'string' && mapping(world).sessionId !== lost && world.host.drive(mapping(world).sessionId) !== undefined, 'the mapping review is opened again', 30000)
+  const submitted = await world.host.callTool(mapping(world).sessionId, 'relay_review', { verdicts: [{ id: 'F001', verdict: 'match' }, { id: 'F002', verdict: 'match' }], summary: 'each feature carries its item' })
+  assert.notEqual(submitted.ok, false, JSON.stringify(submitted))
+  await until(() => mapping(world).status === 'passed', 'the mapping review passed', 15000)
 })
 
 test('H05: the panel\'s 「继续」 on a worker that is not loaded loads it and sends the prompt, not `not loaded`', async (t) => {
