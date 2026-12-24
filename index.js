@@ -158,7 +158,31 @@ export function apply(ctx, config) {
       })
     })
 
+    // H14 native-11: tool calls the host refused in a session's turn (dsh-user-approval's approval/asked + approval/decided
+    // pair, outcome rejected or unavailable), noted on the chain when the turn ends. Kept only for the turn under way.
+    const turnApprovals = new Map()
+    const noteApprovalEvent = (session, event) => {
+      if (event.type === 'turn/start') turnApprovals.set(session.id, { startedAt: new Date().toISOString(), calls: new Map(), asked: new Map(), denied: [] })
+      const turn = turnApprovals.get(session.id)
+      if (turn === undefined) return
+      const data = event.data ?? {}
+      if (event.type === 'tool/call' && typeof data.callId === 'string') turn.calls.set(data.callId, typeof data.arguments === 'string' ? data.arguments : '')
+      if (event.type === 'approval/asked' && typeof data.id === 'string') turn.asked.set(data.id, data)
+      if (event.type === 'approval/decided' && (data.outcome === 'rejected' || data.outcome === 'unavailable')) {
+        const asked = turn.asked.get(data.id)
+        if (asked !== undefined) turn.denied.push({ tool: asked.toolName, input: (turn.calls.get(asked.callId) ?? asked.reason ?? '').slice(0, 300) })
+      }
+      if (event.type !== 'turn/end') return
+      turnApprovals.delete(session.id)
+      if (turn.denied.length > 0) engine.noteDenied(session.id, turn.denied, turn.startedAt)
+    }
+
     const offEvent = ctx.on('session/event', (session, event) => {
+      try {
+        noteApprovalEvent(session, event)
+      } catch (error) {
+        engine.warn(`could not note the refused tool calls of ${session?.id}: ${error instanceof Error ? error.message : String(error)}`)
+      }
       try {
         engine.aftercare?.noteEvent(session, event)
       } catch (error) {
@@ -245,6 +269,7 @@ export function apply(ctx, config) {
     // A disposed session leaves no chain behind: drop its per-session caches
     // so a long-lived Host does not keep state for every session ever opened.
     const offDisposed = ctx.on('session/disposed', (session) => {
+      turnApprovals.delete(session.id)
       try {
         engine.reviewerStopped(session.id, 'its session was disposed')
       } catch (error) {

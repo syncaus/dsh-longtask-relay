@@ -14,6 +14,7 @@ import { startFeishuWatch } from '../../lib/feishu-service.js'
 import { HEAD_APPROVAL_TIMEOUT_MS, handleApprovalRequest, settledText } from '../../lib/head-approval.js'
 import { handleQuestionRequest } from '../../lib/head-questions.js'
 import { ASK_TOOL, REVIEWER_ASK_REFUSAL, WORKER_ASK_REFUSAL } from '../../lib/dsh-tool-policy.js'
+import { loadClient } from './client-kit.mjs'
 
 const BASE = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false }
 const workspace = () => {
@@ -329,4 +330,58 @@ test('H14 网页先批后飞书卡收回；再按飞书卡提示已处理', asyn
   const late = await feishu.press({ operator: { open_id: 'ou_owner' }, context: { open_message_id: 'om_1' }, action: { value: allow.behaviors[0].value, form_value: {} } })
   assert.match(late.toast.content, /不在等待/)
   assert.equal(host.engine.audit(chainId).filter(record => record.kind === 'approval.remote').length, 0)
+})
+
+/** One tool call the host asked approval for in w1's current turn, answered with `outcome` (dsh-user-approval's audit pair). */
+function hostApproval(worker, { callId, tool, args, outcome }) {
+  const session = worker.agent.session
+  session.append({ type: 'tool/call', data: { turn: 1, step: 1, callId, name: tool, arguments: args } })
+  session.append({ type: 'approval/asked', data: { id: `ap-${callId}`, toolName: tool, callId, reason: `run ${tool}` } })
+  session.append({ type: 'approval/decided', data: { id: `ap-${callId}`, outcome } })
+}
+
+test('H14 工作会话被宿主拒绝（rejected / unavailable）的操作，回合结束时记到链上；允许的不记（native-11）', async (t) => {
+  const { host, worker, chainId } = await chainHost(t)
+  host.say('w1', 'do the work')
+  worker.step()
+  hostApproval(worker, { callId: 'c1', tool: 'pwsh', args: '{"command":"rm -r build"}', outcome: 'rejected' })
+  hostApproval(worker, { callId: 'c2', tool: 'write', args: '{"path":"a.txt"}', outcome: 'allowed-once' })
+  hostApproval(worker, { callId: 'c3', tool: 'pwsh', args: '{"command":"git push"}', outcome: 'unavailable' })
+  assert.equal(host.engine.audit(chainId).filter(record => record.kind === 'session.permission-denied').length, 0, 'recorded at the end of the turn')
+  await worker.endTurn()
+  const denied = host.engine.audit(chainId).filter(record => record.kind === 'session.permission-denied')
+  assert.equal(denied.length, 1)
+  assert.equal(denied[0].detail.sessionId, 'w1')
+  assert.deepEqual(denied[0].detail.tools.map(item => item.tool), ['pwsh', 'pwsh'])
+  assert.match(denied[0].detail.tools[0].input, /rm -r build/)
+  assert.match(denied[0].detail.tools[1].input, /git push/)
+  // The next turn without a refusal adds nothing.
+  host.say('w1', 'go on')
+  worker.step()
+  hostApproval(worker, { callId: 'c4', tool: 'pwsh', args: '{"command":"ls"}', outcome: 'allowed-once' })
+  await worker.endTurn()
+  assert.equal(host.engine.audit(chainId).filter(record => record.kind === 'session.permission-denied').length, 1)
+})
+
+test('H14 工作会话在被拒的同一回合提的阻塞记为要人在会话里说的话（README：被拒的操作记为阻塞）（native-11）', async (t) => {
+  const { host, worker, chainId, store } = await chainHost(t)
+  host.say('w1', 'do the work')
+  worker.step()
+  hostApproval(worker, { callId: 'c1', tool: 'pwsh', args: '{"command":"git push origin main"}', outcome: 'rejected' })
+  const raised = await host.callTool('w1', 'relay_checkpoint', { blocked: true, blocker: { kind: 'decision', action: 'push to main?', options: ['push', 'wait'], recommend: { option: 2, why: 'needs the user' } } })
+  assert.equal(raised.ok, true, JSON.stringify(raised))
+  await worker.endTurn()
+  const own = store.readChain(chainId).sessions.find(session => session.sessionId === 'w1')
+  assert.equal(own.blocker.options, undefined)
+  assert.deepEqual(own.blocker.denied, ['pwsh'])
+  assert.ok(host.engine.audit(chainId).some(record => record.kind === 'blocker.needs-user-words'))
+})
+
+test('H14 链详情的审计页显示被拒的操作（工具和参数），归在「问题」里（native-11）', () => {
+  const { auditDetail, auditTone } = loadClient(['auditDetail', 'auditTone'])
+  const line = auditDetail({ kind: 'session.permission-denied', detail: { sessionId: 'relay-w1', tools: [{ tool: 'pwsh', input: '{"command":"git push"}' }, { tool: 'write', input: '{"path":"a.txt"}' }] } })
+  assert.match(line, /pwsh/)
+  assert.match(line, /git push/)
+  assert.match(line, /write/)
+  assert.equal(auditTone('session.permission-denied'), 'is-warn')
 })

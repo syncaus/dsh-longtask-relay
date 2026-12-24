@@ -2511,7 +2511,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_rulings_set": "设置常设裁定",
           "rpAudit_session_model": "切换模型",
           "rpAudit_session_note": "给会话留言",
-          "rpAudit_session_permission_denied": "权限预设被拒",
+          "rpAudit_session_permission_denied": "宿主拒绝的操作",
           "rpAudit_sources_absent": "来源文档缺失",
           "rpAudit_sources_absent_confirmed": "确认来源缺失",
           "rpAudit_sources_confirmed": "确认来源基线",
@@ -3155,7 +3155,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_rulings_set": "Standing rulings set",
           "rpAudit_session_model": "Model switched",
           "rpAudit_session_note": "Note left for session",
-          "rpAudit_session_permission_denied": "Permission preset denied",
+          "rpAudit_session_permission_denied": "Tool call refused by the host",
           "rpAudit_sources_absent": "Source documents missing",
           "rpAudit_sources_absent_confirmed": "Missing sources confirmed",
           "rpAudit_sources_confirmed": "Source baseline confirmed",
@@ -5352,6 +5352,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'goal.released': return shortId(detail.sessionId)
             case 'plan.inherited': return shortId(detail.sessionId)
             case 'session.permission': return `${shortId(detail.sessionId)}: ${detail.preset ?? ''}`
+            case 'session.permission-denied': return `${shortId(detail.sessionId)}: ${(Array.isArray(detail.tools) ? detail.tools : []).map(item => joined([item?.tool, text(item?.input, 120)])).join('；')}`
             case 'session.continued': return joined([shortId(detail.sessionId), detail.feature ?? '', detail.manual === true ? 'manual' : ''])
             case 'session.model': return joined([shortId(detail.sessionId), text(detail.model ?? detail.to ?? '')])
             case 'session.note': return joined([shortId(detail.to), detail.chars !== undefined ? `${detail.chars}` : ''])
@@ -5430,7 +5431,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (typeof kind !== 'string') return ''
           if (kind.endsWith('.failed') || kind.endsWith('.timed') || kind.endsWith('-timed') || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-gone' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
           if (kind === 'feature.passed' || kind === 'chain.finished' || kind === 'handoff.completed' || kind === 'delegation.created' || kind === 'chain.awaiting-acceptance' || kind === 'commands.approved' || kind === 'rulings.set' || kind === 'coverage.accepted' || kind === 'verify.final' || kind === 'review.submitted' || kind === 'review.passed' || kind === 'cluster.merged' || kind === 'cluster.launched' || kind === 'chain.started' || kind === 'chain.restored') return 'is-key'
-          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
+          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'session.permission-denied' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
           return ''
         }
 
