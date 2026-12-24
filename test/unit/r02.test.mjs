@@ -412,7 +412,7 @@ test('X01: the settings page and README say when never would keep head approval 
 
 // R55: the take-back is G4 U02b's raceApproval; with G3's head-approval.js this case fails at the last assertion
 // (checked: G4's lib/head-approval.js copied in, it passes). The head drops the todo once G4 is merged.
-test('L02: once the head approves or refuses, the Host card the worker waits on is aborted', { todo: 'merge G4' }, async (t) => {
+test('L02: once the head approves or refuses, the Host card the worker waits on is aborted', async (t) => {
   const { host, chainId, store } = await servicedChain({}, { headApprovesWorkers: true })
   t.after(() => host.dispose())
   assert.equal((await host.callTool('s1', 'relay_spawn', { features: ['F001'] })).ok, true)
