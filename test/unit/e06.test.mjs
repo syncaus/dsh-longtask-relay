@@ -3,6 +3,7 @@
 // plugin keeps the notices it held in memory as untold, sent once the session is next idle.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { relayMessage } from '../../lib/engine.js'
 import { chainWorld, settle, texts } from './relay-world.mjs'
 
 /** Wait for the trial verify run the freeze started, then run s1 idle. */
@@ -63,6 +64,24 @@ test('H17 held notice: a worker\'s question held while the head worked goes to t
   const { text } = await handOffAndRead(world)
   assert.match(text, /which port does the dev server use/, 'the successor reads the worker\'s question')
   assert.equal(world.engine.audit(world.chainId, 500).filter(record => record.kind === 'handoff.carried').length, 1)
+})
+
+test('H17 notice in the cut turn: a notice the head took in at a step of the turn the handoff cuts goes to the new head', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  await headAtWork(world)
+  world.engine.notifySession('s1', '<relay_worker_blocked>\nWorker w-9 asks: which branch do I merge into?\n</relay_worker_blocked>')
+  world.drive.step({ text: 'still on it' })
+  await settle(3)
+  world.drive.agent.steer(relayMessage('<relay_wrapup>\nWRAP-UP PROMPT\n</relay_wrapup>'))
+  const seen = world.drive.step({ text: 'reading the notice' })
+  assert.match(texts(seen), /which branch do I merge into/, 'the head took it in at its next step')
+  assert.equal((world.engine.pendingNotices.get('s1') ?? []).length, 0)
+  const { text } = await handOffAndRead(world)
+  assert.match(text, /which branch do I merge into/, 'the successor reads it too')
+  assert.match(texts(seen), /WRAP-UP PROMPT/, 'a prompt of the plugin\'s own went in at that step too')
+  assert.doesNotMatch(text.slice(text.indexOf('<relay_handoff_carried>')), /WRAP-UP PROMPT/, 'it is not handed on')
 })
 
 test('H17 queued words: what a person said to the head that it had not read yet goes to the new head', async (t) => {
