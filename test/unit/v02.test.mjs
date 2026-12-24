@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 import { rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
+import { EventEmitter } from 'node:events'
 import { test } from 'node:test'
 
 const { gitCounts } = await import(new URL('../../lib/git.js', import.meta.url).href)
@@ -159,4 +161,38 @@ test('H16: an ignored file counts by path, size and time; a change to its conten
   assert.notEqual(await both(), aged, 'a content change to an old ignored file is seen')
   rmSync(join(cwd, 'dist'), { recursive: true })
   assert.notEqual(await both(), aged, 'a removed ignored file is seen')
+})
+
+test('P23: the final run shows its progress from its start, before the asynchronous git of its start ends', async () => {
+  const { world, ids } = await features(1)
+  assert.equal((await passAll(world, ids)).ok, true)
+  // Every git the plugin starts asynchronously waits 400 ms first: the fingerprint, HEAD and diff of the final run's start.
+  const childProcess = createRequire(import.meta.url)('node:child_process')
+  const realExecFile = childProcess.execFile
+  childProcess.execFile = (file, ...rest) => {
+    if (file !== 'git') return realExecFile(file, ...rest)
+    const child = new EventEmitter()
+    child.stdin = { end: (input) => { child.input = input } }
+    setTimeout(() => {
+      const real = realExecFile(file, ...rest)
+      if (child.input !== undefined) real.stdin.end(child.input)
+    }, 400)
+    return child
+  }
+  syncBuiltinESMExports()
+  try {
+    world.engine.config.finishReplyMs = 30
+    const early = await finish(world)
+    assert.equal(early.status, 'finishing', JSON.stringify(early))
+    const command = world.feature('F0').verify
+    assert.deepEqual(world.engine.finishProgress.get(world.chainId), { done: 0, total: 1, command }, 'the progress is there before the git of the start ends')
+    world.engine.statusCache = null
+    assert.deepEqual(world.engine.status().find(row => row.chainId === world.chainId).finishProgress, { done: 0, total: 1, command })
+    assert.match(early.message, /0 of 1 commands done/)
+  } finally {
+    childProcess.execFile = realExecFile
+    syncBuiltinESMExports()
+  }
+  for (let end = Date.now() + 30_000; Date.now() < end && world.engine.finishingChains.size > 0;) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(world.engine.finishProgress.size, 0)
 })
