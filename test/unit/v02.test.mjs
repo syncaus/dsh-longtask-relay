@@ -2,7 +2,7 @@
 // finish of 12 features start no more synchronous git than those of one feature, the event loop is never held for
 // long, the workspace is hashed once per call (again only after a command really ran), and ignored files count by
 // path, size and time while a change to one is still seen.
-import { checkFile, gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
+import { checkFile, git, gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
 import { rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,6 +32,8 @@ async function features(count) {
     list.push({ id: `F${at}`, title: `feature ${at}`, verify: at === 0 ? `node -e "process.exit(require('fs').existsSync('${flag}')?1:0)" F0` : `${checkFile(`src/f${at}/a.js`)} F${at}`, files: [`src/f${at}`] })
   }
   const world = gitWorld({ files, document: { features: list } })
+  // As a chain the host starts records it: what each pass's changes are compared with (uncoveredChanges).
+  world.local.update(world.chainId, (record) => { record.baseCommit = git(world.root, 'rev-parse', 'HEAD').trim() })
   world.approveAll()
   await world.engine.verifyIdle(world.chainId)
   world.engine.verifyResultCache?.clear()
