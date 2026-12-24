@@ -39,7 +39,7 @@ import { handleApprovalRequest } from '../lib/head-approval.js'
 import { chainMetrics, humanWaits } from '../scripts/relay-metrics.mjs'
 import { readChains, relayReport, reportText } from '../scripts/relay-report.mjs'
 import { namedDocuments } from '../lib/engine-origin.js'
-import { renderFeatureReviewPrompt, renderTrialTimedOutNotice, renderUpkeepNotice } from '../lib/prompts.js'
+import { GOAL_KEEP_RULE, renderFeatureReviewPrompt, renderTrialTimedOutNotice, renderUpkeepNotice } from '../lib/prompts.js'
 import { ANSWER_MS, buttonsOf, createFeishu, itemCard, snapshotOf } from '../lib/feishu.js'
 import { loadBaseline, originChangedPaths, originHashes } from '../lib/sources.js'
 import { startFeishuWatch } from '../lib/feishu-service.js'
@@ -930,7 +930,9 @@ await checkAsync('a handoff seeds a goal on the successor when configured', asyn
   assert.equal(seeded.agentId, 'session-new')
   assert.equal(seeded.maxGoalRounds, 9)
   assert.match(seeded.objective, /engine objective/)
-  assert.match(seeded.objective, /0\/1 features pass/)
+  // H07 (E04b): no progress count (it read as done), and the rule not to mark the goal complete.
+  assert.doesNotMatch(seeded.objective, /features pass\./)
+  assert.match(seeded.objective, /Never mark this session's goal complete yourself/)
   assert.ok(world.local.readAudit(world.chain.chainId, 50).some(record => record.kind === 'goal.seeded'))
 })
 
@@ -4525,7 +4527,7 @@ await checkAsync('launchCluster opens one worker per shared group and activates 
   assert.ok(notice.text.includes('session-w1') && notice.text.includes('F002, F004') && notice.text.includes('F005'))
   // goals: one for the head and one per worker, each recorded as the plugin's own
   assert.deepEqual(goals.ops('create').map(op => op.agentId), ['session-w1', 'session-w2', 'session-head'])
-  assert.equal(goals.ops('create')[0].objective, 'cluster objective — cluster group left: features F002, F004')
+  assert.equal(goals.ops('create')[0].objective, `cluster objective — cluster group left: features F002, F004. ${GOAL_KEEP_RULE}`)
   assert.equal(goals.ops('create')[0].maxGoalRounds, 16)
   const entry = id => chain.sessions.find(session => session.sessionId === id)
   assert.equal(entry('session-w1').goalId, 'goal-for-session-w1')
