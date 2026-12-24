@@ -2,7 +2,8 @@
 // .relay/sets/review-1.15.0.md; U06b adds M44, L22, X07).
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
@@ -180,6 +181,16 @@ const REVIEW = { pluginVerify: false, independentReview: true, featureReview: fa
 
 /** A chain headed by s1 with one passing feature, moved into its final review by the head's relay_finish. */
 async function reviewingChain(t) {
+  const { host, chainId, store } = await frozenChain(t)
+  const passed = await host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F001', passes: true, evidence: 'ran node -e 0: exit 0', coverage: 'full' }] })
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  const finished = await host.callTool('s1', 'relay_finish', { evidence: 'F001 passes' })
+  assert.equal(finished.status, 'reviewing', JSON.stringify(finished))
+  return { host, chainId, store }
+}
+
+/** A chain headed by s1 whose one-feature list is frozen (sealed). */
+async function frozenChain(t) {
   const host = createHost({ plugin, config: REVIEW })
   t.after(() => host.dispose())
   const cwd = mkdtempSync(join(tmpdir(), 'relay-u06-ws-'))
@@ -196,12 +207,8 @@ async function reviewingChain(t) {
   writeFileSync(join(dir, 'PLAN.md'), '# Plan\n\nOne feature.\n')
   const frozen = await host.callTool('s1', 'relay_checkpoint', { note: 'freeze the list' })
   assert.equal(frozen.ok, true, JSON.stringify(frozen))
-  const passed = await host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F001', passes: true, evidence: 'ran node -e 0: exit 0', coverage: 'full' }] })
-  assert.equal(passed.ok, true, JSON.stringify(passed))
-  const finished = await host.callTool('s1', 'relay_finish', { evidence: 'F001 passes' })
-  assert.equal(finished.status, 'reviewing', JSON.stringify(finished))
   const { store } = host.engine.findChain(chainId)
-  return { host, chainId, store }
+  return { host, chainId, store, dir }
 }
 const kindsOf = (host, chainId) => {
   const got = host.engine.audit(chainId, 200)
@@ -233,4 +240,157 @@ test('P52 被暂停取消的评审在恢复后重开', async (t) => {
   host.remote.setPaused(chainId, true)
   host.remote.setPaused(chainId, false)
   assert.equal(store.readChain(chainId).status, 'reviewing')
+})
+
+// ---- M44 (host) -----------------------------------------------------------------------------------------------------
+
+/** features.json on disk with the one feature's notes set, read once so the guard sees the change. */
+function editNotes(dir, store, chainId, notes) {
+  const file = join(dir, 'features.json')
+  const doc = JSON.parse(readFileSync(file, 'utf8'))
+  doc.features[0].notes = notes
+  writeFileSync(file, JSON.stringify(doc, null, 2))
+  try { store.readFeatures(chainId) } catch { /* the guard refuses the read and records the tamper */ }
+}
+const tamperSeenOf = (host, chainId) => Object.fromEntries(host.remote.chainDetail(chainId).tamperDetail.files.map(file => [file.file, file.diskSha256]))
+
+test('M44 采纳被改动的文件：看过之后文件又被改了一次，宿主端拒绝，看过现在的版本再采纳才生效', async (t) => {
+  const { host, chainId, store, dir } = await frozenChain(t)
+  editNotes(dir, store, chainId, 'first change')
+  assert.deepEqual(host.engine.guard.tamperOf(chainId)?.files, ['features.json'])
+  const seen = tamperSeenOf(host, chainId)
+  assert.match(seen['features.json'], /^[0-9a-f]{64}$/, 'the pane gets the version of the file it shows')
+  editNotes(dir, store, chainId, 'second change')
+  assert.throws(() => host.remote.resolveTamper(chainId, 'adopt', 'the owner clarified the note', seen), /features\.json 在你看过之后又被改过/)
+  assert.notEqual(host.engine.guard.tamperOf(chainId), null, 'nothing was adopted')
+  host.remote.resolveTamper(chainId, 'adopt', 'the owner clarified the note', tamperSeenOf(host, chainId))
+  assert.equal(host.engine.guard.tamperOf(chainId), null)
+  assert.equal(store.readFeatures(chainId).features[0].notes, 'second change')
+})
+
+test('M44 采纳时看到的文件集合少了一个（又多改了一个文件），宿主端拒绝', async (t) => {
+  const { host, chainId, store, dir } = await frozenChain(t)
+  editNotes(dir, store, chainId, 'first change')
+  const seen = tamperSeenOf(host, chainId)
+  writeFileSync(join(dir, 'PLAN.md'), '# Plan\n\nRewritten.\n')
+  try { store.readChain(chainId) } catch { /* the guard records the second file */ }
+  assert.deepEqual(host.engine.guard.tamperOf(chainId).files, ['features.json', 'PLAN.md'])
+  assert.throws(() => host.remote.resolveTamper(chainId, 'adopt', 'why', seen), /^RelayError: PLAN\.md 在你看过之后又被改过/)
+  assert.notEqual(host.engine.guard.tamperOf(chainId), null, 'nothing was adopted')
+})
+
+test('M44 确认裁定：同一编号的裁定在人看过之后被改写，宿主端拒绝，看过新文字再确认才生效', async (t) => {
+  const { host, chainId, store } = await frozenChain(t)
+  const made = await host.callTool('s1', 'relay_checkpoint', { rulings: [{ summary: 'refunds notify on request', userVisible: true }] })
+  const [id] = made.rulingsRecorded
+  const shown = host.remote.chainDetail(chainId).rulings.find(ruling => ruling.id === id)
+  assert.match(shown.seen, /^[0-9a-f]{16}$/, 'the pane gets the version of the ruling it shows')
+  const rewritten = await host.callTool('s1', 'relay_checkpoint', { rulings: [{ id, summary: 'refunds notify after the money arrives', userVisible: true }] })
+  assert.deepEqual(rewritten.rulingsRecorded, [id])
+  assert.throws(() => host.remote.decideRulings(chainId, [id], true, undefined, undefined, { [id]: shown.seen }), new RegExp(`裁定 ${id} 在你看过之后被改写了，这次没有确认`))
+  assert.throws(() => host.remote.decideRulings(chainId, [id], false, 'do it later', undefined, { [id]: shown.seen }), /这次没有推翻/)
+  assert.equal(store.readChain(chainId).rulings[id].status, 'pending', 'the confirmation did not land on the new text')
+  const now = host.remote.chainDetail(chainId).rulings.find(ruling => ruling.id === id)
+  host.remote.decideRulings(chainId, [id], true, undefined, undefined, { [id]: now.seen })
+  assert.equal(store.readChain(chainId).rulings[id].status, 'confirmed')
+})
+
+// ---- M44 (panel) ----------------------------------------------------------------------------------------------------
+
+test('M44 面板确认、全部确认、推翻裁定都带上看到的版本', () => {
+  const { rpRulingsCard, rpModal } = loadClient(['rpRulingsCard', 'rpModal'])
+  const calls = []
+  const ctx = { busy: false, act: async (endpoint, args) => { calls.push([endpoint, args]); return { ok: true } }, setModal: (value) => { calls.push(['modal', value]) } }
+  const item = { id: 'rulings:A', tier: 'act', kind: 'rulings', chainId: 'A', chainTitle: 'A', repo: 'A', rulings: [{ id: 'R1', summary: 'one', seen: 'aaaa' }, { id: 'R2', summary: 'two', seen: 'bbbb' }] }
+  const card = rpRulingsCard(item, ctx)
+  const byText = text => buttons(card).filter(node => textOf(node) === text)
+  byText('rulingsConfirm')[0].props.onClick()
+  byText('rulingsConfirmAll')[0].props.onClick()
+  byText('rpOverturn')[1].props.onClick()
+  assert.deepEqual(plain(calls.slice(0, 2)), [
+    ['relay/decideRulings', { chainId: 'A', ids: ['R1'], confirm: true, seen: { R1: 'aaaa' } }],
+    ['relay/decideRulings', { chainId: 'A', ids: ['R1', 'R2'], confirm: true, seen: { R1: 'aaaa', R2: 'bbbb' } }],
+  ])
+  const modal = calls[2][1]
+  assert.equal(modal.rulingSeen, 'bbbb', 'the overturn dialog keeps the version of the ruling it was opened on')
+  const sent = []
+  const dialog = rpModal({ ...ctx, modal: { ...modal, text: 'later' }, actRaw: async (endpoint, args) => { sent.push([endpoint, args]); return { ok: true } }, act: async (endpoint, args) => { sent.push([endpoint, args]); return { ok: true } } })
+  buttons(dialog).find(node => textOf(node) === 'rpOverturnButton').props.onClick()
+  assert.deepEqual(plain(sent), [['relay/decideRulings', { chainId: 'A', ids: ['R2'], confirm: false, note: 'later', seen: { R2: 'bbbb' } }]])
+})
+
+// ---- L22 ------------------------------------------------------------------------------------------------------------
+
+/** The service as the Gateway hands it to a method: a view whose ctx carries the call. */
+const viewFor = (remote, principal) => Object.assign(Object.create(remote), { ctx: { invocation: { peer: { principal } } } })
+const auditOf = (host, chainId) => { const got = host.engine.audit(chainId, 200); return Array.isArray(got) ? got : got.records ?? [] }
+
+test('L22 只有人能做的动作：不是本机主人的调用者被拒绝，审计记下真实调用者', async (t) => {
+  const { host, chainId, store } = await frozenChain(t)
+  const viewer = { kind: 'share-viewer', shareId: 'share-1', actor: { providerId: 'p', tenantId: 't', subjectId: 'u' } }
+  assert.throws(() => viewFor(host.remote, viewer).setPaused(chainId, true), /relay\/setPaused 只有这台主机的主人能做；这次调用来自 share-viewer/)
+  assert.notEqual(store.readChain(chainId).status, 'paused', 'the refused pause did nothing')
+  const refused = auditOf(host, chainId).filter(record => record.kind === 'remote.refused')
+  assert.equal(refused.length, 1)
+  assert.equal(refused[0].actor, 'principal:share-viewer')
+  assert.deepEqual(refused[0].detail, { method: 'setPaused', principal: viewer })
+  // Reads stay open (the Host's remote-access policy decides who may read).
+  assert.deepEqual(plain(viewFor(host.remote, viewer).chainDetail(chainId).features.map(feature => feature.id)), ['F001'])
+  // The owner's own call goes through and is audited as the person.
+  viewFor(host.remote, { kind: 'owner' }).setPaused(chainId, true)
+  assert.equal(store.readChain(chainId).status, 'paused')
+})
+
+test('L22 每个动作都过调用者检查，只有读取的方法例外；包装后网关仍读得到原参数名', async () => {
+  const { METHODS, READ_METHODS, RelayRemote } = await import('../../lib/remote.js')
+  const names = fn => { const source = Function.prototype.toString.call(fn); return source.slice(source.indexOf('(') + 1, source.indexOf(')')).split(',').map(part => part.trim()).filter(Boolean) }
+  const viewer = { kind: 'share-viewer' }
+  const engine = { findChain: () => { throw new Error('no chain') }, record: () => undefined }
+  const home = mkdtempSync(join(tmpdir(), 'relay-u06-home-'))
+  for (const method of METHODS) {
+    const fn = RelayRemote.prototype[method]
+    for (const name of names(fn)) assert.match(name, /^[$A-Z_a-z][$\w]*$/, `${method}: the Gateway reads plain parameter names`)
+    if (READ_METHODS.has(method)) continue
+    const view = Object.assign(Object.create(new RelayRemote(engine, { home })), { ctx: { invocation: { peer: { principal: viewer } } } })
+    assert.throws(() => view[method]('c1', 'x'), /只有这台主机的主人能做/, `${method} refuses a caller that is not the owner`)
+  }
+  assert.deepEqual(names(RelayRemote.prototype.resolveTamper), ['chainId', 'action', 'reason', 'seen'])
+  assert.deepEqual(names(RelayRemote.prototype.decideRulings), ['chainId', 'ids', 'confirm', 'note', 'by', 'seen'])
+  const hostAudit = readFileSync(join(home, 'audit.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+  assert.ok(hostAudit.some(record => record.kind === 'remote.refused' && record.actor === 'principal:share-viewer' && record.detail.method === 'saveConfig'), 'a refused action with no chain goes to the host audit')
+})
+
+test('L22 真 Cordis：网关按调用建的 Context 取到的服务读得到调用者', async (t) => {
+  const cordis = join(import.meta.dirname, '..', 'live', '.host', 'node_modules', '@deepseek-ai', 'cordis', 'lib', 'index.js')
+  if (!existsSync(cordis)) { t.skip('test/live/.host has no Cordis (the real host is not linked here)'); return }
+  const { Context } = await import(pathToFileURL(cordis).href)
+  const { RelayRemote, provideRelay } = await import('../../lib/remote.js')
+  const ctx = new Context()
+  const paused = []
+  const remote = new RelayRemote({ findChain: () => { throw new Error('no chain') }, setPaused: (input) => { paused.push(input); return input } }, { home: mkdtempSync(join(tmpdir(), 'relay-u06-home-')) })
+  provideRelay(ctx, remote)
+  // The Gateway does receiverContext.extend({ invocation }).get(service) and calls the method on what it gets.
+  const asViewer = ctx.extend({ invocation: { peer: { principal: { kind: 'share-viewer' } } } }).get('relay')
+  assert.throws(() => asViewer.setPaused('c1', true), /来自 share-viewer/)
+  ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } } } }).get('relay').setPaused('c1', true)
+  ctx.get('relay').setPaused('c2', false)
+  assert.deepEqual(paused.map(input => input.chainId), ['c1', 'c2'], 'the owner and in-process code go through')
+})
+
+// ---- X07 ------------------------------------------------------------------------------------------------------------
+
+test('X07 README 的通知、飞书开关说明与代码一致', async () => {
+  const { DEFAULT_CONFIG } = await import('../../lib/config.js')
+  const readme = readFileSync(join(import.meta.dirname, '..', '..', 'README.md'), 'utf8')
+  const row = key => readme.split(/\r?\n/).find(line => line.startsWith(`| \`${key}\``))
+  const notify = row('notifyEnabled')
+  assert.ok(notify.startsWith(`| \`notifyEnabled\` | \`${DEFAULT_CONFIG.notifyEnabled}\` |`))
+  assert.doesNotMatch(notify.replace(/飞书不看它[^|]*/, ''), /飞书/, 'notifyEnabled does not claim to switch Feishu')
+  assert.match(notify, /飞书不看它/)
+  const feishu = row('feishuEnabled')
+  assert.ok(feishu.includes(`| \`${DEFAULT_CONFIG.feishuEnabled}\` /`), 'feishuEnabled default as in lib/config.js')
+  // The code side of the same sentence: Feishu never reads notifyEnabled.
+  for (const file of ['lib/feishu.js', 'lib/feishu-service.js', 'feishu/index.js']) {
+    assert.doesNotMatch(readFileSync(join(import.meta.dirname, '..', '..', file), 'utf8'), /notifyEnabled/, file)
+  }
 })

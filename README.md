@@ -143,7 +143,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
    评审会话所有写工具都被拒（`reviewer_read_only`）；原生 subagent 评审员在评审结束、超时或被替换时随 activation 一起释放，不再留在侧栏。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来，或评审回合结束没交结论时，插件先催它一次；第二次仍没交（或评审被父会话中止、被用户取消、出错、用完成本上限）时链暂停为 `review-failed`，面板和待办列表会提示原因，可以「重新评审」。最终复跑途中验证命令被改过时这次不算结束（`commands_changed`），什么都不重开，重新收尾即可；复跑途中 Host 被停止也不再误判功能。Host 不能新建会话且没有原生 subagent 服务时跳过评审直接待验收，面板标「未经独立评审」。
 4. **人工终验**。「待验收」的链只能由人在面板点「确认完成」变成已完成（这时才完成链头 goal），或「驳回」（必填理由，发给链头会话，评审轮数清零）回到进行中。
 
-这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`），改配置本身会写进宿主侧审计。
+这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`）。在面板里保存设置会写进宿主侧审计（`config.saved`）；直接改 profile 的 `cordis.patch.yml` 不经过插件，没有审计。
 
 **保留的 DSH 边界**：独立的 Codex relayd / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下保留为兼容字段但不参与调度，因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。
 
@@ -237,7 +237,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `maxChainTokens` | `0` | 单链累计 token 上限（来自 DSH `tokenUsage` 投影），0 不限 |
 | `maxChainCostCny` | `0` | 单链估算费用上限（人民币元）；按 DSH 原生 token 用量、下面配置的高峰单价与 DeepSeek 官方渠道闲时半价估算，不是账单金额 |
 | `inputCnyPerMillion` / `cachedCnyPerMillion` / `outputCnyPerMillion` | `0` | 估算费用用的每百万 token 高峰单价（人民币元） |
-| `notifyEnabled` | `true` | 是否启用 Webhook / 本机命令 / 飞书外部通知开关（站内面板不受影响） |
+| `notifyEnabled` | `true` | Webhook 与本机命令两种外部通知的开关；飞书不看它，由 `feishuEnabled` 单独开关（站内面板不受影响） |
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送。地址带令牌，存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_WEBHOOK`），配置文件里没有明文 |
 | `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。不要在命令行里写 `%RELAY_NOTICE_TEXT%`：Windows 的 cmd 先把变量展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；保存这种写法时设置页给警告，Windows 上插件不执行它 |
 | `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
@@ -289,6 +289,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 - 顶层会话之间没有父子关系，链结构完全由插件记录；手动归档会话会让链出现悬空引用。
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
+- 「只有人能做」的面板动作（批准、验收、采纳、确认裁定、暂停、保存设置等，`relay/*` 里除读取以外的全部方法）在宿主端按调用者把关：插件读 DSH 网关给这次调用的调用者（`principalOf(ctx.invocation)`），不是本机主人的调用者（例如 LiveShare 的旁观者）一律拒绝，并记一条 `remote.refused` 审计，写明调用者；主人做的动作审计记 `human`；飞书侧挂代人按的按钮在宿主进程内调用、不经网关，按主人处理（`feishuApprovers` 管谁能按）。这条边界管不到：会话的 shell 以你的系统用户身份运行，能读 `<DSH_HOME>/.credentials.yaml` 自己签出登录 Cookie，用它发的调用在宿主看来就是主人本人，插件分不出来（宿主文档也写明这是约定不是边界）；同一个宿主进程里的其他插件直接调用 `relay` 服务也不经过网关，不带调用者。要防这两种，只能不给链会话完全访问权限或在沙箱里跑。
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
 - 验证命令在 Host 进程里执行，不受会话沙箱约束：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
 - 插件验证只证明 verify 命令退出码为 0，命令本身测得够不够由人在批准命令时把关；评审会话的结论仍是模型判断，最后由人工终验兜底。

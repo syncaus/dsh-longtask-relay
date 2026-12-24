@@ -5564,7 +5564,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               className: 'relay-finish',
               onSubmit: (event) => {
                 event.preventDefault()
-                if (reason.trim().length > 0) void onAct('relay/resolveTamper', { chainId: chain.chainId, action: 'adopt', reason: reason.trim() })
+                if (reason.trim().length > 0) void onAct('relay/resolveTamper', { chainId: chain.chainId, action: 'adopt', reason: reason.trim(), seen: Object.fromEntries(files.map(file => [file.file, file.diskSha256 ?? null])) })
               },
             },
               h('input', {
@@ -6295,8 +6295,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'relay-text' }, h('span', { className: 'relay-mono' }, ruling.id), ` ${ruling.summary ?? ''}`),
               ruling.userVisible === true ? h('span', { className: 'relay-chip is-warn' }, 'user-visible') : null,
               h('div', { className: 'relay-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: true }) } }, t('rulingsConfirm')),
-                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy || note.trim().length === 0, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: false, note: note.trim() }) } }, t('rulingsOverturn')),
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: true, seen: { [ruling.id]: ruling.seen } }) } }, t('rulingsConfirm')),
+                h('button', { type: 'button', className: 'relay-btn is-small', disabled: busy || note.trim().length === 0, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids: [ruling.id], confirm: false, note: note.trim(), seen: { [ruling.id]: ruling.seen } }) } }, t('rulingsOverturn')),
               ),
             )),
             h('input', {
@@ -6307,7 +6307,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               onChange: event => setNote(event.target.value),
             }),
             h('div', { className: 'relay-actions' },
-              h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids, confirm: true }) } }, t('rulingsConfirmAll')),
+              h('button', { type: 'button', className: 'relay-btn is-small is-primary', disabled: busy, onClick: () => { void onAct('relay/decideRulings', { chainId: chain.chainId, ids, confirm: true, seen: Object.fromEntries(pending.map(ruling => [ruling.id, ruling.seen])) }) } }, t('rulingsConfirmAll')),
             ),
           )
         }
@@ -8428,13 +8428,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 ruling.why ? h('div', { className: 'rp-ruling-why' }, ruling.why) : null,
               ),
               h('div', { className: 'rp-ruling-actions' },
-                rpBtn(t('rulingsConfirm'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: [ruling.id], confirm: true }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
-                rpBtn(t('rpOverturn'), () => ctx.setModal({ type: 'overturn', chainId: item.chainId, rulingId: ruling.id, text: '', error: null }), 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('rulingsConfirm'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: [ruling.id], confirm: true, seen: { [ruling.id]: ruling.seen } }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+                rpBtn(t('rpOverturn'), () => ctx.setModal({ type: 'overturn', chainId: item.chainId, rulingId: ruling.id, rulingSeen: ruling.seen, text: '', error: null }), 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
               ),
             ))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true, seen: Object.fromEntries(list.map(ruling => [ruling.id, ruling.seen])) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpRulingsMeta')),
             ),
@@ -10733,7 +10733,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               fieldError,
               h('div', { className: 'rp-modal-actions' },
                 rpBtn(t('cancel'), close, 'rp-btn-secondary'),
-                rpBtn(t('rpOverturnButton'), () => { void submitWith('relay/decideRulings', { chainId: modal.chainId, ids: [modal.rulingId], confirm: false, note: String(modal.text ?? '').trim() }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rpOverturnButton'), () => { void submitWith('relay/decideRulings', { chainId: modal.chainId, ids: [modal.rulingId], confirm: false, note: String(modal.text ?? '').trim(), seen: { [modal.rulingId]: modal.rulingSeen } }, () => (String(modal.text ?? '').trim().length === 0 ? t('rpReasonRequired') : null)) }, 'rp-btn-primary', { disabled: ctx.busy }),
               ),
             )
           } else if (modal.type === 'origin') {
