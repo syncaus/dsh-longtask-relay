@@ -208,6 +208,7 @@ export function apply(ctx, config) {
         })
       }
       if (event.type === 'user/message' && event.data?.source?.kind === 'user') engine.clearUserInterrupt(session.id)
+      if (event.type === 'turn/start' || (event.type === 'user/message' && event.data?.source?.kind === 'user')) engine.noteTurnWords(session.id, event)
       if (event.type === 'turn/end') {
         const reason = event.data?.reason
         if (reason?.kind === 'aborted' && reason.reason?.kind === 'user') engine.noteUserInterrupt(session.id, session)
