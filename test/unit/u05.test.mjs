@@ -123,6 +123,24 @@ test('M40 链头 goal 被 block 计入「等人」时间，恢复后停止计时
   assert.ok(await waitedMinutes(auditOf(host, chainId)) <= 1, 'the ten minutes after the resume are not waiting (only the minute it was set in counts)')
 })
 
+test('M40 P16 目标恢复经 reconcileGoalBlocker：审计里只记一条 blocker.cleared（带 why: goal-resumed）', async (t) => {
+  const { host, drive, chainId, store } = await chainHost(t)
+  const goals = host.services.goals
+  if (goals.get(drive.agent) == null) goals.create(drive.agent, { objective: 'work' })
+  const view = goals.get(drive.agent)
+  goals.block(drive.agent, { id: view.id, revision: view.revision }, { code: 'round-limit', message: 'used 16 goal rounds' })
+  host.engine.reconcileGoalBlocker(chainId, store)
+  assert.match(store.readChain(chainId).blocker?.action ?? '', /^goal blocked:/)
+  const blocked = goals.get(drive.agent)
+  goals.edit(drive.agent, { id: blocked.id, revision: blocked.revision }, { maxGoalRounds: 64 })
+  const raised = goals.get(drive.agent)
+  goals.resume(drive.agent, { id: raised.id, revision: raised.revision })
+  host.engine.reconcileGoalBlocker(chainId, store)
+  const cleared = auditOf(host, chainId).filter(record => record.kind === 'blocker.cleared')
+  assert.equal(cleared.length, 1, JSON.stringify(cleared))
+  assert.equal(cleared[0].detail.why, 'goal-resumed')
+})
+
 test('M40 换棒次数到顶计入「等人」时间', async (t) => {
   const { host, drive, chainId, store, change } = await chainHost(t)
   change((record) => { record.handoffCount = 0; record.maxHandoffs = 0 })
