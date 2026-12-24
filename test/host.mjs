@@ -502,10 +502,10 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       drive.agent.followup({ id: `goal-${randomUUID()}`, role: 'user', content: [{ type: 'text', text: data.goal.objective }], source: { kind: 'goal' } })
       return true
     },
-    /** Run a tool as a model call would, guards first. */
-    async callTool(id, name, input = {}) {
+    /** Run a tool as a model call would, guards first; `signal` is the call's cancellation (DSH's exec.signal). */
+    async callTool(id, name, input = {}, { signal = new AbortController().signal } = {}) {
       const drive = loaded.get(id)
-      const execution = { agent: drive.agent, name, input, parent: null }
+      const execution = { agent: drive.agent, name, input, parent: null, signal }
       if (!drive.tools.admitted(name)) return { denied: `${name} is not offered to this session` }
       const denied = drive.tools.checkGuards(execution)
       if (denied !== undefined) return { denied }
