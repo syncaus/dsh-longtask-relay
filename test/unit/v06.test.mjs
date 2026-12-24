@@ -3,7 +3,8 @@
 // exits or crashes.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
@@ -12,6 +13,7 @@ import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
 import { RelayEngine } from '../../lib/engine.js'
 import { CLAIM_WATCH, ChainClaims } from '../../lib/owner.js'
+import { startFeishuWatch } from '../../lib/feishu-service.js'
 
 const CONFIG = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false }
 const workspace = () => {
@@ -22,18 +24,18 @@ const workspace = () => {
 const claimFile = (home, chainId) => join(home, 'longtask-relay', 'owners', `${chainId}.json`)
 
 /** Host A with a chain started by its session s1. */
-async function firstHost() {
-  const host = createHost({ plugin, config: CONFIG })
+async function firstHost(config = CONFIG) {
+  const host = createHost({ plugin, config })
   const drive = host.open({ id: 's1', cwd: workspace() })
   host.say('s1', 'start a chain')
   drive.step()
   const started = await host.callTool('s1', 'relay_start', { objective: 'ship the thing' })
   assert.equal(started.ok, true, JSON.stringify(started))
-  return { host, chainId: started.chainId }
+  return { host, chainId: started.chainId, drive }
 }
 
 /** A second host process on the same DSH home and session data. */
-const secondHost = first => createHost({ plugin, config: CONFIG, home: first.home, store: first.stored })
+const secondHost = (first, config = CONFIG) => createHost({ plugin, config, home: first.home, store: first.stored })
 
 /** Count the final runs each relayd starts, by engine. */
 function watchFinishes(t) {
@@ -406,4 +408,138 @@ test('H15: a relayd that reloads in the same process keeps the locks its live se
   await after.locks.queue
   assert.equal((await after.locks.release(request('session-a'))).released, true)
   assert.deepEqual(told, ['session-b'], 'the waiter recorded before the reload is told')
+})
+
+// V06c: a waiting item's notice and Feishu card go out once, and a press is handled by the DSH that drives the chain.
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const waitFor = async (what, ms) => {
+  const deadline = Date.now() + ms
+  while (!what()) {
+    if (Date.now() > deadline) return false
+    await sleep(50)
+  }
+  return true
+}
+/** The relayd instance holding the host's duty claim (not a chain's) whose name starts with prefix. */
+const dutyHolder = (home, prefix) => {
+  const dir = join(home, 'longtask-relay', 'owners')
+  const name = readdirSync(dir).find(entry => entry.startsWith(prefix) && entry.endsWith('.json'))
+  return name === undefined ? undefined : JSON.parse(readFileSync(join(dir, name), 'utf8')).instance
+}
+
+test('H15 (V06c): two DSH processes on the same data send a waiting item\'s notice once, and the one left does not send it again', async (t) => {
+  const posts = []
+  const server = createServer((request, response) => {
+    let body = ''
+    request.on('data', (chunk) => { body += chunk })
+    request.on('end', () => { posts.push(body); response.end('{}') })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const config = { ...CONFIG, notifyWebhook: `http://127.0.0.1:${server.address().port}/hook` }
+  const first = await firstHost(config)
+  const second = secondHost(first.host, config)
+  t.after(() => { first.host.dispose(); second.dispose() })
+  const paused = await first.host.callTool('s1', 'relay_control', { action: 'pause', reason: '等需求方部署' })
+  assert.equal(paused.ok, true, JSON.stringify(paused))
+  const told = () => posts.filter(body => body.includes('等需求方部署')).length
+  assert.ok(await waitFor(() => told() > 0, 8000), 'nobody told the waiting item')
+  await sleep(3000) // the other DSH's scan runs too
+  assert.equal(told(), 1, 'the item was told by both DSH processes')
+
+  // The DSH that told it goes away; the one left takes the duty over from what it left, and tells nothing again.
+  const holder = dutyHolder(first.host.home, 'notify-')
+  const [gone, left] = holder === first.host.engine.claims.instance ? [first.host, second] : [second, first.host]
+  gone.dispose()
+  left.engine.onNotice?.()
+  assert.ok(await waitFor(() => dutyHolder(first.host.home, 'notify-') === left.engine.claims.instance, 8000), 'the DSH left did not take the duty over')
+  await sleep(1500)
+  assert.equal(told(), 1, 'the DSH that took over told the item again')
+})
+
+function fakeFeishu() {
+  const sdk = { cards: [], patches: [], triggers: [], started: 0 }
+  sdk.Client = class {
+    constructor() {
+      this.im = {
+        message: {
+          create: async ({ data }) => {
+            sdk.cards.push(JSON.parse(data.content))
+            return { data: { message_id: `om_${sdk.cards.length}` } }
+          },
+          patch: async ({ path, data }) => {
+            sdk.patches.push({ messageId: path.message_id, card: JSON.parse(data.content) })
+            return { data: {} }
+          },
+        },
+        chat: { list: async () => ({ data: { items: [{ chat_id: 'oc_test', name: 'relay' }] } }) },
+      }
+    }
+  }
+  sdk.EventDispatcher = class {
+    register(handlers) {
+      sdk.triggers.push(handlers['card.action.trigger'])
+      return this
+    }
+  }
+  sdk.WSClient = class {
+    start() { sdk.started += 1; return Promise.resolve() }
+    close() {}
+    getConnectionStatus() { return { state: 'connected' } }
+  }
+  return sdk
+}
+const buttonsOf = (card) => {
+  const found = []
+  const walk = (node) => {
+    if (Array.isArray(node)) node.forEach(walk)
+    else if (node !== null && typeof node === 'object') {
+      if (node.tag === 'button') found.push(node)
+      Object.values(node).forEach(walk)
+    }
+  }
+  walk(card)
+  return found
+}
+/** Press a button over the last connection opened (with one connection, the only one). */
+const press = (sdk, at, button) => sdk.triggers.at(-1)({ operator: { open_id: 'ou_owner' }, context: { open_message_id: `om_${at + 1}` }, action: { value: button.behaviors[0].value, form_value: {} } })
+
+test('H15 (V06c): one Feishu connection and one card for two DSH processes; a press and an approval on a chain the other DSH drives are handled by that DSH', async (t) => {
+  const sdk = fakeFeishu()
+  const config = { ...CONFIG, feishuEnabled: true, feishuAppId: 'cli_test', feishuAppSecret: 'secret_test', feishuChatId: 'oc_test', feishuApprovers: 'ou_owner' }
+  const first = await firstHost(config)
+  const second = secondHost(first.host, config)
+  const home = join(first.host.home, 'longtask-relay')
+  // The DSH that does not drive the chain starts its sidecar first, so it is the one on the Feishu connection.
+  const there = startFeishuWatch({}, second.engine, second.remote, home, { loadSdk: async () => sdk })
+  const here = startFeishuWatch({}, first.host.engine, first.host.remote, home, { loadSdk: async () => sdk })
+  t.after(() => { here.dispose(); there.dispose(); first.host.dispose(); second.dispose() })
+  await there.sync()
+  await here.sync()
+  assert.equal(sdk.started, 1, 'both DSH processes opened a Feishu connection: a press would reach either')
+
+  const paused = await first.host.callTool('s1', 'relay_control', { action: 'pause', reason: '等需求方部署' })
+  assert.equal(paused.ok, true, JSON.stringify(paused))
+  const resumeCards = () => sdk.cards.map((card, at) => ({ card, at })).filter(({ card }) => JSON.stringify(card).includes('等需求方部署'))
+  assert.ok(await waitFor(() => resumeCards().length > 0, 8000), 'no card for the paused chain')
+  await sleep(2500)
+  assert.equal(resumeCards().length, 1, 'the card went out twice')
+
+  const { card, at } = resumeCards()[0]
+  const button = buttonsOf(card).find(entry => entry.behaviors?.[0]?.value?.act !== 'refresh')
+  const answer = await press(sdk, at, button)
+  assert.equal(answer.toast.type, 'success', JSON.stringify(answer))
+  assert.notEqual(first.host.engine.findChain(first.chainId).chain.status, 'paused', 'the press did not resume the chain')
+
+  // A session of the DSH that drives the chain asks for an approval: the card goes out from the DSH on the connection,
+  // and the press answers the session where it runs.
+  const asked = here.authorize({ agent: first.drive.agent, toolName: 'bash', callId: 'call-9', reason: 'run a check' })
+  const approvalCard = () => sdk.cards.findIndex(entry => buttonsOf(entry).some(one => one.text?.content === '允许本次'))
+  assert.ok(await waitFor(() => approvalCard() >= 0, 8000), 'no approval card')
+  const allow = buttonsOf(sdk.cards[approvalCard()]).find(one => one.text?.content === '允许本次')
+  const allowed = await press(sdk, approvalCard(), allow)
+  assert.equal(allowed.toast.type, 'success', JSON.stringify(allowed))
+  assert.equal(await asked, 'allowed-once')
+  const { store } = first.host.engine.findChain(first.chainId)
+  assert.ok(store.readAudit(first.chainId, 1000).some(record => record.kind === 'approval.remote' && record.detail?.by === 'feishu:ou_owner'), 'the grant is not in the chain audit')
 })

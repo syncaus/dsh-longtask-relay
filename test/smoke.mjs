@@ -362,8 +362,11 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
   engine.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
   engine.remember(local.readChain(chain.chainId), local)
   // A second engine over the same files, as after a plugin reload.
+  let latest = engine
   const rebuild = () => {
-    const next = new RelayEngine(ctx, config, {
+    // H15 (V06a): a reload unloads the engine before it, which gives up its chain claims.
+    latest.claims.releaseAll()
+    const next = latest = new RelayEngine(ctx, config, {
       chainIndex: new ChainIndex(indexHome),
       trashIndex: new ChainTrashIndex(indexHome),
       fingerprints: new ChainFingerprints(indexHome),
