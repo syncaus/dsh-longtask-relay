@@ -70,6 +70,13 @@ export default async function scenario(kit) {
   check(!patched.includes(secret) && !patched.includes('live-token-4711'), 'no plaintext secret in the profile patch', patched)
   check(kit.ctx.get('relay') === relay && engine.config.feishuAppSecret === secret, 'the plugin was not restarted and the sender has the value')
   await kit.panel('saveConfig', { ...saved.config, notifyWebhook: '' }, saved.revision).catch(error => log('could not clear the webhook', error.message))
+  // X10: a forced handoff above the Host's compaction threshold (compaction-basic, 0.8 by default) is refused in words.
+  const ids = kit.ctx.get('configEditor')?.entries().map(entry => entry.options?.id) ?? []
+  check(ids.includes('compaction-basic'), 'the config editor lists the Host compaction row', ids)
+  const latest = await kit.panel('getConfig')
+  let refused
+  try { await kit.panel('saveConfig', { ...latest.config, handoffRatio: 0.85 }, latest.revision); refused = { error: 'accepted' } } catch (error) { refused = { message: error.message } }
+  check(/必须低于 DSH 自动压缩阈值 0\.8/.test(refused.message ?? ''), 'handoffRatio 0.85 is refused with the Host threshold named', refused)
 
   // 2. The cap stops the final review; raising it from its to-do takes the budget item away without a restart.
   const stopped = await waitFor(() => chainOf(kit, chainId)?.pausedBy === 'review-failed', 'the final review stopped', 90000)
