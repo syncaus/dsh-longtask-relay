@@ -155,3 +155,45 @@ test('M52 an uncovered repeated heading is reported with the headings above it',
   const { gaps } = sectionGaps(cwd, baseline(['支付', '退款', '对账']))
   assert.deepEqual(gaps.map(gap => gap.section), ['支付 > 接口', '验收标准', '退款 > 接口', '对账 > 接口'])
 })
+
+// ---- M50 (R05a): handed gaps hold the finish until the baseline took them in ---------------------------------------
+
+test('M50 after handing origin gaps of a delivered chain to the head, relay_finish waits until the baseline changed and was confirmed', async (t) => {
+  const host = createHost({ plugin, config: { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, cooldownMs: 0 } })
+  t.after(() => host.dispose())
+  const cwd = workspace()
+  const set = items => JSON.stringify({ set: 's', origin: { path: 'docs/prd.md' }, items })
+  put(cwd, { 'docs/prd.md': '# 支付\n# 退款\n', '.relay/sets/s.json': set([{ id: 'A1', title: 'pay', text: 'pay', bar: 'pays', section: '支付' }]) })
+  const drive = host.open({ id: 's1', cwd })
+  host.say('s1', 'start a chain')
+  drive.step()
+  const started = await host.callTool('s1', 'relay_start', { objective: 'ship docs/prd.md', sources: '.relay/sets/s.json' })
+  assert.equal(started.ok, true, JSON.stringify(started))
+  const { chainId } = started
+  const { store } = host.engine.findChain(chainId)
+  host.engine.confirmSources({ chainId })
+  const evidence = 'node --test: 3/3 pass, exit 0'
+  const feature = (id, sources) => ({ id, title: id, acceptance: ['works'], sources })
+  store.writeFeatures(chainId, { version: 1, objective: 'ship docs/prd.md', features: [feature('F1', ['A1'])] })
+  const frozen = await host.callTool('s1', 'relay_checkpoint', { note: 'list ready' })
+  assert.equal(frozen.ok, true, JSON.stringify(frozen))
+  const passed = await host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence }] })
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  // Delivered, then the review finds 退款 missing and the human hands it to the head: the chain goes back to work.
+  store.update(chainId, (record) => { record.status = 'awaiting_acceptance' })
+  assert.equal(host.engine.noteOriginGaps(chainId, [{ path: 'docs/prd.md', section: '退款', requirement: 'refund flow' }], 'review'), 1)
+  assert.equal(host.engine.decideOriginGaps({ chainId, hand: true }).status, 'handed')
+  assert.equal(store.readChain(chainId).status, 'active')
+  const refused = await host.callTool('s1', 'relay_finish', { evidence })
+  assert.equal(refused.ok, false, 'finishing before the baseline took the gap in is refused')
+  assert.match(JSON.stringify(refused), /baseline .* has not changed/)
+  // The head adds the item, maps it, a human confirms the changed baseline: now it finishes.
+  put(cwd, { '.relay/sets/s.json': set([{ id: 'A1', title: 'pay', text: 'pay', bar: 'pays', section: '支付' }, { id: 'A2', title: 'refund', text: 'refund flow', bar: 'refunds', section: '退款' }]) })
+  const added = await host.callTool('s1', 'relay_checkpoint', { addFeatures: [feature('F2', ['A2'])], reason: 'handed origin gap 退款' })
+  assert.equal(added.ok, true, JSON.stringify(added))
+  host.engine.confirmSources({ chainId })
+  const both = await host.callTool('s1', 'relay_checkpoint', { features: [{ id: 'F2', passes: true, evidence }] })
+  assert.equal(both.ok, true, JSON.stringify(both))
+  const finished = await host.callTool('s1', 'relay_finish', { evidence })
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+})
