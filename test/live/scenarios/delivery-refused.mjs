@@ -25,7 +25,9 @@ export const phases = [async (kit) => {
       return original(message)
     }
   }
-  model.fallback = () => ({ text: 'working', delay: 200 })
+  // Every answer keeps the context where the read put it: the goal's rounds run on meanwhile, and an answer without usage
+  // would drop the pressure under the wrap-up line before the cooldown lets the evaluation see it.
+  model.fallback = () => ({ text: 'working', delay: 200, usage: { input_tokens: 32000 } })
   model.play(isHead, [{ tool: 'read', input: { file_path: 'src/a.js' }, usage: { input_tokens: 32000 } }, { text: 'read it', usage: { input_tokens: 32000 } }])
   await kit.say(agent.id, 'read a file')
   check(await waitFor(() => refused.length > 0, 'the refused wrap-up', 20000), 'DSH refused the first wrap-up')
@@ -40,7 +42,7 @@ export const phases = [async (kit) => {
 }, async (kit) => {
   const { model, check, waitFor, log, ctx } = kit
   const { agent, chainId, isHead } = await frozenChain(kit)
-  model.fallback = () => ({ text: 'noted', delay: 200 })
+  model.fallback = () => ({ text: 'noted', delay: 200, usage: { input_tokens: 32000 } })
   model.play(isHead, [{ tool: 'read', input: { file_path: 'src/a.js' }, usage: { input_tokens: 32000 } }, { text: 'read it', usage: { input_tokens: 32000 } }])
   await kit.say(agent.id, 'read a file')
   check(await waitFor(() => typeof chainOf(kit, chainId).wrapupAt === 'string', 'the wrap-up', 20000), 'the wrap-up went out')
