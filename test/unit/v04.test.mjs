@@ -214,3 +214,11 @@ test('L05 (P11): a damaged seal is audited as tampering once, and the tamper det
   assert.ok(existsSync(detail.sealDamaged.kept))
   assert.throws(() => world.engine.guard.assertWritable(world.chainId), /seal of .* could not be read/)
 })
+
+test('P61: an inline read-only check whose text holds a URL is still text-only; real network calls are not', async () => {
+  const { textOnlyCommand } = await import('../../lib/verify.js')
+  assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('README.md','utf8');process.exit(t.includes('https://example.com/docs')?0:1)"`), true, 'a URL in the text does not make it run anything')
+  assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('a.txt','utf8');require('https').get('https://x')"`), false, 'require https')
+  assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('a.txt','utf8');http.get(t)"`), false, 'http.get')
+  assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('a.txt','utf8');net.connect(80)"`), false, 'net.connect')
+})
