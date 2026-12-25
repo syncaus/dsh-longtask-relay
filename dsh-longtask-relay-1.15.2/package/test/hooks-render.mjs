@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { DEFAULT_CONFIG } from '../lib/config.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', 'client.js'), 'utf8')
@@ -231,6 +232,18 @@ function boot(options = {}) {
   }
 
   let failedOnce = false
+  const configStore = {
+    config: options.config ?? {},
+    revision: options.configRevision ?? 'r1',
+    editable: options.configEditable === true,
+  }
+  const maskSecrets = (config) => {
+    const masked = { ...config }
+    for (const key of ['notifyWebhook', 'notifyCommand', 'feishuAppSecret']) {
+      if (typeof masked[key] === 'string' && masked[key] !== '') masked[key] = '(set)'
+    }
+    return masked
+  }
   const context = {
     connection: {
       rpc: {
@@ -263,7 +276,13 @@ function boot(options = {}) {
           }
           if (endpoint === 'relay/checkUpdate') return Promise.resolve({ ok: true, value: options.update ?? { available: false, currentVersion: '1.14.0' } })
           if (endpoint === 'relay/setStandingRulings') return Promise.resolve({ ok: true, value: { chainId: payload?.args?.chainId, standingRulings: { text: payload?.args?.text, by: 'human', at: '2026-12-23T00:00:00.000Z' } } })
-          if (endpoint === 'relay/getConfig') return Promise.resolve({ ok: true, value: { config: {}, revision: 'r1', editable: false } })
+          if (endpoint === 'relay/getConfig') return Promise.resolve({ ok: true, value: { config: maskSecrets(configStore.config), revision: configStore.revision, editable: configStore.editable } })
+          if (endpoint === 'relay/saveConfig') {
+            const sent = payload?.args?.config ?? {}
+            configStore.config = sent
+            configStore.revision = 'r2'
+            return Promise.resolve({ ok: true, value: { config: maskSecrets(sent), revision: 'r2' } })
+          }
           return Promise.resolve({ ok: true, value: { chainId: 'chain-1', status: 'active', results: [] } })
         },
       },
@@ -285,7 +304,7 @@ function boot(options = {}) {
   }
   vm.createContext(sandbox)
   vm.runInContext(source, sandbox, { filename: 'client.js' })
-  return { registrations, requests, calls, react, env }
+  return { registrations, requests, calls, react, env, configStore }
 }
 
 /* ───────── session tabs and the launch dock (unchanged surfaces) ───────── */
@@ -798,4 +817,123 @@ const openRecordsTab = async (app, panel) => {
   assert.ok(!nodesOf(tree).some(node => hasClass(node, 'relay-launch-card')), 'the legacy launch card is no longer rendered by the new panel')
 }
 
-console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, default landing, update placement, the 「做到哪了」 progress grid, feature attention filter and inline acceptance, feature drawer, acceptance gates and confirmation, recycle bin, settings and the records directory with separate markdown, rulings, audit and session pages; actions reach the Host with the right arguments')
+/* ───────── settings page: grouped config, inline validation, secrets, save and discard ───────── */
+{
+  const SECRET_FIELDS = ['notifyWebhook', 'notifyCommand', 'feishuAppSecret']
+  const maskStored = config => Object.fromEntries(Object.entries(config).map(([key, value]) => [key, SECRET_FIELDS.includes(key) && typeof value === 'string' && value !== '' ? '(set)' : value]))
+  const initial = maskStored({ ...DEFAULT_CONFIG, notifyWebhook: 'https://old.example.test/hook', notifyCommand: 'echo hi', feishuAppSecret: 'old-secret' })
+  const app = boot({ config: initial, configEditable: true })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpSettings')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(!findButtons(tree, 'openPluginPage').length && !findButtons(tree, '插件设置').length, 'the settings page no longer jumps to the plugin settings page')
+  const formNode = nodesOf(tree).find(node => typeof node.type === 'function' && node.type.name === 'RpSettingsForm')
+  assert.ok(formNode, 'the settings page renders the shared config editor')
+  let formTree = await app.react.settle(formNode.type, formNode.props)
+  let text = collectText(formTree).join('|')
+  assert.ok(text.includes('cfg_group_trigger_title') && text.includes('cfg_group_notify_title'), 'all intent groups render')
+  assert.ok(text.includes('cfg_wrapupRatio_label'), 'common fields show by label')
+  assert.ok(!text.includes('cfg_handoffAfterCompactions_label'), 'less common fields start collapsed under more options')
+  assert.ok(text.includes('cfg_unit_minutes') && text.includes('rpSecretSet'), 'units and stored-credential state are shown without the secret value')
+  assert.ok(!text.includes('old.example.test') && !text.includes('old-secret') && !text.includes('(set)'), 'stored credentials are not rendered as input values')
+
+  // Expanding "more options" reveals the rest of the group.
+  const more = nodesOf(formTree).filter(node => node.type === 'button' && hasClass(node, 'rp-sg-more'))
+  assert.equal(more.length, 4, 'groups with extra fields offer more options')
+  more[0].props.onClick()
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  text = collectText(formTree).join('|')
+  assert.ok(text.includes('cfg_handoffAfterCompactions_label') && text.includes('cfg_compactedRatioFloor_label'), 'expanding shows the advanced fields')
+
+  // Editing a number keeps raw text, shows the unsaved bar and saves with the revision.
+  const fieldInput = (name) => nodesOf(formTree).find(node => node.type === 'input' && node.props.id === `rp-set-field-${name}`)
+  fieldInput('wrapupRatio').props.onChange({ target: { value: '0.4' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  fieldInput('wrapupRatio').props.onChange({ target: { value: '0.4.' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.equal(fieldInput('wrapupRatio').props.value, '0.4.', 'decimal input keeps the raw text while typing')
+  assert.ok(collectText(formTree).join('|').includes('rpUnsavedCount'), 'the save bar reports unsaved changes')
+  let saveButton = findButtons(formTree, 'rpSaveApply')[0]
+  assert.ok(saveButton && saveButton.props.disabled === false, 'a valid change can be saved')
+  saveButton.props.onClick()
+  await flush(8)
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  let saves = app.requests.filter(request => request.endpoint === 'relay/saveConfig')
+  assert.equal(saves.length, 1, 'saving reaches the Host once')
+  assert.equal(saves[0].args.revision, 'r1', 'the save carries the revision read from the Host')
+  assert.equal(saves[0].args.config.wrapupRatio, 0.4, 'the parsed number is saved')
+  assert.equal(saves[0].args.config.notifyWebhook, '(set)', 'an untouched stored credential stays masked and is kept')
+  assert.ok(collectText(formTree).join('|').includes('saved'), 'the saved status is shown')
+
+  // The pair constraint is explained inline and blocks saving before it reaches the Host.
+  fieldInput('wrapupRatio').props.onChange({ target: { value: '0.8' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.ok(collectText(formTree).join('|').includes('ratioOrder'), 'wrap-up ratio must stay below forced handoff')
+  saveButton = findButtons(formTree, 'rpSaveApply')[0]
+  assert.ok(saveButton.props.disabled === true, 'an invalid ratio cannot be saved')
+  findButtons(formTree, 'rpDiscardChanges')[0].props.onClick()
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.equal(fieldInput('wrapupRatio').props.value, 0.4, 'discard restores the saved value')
+  assert.equal(nodesOf(formTree).filter(node => hasClass(node, 'rp-set-bar')).length, 0, 'the save bar leaves after discard')
+
+  // A stored credential never shows its value; changing it sends the new value and keeps other secrets masked.
+  const secretButtons = findButtons(formTree, 'rpSecretChange')
+  assert.equal(secretButtons.length, 2, 'only stored credentials offer change')
+  secretButtons[0].props.onClick()
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  const webhook = nodesOf(formTree).find(node => node.type === 'input' && node.props.id === 'rp-set-field-notifyWebhook')
+  assert.ok(webhook && webhook.props.type === 'password' && webhook.props.value === '', 'changing a stored credential starts from a blank password field')
+  webhook.props.onChange({ target: { value: 'https://new.example.test/hook' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  findButtons(formTree, 'rpSaveApply')[0].props.onClick()
+  await flush(8)
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  saves = app.requests.filter(request => request.endpoint === 'relay/saveConfig')
+  assert.equal(saves.length, 2)
+  assert.equal(saves[1].args.config.notifyWebhook, 'https://new.example.test/hook', 'a new credential value is sent')
+  assert.equal(saves[1].args.config.notifyCommand, '(set)', 'another stored credential stays masked')
+  assert.equal(saves[1].args.config.feishuAppSecret, '(set)', 'another stored credential stays masked')
+  assert.equal(nodesOf(formTree).find(node => node.type === 'input' && node.props.id === 'rp-set-field-notifyWebhook'), undefined, 'the editor closes after saving')
+
+  // Clearing a stored credential sends an empty string.
+  const clearButtons = findButtons(formTree, 'rpSecretClear')
+  assert.equal(clearButtons.length, 2, 'stored credentials offer clear')
+  clearButtons[0].props.onClick()
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  findButtons(formTree, 'rpSaveApply')[0].props.onClick()
+  await flush(8)
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  saves = app.requests.filter(request => request.endpoint === 'relay/saveConfig')
+  assert.equal(saves.length, 3)
+  assert.equal(saves[2].args.config.notifyWebhook, '', 'clearing a credential sends an empty string')
+  assert.equal(saves[2].args.config.notifyCommand, '(set)', 'other credentials stay set')
+
+  // Follow-up sessions require a prompt file; the rule is checked before saving.
+  fieldInput('aftercareEnabled').props.onChange({ target: { checked: true } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  text = collectText(formTree).join('|')
+  assert.ok(text.includes('cfgErrAftercarePrompt'), 'enabling follow-up sessions without a prompt file is explained inline')
+  assert.ok(findButtons(formTree, 'rpSaveApply')[0].props.disabled === true, 'the missing prompt file blocks saving')
+
+  // Compatibility fields are listed read-only, not as editable controls.
+  assert.ok(text.includes('rpLegacyTitle') && text.includes('autoContinue') && text.includes('headMode'), 'advanced lists retained compatibility fields')
+  assert.equal(fieldInput('autoContinue'), undefined, 'compatibility fields are not editable here')
+
+  // The Plugins page card shares the same editor, labels and validation.
+  const card = app.registrations.find(entry => entry.options.name === 'plugins.bundle.config')
+  let cardTree = await app.react.settle(card.component, { view: 'page' })
+  const cardText = collectText(cardTree).join('|')
+  assert.ok(cardText.includes('cfg_group_gates_title') && cardText.includes('cfg_requireCommandApproval_label'), 'the host plugin page card uses the same translated settings')
+  assert.ok(cardText.includes('rpSecretSet'), 'the host card also shows stored credentials as set')
+  assert.ok(nodesOf(cardTree).some(node => node.type === 'input' && node.props.id === 'relay-field-wrapupRatio'), 'the host card keeps its own field ids')
+  findButtons(cardTree, 'rpSecretChange')[0].props.onClick()
+  cardTree = await app.react.settle(card.component, { view: 'page' })
+  const cardSecret = nodesOf(cardTree).find(node => node.type === 'input' && node.props.type === 'password')
+  assert.ok(cardSecret && cardSecret.props.value === '' && String(cardSecret.props.id).startsWith('relay-field-'), 'changing a stored credential on the host card also starts blank')
+  findButtons(cardTree, 'rpSecretCancel')[0].props.onClick()
+  cardTree = await app.react.settle(card.component, { view: 'page' })
+  assert.equal(nodesOf(cardTree).filter(node => node.type === 'input' && node.props.type === 'password').length, 0, 'cancelling closes the host card credential editor')
+}
+
+console.log('render check passed: tabs and launch dock still work; the new panel shows inbox cards, default landing, update placement, the 「做到哪了」 progress grid, feature attention filter and inline acceptance, feature drawer, acceptance gates and confirmation, recycle bin, settings (grouped config, inline validation, credentials, save and discard) and the records directory with separate markdown, rulings, audit and session pages; actions reach the Host with the right arguments')
