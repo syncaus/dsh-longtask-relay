@@ -365,6 +365,40 @@ function boot(options = {}) {
   assert.ok(sealed.some(part => part.includes('commandSealedNone')), 'a command that seals nothing says so')
 }
 
+/* ───────── claude-longtask-relay #126, #127: the line of delegations, the check after a merge, a feature put off ───────── */
+{
+  const chain = {
+    chainId: 'chain-1', status: 'active', title: 'demo', objective: 'ship it', cwd: 'D:/demo', mode: 'cluster', featuresTotal: 4, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1, currentSessionId: 'session-1',
+    delegationQueue: [
+      { id: 'q1', position: 1, features: ['F002'], group: 'G1', batch: true, wait: { kind: 'worker', ids: [], group: 'G1' } },
+      { id: 'q2', position: 2, features: ['F003'], group: null, wait: { kind: 'dependencies', ids: ['F002'] } },
+    ],
+    mergeCheck: { groups: ['G2'], done: 1, total: 3, command: 'npm test', waiting: null },
+    holds: [{ id: 'F004', until: { group: 'G1' }, why: 'its table' }],
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+  }
+  const detail = {
+    chain, commands: [], sessions: chain.sessionsDetail, truthDir: 'D:/demo/.relay/chain-1', handoff: null,
+    features: ['F001', 'F002', 'F003', 'F004'].map(id => ({ id, title: id, passes: false, verify: 'npm test', coverage: 'full', acceptance: ['works'] })),
+  }
+  const app = boot({ detail, chains: { chains: [chain] } })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const text = collectText(tree).join(' ')
+  for (const key of ['queueTitle', 'queueWaitBatch', 'queueWaitDependencies', 'mergeCheckRunning']) assert.ok(text.includes(key), `the overview shows ${key}`)
+  assert.ok(text.includes('1/3'), 'how far the check is')
+  assert.equal(findButtons(tree, 'queueFirst').length, 1, 'only one not in front moves to the front')
+  findButtons(tree, 'queueFirst')[0].props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  const moved = app.requests.find(request => request.endpoint === 'relay/changeQueue')
+  assert.deepEqual([moved?.args.chainId, moved?.args.id], ['chain-1', 'q2'], JSON.stringify(moved))
+  findButtons(tree, 'rpFeatures')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(collectText(tree).join(' ').includes('holdGroup'), 'the feature put off says what it waits for')
+}
+
 /* ───────── new panel: feature progress grid, features tab, drawer ───────── */
 {
   const app = boot()
