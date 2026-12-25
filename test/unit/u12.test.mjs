@@ -267,3 +267,35 @@ test('1: a lock file the merge deleted, or one of a folder nobody installs in, i
     w.engine.dispose()
   }
 })
+
+test('1, 2 together: a merge with new dependencies, a worker opened meanwhile, a handoff, a plugin restart; the install lets it go on', async () => {
+  const w = await launched({ features: [feature('F1', file('F1.js', check('one'))), feature('F2', file('F2.js', check('two'))), feature('F3', file('F3.js'))], groups: [['F1', 'F2']], prepare: npmProject, work: newLock })
+  w.say('exit-two', '1 broken')
+  assert.equal((await w.merge('G1')).verify.pending, true)
+  assert.ok(await until(() => w.shown().waiting === 'dependencies'))
+  await w.engine.spawn({ agent: w.agent, features: ['F3'] })
+  const owner = w.feature('F3').assignedSessionId
+  assert.equal(typeof owner, 'string')
+  const head = w.host.seen({ id: 'c-next', cwd: w.cwd })
+  w.store.update(w.chainId, (record) => { record.currentSessionId = head; record.sessions.push({ ...record.sessions[0], sessionId: head, index: record.sessions.length }) })
+  w.engine.dispose()
+  assert.deepEqual(w.ran(), [])
+
+  const next = engineOn(w.home)
+  w.wire(next.host)
+  const told = []
+  next.host.seen({ id: 'c-next', cwd: w.cwd })
+  next.host.records.get(head).status = 'idle'
+  next.host.records.get(head).agent.followup = message => told.push(message.content[0].text)
+  next.engine.resumeEvaluations()
+  assert.ok(await until(() => told.some(text => text.includes('<relay_dependencies_changed>'))), 'the head that is there now is told')
+  install(w.cwd)
+  Object.assign(next.host.records.get(head), { status: 'idle', outbox: [] }) // its turn, in which it installed them, is over
+  await next.engine.evaluate(next.host.ctx.get('agents').get(head))
+  assert.ok(await w.over(), JSON.stringify(w.chain().mergeCheck))
+  assert.deepEqual(w.ran(), ['one', 'two'])
+  assert.deepEqual(['F1', 'F2'].map(id => w.feature(id).passes), [true, false])
+  assert.equal(told.filter(text => text.includes('<relay_merge_regressed>')).length, 1)
+  assert.equal(w.feature('F3').assignedSessionId, owner, 'the worker opened meanwhile keeps its feature')
+  next.engine.dispose()
+})
