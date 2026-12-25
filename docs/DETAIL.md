@@ -87,7 +87,7 @@
 | 成功压缩 ≥ `hardCompactions`（默认 2） | 不等边界直接交接；若 HANDOFF 陈旧则先收尾 |
 | 已收尾，且 `ready=true` / 比例 ≥ `handoffRatio`（默认 0.70）/ 空闲超 `wrapupTimeoutMinutes` / 陈旧宽限到期 | 交接（陈旧时交接说明带警告） |
 | 链头有原生 goal 且仍有轮次（由 DSH goal-round-driver 驱动） | 新会话自动续跑下一个未委派功能；轮次耗尽由原生 goal 记 blocker，插件按原逻辑交接或等人处理 |
-| worker 上下文比例 ≥ `wrapupRatio` 或压缩达到 `hardCompactions` | 让它收尾并交还未完成的功能 |
+| worker 上下文比例 ≥ `wrapupRatio` 或压缩达到 `hardCompactions` | 让它收尾：当前功能只差验证和提交就做完再停（到 `handoffRatio` 为止），再用 `relay_checkpoint` 的 `returning` 报哪些没开始、哪些只差验证。这两类原样放回队列；做到一半的交回链头，链头收到 `<relay_worker_returned>` 拆分再派，拆出的部分排在同组后面几批之前 |
 
 判定只在会话**完全空闲**（没有排队的下一步输入）时进行，所以不会打断正在输入的人类。每次判定之间有 `cooldownMs` 冷却；被冷却挡掉的判定会补一次，收尾后还会挂一个 `wrapupTimeoutMinutes` 的到期重评，插件重载时会按持久化的 `wrapupAt` 重新挂上。
 

@@ -133,6 +133,9 @@ export function chainMetrics({ audit }) {
   const waits = {
     continueIdleMinutes: sumMinutes('session.continued', 'idleMs'),
     verifyQueueMinutes: sumMinutes('verify.waited', 'waitedMs'),
+    // GitHub #127 7: sessions in line for a lock, and how long the locks were held.
+    lockQueueMinutes: sumMinutes('lock.taken', 'waitedMs') + sumMinutes('lock.left', 'waitedMs'),
+    lockHeldMinutes: sumMinutes('lock.released', 'heldMs'),
     handoffFirstEdit: { count: firstEdits.length, medianSeconds: firstEdits.length === 0 ? null : Math.round(firstEdits[Math.floor(firstEdits.length / 2)] / 1000) },
   }
   return {

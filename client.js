@@ -152,7 +152,7 @@ window.__ModuleLoader__.load({
       paused_handoff_failed: '交接失败后暂停',
       paused_handoff_limit: '交接次数到顶',
       paused_blocked: '会话报告受阻',
-      clearBlocker: '已处理，解除阻塞',
+      clearBlocker: '已做完，解除阻塞',
       goalBlockerHint: '这个阻塞来自被阻塞的目标：在对应会话里恢复目标后会自动解除。',
       reclaim: '收回',
       confirmReclaim: '确认收回',
@@ -268,6 +268,28 @@ window.__ModuleLoader__.load({
       waiverButton: '豁免一次',
       mergeGroup: '合并到工作区',
       relaunchGroup: '重开这一组',
+      queueTitle: '排队的派工',
+      queueAside: '等的东西到了就自动开工',
+      queuePlace: '第 {n} 位',
+      queueUnqueue: '撤回给链头',
+      queueFirst: '排到最前',
+      queueWaitDependencies: '等 {ids} 通过',
+      queueWaitMerge: '等组 {ids} 合进工作区',
+      queueWaitBatch: '等 {group} 的上一批做完',
+      queueWaitWorker: '等 {group} 正在干的会话做完',
+      queueWaitRework: '等链头先处理 {ids}（退回或打回的功能）',
+      queueWaitEarlier: '排在 {ids} 后面',
+      queueWaitSlot: '等后台会话名额',
+      queueBatchesLeft: '还有 {n} 批没开，前一批做完自动开',
+      mergeCheckRunning: '{groups} 合进来后正在复验',
+      mergeCheckDependencies: '{groups} 合进来后 {files} 变了：在工作区装好依赖，会自动接着复验',
+      mergeCheckUncommitted: '{groups} 合进来后 {features} 没过，但当时有未提交的改动（{files}）：提交或撤掉后自动再验一次',
+      holdFeature: '链头先放着：等 {id} 通过',
+      holdGroup: '链头先放着：等组 {id} 合进工作区',
+      holdShort: '先放着',
+      busyStuck: '已占用 {n} 分钟，可能卡住了：重启 DSH 能解开，但所有链在跑的工作都会先停下',
+      originGapsHandWarn: '链在等你验收：交给链头纳入 = 驳回这次验收，补完后整套评审和复验重来一遍。',
+      originGapsReviewing: '评审中，现在只能选不纳入；要纳入，等评审结束再按。',
       featureReviewPending: '功能评审中',
       reviewRunning: '评审会话正在对照 SPEC.md / PLAN.md 核验交付，结论出来前链不会推进。',
       reviewRestart: '重新评审',
@@ -735,6 +757,28 @@ window.__ModuleLoader__.load({
       waiverButton: 'Waive once',
       mergeGroup: 'Merge into workspace',
       relaunchGroup: 'Reopen this group',
+      queueTitle: 'Delegations in line',
+      queueAside: 'each starts by itself once what it waits for is there',
+      queuePlace: '#{n}',
+      queueUnqueue: 'Give back to the head',
+      queueFirst: 'Move to the front',
+      queueWaitDependencies: 'waits for {ids} to pass',
+      queueWaitMerge: 'waits for group {ids} to be merged into the workspace',
+      queueWaitBatch: 'waits for the batch of {group} before it',
+      queueWaitWorker: 'waits for the session at work in {group}',
+      queueWaitRework: 'waits for the head to deal with {ids} (given back or sent back)',
+      queueWaitEarlier: 'stands behind {ids}',
+      queueWaitSlot: 'waits for a session place',
+      queueBatchesLeft: '{n} more batches, each opened once the one before it is done',
+      mergeCheckRunning: 'Checking the workspace after merging {groups}',
+      mergeCheckDependencies: 'Merging {groups} changed {files}: install the dependencies in the workspace, the check then goes on by itself',
+      mergeCheckUncommitted: 'After merging {groups}, {features} failed while the workspace had uncommitted changes ({files}): commit or undo them, they are run again then',
+      holdFeature: 'Put off by the head until {id} passes',
+      holdGroup: 'Put off by the head until group {id} is merged',
+      holdShort: 'Put off',
+      busyStuck: 'Held for {n} minutes, it may be stuck: restarting DSH frees it, and stops what every chain is running',
+      originGapsHandWarn: 'The chain waits for your acceptance: handing these to the head rejects it, and the whole review and final run start over once they are done.',
+      originGapsReviewing: 'Under review: for now you can only leave them out; to hand them over, wait for the review to end.',
       featureReviewPending: 'In feature review',
       reviewRunning: 'A review session is checking the delivery against SPEC.md / PLAN.md; the chain waits for its verdict.',
       reviewRestart: 'Restart review',
@@ -2166,6 +2210,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_cluster_merge_conflict": "合并冲突",
           "rpAudit_cluster_merge_reopened": "合并后重开",
           "rpAudit_cluster_merged": "并行组已合并",
+          "rpAudit_cluster_batches_queued": "分批排队",
           "rpAudit_cluster_proposed": "提交启动方案",
           "rpAudit_cluster_worktree_created": "创建工作树",
           "rpAudit_cluster_worktree_removed": "移除工作树",
@@ -2182,6 +2227,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_delegation_dequeued": "子会话出队",
           "rpAudit_delegation_queued": "子会话排队",
           "rpAudit_delegation_unqueued": "取消子会话排队",
+          "rpAudit_delegation_moved_first": "排到最前",
+          "rpAudit_delegation_batch_given": "接着做下一批",
           "rpAudit_feature_review_adopted": "采用功能评审结论",
           "rpAudit_feature_review_deferred": "功能评审延后",
           "rpAudit_feature_review_disputed": "功能评审有争议",
@@ -2198,6 +2245,12 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_feature_environment_suspected": "怀疑环境问题",
           "rpAudit_feature_precondition": "功能前置条件",
           "rpAudit_feature_regressed": "功能回归失败",
+          "rpAudit_feature_held": "先放着",
+          "rpAudit_feature_hold_ended": "不用再等",
+          "rpAudit_lock_queued": "排锁",
+          "rpAudit_lock_taken": "拿到锁",
+          "rpAudit_lock_released": "放开锁",
+          "rpAudit_lock_left": "不排锁了",
           "rpAudit_feature_replan_asked": "请求重新规划",
           "rpAudit_feature_replan_decided": "已决定重新规划",
           "rpAudit_feature_replan_needed": "需要重新规划",
@@ -2241,6 +2294,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_rulings_set": "设置常设裁定",
           "rpAudit_session_model": "切换模型",
           "rpAudit_session_note": "给会话留言",
+          "rpAudit_session_note_delivered": "留话送到",
           "rpAudit_session_permission_denied": "宿主拒绝的操作",
           "rpAudit_sources_absent": "来源文档缺失",
           "rpAudit_sources_absent_confirmed": "确认来源缺失",
@@ -2825,6 +2879,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_cluster_merge_conflict": "Merge conflict",
           "rpAudit_cluster_merge_reopened": "Reopened after merge",
           "rpAudit_cluster_merged": "Group merged",
+          "rpAudit_cluster_batches_queued": "Batches queued",
           "rpAudit_cluster_proposed": "Launch plan proposed",
           "rpAudit_cluster_worktree_created": "Worktree created",
           "rpAudit_cluster_worktree_removed": "Worktree removed",
@@ -2841,6 +2896,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_delegation_dequeued": "Worker dequeued",
           "rpAudit_delegation_queued": "Worker queued",
           "rpAudit_delegation_unqueued": "Worker removed from queue",
+          "rpAudit_delegation_moved_first": "Moved to the front of the line",
+          "rpAudit_delegation_batch_given": "Given its next batch",
           "rpAudit_feature_review_adopted": "Feature review adopted",
           "rpAudit_feature_review_deferred": "Feature review deferred",
           "rpAudit_feature_review_disputed": "Feature review disputed",
@@ -2857,6 +2914,12 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_feature_environment_suspected": "Environment issue suspected",
           "rpAudit_feature_precondition": "Feature precondition",
           "rpAudit_feature_regressed": "Feature regressed",
+          "rpAudit_feature_held": "Feature put off",
+          "rpAudit_feature_hold_ended": "No longer put off",
+          "rpAudit_lock_queued": "Queued for a lock",
+          "rpAudit_lock_taken": "Lock taken",
+          "rpAudit_lock_released": "Lock released",
+          "rpAudit_lock_left": "Left the lock queue",
           "rpAudit_feature_replan_asked": "Replan requested",
           "rpAudit_feature_replan_decided": "Replan decided",
           "rpAudit_feature_replan_needed": "Replan needed",
@@ -2900,6 +2963,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_rulings_set": "Standing rulings set",
           "rpAudit_session_model": "Model switched",
           "rpAudit_session_note": "Note left for session",
+          "rpAudit_session_note_delivered": "Note delivered",
           "rpAudit_session_permission_denied": "Tool call refused by the host",
           "rpAudit_sources_absent": "Source documents missing",
           "rpAudit_sources_absent_confirmed": "Missing sources confirmed",
@@ -4676,6 +4740,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'delegation.created': return `${shortId(detail.childSessionId)}: ${(detail.features ?? []).join(', ')}`
             case 'delegation.queued': return joined([(detail.features ?? []).join(', '), detail.position !== undefined ? `#${detail.position}` : ''])
             case 'delegation.failed': return detail.error ?? ''
+            case 'delegation.dequeued': case 'delegation.batch-given': return `${shortId(detail.sessionId)}: ${(detail.features ?? []).join(', ')}`
+            case 'delegation.unqueued': return joined([(detail.features ?? []).join(', '), detail.reason])
+            case 'delegation.moved-first': return (detail.features ?? []).join(', ')
+            case 'cluster.batches-queued': return joined([detail.id, (detail.batches ?? []).map(batch => batch.join(', ')).join(' | ')])
+            case 'feature.held': return joined([detail.id, holdText({ until: detail.until, why: detail.why })])
+            case 'feature.hold-ended': return joined([detail.id, detail.heldMinutes === undefined ? detail.reason : `${detail.heldMinutes} min`])
+            case 'lock.queued': return joined([detail.name, `#${detail.position}`])
+            case 'lock.taken': case 'lock.left': return joined([detail.name, `${Math.round((detail.waitedMs ?? 0) / 60_000)} min`])
+            case 'lock.released': return joined([detail.name, detail.heldMs === undefined ? '' : `${Math.round(detail.heldMs / 60_000)} min`])
             case 'delegation.reclaimed': return `${shortId(detail.sessionId)}: ${(detail.features ?? []).join(', ')}`
             case 'blocker.set': return joined([label('blocker', detail.kind), text(detail.action)])
             case 'blocker.cleared': return joined([label('blocker', detail.kind), text(detail.note ?? detail.why)])
@@ -5022,6 +5095,48 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
+        /** #127: what a feature the head put off waits for. */
+        function holdText(hold) {
+          const until = hold.until ?? {}
+          return `${t(until.feature ? 'holdFeature' : 'holdGroup').replace('{id}', until.feature ?? until.group ?? '')}${hold.why ? ` · ${hold.why}` : ''}`
+        }
+
+        const holdOf = (chain, id) => (Array.isArray(chain?.holds) ? chain.holds : []).find(hold => hold.id === id) ?? null
+
+        const firstOf = items => `${items.slice(0, 5).join(', ')}${items.length > 5 ? ` +${items.length - 5}` : ''}`
+
+        /** #126: what a delegation in line waits for (lib/engine-delegation.js delegationWait). */
+        function queueWaitText({ wait, batch }) {
+          const key = {
+            dependencies: 'queueWaitDependencies', merge: 'queueWaitMerge', worker: batch === true ? 'queueWaitBatch' : 'queueWaitWorker',
+            rework: 'queueWaitRework', earlier: 'queueWaitEarlier',
+          }[wait?.kind] ?? 'queueWaitSlot'
+          return t(key).replace('{ids}', (wait?.ids ?? []).join(', ')).replace('{group}', wait?.group ?? '')
+        }
+
+        /** #127: how far the check after a merge is, or what it waits for (lib/engine-merge-check.js mergeCheckView). */
+        function mergeCheckText(check) {
+          const key = check.waiting === 'dependencies' ? 'mergeCheckDependencies' : check.waiting === 'uncommitted' ? 'mergeCheckUncommitted' : 'mergeCheckRunning'
+          const files = (check.files ?? []).map(file => (check.waiting === 'dependencies' ? file.split(/[\\/]/).pop() : file))
+          const text = t(key).replace('{groups}', firstOf(check.groups ?? [])).replace('{features}', firstOf(check.features ?? [])).replace('{files}', firstOf(files))
+          return key === 'mergeCheckRunning' && check.total > 0 ? `${text} · ${check.done ?? 0}/${check.total}` : text
+        }
+
+        /** #126: the delegations in line, each with what it waits for; a person takes one out of the line or moves it to the front. */
+        function QueueCard({ chain, onAct, busy }) {
+          const queue = Array.isArray(chain.delegationQueue) ? chain.delegationQueue : []
+          if (queue.length === 0) return null
+          const over = ['done', 'failed'].includes(chain.status)
+          return h('div', { className: 'rp-section' },
+            h('div', { className: 'rp-section-title' }, h('span', {}, t('queueTitle')), h('span', { className: 'rp-count' }, String(queue.length)), h('span', { className: 'rp-aside' }, t('queueAside'))),
+            queue.map(entry => h('div', { key: entry.id ?? String(entry.position), className: 'rp-notice' }, rpIcon('clock'),
+              h('div', { className: 'rp-grow' }, `${t('queuePlace').replace('{n}', String(entry.position))}${entry.group ? ` · ${entry.group}` : ''} · ${(entry.features ?? []).join(', ')} · ${queueWaitText(entry)}`),
+              over || typeof entry.id !== 'string' ? null : h(RpConfirmButton, { key: 'unqueue', label: t('queueUnqueue'), confirmLabel: t('confirm'), disabled: busy === true, onConfirm: () => { void onAct('relay/changeQueue', { chainId: chain.chainId, id: entry.id }) } }),
+              over || typeof entry.id !== 'string' || !(entry.position > 1) ? null : h('button', { key: 'first', type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true, onClick: () => { void onAct('relay/changeQueue', { chainId: chain.chainId, id: entry.id, first: true }) } }, t('queueFirst')),
+            )),
+          )
+        }
+
         /**
          * Groups of a launched cluster that still wait for a dependency.
          * Without this they would vanish from the panel between the launch
@@ -5081,6 +5196,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('span', { className: 'rp-gf-title' }, feature?.title ?? ''),
                     feature?.passes === true ? rpIcon('check', 'sm') : null)
                 })),
+                (() => {
+                  const left = (Array.isArray(chain.delegationQueue) ? chain.delegationQueue : []).filter(entry => entry.batch === true && entry.group === result.id).length
+                  return left === 0 ? null : h('div', { className: 'rp-hint' }, t('queueBatchesLeft').replace('{n}', String(left)))
+                })(),
                 (() => {
                   const actions = []
                   if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
@@ -6323,7 +6442,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
           }
           const features = Array.isArray(detail?.features) ? detail.features : []
-          const current = features.find(feature => feature.passes !== true && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
+          const current = features.find(feature => feature.passes !== true && holdOf(chain, feature.id) === null && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
             ?? features.find(feature => feature.passes !== true) ?? null
           if (chain.stall != null) {
             const sentence = t('rpStallSentence').replace('{n}', String(chain.stall.minutes ?? '?'))
@@ -7040,16 +7159,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpOriginCard(item, ctx) {
           const pending = item.pending ?? {}
           const gaps = Array.isArray(pending.items) ? pending.items : []
+          const status = ctx.chainsById.get(item.chainId)?.status
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, t('originTitle'), 'amber'),
             h('h3', { className: 'rp-card-title' }, t('rpOriginQuestion').replace('{n}', String(gaps.length + (pending.more ?? 0)))),
-            h('p', { className: 'rp-card-why' }, t('rpOriginWhy')),
+            h('p', { className: 'rp-card-why' }, status === 'reviewing' ? t('originGapsReviewing') : status === 'awaiting_acceptance' ? t('originGapsHandWarn') : t('rpOriginWhy')),
             h('div', { className: 'rp-evidence-box' }, gaps.slice(0, 8).map((entry, index) => h('div', { key: String(index), className: 'rp-item-row' },
               h('div', { className: 'rp-item-main' }, h('div', { className: 'rp-item-desc' }, `${entry.section ?? ''}: ${entry.requirement ?? ''}`)),
             ))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('originGapsHand'), () => { void ctx.act('relay/decideOriginGaps', { chainId: item.chainId, hand: true, seen: JSON.stringify(gaps) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                status === 'reviewing' ? null : rpBtn(t('originGapsHand'), () => { void ctx.act('relay/decideOriginGaps', { chainId: item.chainId, hand: true, seen: JSON.stringify(gaps) }) }, 'rp-btn-primary', { disabled: ctx.busy }),
                 rpBtn(t('originGapsDismiss'), () => ctx.setModal({ type: 'origin', chainId: item.chainId, items: gaps, text: '', error: null }), 'rp-btn-secondary', { disabled: ctx.busy }),
               ),
             ),
@@ -7598,7 +7718,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
 
           const features = Array.isArray(detail.features) ? detail.features : []
-          const current = features.find(feature => feature.passes !== true && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
+          const current = features.find(feature => feature.passes !== true && holdOf(chain, feature.id) === null && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
             ?? features.find(feature => feature.passes !== true) ?? null
           const currentIndex = current === null ? -1 : features.indexOf(current)
           const next = (currentIndex >= 0 ? features.slice(currentIndex + 1) : features).filter(feature => feature.passes !== true).slice(0, 3)
@@ -7632,6 +7752,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (attempts !== null && (attempts.reviews ?? 0) > 0) return rpPill(t('rpPillReturned').replace('{n}', String(attempts.reviews)), 'red')
             if (attempts !== null && attempts.hold === 'replan') return rpPill(t('attemptsReplan'), 'red')
             if (attempts !== null && attempts.hold === 'ask') return rpPill(t('attemptsAsk'), 'red')
+            if (holdOf(chain, feature.id) !== null) return rpPill(t('holdShort'), 'gray')
             return null
           }
           const verifyState = current === null ? null
@@ -7690,6 +7811,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-grow' }, t('rpIdleWorker').replace('{id}', shortId(session.sessionId)).replace('{features}', open.map(feature => feature.id).join(', '))),
               rpContinueWorkerBtn(ctx, chain.chainId, session.sessionId)))
           }
+          if (chain.mergeCheck != null) notices.push(h('div', { key: 'merge-check', className: `rp-notice${chain.mergeCheck.waiting == null ? '' : ' rp-amber'}` }, rpIcon('clock'), h('div', { className: 'rp-grow' }, mergeCheckText(chain.mergeCheck))))
+          if ((chain.busyMinutes ?? 0) >= 10) notices.push(h('div', { key: 'busy', className: 'rp-notice rp-amber' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, `${typeof chain.busy === 'string' ? `${chain.busy} · ` : ''}${t('busyStuck').replace('{n}', String(chain.busyMinutes))}`)))
           if (chain.stall != null) notices.push(h('div', { key: 'stall', className: 'rp-notice rp-amber' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')))))
           if (chain.jobs != null && (chain.jobs.running ?? 0) > 0) {
             notices.push(h('div', { key: 'jobs', className: 'rp-notice' }, rpIcon('clock'),
@@ -7753,6 +7876,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 h(WaitingGroupsCard, { chain, detail, onAct: ctx.actRaw, busy: ctx.busy }),
               )
               : null,
+            h(QueueCard, { chain, onAct: ctx.actRaw, busy: ctx.busy }),
             continuityCard,
             factsCard,
             notices.length > 0 ? h('div', { className: 'rp-section' },
@@ -7843,6 +7967,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     else if (attempts !== null && (attempts.verifies ?? 0) > 0) { note = t('rpPillVerifyFailed').replace('{n}', String(attempts.verifies)); noteCls = 'red' }
                     else if (attempts !== null && attempts.hold === 'replan') { note = t('attemptsReplan'); noteCls = 'red' }
                     else if (attempts !== null && attempts.hold === 'ask') { note = t('attemptsAsk'); noteCls = 'red' }
+                    else if (holdOf(chain, feature.id) !== null) note = holdText(holdOf(chain, feature.id))
                     else if (feature.reviewPending === true) { note = t('rpNoteReviewing'); noteCls = 'blue' }
                     else if (feature.reviewEvidence !== undefined && feature.reviewEvidence !== null) { note = t('rpNoteReviewing'); noteCls = 'blue' }
                     else if (feature.verifyTextOnly === true) { note = t('rpTextOnlyVerify'); noteCls = 'red' }
@@ -8426,6 +8551,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             : (typeof feature.rest === 'string' ? feature.rest : '')
           const covTone = partial ? 'amber' : (feature.coverage === 'full' ? 'green' : 'gray')
           const sections = []
+          if (holdOf(chain, feature.id) !== null) sections.push(h('div', { key: 'hold', className: 'rp-notice' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, holdText(holdOf(chain, feature.id)))))
           sections.push(h('section', { key: 'acceptance', className: 'rp-d-section' },
             h('div', { className: 'rp-d-label' }, t('rpAcceptanceItems')),
             acceptance.length === 0

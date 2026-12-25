@@ -96,7 +96,7 @@ test('H05: a head that cannot be loaded leaves a to-do with the Host\'s reason a
   const blocker = world.chain().blocker
   assert.equal(blocker.kind, 'external')
   assert.match(blocker.action, /session\/not-found/, 'the Host\'s reason')
-  assert.match(blocker.action, /「已处理，解除阻塞」/, 'what to press')
+  assert.match(blocker.action, /「已做完，解除阻塞」/, 'what to press')
   const todo = todos(world).find(item => item.kind === 'blocker')
   assert.ok(todo, 'the panel and the Feishu bot list it')
   assert.match(todo.text, /没能恢复链头会话 s1/)

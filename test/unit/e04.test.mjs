@@ -382,7 +382,7 @@ test('M19 P22 merge: groups merged for a dependent feature do not wake a stopped
   const world = await stoppedHead()
   t.after(() => world.host.dispose())
   const { chain, store } = world.engine.findChain(world.chainId)
-  const cluster = { ...chain, mode: 'cluster', launchPlan: { groups: [{ id: 'G1', features: ['F001'] }] } }
+  const cluster = { ...chain, mode: 'cluster', launchPlan: { groups: [{ id: 'G1', features: ['F001'] }], results: [{ id: 'G1', launched: true, worktree: { path: 'x', branch: 'x' } }] } }
   const features = [{ ...feature('F001'), passes: true }, feature('F002', { dependsOn: ['F001'] })]
   const fake = Object.assign(Object.create(store), { readChain: () => cluster, readFeatures: () => ({ features }) })
   world.engine.findChain = () => ({ chain: cluster, store: fake })
@@ -415,18 +415,16 @@ test('M19 P26 merge regressed: a feature the merge broke does not wake its stopp
   execFileSync('git', ['init', '-q'], { cwd: world.cwd })
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base'], { cwd: world.cwd })
   const { worker, drive } = await stoppedWorker(world)
-  const { chain, store } = world.engine.findChain(world.chainId)
-  const cluster = { ...chain, mode: 'cluster', launchPlan: { groups: [{ id: 'G1', features: ['F001'] }], results: [{ id: 'G1', sessionId: worker }] } }
-  const fake = Object.assign(Object.create(store), { readChain: () => cluster })
+  const { store } = world.engine.findChain(world.chainId)
+  const group = { id: 'G1', title: 'one', features: ['F001'], isolation: 'worktree' }
+  store.update(world.chainId, (record) => { Object.assign(record, { mode: 'cluster', launchPlan: { groups: [group], results: [{ id: 'G1', launched: true, sessionId: worker }] } }) })
+  store.patchFeatures(world.chainId, [{ id: 'F001', passes: true, evidence: 'x' }])
   world.engine.commandsOf = (id, document) => ({ commands: [{ command: document.features.find(entry => entry.id === 'F001').verify, approved: true }] })
-  world.engine.runSerialized = (id, run) => run()
-  world.engine.runCommands = async (c, commands, cwd, x, reuse) => {
-    reuse.passed = []
-    return new Map(commands.map(command => [command, { exitCode: 1, outputTail: 'F001 broke in the merge' }]))
-  }
-  const doc = fake.readFeatures(world.chainId)
+  world.engine.runCommands = async (c, commands) => new Map(commands.map(command => [command, { at: new Date().toISOString(), exitCode: 1, outputTail: 'F001 broke in the merge' }]))
+  const doc = store.readFeatures(world.chainId)
   assert.equal(doc.features.find(entry => entry.id === 'F001').assignedSessionId, worker, 'F001 is the worker\'s')
-  await world.engine.reverifyGroup(cluster, fake, { id: 'G1', features: ['F001'] })
+  world.engine.queueMergeCheck(store, world.chainId, group)
+  assert.deepEqual((await world.engine.runMergeCheck(world.chainId)).failed.map(item => item.id), ['F001'])
   await settle(3)
   assert.equal(drive.agent.status, 'idle', 'the notice does not wake the stopped worker')
   assert.equal(drive.agent.inbox.nextTurn.length, 0, 'nothing is queued as its next turn')

@@ -268,30 +268,31 @@ test('P35: the Host stopping while a merged group is checked again reopens nothi
   before.store.update(before.chainId, (record) => {
     record.launchPlan = { groups: [group], results: [{ id: 'G1', launched: true, merge: { status: 'merged', commit: 'abc1234', at: new Date().toISOString() } }] }
   })
-  const check = before.engine.reverifyGroup(before.chain(), before.store, group)
+  before.engine.queueMergeCheck(before.store, before.chainId, group)
+  const check = before.engine.runMergeCheck(before.chainId)
   await until(() => existsSync(pidFile), 'the check after the merge to start')
   const pids = JSON.parse(readFileSync(pidFile, 'utf8'))
   // The Host stops: the plugin unloads and its verify commands go with it; it starts again over the same data.
   const host = before.host.restart()
   const outcome = await check
   await until(() => !pids.some(alive), 'the killed commands to end', 5000)
-  assert.equal(outcome.stopped, true, JSON.stringify(outcome))
+  assert.deepEqual([outcome.over, outcome.failed], [false, []], JSON.stringify(outcome))
   const { store } = host.engine.findChain(before.chainId)
   const world = { ...before, host, engine: host.engine, store, chain: () => store.readChain(before.chainId) }
   assert.equal(store.readFeatures(world.chainId).features[0].passes, true, 'F001 is not reopened by the killed command')
   assert.equal(audit(world, 'feature.regressed').length, 0, 'no regression is recorded')
   assert.equal(world.chain().blocker ?? null, null, 'no blocker is raised')
   assert.equal(audit(world, 'verify.ran').filter(record => record.detail?.after === 'merge').length, 0, 'the killed check is no verdict')
-  assert.notEqual(world.chain().launchPlan.results[0].merge.reverifyPending ?? null, null, 'the check is noted to run again')
+  assert.deepEqual(world.chain().mergeCheck.groups.map(item => item.left), [['F001']], 'the check is noted to run again')
   // The next plugin runs it again (the head going idle looks after the groups).
   writeFileSync(join(world.cwd, 'slow.js'), 'process.exit(0)\n')
   commit(world.cwd, ['slow.js'], 'fast verify')
   await world.engine.lookAfterGroups(world.chain(), store)
-  assert.equal(audit(world, 'cluster.reverify-resumed').length, 1, 'the check is taken up again')
+  await world.engine.runMergeCheck(world.chainId)
   const ran = audit(world, 'verify.ran').filter(record => record.detail?.after === 'merge')
   assert.equal(ran.length, 1, 'the check after the merge ran again')
   assert.equal(ran[0].detail.runs[0].exitCode, 0)
-  assert.equal(world.chain().launchPlan.results[0].merge.reverifyPending ?? null, null, 'the note is cleared once it judged')
+  assert.equal(world.chain().mergeCheck, undefined, 'the note is cleared once it judged')
   assert.equal(store.readFeatures(world.chainId).features[0].passes, true)
   host.dispose()
 })

@@ -224,7 +224,8 @@ test('H03 (P9): a group re-verified after its merge on a cached pass: the finish
   const { world, f1 } = twoFeatures()
   await pass(world, 'F1', 'F2')
   world.ran.length = 0
-  await world.engine.reverifyGroup(world.local.readChain(world.chainId), world.local, { id: 'G1', features: ['F1'] })
+  world.engine.queueMergeCheck(world.local, world.chainId, { id: 'G1', features: ['F1'] })
+  assert.equal((await world.engine.runMergeCheck(world.chainId)).over, true)
   const finished = await finish(world)
   assert.equal(finished.ok, true, JSON.stringify(finished))
   assert.ok(world.ran.includes(f1), `F1 ran for real after its checkpoint pass: ${JSON.stringify(world.ran)}`)

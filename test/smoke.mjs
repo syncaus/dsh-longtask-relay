@@ -2502,20 +2502,20 @@ await checkAsync('the handoff limit pauses the chain instead of failing it', asy
   assert.notEqual(world.local.readChain(world.chain.chainId).status, 'paused')
 })
 
-await checkAsync('GitHub #97: a returned worker records how many it passed; a delegation larger than that is told so, with 5 before any returned', async () => {
+await checkAsync('GitHub #97: a returned worker records how many it passed; a delegation larger than that is told so, with 4 before any returned', async () => {
   const world = spawnWorld()
   const first = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F003'] })
-  assert.equal(first.warning, undefined, 'two is under the 5 of a chain whose workers never ran out')
+  assert.equal(first.warning, undefined, 'two is under the 4 of a chain whose workers never ran out')
   world.local.patchFeatures(world.chain.chainId, [{ id: 'F003', passes: true, evidence: 'ran' }])
   world.setRatio(0.7)
   await world.engine.evaluate(world.child)
   await world.engine.evaluate(world.child)
   const returned = world.local.readAudit(world.chain.chainId, 200).find(record => record.kind === 'worker.returned')
   assert.deepEqual([returned.detail.passed, returned.detail.ratio], [1, 0.7])
-  world.local.writeFeatures(world.chain.chainId, { ...world.local.readFeatures(world.chain.chainId), features: [...world.local.readFeatures(world.chain.chainId).features, { id: 'F004', title: 'fourth', passes: false, verify: 'node four.mjs' }] })
-  const next = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F004'] })
+  world.local.writeFeatures(world.chain.chainId, { ...world.local.readFeatures(world.chain.chainId), features: [...world.local.readFeatures(world.chain.chainId).features, { id: 'F004', title: 'fourth', passes: false, verify: 'node four.mjs' }, { id: 'F005', title: 'fifth', passes: false, verify: 'node five.mjs' }] })
+  const next = await world.engine.spawn({ agent: world.parent, features: ['F002', 'F004', 'F005'] })
   assert.equal(next.sessionId, 'session-next', 'delegated all the same')
-  assert.match(next.warning, /had finished 1 feature on average \(1 returned\); this delegation has 2\. Consider giving one worker at most 1/)
+  assert.match(next.warning, /finish about 2 ordinary features before their context runs out \(1 ran out, 0 finished what they had\); this delegation counts for 3 .*several calls of at most 2 each/)
 })
 
 /** As DSH: a followup waits in the session's inbox for its next turn (rc.4 has no agent.hasWork). */
@@ -2531,7 +2531,7 @@ await checkAsync('K51: a worker whose context ran out keeps its features through
   queueTurns(world.child) // the wrap-up prompt waits in its queue
   await world.engine.evaluate(world.child)
   const wrapup = world.calls.find(call => /<relay_worker_wrapup>/.test(call.text ?? ''))
-  assert.match(wrapup.text, /go back to the parent session, which splits what is left/)
+  assert.match(wrapup.text, /goes back to the parent session, which splits what is left/)
   assert.match(wrapup.text, /Remaining parts of <feature id>/)
   const owner = () => world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002').assignedSessionId
   assert.equal(owner(), 'session-child', 'still the worker\'s while it wraps up: the head must not pick it up')
@@ -2571,7 +2571,7 @@ await checkAsync('K51: parts appended with splitFrom join the worktree group of 
   world.engine.checkpoint({ agent: world.parent, addFeatures: [{ ...part('F002a'), splitFrom: 'F002' }, { ...part('F002b'), splitFrom: 'F002a' }, { ...part('F003a'), splitFrom: 'F003' }, part('F009')], reason: 'F002 came back from a worker' })
   const groups = world.local.readChain(world.chain.chainId).launchPlan.groups
   assert.deepEqual(groups.find(group => group.id === 'G1').features, ['F002', 'F002a', 'F002b'], 'a part of a part joins too')
-  assert.deepEqual(groups.find(group => group.id === 'G2').features, ['F003'], 'a shared group has no worktree to keep')
+  assert.deepEqual(groups.find(group => group.id === 'G2').features, ['F003', 'F003a'], 'GitHub #126: a shared group\'s too, so its other batches wait for it')
   assert.equal(world.local.readFeatures(world.chain.chainId).features.find(entry => entry.id === 'F002a').splitFrom, 'F002')
   await world.engine.spawn({ agent: world.parent, features: ['F002a'] })
   assert.equal(world.created.at(-1).cwd, '/wt/G1/app')
@@ -2647,13 +2647,14 @@ await checkAsync('K51 review / GitHub #114: a worktree group whose worker still 
   const queued = await world.engine.spawn({ agent: world.parent, features: ['F003'] })
   assert.equal(queued.queued, true, JSON.stringify(queued))
   assert.equal(queued.position, 1)
-  assert.match(queued.message, /worktree of group G1 is in use by worker session-child/)
+  assert.match(queued.message, /group G1 is worked by one session at a time, and worker session-child is still at work in it/)
   assert.equal(world.engine.slotWaiters.size, 0, 'it waits for no session place')
   assert.equal(world.local.readAudit(world.chain.chainId, 200).filter(record => record.kind === 'delegation.queued').at(-1).detail.worktree, 'G1')
   await world.engine.drainDelegations(world.chain.chainId)
   assert.equal(world.created.length, opened, 'not while the worker is at work')
   world.engine.checkpoint({ agent: world.child, features: [{ id: 'F002', passes: true, evidence: 'node two.mjs -> exit 0, 3 checks' }] })
-  await world.engine.drainDelegations(world.chain.chainId)
+  // GitHub #126: the pass itself makes it look at the line; no timer is waited for.
+  for (let i = 0; i < 200 && world.local.readChain(world.chain.chainId).delegationQueue !== undefined; i += 1) await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(world.created.at(-1).cwd, '/wt/G1')
   for (const handle of world.engine.delegationTimers.values()) clearTimeout(handle)
   world.engine.delegationTimers.clear()
@@ -8431,7 +8432,7 @@ await checkAsync('K33: a new command for a feature that has one waits as a propo
     assert.equal(asked.ok, true, JSON.stringify(asked))
     assert.deepEqual(asked.verifyProposed, ['F001'])
     assert.equal(world.feature('F001').verify, FLAG_CMD, 'not written')
-    assert.equal(world.feature('F001').notes, 'the old command reads a flag file', 'the rest of the patch is')
+    assert.match(world.feature('F001').notes, /^\[head [^\]]+\] the old command reads a flag file$/, 'the rest of the patch is')
     const detail = world.remote.chainDetail(world.chain.chainId)
     assert.deepEqual(detail.verifyProposals.map(entry => [entry.id, entry.command, entry.previous]), [['F001', better, FLAG_CMD]])
     assert.equal(world.engine.status().find(chain => chain.chainId === world.chain.chainId).verifyProposalsPending, 1)
