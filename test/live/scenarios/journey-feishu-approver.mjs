@@ -11,8 +11,8 @@ import { createRequire } from 'node:module'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBrowser, loginUrl } from '../browser.mjs'
-import { auditLines, chainOf, featuresOf, firstText, lastText } from '../lib.mjs'
-import { cardWith, openInbox, openRelay, rpText, sendChat } from '../journey-kit.mjs'
+import { auditLines, chainOf, featuresOf, lastText } from '../lib.mjs'
+import { cardWith, openInbox, openRelay, roleOf, rpText, sendChat } from '../journey-kit.mjs'
 
 export const sources = []
 export const browser = true
@@ -53,7 +53,7 @@ async function fakeFeishu(kit) {
     })
   })
   await new Promise(done => server.listen(0, '127.0.0.1', done))
-  kit.ctx.effect(() => () => server.close(), 'fake feishu')
+  // Not on kit.ctx: saving the Feishu settings reloads the plugin and disposes that context; the scenario closes it.
   const base = `http://127.0.0.1:${server.address().port}`
   const plugin = join(kit.run, 'home', 'profiles', 'web', 'node_modules', 'dsh-longtask-relay', 'index.js')
   const lark = createRequire(plugin)('@larksuiteoapi/node-sdk')
@@ -84,6 +84,7 @@ async function fakeFeishu(kit) {
       return handler({ operator: { open_id: APPROVER }, context: { open_message_id: found.id }, action: { value: button.behaviors[0].value, form_value: reason === '' ? {} : { reason } } })
     },
     connected: () => handler !== undefined,
+    close: () => server.close(),
   }
   return fake
 }
@@ -95,10 +96,13 @@ export default async function scenario(kit) {
   const chain = () => (state.chainId === undefined ? undefined : chainOf(kit, state.chainId))
   const features = () => featuresOf(kit, state.chainId)?.features ?? []
   const audit = () => (state.chainId === undefined ? [] : auditLines(kit, state.chainId, 500))
-  const answered = body => /"ok":\s*true/.test(lastText(kit, body)) && /tool_result/.test(lastText(kit, body))
-  const isFeatureReview = body => /<relay_feature_review>/.test(firstText(kit, body))
-  const isFinalReview = body => /<relay_review>/.test(firstText(kit, body)) && !isFeatureReview(body)
-  const isWorker = body => /<relay_delegation>/.test(JSON.stringify(body.messages.slice(0, 6)))
+  // A reviewer gives its verdict once: after any tool result it ends the turn (a refusal is logged, not retried forever).
+  const answered = body => {
+    const last = lastText(kit, body)
+    if (!/tool_result/.test(last)) return false
+    if (!/"ok":\s*true/.test(last)) log('review refused', last.replace(/\s+/g, ' ').slice(0, 400))
+    return true
+  }
   const sinceStep = body => body.messages.slice(body.messages.findLastIndex(message => message.role === 'assistant') + 1).map(message => kit.textOf(message.content)).join('\n')
   const pendingWeb = () => (kit.ctx.get('typertGateway')?.getPendingRemoteEvents?.() ?? []).filter(event => event.event === 'approval/request')
   const done = { text: 'done for this turn' }
@@ -106,18 +110,20 @@ export default async function scenario(kit) {
   const pass = (id, coverage) => ({ tool: 'relay_checkpoint', input: { features: [{ id, passes: true, evidence: `ran node check.js for ${id}: exit 0`, coverage, ...(coverage === 'full' ? {} : { rest: { what: 'the Linux run', kind: 'deferred', ref: 'issue #1' } }) }], note: `${id} done` } })
 
   model.fallback = async (body, record) => {
-    if (isFeatureReview(body)) {
+    // The chain id is known from the index as soon as relay_start ran: settle it before the role is read from the record.
+    if (state.chainId === undefined && state.head !== undefined) state.chainId = kit.engine.chainIndex.entries()[0]?.chainId
+    const { role, feature: id } = state.chainId === undefined ? { role: 'none' } : await roleOf(kit, chain, record.session)
+    if (role === 'feature-review') {
       if (answered(body)) return done
-      const id = /\b(F\d{3})\b/.exec(firstText(kit, body))?.[1]
       // F002's review is held until the person has pressed 全部接受 on the card that lists F001 only.
       if (id === 'F002') await waitFor(() => !state.holdF002Review, 'F002 review released', 300000)
       return { tool: 'relay_review', input: { verdicts: [{ id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session', setup: { data: 'real', peer: 'real' } }], summary: 'matches' } }
     }
-    if (isFinalReview(body)) {
+    if (role === 'final-review') {
       if (answered(body)) return done
       return { tool: 'relay_review', input: { verdicts: features().map(item => ({ id: item.id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session' })), requirementsCheck: 'PLAN.md: the three demo features map to the feature list', summary: 'the delivery matches the plan' } }
     }
-    if (isWorker(body)) {
+    if (role === 'worker') {
       state.worker = record.session
       switch (state.workerStage) {
         case 0: state.workerStage = 1; return pwsh('A')
@@ -127,7 +133,6 @@ export default async function scenario(kit) {
       }
     }
     const text = JSON.stringify(body.messages)
-    if (state.chainId === undefined && state.head !== undefined) state.chainId = kit.engine.chainIndex.entries()[0]?.chainId
     if (state.chainId === undefined) {
       if (text.includes(SENTENCE) && state.head === undefined) {
         state.head = record.session
@@ -135,7 +140,7 @@ export default async function scenario(kit) {
       }
       return done
     }
-    if (record.session !== state.head) return done
+    if (role !== 'head') return done
     const now = chain()
     if (now === undefined) return done
     if (/"ok":\s*false/.test(lastText(kit, body))) log('refused', lastText(kit, body).replace(/\s+/g, ' ').slice(0, 400))
@@ -160,18 +165,26 @@ export default async function scenario(kit) {
     const list = features()
     const byId = id => list.find(item => item.id === id)
     if (state.workerStage < 3) return WAIT
-    if (byId('F001')?.passes !== true) return pass('F001', 'partial')
-    if (byId('F002')?.passes !== true) return pass('F002', 'partial')
+    // smoke, not partial: a feature review that finds a match accepts partial coverage itself; smoke stays the person's.
+    if (byId('F001')?.passes !== true) return pass('F001', 'smoke')
+    if (byId('F002')?.passes !== true) return pass('F002', 'smoke')
     if (list.some(item => item.passes !== true)) return WAIT
     if (list.some(item => item.coverage !== 'full' && item.acceptedBy == null)) return WAIT
     if (now.sessions.some(session => typeof session.featureReview === 'string' && session.retiredAt == null)) return WAIT
+    // As a model reading its tool results would: the head finishes once every feature's review has said match (a finish
+    // before that skips the review not opened yet).
+    const reviewed = audit().filter(line => line.startsWith('feature-review.passed ')).map(line => /"id":"([^"]+)"/.exec(line)?.[1])
+    if (now.review?.outcome === undefined && !list.every(item => reviewed.includes(item.id))) return WAIT
     if (!state.blockedGoal) {
       // A condition that lasts across rounds: the model marks its goal blocked (DSH's own goal tool).
+      // DSH takes action=blocked only in a goal round (or a person's turn): a turn the plugin's message woke is not one.
       const goal = kit.goal(kit.ctx.agents.get(state.head))
-      if (goal?.id === undefined) return WAIT
+      if (goal?.id === undefined || !sinceStep(body).includes('<goal_round>')) return WAIT
       state.blockedGoal = true
       return { tool: 'update_goal', input: { goal_id: goal.id, revision: goal.revision, action: 'blocked', blocked_reason: 'the demo service the final check needs is down' } }
     }
+    // Blocked until the person resumes the goal: the turn that marked it ends here.
+    if (!state.resumePressed) return done
     if (now.blocker != null) return WAIT
     state.resumedSeen = true
     if (now.review?.outcome === 'rejected') {
@@ -282,6 +295,7 @@ export default async function scenario(kit) {
     const goalCard = await waitFor(() => feishu.find('', '恢复目标并继续'), 'the resume-goal card', 90000)
     check(goalCard !== undefined, 'the blocked goal brings a card with 「恢复目标并继续」', { blocker: chain()?.blocker, goal: kit.goal(kit.ctx.agents.get(state.head)) })
     if (goalCard === undefined) return
+    state.resumePressed = true
     log('press resume-goal', await feishu.press(goalCard, '恢复目标并继续'))
     check(await waitFor(() => chain()?.blocker == null && kit.goal(kit.ctx.agents.get(state.head))?.phase !== 'blocked', 'goal resumed', 20000) === true, 'the press resumed the goal and cleared the blocker', { blocker: chain()?.blocker, goal: kit.goal(kit.ctx.agents.get(state.head))?.phase })
     check(await waitFor(() => state.resumedSeen, 'the head goes on', 60000) === true, 'the chain really went on (the head took its next step)')
@@ -300,11 +314,14 @@ export default async function scenario(kit) {
     log('press accept', await feishu.press(secondAccept, '验收通过'))
     check(await waitFor(() => chain()?.status === 'done', 'done', 15000) === true, 'accepting on the card finished the chain', chain()?.review)
     const settled = await waitFor(() => { const entry = feishu.cards.get(secondAccept.id); const card = feishu.now(entry); return card.header?.template !== 'orange' && card }, 'the card settled', 15000)
-    check(settled !== undefined && /完成|通过/.test(JSON.stringify(settled)), 'the card shows the chain done', settled && JSON.stringify(settled).slice(0, 300))
+    // The settled card ends with the outcome line (lib/feishu.js settledCard): 「已验收」 for an accepted delivery.
+    const outcome = settled ? JSON.stringify(settled.body?.elements?.at(-1) ?? null) : undefined
+    check(settled !== undefined && settled.header?.template === 'green' && /已验收/.test(outcome), 'the card shows the chain done', outcome)
     check(feishu.find('', '') === undefined || ![...feishu.cards.values()].some(entry => feishu.now(entry).header?.template === 'orange' && JSON.stringify(feishu.now(entry)).includes(state.chainId.slice(0, 8))), 'no open card of this chain is left on Feishu')
     await page.goto(url)
     await openRelay(kit, page)
-    await page.evaluate(`[...document.querySelectorAll('button, a, [role=button]')].find(node => (node.innerText ?? '').trim() === '已结束')?.click()`)
+    // The 「已结束」 toggle carries its count beside the label; it opens the finished chains in the rail.
+    await page.waitFor(`(() => { const toggle = document.querySelector('.rp-ended-toggle'); if (!toggle) return null; if (!toggle.classList.contains('rp-open')) toggle.click(); return true })()`, 20000)
     const row = await page.waitFor(`(() => { const row = [...document.querySelectorAll('button, a, [role=button]')].find(node => (node.innerText ?? '').includes('give demo three small features')); if (!row) return null; row.click(); return true })()`, 20000)
     const doneOnWeb = await page.waitFor(`document.querySelector('.rp-page')?.innerText.includes('已完成验收') || null`, 20000)
     check(row === true && doneOnWeb === true, 'the web panel shows the chain done', await rpText(page))
@@ -318,23 +335,24 @@ export default async function scenario(kit) {
   } finally {
     await shot('journey-feishu-approver-end')
     await close()
+    feishu.close()
   }
 }
 
 /** Open the worker's session in the web app and press 允许 on DSH's own approval card there. */
 async function allowOnWeb(kit, page, url, sessionId) {
-  // Through the panel: the chain page's session list opens the worker's session in the app.
+  // Through the panel: the approval card in the to-dos has 「去会话」, which opens the worker's session in the app.
   await page.goto(url)
   await openRelay(kit, page)
-  await page.waitFor(`(() => { const row = [...document.querySelectorAll('button, a, [role=button]')].find(node => (node.innerText ?? '').trim().startsWith('give demo three small features')); if (!row) return null; row.click(); return true })()`, 15000)
+  await openInbox(page)
   const opened = await page.waitFor(`(() => {
-    const open = document.querySelector('.rp-session-open[title="${sessionId}"]')
-    if (open) { open.click(); return true }
-    const tab = [...document.querySelectorAll('.rp-page button, .rp-page [role=tab]')].find(node => /^会话/.test((node.innerText ?? '').trim()))
-    tab?.click()
-    return null
+    const card = [...document.querySelectorAll('article.rp-card')].find(node => node.innerText.includes('等待审批') && node.innerText.includes('pwsh'))
+    const go = card && [...card.querySelectorAll('button')].find(node => node.innerText.trim() === '去会话')
+    if (!go) return null
+    go.click()
+    return true
   })()`, 20000)
-  if (opened !== true) return `no open button for ${sessionId}: ${await rpText(page)}`
+  if (opened !== true) return `no 去会话 on an approval card for ${sessionId}: ${await rpText(page)}`
   const pressed = await page.waitFor(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => /^允许/.test(node.innerText.trim()))
     if (!button) return null
