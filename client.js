@@ -5814,6 +5814,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Last config payload, so the plugin page does not flash its form. */
         const configCache = { value: null, editable: false, revision: null }
 
+        /** P64: what the page read back, with the keys the person edited since `shown` was drawn kept over it. */
+        function keepEdits(edited, shown, next) {
+          if (edited === null || shown === null) return next
+          const keys = Object.keys(edited).filter(key => JSON.stringify(edited[key]) !== JSON.stringify(shown[key]))
+          return keys.length === 0 ? next : { ...next, ...Object.fromEntries(keys.map(key => [key, edited[key]])) }
+        }
+
         /** The context window split by the two ratios being edited. */
         function ZoneBar({ wrapup, handoff }) {
           const low = Math.max(0, Math.min(1, wrapup))
@@ -5842,16 +5849,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [busy, setBusy] = useState(false)
           const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
 
-          const load = useCallback(async () => {
+          const load = useCallback(async (keep = false) => {
             try {
               const value = await call('relay/getConfig')
               const next = value?.config ?? {}
+              const shown = configCache.value
               configCache.value = next
               configCache.editable = value?.editable === true
               configCache.revision = typeof value?.revision === 'string' ? value.revision : null
               if (typeof next.wrapupRatio === 'number') thresholds.wrapup = next.wrapupRatio
               if (typeof next.handoffRatio === 'number') thresholds.handoff = next.handoffRatio
-              setConfig(next)
+              setConfig(previous => (keep ? keepEdits(previous, shown, next) : next))
               setEditable(configCache.editable)
               setError(null)
             } catch (failure) {
@@ -5861,7 +5869,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
           }, [])
 
-          useEffect(() => { void load() }, [load])
+          useEffect(() => { void load(true) }, [load])
 
           if (view !== 'page') return null
 
@@ -9173,16 +9181,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [status, setStatus] = useState(null)
           const [loading, setLoading] = useState(() => configCache.value === null)
           const [busy, setBusy] = useState(false)
-          const load = useCallback(async () => {
+          const load = useCallback(async (keep = false) => {
             try {
               const value = await call('relay/getConfig')
               const next = value?.config ?? {}
+              const shown = configCache.value
               configCache.value = next
               configCache.editable = value?.editable === true
               configCache.revision = typeof value?.revision === 'string' ? value.revision : null
               if (typeof next.wrapupRatio === 'number') thresholds.wrapup = next.wrapupRatio
               if (typeof next.handoffRatio === 'number') thresholds.handoff = next.handoffRatio
-              setConfig(next)
+              setConfig(previous => (keep ? keepEdits(previous, shown, next) : next))
               setEditable(configCache.editable)
               setError(null)
             } catch (failure) {
@@ -9191,7 +9200,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               setLoading(false)
             }
           }, [])
-          useEffect(() => { void load() }, [load])
+          useEffect(() => { void load(true) }, [load])
           if (loading && config === null) return h('div', { className: 'rp-card', style: { marginTop: '14px', padding: '18px' } }, h('div', { className: 'rp-hint' }, t('loading')))
           if (error !== null) return h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, `${t('failed')}: ${error}`), rpLink(t('refresh'), () => { void load() }))
           if (config === null) return null

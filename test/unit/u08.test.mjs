@@ -344,3 +344,36 @@ test('X11 对话框 aria-modal，打开时焦点进去、关闭后回到原处',
     assert.deepEqual(focusLog, ['modal field', 'opener'], 'the focus came back to where it was')
   }
 })
+
+test('P64 设置页先用缓存画表单、取回配置前用户改过的值不被冲掉，保存键仍可点；没改过的项取新值', async () => {
+  const react = fakeReact()
+  let answer = { config: { stallMinutes: 10, wrapupRatio: 0.6, handoffRatio: 0.8 }, editable: true, revision: 'r1' }
+  const held = []
+  let hold = false
+  const rpc = (endpoint) => {
+    if (endpoint === 'relay/getConfig') {
+      const value = answer
+      return hold ? new Promise(resolve => held.push(() => resolve({ ok: true, value }))) : Promise.resolve({ ok: true, value })
+    }
+    return Promise.resolve({ ok: true, value: { ok: true } })
+  }
+  const { RpSettingsForm } = loadClient(['RpSettingsForm'], { rpc, react, lookup: () => undefined })
+  // The first visit fills the page's cache.
+  const first = props => RpSettingsForm(props)
+  await react.settle(first, { ctx: {} })
+  // The second visit draws from the cache at once; its read is slow, and the person edits meanwhile.
+  hold = true
+  answer = { config: { stallMinutes: 10, wrapupRatio: 0.65, handoffRatio: 0.8 }, editable: true, revision: 'r2' }
+  const second = props => RpSettingsForm(props)
+  let tree = await react.settle(second, { ctx: {} })
+  const field = () => nodesOf(tree).find(node => node.props?.id === 'rp-set-field-stallMinutes')
+  assert.equal(field().props.value, 10)
+  field().props.onChange({ target: { value: '20' } })
+  tree = await react.settle(second, { ctx: {} })
+  assert.equal(buttons(tree, '保存')[0]?.props.disabled, false, 'the save button is enabled after the change')
+  for (const go of held.splice(0)) go()
+  tree = await react.settle(second, { ctx: {} })
+  assert.equal(field().props.value, 20, 'the edit outlives the read')
+  assert.equal(nodesOf(tree).find(node => node.props?.id === 'rp-set-field-wrapupRatio')?.props.value, 0.65, 'a value not edited takes what came back')
+  assert.equal(buttons(tree, '保存')[0]?.props.disabled, false, 'still savable')
+})
