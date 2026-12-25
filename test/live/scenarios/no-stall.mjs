@@ -1,7 +1,10 @@
 // Review of 1.15.0, H16: the git around verify runs does not hold the host. The head reports 12 features passed in one
 // checkpoint, then asks for the finish twice: the first final run runs every command and fails on F001 (a flag outside
 // the workspace), the second (F001 passed again, nothing else changed) carries the other passes over. The host's event
-// loop is measured from inside the host around each of the three: never held longer than 500 ms at once.
+// loop is measured from inside the host around each of the three: never held longer than 500 ms at once by the plugin.
+// The host's own subprocess service holds the loop inside its synchronous child_process.spawn (dsh-subprocess-local
+// launchWindowsJob: 400-620 ms a call on some Windows machines, a few ms on others); the plugin must run its commands
+// through it, so that time is taken out of the judged figure (decided by a human, 2026-12-25) and only logged.
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -33,21 +36,39 @@ export default async (kit) => {
   // Real runs of verify commands, as the engine starts them.
   const ran = []
   const realRun = engine.runCommand
-  engine.runCommand = (command, options) => { ran.push(command); return realRun.call(engine, command, options) }
+  // The host's spawn, timed: its synchronous part is the host's, not the plugin's.
+  const spawns = []
+  const timed = (service) => (typeof service?.spawn !== 'function' ? service : {
+    spawn: (...args) => {
+      const from = performance.now()
+      try { return service.spawn(...args) } finally { spawns.push({ from, to: performance.now() }) }
+    },
+  })
+  engine.runCommand = (command, options) => { ran.push(command); return realRun.call(engine, command, { ...options, subprocess: timed(engine.ctx.get('subprocess')) }) }
 
   // The host's event loop, per step: a step starts when the model's answer asks for the tool and ends when the next
   // request (carrying the tool's result) comes in.
   const delay = monitorEventLoopDelay({ resolution: 10 })
   delay.enable()
+  // Each time the loop was held, from a 10 ms timer: the plugin's share is the hold less the host's spawns inside it.
+  const holds = []
+  let tick = performance.now()
+  const ticker = setInterval(() => {
+    const now = performance.now()
+    if (now - tick > 30) holds.push({ from: tick, to: now })
+    tick = now
+  }, 10)
+  const pluginMax = (since) => Math.round(Math.max(0, ...holds.filter(hold => hold.to >= since).map(hold => (hold.to - hold.from - 10)
+    - spawns.reduce((sum, spawn) => sum + Math.max(0, Math.min(hold.to, spawn.to) - Math.max(hold.from, spawn.from)), 0))))
   const segments = []
   let segment = null
   const end = () => {
     if (segment === null) return
-    segments.push({ ...segment, maxMs: Math.round(delay.max / 1e6), runs: ran.length - segment.ranBefore, ms: Date.now() - segment.at })
+    segments.push({ ...segment, maxMs: Math.round(delay.max / 1e6), pluginMaxMs: pluginMax(segment.since), hostSpawnMaxMs: Math.round(Math.max(0, ...spawns.filter(spawn => spawn.from >= segment.since).map(spawn => spawn.to - spawn.from))), runs: ran.length - segment.ranBefore, ms: Date.now() - segment.at })
     log('step', JSON.stringify(segments.at(-1)))
     segment = null
   }
-  const begin = (label) => { delay.reset(); segment = { label, at: Date.now(), ranBefore: ran.length } }
+  const begin = (label) => { delay.reset(); segment = { label, at: Date.now(), since: performance.now(), ranBefore: ran.length } }
 
   let chainId
   playChain(kit, () => ({ chainId }))
@@ -89,9 +110,12 @@ export default async (kit) => {
   check(step('finish-real')?.runs >= 12, 'the first finish ran every command for real', step('finish-real'))
   check(step('finish-carried') !== undefined && step('finish-carried').runs < 12, 'the second finish carried passes over instead of running every command', step('finish-carried'))
   check(chainOf(kit, chainId)?.status !== 'active' || featuresOf(kit, chainId)?.features.every(item => item.passes === true), 'every feature passes at the end', featuresOf(kit, chainId)?.features.map(item => [item.id, item.passes]))
+  check(spawns.length >= 24, 'the commands ran through the host\'s subprocess service, timed', spawns.length)
   for (const label of ['checkpoint-12', 'finish-real', 'finish-carried']) {
     const found = step(label)
-    check(found !== undefined && found.maxMs <= STALL_LIMIT_MS, `${label}: the host's event loop was never held more than ${STALL_LIMIT_MS} ms at once`, found)
+    check(found !== undefined && found.pluginMaxMs <= STALL_LIMIT_MS, `${label}: the plugin never held the host's event loop more than ${STALL_LIMIT_MS} ms at once (the host's own spawn taken out)`, found)
+    if (found !== undefined && found.maxMs > STALL_LIMIT_MS) log('note', `${label}: the loop was held ${found.maxMs} ms in all; the host's longest spawn ${found.hostSpawnMaxMs} ms`)
   }
+  clearInterval(ticker)
   delay.disable()
 }
