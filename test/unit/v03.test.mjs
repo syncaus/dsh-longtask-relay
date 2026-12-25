@@ -398,3 +398,18 @@ test('L09 (V03c): on the Windows default path (the host\'s PowerShell) a detache
     try { process.kill(pid) } catch { /* gone */ }
   }
 })
+
+test('P65: a stop that comes while the run asks git for HEAD (before its process starts) is not lost; without a stop the command runs through', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-v03-p65-'))
+  const command = `"${nodePath}" -e "process.exit(0)"`
+  const stop = new AbortController()
+  const pending = verify.runVerifyCommand(command, { cwd: dir, timeoutMs: 30_000, signal: stop.signal })
+  // runVerifyCommand is now waiting on gitHeadAsync: the early signal check is behind it, the spawn is ahead.
+  stop.abort()
+  const stopped = await pending
+  assert.equal(stopped.stopped, true, JSON.stringify(stopped))
+  assert.equal(stopped.exitCode, null, 'a stopped run is no verdict, not a pass')
+  const ran = await verify.runVerifyCommand(command, { cwd: dir, timeoutMs: 30_000, signal: new AbortController().signal })
+  assert.equal(ran.exitCode, 0, ran.outputTail)
+  assert.equal(ran.stopped, undefined)
+})
