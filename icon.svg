@@ -1,9 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Long-task relay">
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="#eef3ff"/>
-  <circle cx="17" cy="45" r="7" fill="#2f6fed"/>
-  <circle cx="47" cy="19" r="7" fill="#7aa2f7"/>
-  <path d="M22 41 C32 34, 34 28, 42 23" fill="none" stroke="#2f6fed" stroke-width="3" stroke-linecap="round"/>
-  <path d="M37 22.5 L42.5 22.8 L42.9 28.3" fill="none" stroke="#2f6fed" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="27" y="30" width="14" height="17" rx="2.5" fill="#ffffff" stroke="#2f6fed" stroke-width="2.2"/>
-  <path d="M31 35.5 H37 M31 39 H36 M31 42.5 H35" stroke="#7aa2f7" stroke-width="1.8" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none" role="img" aria-label="Long-task relay">
+  <defs>
+    <linearGradient id="rpRelayFrom" x1="11" y1="21" x2="11" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="rpRelayTo" x1="25" y1="5" x2="25" y2="15" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="rpRelayLink" x1="11" y1="21" x2="20" y2="10" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B82F6"/>
+      <stop offset=".5" stop-color="#3B82F6"/>
+      <stop offset="1" stop-color="#18BDEC"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(18 18) scale(0.8) translate(-18 -18)">
+    <rect x="6" y="21" width="10" height="10" rx="3" fill="url(#rpRelayFrom)"/>
+    <rect x="20" y="5" width="10" height="10" rx="3" fill="url(#rpRelayTo)"/>
+    <path d="M11 21V17.2C11 13.2 13.4 10 17.4 10H18.4" stroke="url(#rpRelayLink)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M14.4 6.3 22.2 10 14.4 13.7Z" fill="url(#rpRelayTo)" stroke="url(#rpRelayTo)" stroke-width="2" stroke-linejoin="round"/>
+  </g>
 </svg>
