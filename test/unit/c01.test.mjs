@@ -4,7 +4,7 @@
 // reported as failed.
 import { git, gitWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
@@ -16,9 +16,9 @@ const COMMAND = `node ${SCRIPT}`
 const IDS = ['F1', 'F2', 'F3']
 
 /** Three features, one per worktree group, all judged by the one command over one script. */
-function threeGroups({ approve = true, extra = [] } = {}) {
+function threeGroups({ approve = true, extra = [], files = {} } = {}) {
   const world = gitWorld({
-    files: { [SCRIPT]: 'process.exit(0)\n', 'src/a.js': 'a\n' },
+    files: { [SCRIPT]: 'process.exit(0)\n', 'src/a.js': 'a\n', ...files },
     document: { features: [...IDS.map(id => ({ id, title: id, verify: COMMAND, files: [`src/${id}`] })), ...extra] },
     config: { requireCommandApproval: true, requireHumanAcceptedCoverage: false },
   })
@@ -277,4 +277,28 @@ test('P51 notices: the feature review notices send disagreement through relay_ch
   }
   assert.match(failed, /relay_checkpoint \(decisions/)
   assert.match(disputed, /note of a relay_checkpoint/)
+})
+
+test('P52 host commit: tracked files under dist/ and coverage/ that changed or went away are committed; untracked build output, secrets and the like stay', async () => {
+  const { world, results, open } = threeGroups({ files: { 'dist/app.js': 'built 1\n', 'coverage/old.txt': 'old\n' } })
+  await world.engine.verifyIdle(world.chainId)
+  open()
+  const tree = results[0].worktree
+  write(tree.path, 'src/F1/a.js', 'one\n')
+  write(tree.path, 'dist/app.js', 'built 2\n')
+  rmSync(join(tree.path, 'coverage/old.txt'))
+  write(tree.path, 'dist/new.js', 'fresh build\n')
+  write(tree.path, '.env', 'SECRET=1\n')
+  const passed = await world.call('relay_checkpoint', { features: [{ id: 'F1', passes: true, evidence: 'node test/check.mjs exit 0' }] })
+  assert.equal(passed.ok, true, JSON.stringify(passed))
+  const [commit] = passed.groupCommits ?? []
+  assert.deepEqual([commit?.files, commit?.left], [['coverage/old.txt', 'dist/app.js', 'src/F1/a.js'], ['.env', 'dist/new.js']], JSON.stringify(passed.groupCommits))
+  assert.equal(git(world.root, 'show', `${tree.branch}:dist/app.js`), 'built 2\n', 'the tracked build file is on the group branch')
+  assert.equal(git(world.root, 'ls-tree', '--name-only', tree.branch, 'coverage/'), '', 'the deletion is committed')
+  assert.equal(git(tree.path, 'status', '--porcelain', '--untracked-files=no'), '', 'nothing tracked is left dirty')
+  git(tree.path, 'clean', '-fdq')
+  const merged = await world.engine.mergeGroup({ chainId: world.chainId, groupId: 'G1', upkeep: false })
+  assert.equal(merged.merged, true, JSON.stringify(merged))
+  assert.equal(git(world.root, 'show', 'HEAD:dist/app.js'), 'built 2\n')
+  world.engine.clearChainTimers(world.local.readChain(world.chainId))
 })
