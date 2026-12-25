@@ -170,6 +170,47 @@ test('H07: an output cut at max-tokens: the goal goes on at once', async (t) => 
   assert.equal(world.chain().blocker ?? null, null)
 })
 
+/** A turn that is no goal round (a notice's, a person's), run to its normal end. */
+async function plainTurn(world, text, id = 's1') {
+  const drive = world.host.drive(id)
+  drive.agent.followup({ role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+  await settle(3)
+  assert.notEqual(drive.agent.status, 'idle', 'the turn started')
+  drive.step({ text: 'read it' })
+  await drive.endTurn()
+  await settle(3)
+}
+
+test('H07: an output cut followed at once by a turn of its own (a queued notice): the goal still goes on', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  // The notice waited behind the cut turn, so its turn is over before the plugin looks at the idle head.
+  const evaluate = world.engine.evaluate
+  world.engine.evaluate = async () => {}
+  await failedRound(world, { kind: 'max-tokens' })
+  await plainTurn(world, 'a notice')
+  world.engine.evaluate = evaluate
+  assert.equal(goalOf(world).activation, 'disarmed', 'the driver left the goal stopped')
+  await look(world)
+  assert.equal(goalOf(world).activation, 'armed', 'the goal goes on')
+  assert.equal(audit(world, 'goal.resumed').at(-1)?.detail?.why, 'max-tokens')
+})
+
+test('H07: a person speaks during the backoff of a model error and is answered: the goal goes on after that turn', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  await failedRound(world, serverError)
+  await look(world)
+  assert.equal(goalOf(world).activation, 'disarmed', 'waiting for the backoff')
+  await plainTurn(world, 'what is the state?')
+  await look(world)
+  assert.equal(goalOf(world).activation, 'armed', 'the model answers again: no need to wait longer')
+  assert.equal(audit(world, 'goal.resumed').at(-1)?.detail?.why, 'error')
+  assert.equal(world.engine.heldForDriver('s1'), false, 'notices go in again')
+})
+
 test('H07: a worker\'s model error: its goal goes on after the backoff; a credential error gives it a blocker and a to-do', async (t) => {
   const world = await chainWorld()
   t.after(() => world.host.dispose())

@@ -36,7 +36,8 @@ export default async (kit) => {
   check(headCut !== undefined && workerCut !== undefined, 'both turns ended on max-tokens', { head: headCut?.data?.reason, worker: workerCut?.data?.reason })
   check(await waitFor(() => asked('head', headCut?.at ?? 0) > 0, 'the head goes on', 15000), 'the head goes on at once after the cut')
   check(await waitFor(() => asked('worker', workerCut?.at ?? 0) > 0, 'the worker goes on', 15000), 'the worker goes on at once after the cut')
-  check(resumed(agent.id) > 0 && resumed(workerId) > 0, 'the audit says both goals were resumed after max-tokens', auditLines(kit, chainId, 400).filter(line => line.startsWith('goal.')))
+  // A notice queued behind the cut turn runs first; the goal is resumed once that turn is over.
+  check(await waitFor(() => resumed(agent.id) > 0 && resumed(workerId) > 0, 'both goals resumed', 15000), 'the audit says both goals were resumed after max-tokens', auditLines(kit, chainId, 400).filter(line => line.startsWith('goal.')))
   check(chainOf(kit, chainId).blocker == null, 'no blocker', chainOf(kit, chainId).blocker)
   log('done', chainOf(kit, chainId).status)
 }
