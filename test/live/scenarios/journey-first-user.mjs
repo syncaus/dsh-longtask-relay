@@ -31,6 +31,8 @@ export default async function scenario(kit) {
   // The fake model: it plays every role from what the request says and what the chain record shows, as a model would
   // from its tool results.
   model.fallback = async (body, record) => {
+    // The chain id is known from the index as soon as relay_start ran: settle it before the role is read from the record.
+    if (state.chainId === undefined && state.head !== undefined) state.chainId = kit.engine.chainIndex.entries()[0]?.chainId
     const { role, feature } = state.chainId === undefined ? { role: 'none' } : await roleOf(kit, chain, record.session)
     if (role === 'feature-review') {
       if (answered(body)) return done
@@ -42,7 +44,6 @@ export default async function scenario(kit) {
       return { tool: 'relay_review', input: { verdicts: ids.map(id => ({ id, verdict: 'match', evidence: 'check.js:1 exits 0, read in this session' })), requirementsCheck: 'PLAN.md: the two demo features map to the feature list', summary: 'the delivery matches the plan' } }
     }
     const text = JSON.stringify(body.messages)
-    if (state.chainId === undefined && state.head !== undefined) state.chainId = kit.engine.chainIndex.entries()[0]?.chainId
     if (state.chainId === undefined) {
       // The person's first sentence: the model starts a chain.
       if (text.includes(SENTENCE) && state.head === undefined) {
@@ -190,7 +191,8 @@ export default async function scenario(kit) {
     // ---- 5. a reload still shows it -----------------------------------------------------------------------------
     await page.goto(url)
     await openRelay(kit, page)
-    await page.evaluate(`[...document.querySelectorAll('button, a, [role=button]')].find(node => (node.innerText ?? '').trim() === '已结束')?.click()`)
+    // The 「已结束」 toggle carries its count beside the label; it opens the finished chains in the rail.
+    await page.waitFor(`(() => { const toggle = document.querySelector('.rp-ended-toggle'); if (!toggle) return null; if (!toggle.classList.contains('rp-open')) toggle.click(); return true })()`, 20000)
     const row = await page.waitFor(`(() => { const row = [...document.querySelectorAll('button, a, [role=button]')].find(node => (node.innerText ?? '').includes('give demo two small features')); if (!row) return null; row.click(); return true })()`, 20000)
     check(row === true, 'after a reload the finished chain is listed', await rpText(page))
     const kept = await page.waitFor(`document.querySelector('.rp-page')?.innerText.includes('已完成验收') || null`, 20000)
