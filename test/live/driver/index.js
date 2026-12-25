@@ -53,7 +53,8 @@ export function apply(ctx) {
       if (isTitle) step = { text: 'demo title' }
       else {
         const entry = scripts.find(candidate => candidate.steps.length > 0 && candidate.when(body, record))
-        step = entry === undefined ? model.fallback(body, record) : entry.steps.shift()
+        // A fallback may be async (journey scenarios wait for a session's role): its answer, not the promise, is the step.
+        step = entry === undefined ? await model.fallback(body, record) : entry.steps.shift()
         if (typeof step === 'function') step = await step(body, record)
         step ??= { text: 'ok' }
       }
