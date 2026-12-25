@@ -39,6 +39,9 @@ export const checkFile = file => `node -e "process.exit(require('fs').readFileSy
 export function gitWorld({ files = {}, document = {}, config: overrides = {}, subdir = '', before } = {}) {
   const root = tmp('relay-ws-')
   git(root, 'init', '-q', '-b', 'main')
+  // The plugin's own merges take the repository's identity; a CI machine has no global one.
+  git(root, 'config', 'user.name', 't')
+  git(root, 'config', 'user.email', 't@t')
   git(root, 'config', 'core.autocrlf', 'false')
   for (const [path, text] of Object.entries(files)) write(root, path, text)
   write(root, '.gitignore', files['.gitignore'] ?? '.relay/\n')

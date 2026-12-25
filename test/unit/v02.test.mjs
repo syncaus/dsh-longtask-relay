@@ -4,7 +4,7 @@
 // path, size and time while a change to one is still seen.
 import { git, gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
-import { rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
@@ -128,6 +128,20 @@ test('H16: one run of many commands hashes the workspace once, and again only af
   assert.ok([...cached.result.values()].every(run => run.reused === true))
   assert.equal(cached.async, once.async, `git for 12 cached passes: ${cached.async}, one hash: ${once.async}`)
   assert.equal(real.sync + cached.sync, 0, 'no synchronous git')
+})
+
+test('H16: in a workspace opened through a link, what the chain writes to its own directory leaves the fingerprint alone', async () => {
+  const { world } = await features(1)
+  const cwd = join(tmp('relay-link-'), 'ws')
+  symlinkSync(world.root, cwd, process.platform === 'win32' ? 'junction' : 'dir')
+  const truth = join(cwd, '.relay')
+  const both = async () => [completeContentFingerprint(cwd, truth), await completeContentFingerprintAsync(cwd, truth)]
+  const before = await both()
+  assert.equal(typeof before[0], 'string')
+  write(world.root, '.relay/written-by-the-chain.txt', 'a record\n')
+  assert.deepEqual(await both(), before, 'the truth directory is not part of the code')
+  write(world.root, 'src/new.js', '1\n')
+  assert.notEqual((await both())[1], before[1], 'a change to the code still is')
 })
 
 test('H16: an ignored file counts by path, size and time; a change to its content is still seen', async () => {

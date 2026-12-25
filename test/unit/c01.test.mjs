@@ -4,7 +4,7 @@
 // reported as failed.
 import { git, gitWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, realpathSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
@@ -24,7 +24,8 @@ function threeGroups({ approve = true, extra = [], files = {} } = {}) {
   })
   world.local.update(world.chainId, (record) => { record.baseCommit = git(world.root, 'rev-parse', 'HEAD').trim() })
   if (approve) world.approveAll()
-  const trees = tmp('relay-c01-trees-')
+  // As the plugin records them (worktreeTarget): the real path, not a short name of the temporary directory (CI's RUNNER~1).
+  const trees = realpathSync.native(tmp('relay-c01-trees-'))
   const groups = IDS.map((id, at) => ({ id: `G${at + 1}`, title: id, features: [id], isolation: 'worktree' }))
   const results = groups.map((group) => {
     const path = join(trees, group.id).split('\\').join('/')

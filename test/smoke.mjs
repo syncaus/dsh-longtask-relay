@@ -12664,6 +12664,9 @@ await checkAsync('0.2.147 #124 2.1: commits made in a submodule of a group\'s wo
   rgit(origin, 'commit', '-q', '-m', 'lib')
   const cwd = mkdtempSync(join(tmpdir(), 'relay-wt-'))
   rgit(cwd, 'init', '-q')
+  // The merge takes the repository's identity; a CI machine has no global one.
+  rgit(cwd, 'config', 'user.name', 't')
+  rgit(cwd, 'config', 'user.email', 't@t')
   rgit(cwd, 'config', 'core.autocrlf', 'false')
   writeFileSync(join(cwd, '.gitignore'), '.relay/\n')
   rgit(cwd, 'add', '.gitignore')

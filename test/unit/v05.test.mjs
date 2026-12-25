@@ -22,6 +22,8 @@ const ran = marker => (existsSync(marker) ? readFileSync(marker, 'utf8').trim().
 function armedRepository(marker) {
   const cwd = tmp('relay-armed-')
   git(cwd, 'init', '-q', '-b', 'main')
+  git(cwd, 'config', 'user.name', 't')
+  git(cwd, 'config', 'user.email', 't@t')
   git(cwd, 'config', 'core.autocrlf', 'false')
   write(cwd, 'src/a.js', '1\n')
   write(cwd, '.gitignore', '.relay/\n')
