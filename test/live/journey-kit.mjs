@@ -35,6 +35,13 @@ export async function openRelay(kit, page) {
 }
 
 /** The panel's inbox (待办) view. */
+/** The settings page with every group opened: it draws the common fields only, the others behind 「更多选项」. */
+export async function openSettings(page) {
+  await page.evaluate(`[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '设置')?.click()`)
+  await page.waitFor(`document.querySelector('.rp-settings-form .rp-sg-more') ? true : null`, 15000)
+  await page.evaluate(`document.querySelectorAll('.rp-sg-more[aria-expanded="false"]').forEach(node => node.click())`)
+}
+
 export async function openInbox(page) {
   await page.evaluate(`[...document.querySelectorAll('.rp-rail button, .rp-rail a')].find(node => /待办|收件/.test(node.innerText ?? ''))?.click()`)
 }

@@ -53,7 +53,9 @@ export default async (kit) => {
         ownAsked = true
         return { tool: 'relay_checkpoint', input: { features: [{ id: 'H001', passes: true, evidence: 'node check.js exits 0', coverage: 'full' }] } }
       }
-      if (chain?.status === 'active' && doc?.features.every(item => item.passes === true) && !finishAsked) {
+      // A finish asked for while the check after the merges runs is refused; <relay_finish_ready> says when to ask again.
+      const ready = JSON.stringify(body.messages.at(-1) ?? null).includes('<relay_finish_ready>')
+      if (chain?.status === 'active' && doc?.features.every(item => item.passes === true) && (!finishAsked || ready)) {
         finishAsked = true
         return { tool: 'relay_finish', input: { evidence: 'every feature passes; the journey walks both groups in the workspace' } }
       }

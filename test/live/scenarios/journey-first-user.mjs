@@ -8,7 +8,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBrowser, loginUrl } from '../browser.mjs'
 import { auditLines, chainOf, featuresOf, lastText } from '../lib.mjs'
-import { cardWith, openInbox, openRelay, pressGate, roleOf, rpText, sendChat, typeModal } from '../journey-kit.mjs'
+import { cardWith, openInbox, openRelay, openSettings, pressGate, roleOf, rpText, sendChat, typeModal } from '../journey-kit.mjs'
 
 export const sources = []
 export const browser = true
@@ -144,13 +144,13 @@ export default async function scenario(kit) {
     check(told === true, 'the head got the answer as <relay_blocker_answer>')
 
     const engineBefore = kit.engine
-    await page.evaluate(`[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '设置')?.click()`)
+    await openSettings(page)
     const field = await page.waitFor(`document.querySelector('#rp-set-field-stallMinutes') ? true : null`, 15000)
     check(field === true, 'the settings page shows the stall setting')
     // The page draws the cached settings first and reads them again on opening; a value typed before that read lands is
     // replaced by it (the save button stays off). A person sees the old value back and types it again: so does this.
     const saveReady = await page.waitFor(`(() => {
-      if ([...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存' && !node.disabled)) return true
+      if ([...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存并生效' && !node.disabled)) return true
       const input = document.querySelector('#rp-set-field-stallMinutes')
       if (input && input.value !== '20') {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '20')
@@ -159,7 +159,7 @@ export default async function scenario(kit) {
       return null
     })()`, 10000)
     check(saveReady === true, 'the save button is enabled after the change')
-    await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存').click()`)
+    await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存并生效').click()`)
     const savedNote = await page.waitFor(`document.querySelector('.rp-set-bar [role=status]')?.innerText || null`, 15000)
     check(typeof savedNote === 'string' && savedNote.includes('已保存'), 'the page says the setting was saved', savedNote)
     check(kit.engine === engineBefore && kit.engine.config.stallMinutes === 20, 'the new value applies without a plugin restart', { stallMinutes: kit.engine.config.stallMinutes })

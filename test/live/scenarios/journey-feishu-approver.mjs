@@ -12,7 +12,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { launchBrowser, loginUrl } from '../browser.mjs'
 import { auditLines, chainOf, featuresOf, lastText } from '../lib.mjs'
-import { cardWith, openInbox, openRelay, roleOf, rpText, sendChat } from '../journey-kit.mjs'
+import { cardWith, openInbox, openRelay, openSettings, roleOf, rpText, sendChat } from '../journey-kit.mjs'
 
 export const sources = []
 export const browser = true
@@ -205,9 +205,12 @@ export default async function scenario(kit) {
     await page.goto(url)
     // ---- 1. the Feishu app on the settings page, saved; the test card --------------------------------------------
     await openRelay(kit, page)
-    await page.evaluate(`[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '设置')?.click()`)
+    await openSettings(page)
     check(await page.waitFor(`document.querySelector('#rp-set-field-feishuAppId') ? true : null`, 15000) === true, 'the settings page shows the Feishu fields')
     const engineBefore = kit.engine
+    // A stored secret is never drawn: its field opens on the row's own button.
+    await page.evaluate(`[...document.querySelectorAll('.rp-set-row')].find(node => node.innerText.includes('飞书 App Secret'))?.querySelector('button')?.click()`)
+    await page.waitFor(`document.querySelector('#rp-set-field-feishuAppSecret') ? true : null`, 5000)
     const filled = await page.evaluate(`(() => {
       const set = (key, value) => {
         const input = document.querySelector('#rp-set-field-' + key)
@@ -223,8 +226,8 @@ export default async function scenario(kit) {
       return [set('feishuAppId', 'cli_live_app'), set('feishuAppSecret', 'live_secret'), set('feishuChatId', 'oc_live'), set('feishuApprovers', '${APPROVER}'), set('workerApproval', 'ask')].filter(Boolean)
     })()`)
     check(Array.isArray(filled) && filled.length === 0, 'the Feishu app, its approver and 「工作会话审批 ask」 are filled in', filled)
-    await page.waitFor(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存' && !node.disabled) ? true : null`, 10000)
-    await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存').click()`)
+    await page.waitFor(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存并生效' && !node.disabled) ? true : null`, 10000)
+    await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存并生效').click()`)
     const savedNote = await page.waitFor(`document.querySelector('.rp-set-bar [role=status]')?.innerText || null`, 20000)
     check(typeof savedNote === 'string' && savedNote.includes('已保存'), 'the page says the settings were saved', savedNote)
     const reloaded = await waitFor(() => kit.engine !== engineBefore && kit.engine.config.feishuEnabled === true && kit.engine.config.feishuApprovers === APPROVER && kit.engine.config.workerApproval === 'ask', 'the plugin reloaded with the Feishu app', 30000)
@@ -233,7 +236,7 @@ export default async function scenario(kit) {
     // The page after the plugin reloaded: back to the settings page (a person reopens it) and press the test button.
     await page.goto(url)
     await openRelay(kit, page)
-    await page.evaluate(`[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '设置')?.click()`)
+    await openSettings(page)
     const testButton = await page.waitFor(`(() => { const button = [...document.querySelectorAll('.rp-set-row button')].find(node => node.innerText.trim() === '发送测试卡片'); if (!button) return null; button.click(); return true })()`, 20000)
     check(testButton === true, 'the settings page has 「发送测试卡片」')
     const testResult = await page.waitFor(`(() => { const row = [...document.querySelectorAll('.rp-set-row')].find(node => node.innerText.includes('发送测试卡片')); const note = row?.querySelector('[role=status]'); return note ? { ok: note.className.includes('rp-ok'), text: note.innerText } : null })()`, 20000)
