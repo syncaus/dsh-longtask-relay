@@ -215,11 +215,17 @@ export const phases = [
     check(approvals.length === 1 && Date.parse(approvals[0].at) <= saved.leftAt + 1000, 'the commands were approved once, before the person left; no command asked again', approvals.map(record => ({ at: record.at, actor: record.actor })))
     equal((chain?.launchPlan?.results ?? []).filter(item => item.worktree !== undefined).map(item => item.merge?.status ?? null), ['merged'], 'the worktree group was merged at the finish')
 
-    // The final run ran every command for real.
-    const final = audit.filter(record => record.kind === 'verify.final').at(-1)
-    const runs = final?.detail?.runs ?? []
-    log('final runs', JSON.stringify(runs.map(run => ({ command: run.command?.slice(0, 40), exitCode: run.exitCode, reused: run.reused, durationMs: run.durationMs }))))
-    check(runs.length > 0 && runs.every(run => run.exitCode === 0 && run.reused !== true && run.durationMs > 0), 'the final run ran every command for real and each passed', runs)
+    // The final run ran every command for real on the delivered code: run there, or (#99) the run the merge of the
+    // worktree group made in the workspace moments before, on the same commit with nothing changed since. Never a pass
+    // taken from what a worker reported at its checkpoint (the 1.15.0 "reused, 0 ms").
+    const finalAt = audit.findLastIndex(record => record.kind === 'verify.final')
+    const runs = audit[finalAt]?.detail?.runs ?? []
+    const lastChange = audit.findLastIndex((record, index) => index < finalAt && ['cluster.merged', 'cluster.work-committed', 'feature.passed'].includes(record.kind))
+    const realRun = run => audit.some((record, index) => index > lastChange && index < finalAt && record.kind === 'verify.ran' && (record.detail?.runs ?? []).some(item => item.command === run.command && item.head === run.head && item.exitCode === 0 && item.durationMs > 0 && item.reused !== true))
+    log('final runs', JSON.stringify(runs.map(run => ({ command: run.command?.slice(0, 40), exitCode: run.exitCode, reused: run.reused, durationMs: run.durationMs, head: run.head?.slice(0, 8) }))))
+    check(runs.length > 0 && runs.every(run => run.exitCode === 0 && run.durationMs > 0 && (run.reused !== true || realRun(run))), 'the final run ran every command for real on the delivered code and each passed', runs)
+    const sameCode = head => typeof head === 'string' && git(kit.ws, 'diff', '--name-only', head, '--', 'src', 'check.js', 'package.json') === ''
+    check(runs.every(run => sameCode(run.head)), 'what the final run judged is what was delivered: no code changed since its commit', { runs: runs.map(run => run.head), head: git(kit.ws, 'rev-parse', 'HEAD') })
 
     // The person comes back and accepts.
     equal((await kit.panel('acceptChain', chainId))?.status, 'done', 'the person accepts the delivery')
