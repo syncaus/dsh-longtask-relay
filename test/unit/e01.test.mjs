@@ -102,3 +102,39 @@ test('H01: maybeAutoLaunch whose first write fails resolves, leaves the launch c
   assert.equal(await engine.maybeAutoLaunch(chainId), true, 'the next try launches')
   assert.equal(launched, 1)
 })
+
+test('P60: maybeAutoLaunch whose first claim of the chain fails to write (disk full) resolves with a warning and launches on the next try', async (t) => {
+  const world = await chainWorld({ cluster: true })
+  t.after(() => world.host.dispose())
+  const { engine, store, chainId } = world
+  store.update(chainId, (record) => {
+    record.status = 'planning'
+    record.launchPlan = { groups: [{ id: 'G1', title: 'one', features: ['F001'], isolation: 'shared', reason: 'own file' }], proposedAt: new Date().toISOString() }
+  })
+  engine.launchIssues = () => []
+  let launched = 0
+  engine.launchCluster = async () => { launched += 1; store.update(chainId, (record) => { record.launchPlan.launchedAt = new Date().toISOString(); record.status = 'active' }) }
+  const claim = engine.claims.claim.bind(engine.claims)
+  let failOnce = true
+  engine.claims.claim = (id) => {
+    if (failOnce) { failOnce = false; throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }) }
+    return claim(id)
+  }
+  let result
+  const seen = await uncaught(async () => { void engine.maybeAutoLaunch(chainId).then(value => { result = value }) ; await new Promise(resolve => setTimeout(resolve, 50)) })
+  assert.deepEqual(seen.map(error => error.message), [], 'no unhandled rejection reaches the Host')
+  assert.equal(result, false)
+  assert.equal(launched, 0)
+  assert.equal(world.host.warnings.some(line => /ENOSPC/.test(line)), true, 'the failed claim is warned about')
+  assert.equal(await engine.maybeAutoLaunch(chainId), true, 'the next try launches')
+  assert.equal(launched, 1)
+})
+
+test('P60: a mapping review whose claim of the chain cannot be written returns nothing and warns instead of throwing', async (t) => {
+  const world = await chainWorld({ cluster: true })
+  t.after(() => world.host.dispose())
+  const { engine, chainId } = world
+  engine.claims.claim = () => { throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }) }
+  assert.equal(engine.maybeStartMappingReview(chainId), null)
+  assert.equal(world.host.warnings.some(line => /mapping review: ENOSPC/.test(line)), true)
+})
