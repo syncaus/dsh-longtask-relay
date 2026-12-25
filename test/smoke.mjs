@@ -480,7 +480,7 @@ await checkAsync('K22: a chain held by one operation past the limit is reported 
   assert.equal(warned.filter(message => /held by one operation for 11 minutes/.test(message)).length, 1, JSON.stringify(warned))
   assert.equal(world.local.readAudit(id, 1000).filter(record => record.kind === 'chain.busy-stuck').length, 1)
   await assert.rejects(world.engine.handoffNow?.({ chainId: id }) ?? world.engine.handoff(world.chain, world.oldAgent, 'manual', world.local), error => {
-    assert.match(error.message, /busy with another operation.*held for 11 minutes.*restarting the Host/)
+    assert.match(error.message, /busy with another operation.*held for 11 minutes.*may be stuck.*restart DSH/)
     assert.doesNotMatch(error.message, /already handing off/)
     return true
   })
@@ -3987,10 +3987,11 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   // 4050: #120 4.1 added the size of a feature (9+ acceptance items split, keepWhole) to the schema.
   // 5200 (was 4900; rulings R122, R128): R03's line on fixing features.json after a refused freeze, M28's shell line and
   // H07's added line are each needed guidance and together pass 4900; P24 already cut step 3 to one line.
-  assert.ok(planning.length < 5200, `planning prompt is ${planning.length} chars`)
+  // 5500: claude-longtask-relay #126 and #127, groups worked in batches and mergeOrder.
+  assert.ok(planning.length < 5500, `planning prompt is ${planning.length} chars`)
   // M28: a chain started on Windows plans under the host's PowerShell, whose shell line is the longest.
   const pwshPlanning = renderClusterPlanningPrompt({ truthDir, objective: 'build it', maxSessions: 3, verifyShell: 'pwsh' })
-  assert.ok(pwshPlanning.length < 5200, `pwsh planning prompt is ${pwshPlanning.length} chars`)
+  assert.ok(pwshPlanning.length < 5500, `pwsh planning prompt is ${pwshPlanning.length} chars`)
   assert.match(pwshPlanning, /"verify" runs in PowerShell, as your pwsh tool: try it there\./)
   const notice = renderClusterLaunchedNotice({
     chainId: 'chain-x',
