@@ -399,7 +399,7 @@ test('P33: switched to inherit mid-chain, the plugin takes back its own override
 test('X01: the settings page and README say when never would keep head approval and Feishu from being asked', () => {
   const read = name => readFileSync(join(import.meta.dirname, '..', '..', name), 'utf8')
   const client = read('client.js')
-  const hint = key => client.split('\n').find(line => line.includes(`key: '${key}'`)) ?? ''
+  const hint = (key) => { const at = client.indexOf(`{ key: '${key}'`); return client.slice(at, client.indexOf("en: '", client.indexOf('hint: {', at))) }
   assert.match(hint('workerApproval'), /配了飞书审批人时.*改用 ask/)
   assert.match(hint('headApprovesWorkers'), /inherit 时跟链头，链头是 never 就不生效，要改成 ask/)
   const readme = read('README.md')

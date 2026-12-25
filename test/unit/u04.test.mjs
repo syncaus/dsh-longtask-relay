@@ -229,7 +229,8 @@ test('M41 README 与设置页提示：在脚本里读环境变量，不在命令
   assert.match(row, /脚本里读/)
   assert.match(row, /不要.*%RELAY_NOTICE_TEXT%/)
   const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
-  const hint = source.split('\n').find(line => line.includes("key: 'notifyCommand'"))
+  const at = source.indexOf("{ key: 'notifyCommand'")
+  const hint = source.slice(at, source.indexOf('} },', at))
   assert.match(hint, /脚本里读/)
 })
 

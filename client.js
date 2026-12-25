@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-    const PLUGIN_VERSION = '1.15.0'
+const PLUGIN_VERSION = '1.15.2'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -55,7 +55,6 @@ window.__ModuleLoader__.load({
       updateHint: '从 git 上游拉取最新提交',
       updateBanner: '插件有新版本 v{latest}（当前 v{current}），更新后会自动重载',
       checkingUpdate: '检查更新…',
-      openPluginPage: '插件设置',
       copy: '复制',
       copied: '已复制',
       statActive: '进行中',
@@ -544,7 +543,6 @@ window.__ModuleLoader__.load({
       updateHint: 'Pull the newest commits from the git upstream',
       updateBanner: 'A newer plugin build is available: v{latest} (current v{current}); updating reloads it',
       checkingUpdate: 'Checking for updates…',
-      openPluginPage: 'Plugin settings',
       copy: 'Copy',
       copied: 'Copied',
       statActive: 'active',
@@ -1024,276 +1022,260 @@ window.__ModuleLoader__.load({
       complete: 'done',
     }
 
-    /** Editable settings, grouped for the plugin page card. */
+    /** Unit labels for numeric settings, shared by both editors. */
+    const CONFIG_UNITS = {
+      minutes: { zh: '分钟', en: 'min' },
+      seconds: { zh: '秒', en: 'seconds' },
+      ms: { zh: '毫秒', en: 'ms' },
+      gib: { zh: 'GiB', en: 'GiB' },
+      cny: { zh: '元', en: 'CNY' },
+      cnyPerM: { zh: '元 / 百万 token', en: 'CNY / M tokens' },
+    }
+
+    /**
+     * Editable settings grouped by what the reader wants to change. Each
+     * group lists its common fields first and keeps the rest under "更多选项".
+     * `primary: true` marks a field shown without expanding; `secret: true`
+     * marks a credential the Host masks on read.
+     */
     const CONFIG_GROUPS = [
       {
         id: 'trigger',
-        title: '交接触发',
+        title: { zh: '接力怎么触发', en: 'How relay triggers' },
+        desc: {
+          zh: '上下文快用完时，会话先收尾写好交接说明，再交给新会话继续。',
+          en: 'When context is running out, the session wraps up and writes a handoff brief before a fresh session takes over.',
+        },
         fields: [
-          { key: 'wrapupRatio', label: '收尾比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '上下文占用到这个比例时让会话开始收尾，必须低于强制交接比例' },
-          { key: 'handoffRatio', label: '强制交接比例', kind: 'number', min: 0.1, max: 0.95, step: 0.01, hint: '收尾后仍到这个比例就强制交接；宿主自动压缩线更低时（按窗口和输出预留算），插件自动把两条线压到它下面' },
-          { key: 'handoffAfterCompactions', label: '压缩后收尾的次数', kind: 'int', min: 1, hint: '压缩过几次后，达到下面的比例也触发收尾' },
-          { key: 'compactedRatioFloor', label: '压缩后收尾的比例', kind: 'number', min: 0.1, max: 0.9, step: 0.01, hint: '已压缩过的会话触发收尾的最低比例' },
-          { key: 'hardCompactions', label: '直接交接的压缩次数', kind: 'int', min: 1, hint: '压缩达到几次后不等边界，直接交接' },
-          { key: 'compactTokenLimit', label: '提前收尾的 Token 上限', kind: 'int', min: 0, hint: '0 表示使用模型上下文窗口；填更小的值可提前触发收尾，不修改模型自身的压缩配置' },
-          { key: 'wrapupTimeoutMinutes', label: '收尾超时（分钟）', kind: 'int', min: 1, hint: '收尾后空闲多少分钟仍然强制交接' },
-          { key: 'staleHandoffMinutes', label: '交接说明陈旧宽限（分钟）', kind: 'int', min: 1, hint: '收尾后 HANDOFF 仍然陈旧时给多少分钟宽限' },
-          { key: 'stallMinutes', label: '无进展提示（分钟）', kind: 'int', min: 1, hint: '链头一直在跑，却这么久既没写真理源也没有任何动作（消息、工具调用、后台作业事件）时，面板标出「N 分钟无进展」；只提示，不暂停也不交接' },
-          { key: 'cooldownMs', label: '判定间隔（毫秒）', kind: 'int', min: 0, hint: '同一会话两次判定的最小间隔' },
+          { key: 'autoHandoff', label: { zh: '自动交接', en: 'Auto handoff' }, kind: 'boolean', primary: true,
+            hint: { zh: '允许插件自动收尾与交接；关闭后只能手动发起交接。', en: 'Let the plugin wrap up and hand off on its own; when off, handoffs are manual only.' } },
+          { key: 'wrapupRatio', label: { zh: '收尾比例', en: 'Wrap-up ratio' }, kind: 'number', ratio: true, step: 0.01, primary: true,
+            hint: { zh: '0–1 之间。上下文占用到这里时，会话开始收尾；必须低于强制交接比例。', en: 'Between 0 and 1. The session starts wrapping up at this share of context; must be lower than the forced handoff ratio.' } },
+          { key: 'handoffRatio', label: { zh: '强制交接比例', en: 'Forced handoff ratio' }, kind: 'number', ratio: true, step: 0.01, primary: true,
+            hint: { zh: '0–1 之间。收尾后仍升到这个比例就强制交接；宿主自动压缩线更低时，插件自动把两条线压到它下面。', en: 'Between 0 and 1. A wrapped-up session still reaching this share hands off immediately; when the host compacts earlier, the plugin moves both lines below that by itself.' } },
+          { key: 'maxHandoffs', label: { zh: '交接次数上限', en: 'Handoff limit' }, kind: 'int', min: 1, max: 1000, primary: true,
+            hint: { zh: '新建链默认最多交接几次（1–1000）；已在跑的链可在详情里单独调高。', en: 'Default handoffs a new chain may use (1–1000); raise it per chain from the chain details.' } },
+          { key: 'goalRoundsPerHandoff', label: { zh: '每棒轮次上限', en: 'Goal rounds per leg' }, kind: 'int', min: 1, primary: true,
+            hint: { zh: '给链头、子会话和交接后的新会话分配的 goal 续轮上限。', en: 'Goal round budget given to the head, workers and each handoff successor.' } },
+          { key: 'wrapupTimeoutMinutes', label: { zh: '收尾超时', en: 'Wrap-up timeout' }, kind: 'int', min: 1, unit: 'minutes', primary: true,
+            hint: { zh: '收尾后空闲超过这么久仍没交接，就强制交接。', en: 'Hand off anyway when a wrapped-up session sits idle this long.' } },
+          { key: 'staleHandoffMinutes', label: { zh: '陈旧交接宽限', en: 'Stale handoff grace' }, kind: 'int', min: 1, unit: 'minutes', primary: true,
+            hint: { zh: '收尾后交接说明仍是旧的，最多再等这么久，然后带着提醒交接。', en: 'How long a wrapped-up session may take to refresh its handoff brief before the stale one is used with a warning.' } },
+          { key: 'handoffAfterCompactions', label: { zh: '压缩后收尾的次数', en: 'Wrap-up after compactions' }, kind: 'int', min: 1,
+            hint: { zh: '会话被压缩过几次后，达到压缩后收尾比例也会触发收尾。', en: 'After this many compactions, reaching the compacted floor also starts a wrap-up.' } },
+          { key: 'compactedRatioFloor', label: { zh: '压缩后收尾比例', en: 'Compacted wrap-up floor' }, kind: 'number', ratio: true, step: 0.01,
+            hint: { zh: '已压缩过的会话触发收尾的最低上下文比例（0–1）。', en: 'Lowest context share (0–1) that triggers a wrap-up once the session has been compacted.' } },
+          { key: 'hardCompactions', label: { zh: '直接交接的压缩次数', en: 'Hard compaction handoff' }, kind: 'int', min: 1,
+            hint: { zh: '压缩达到这个次数后，不等到边界，直接交接。', en: 'After this many compactions, hand off immediately without waiting for a boundary.' } },
+          { key: 'compactTokenLimit', label: { zh: '提前收尾的 Token 上限', en: 'Early wrap-up token cap' }, kind: 'int', min: 0,
+            hint: { zh: '0 表示按模型上下文窗口计算；填更小的值可提前触发收尾，不改模型自身的压缩配置。', en: '0 uses the model context window; a smaller value starts wrap-up earlier without changing the model compaction settings.' } },
+          { key: 'stallMinutes', label: { zh: '无进展提示', en: 'Stall notice' }, kind: 'int', min: 1, unit: 'minutes',
+            hint: { zh: '链头一直在跑却这么久没写真理源、也没有任何动作时，面板标出无进展；只提示，不暂停也不交接。', en: 'Flag the chain in the panel when its head keeps running without writing the truth source or doing anything for this long; notice only, no pause or handoff.' } },
+          { key: 'cooldownMs', label: { zh: '判定间隔', en: 'Decision interval' }, kind: 'int', min: 0, unit: 'ms',
+            hint: { zh: '同一会话两次判定的最小间隔，避免频繁检查。', en: 'Minimum time between two evaluations of the same session.' } },
+          { key: 'notifyOldSession', label: { zh: '给旧会话留言', en: 'Note in the old session' }, kind: 'boolean',
+            hint: { zh: '交接后在旧会话里留一条退役说明。', en: 'Leave a retirement note in the old session after handoff.' } },
+          { key: 'inheritGoal', label: { zh: '新会话继承目标', en: 'Inherit goal' }, kind: 'boolean',
+            hint: { zh: '交接时新会话沿用旧会话的 goal 目标与剩余轮次；关闭后改用链目标新建 goal。', en: 'A handoff successor keeps the retiring goal objective and remaining rounds; when off it starts a new goal from the chain objective.' } },
+          { key: 'rearmGoalOnReload', label: { zh: '重启后恢复目标续行', en: 'Rearm goals after reload' }, kind: 'boolean',
+            hint: { zh: 'DSH 重启或插件重载后，自动恢复本插件建的 goal 的续行；用户自己建的 goal 不受影响。', en: 'Rearm goals the plugin created after a DSH restart or plugin reload; your own goals are untouched.' } },
+          { key: 'pauseGoalOnRetire', label: { zh: '退役时暂停旧目标', en: 'Pause the old goal on retire' }, kind: 'boolean',
+            hint: { zh: '交接后暂停旧会话的 goal。', en: 'Pause the retiring session goal after a handoff.' } },
+          { key: 'inheritPlanMode', label: { zh: '新会话继承计划模式', en: 'Inherit plan mode' }, kind: 'boolean',
+            hint: { zh: '旧会话在计划模式时，接力会话和子会话也以计划模式启动；关闭后新会话退出计划模式。', en: 'Handoff and worker sessions start in plan mode when the old session was; when off the new session leaves plan mode.' } },
+          { key: 'pauseOnExternalBlocker', label: { zh: '等待人工时暂停', en: 'Pause on external blocker' }, kind: 'boolean',
+            hint: { zh: '遇到只有人能解决的阻塞时暂停这条链，不再消耗交接次数。', en: 'Pause the chain when a blocker needs a human, instead of spending handoffs.' } },
         ],
       },
       {
-        id: 'behavior',
-        title: '交接行为',
+        id: 'sessions',
+        title: { zh: '会话与并行', en: 'Sessions and parallelism' },
+        desc: {
+          zh: '交接后的新会话、子会话用什么权限和 preset，以及并行规模与工作树。',
+          en: 'Permissions, presets and parallelism for handoff successors, workers and worktrees.',
+        },
         fields: [
-          { key: 'autoHandoff', label: '自动交接', kind: 'boolean', hint: '允许自动收尾与交接；关掉后只能手动操作' },
-          { key: 'maxHandoffs', label: '交接次数上限', kind: 'int', min: 1, max: 1000, hint: '新建链的默认交接次数上限；已经在跑的链在面板详情里用「调高交接上限 +8」调整（链启动时如果工具显式传了次数，以工具参数为准）' },
-          { key: 'notifyOldSession', label: '给旧会话留言', kind: 'boolean', hint: '交接后给旧会话留一条退役说明' },
+          { key: 'agentPreset', label: { zh: '新会话的 preset', en: 'Session preset' }, kind: 'text', primary: true,
+            hint: { zh: '交接后的新会话与子会话默认使用的 agent preset；留空继承当前会话。', en: 'Agent preset for handoff successors and workers; empty inherits the current session.' } },
+          { key: 'inheritPermission', label: { zh: '新会话继承权限预设', en: 'Inherit permission preset' }, kind: 'boolean', primary: true,
+            hint: { zh: '接力会话和子会话沿用上一个会话的沙箱模式与审批策略；关闭后使用 DSH 默认预设。', en: 'Handoff successors and workers keep the previous sandbox mode and approval policy; when off they use the DSH default preset.' } },
+          { key: 'workerApproval', label: { zh: '自建会话的审批', en: 'Approval for spawned sessions' }, kind: 'select', primary: true,
+            options: [
+              { value: 'inherit', label: { zh: '跟随继承的预设', en: 'Follow the inherited preset' } },
+              { value: 'ask', label: { zh: '每次询问', en: 'Ask every time' } },
+              { value: 'never', label: { zh: '从不询问', en: 'Never ask' } },
+            ],
+            hint: { zh: '在继承权限之后再覆盖审批策略：跟随预设不覆盖；每次询问在无人值守时会一直等；从不询问时越权操作直接失败并记为阻塞。开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 ask（每次询问），否则链头和飞书都收不到审批请求。', en: 'Overrides the approval policy after inheriting the preset: follow does not override; ask waits forever unattended; never fails elevated actions as a blocker. With "Head may approve" on (workers) or Feishu approvers set (every session the plugin opens) it becomes ask, or neither would get a request.' } },
+          { key: 'maxConcurrentSessions', label: { zh: '后台会话并发上限', en: 'Background session limit' }, kind: 'int', min: 1, max: 16, primary: true,
+            hint: { zh: '插件自行开的接力、工作、评审会话最多同时几个（1–16）；你自己的会话不计入，满了自动排队重试。', en: 'Most relay, worker and review sessions the plugin runs at once (1–16); your own sessions do not count, and extra work queues and retries.' } },
+          { key: 'maxClusterSessions', label: { zh: '集群最多分几组', en: 'Cluster group limit' }, kind: 'int', min: 1, max: 12, primary: true,
+            hint: { zh: '集群模式一次最多开几个并行会话组（1–12）。', en: 'Most parallel groups one cluster launch may open (1–12).' } },
+          { key: 'worktreeConcurrency', label: { zh: '工作树并发上限', en: 'Worktree concurrency' }, kind: 'int', min: 1, max: 12, primary: true,
+            hint: { zh: '每条链同时活跃的独立工作树组数量（1–12）；空间或名额不足时自动排队重试。', en: 'Active dedicated-worktree groups per chain (1–12); groups queue and retry when space or slots run out.' } },
+          { key: 'worktreeReserveGiB', label: { zh: '磁盘保留空间', en: 'Reserved disk space' }, kind: 'number', min: 0, step: 0.5, unit: 'gib', primary: true,
+            hint: { zh: '工作树所在卷至少保留这么多空闲空间。', en: 'Free space kept on the worktree volume.' } },
+          { key: 'workerMcp', label: { zh: '工作会话加载 MCP', en: 'MCP tools in worker sessions' }, kind: 'select',
+            options: [
+              { value: 'all', label: { zh: '全部加载', en: 'Load all' } },
+              { value: 'relay', label: { zh: '仅接力工具', en: 'Relay tools only' } },
+            ],
+            hint: { zh: '仅接力工具：工作会话不加载用户 MCP 工具，上下文更小、启动更快，仍保留 DSH 内置工具；全部：加载所有 MCP。', en: 'Relay tools only: workers skip user MCP tools for a smaller, faster context while keeping DSH built-ins; all: load every MCP server.' } },
+          { key: 'headApprovesWorkers', label: { zh: '链头可批准工作会话的越权请求', en: 'Head may approve worker requests' }, kind: 'boolean',
+            hint: { zh: '开启后，工作会话等待批准的工具调用也会告诉链头，链头可用 relay_control 批准或拒绝；只限本链工作会话，不含提问，不记成长期规则。生产数据、凭证、主分支、部署发版仍应留给人；面板和飞书照旧可批，先到先算。「自建会话的审批」为 never 时工作会话自动改用 ask；为 inherit 时跟链头，链头是 never 就不生效，要改成 ask。', en: 'Workers tell the chain head about tool calls waiting for approval, and the head may approve or deny them via relay_control; limited to this chain workers, excludes questions, never saved as long-term rules. Leave production data, credentials, the main branch, deploys and releases to a human; the panel and Feishu can still approve, and the first answer counts. With "Approval for spawned sessions" on never the workers use ask instead; on inherit they follow the head, and when the head is on never nothing is asked: set it to ask.' } },
+          { key: 'worktreeRoot', label: { zh: '工作树存放目录', en: 'Worktree root' }, kind: 'text',
+            hint: { zh: '留空放在仓库旁边；也可以填仓库外的绝对路径。', en: 'Empty places worktrees beside the repository; an absolute path outside the repository is also accepted.' } },
+          { key: 'worktreeSymlinkDirectories', label: { zh: '链接进工作树的目录', en: 'Linked directories' }, kind: 'text',
+            hint: { zh: '相对仓库根的目录，逗号或空格分隔（如 node_modules dist）；新建组工作树时从主检出链接进去。', en: 'Repository-relative directories, comma or space separated (e.g. node_modules dist), linked from the main checkout into each new worktree.' } },
+          { key: 'worktreeSparsePaths', label: { zh: '工作树稀疏检出目录', en: 'Sparse checkout paths' }, kind: 'text',
+            hint: { zh: '相对仓库根的目录，逗号或空格分隔；填了只检出这些目录，留空检出全部。', en: 'Repository-relative directories, comma or space separated; only these are checked out when set, everything when empty.' } },
+          { key: 'worktreeBudgetGiB', label: { zh: '每个工作树预算', en: 'Worktree budget' }, kind: 'number', min: 0.1, step: 0.5, unit: 'gib',
+            hint: { zh: '按每组预计占用多少空间来估算能开几个并发工作树。', en: 'Estimated space per worktree used to size how many groups may run at once.' } },
         ],
       },
       {
-        id: 'goals',
-        title: '目标与计划',
+        id: 'gates',
+        title: { zh: '验证与门禁', en: 'Verification and gates' },
+        desc: {
+          zh: '功能怎样算通过、何时需要你确认，以及评审与复验的规则。',
+          en: 'What counts as passing, when you must confirm, and how review and final verification run.',
+        },
         fields: [
-          { key: 'inheritGoal', label: '新会话继承目标', kind: 'boolean', hint: '交接时新会话沿用你为旧会话设置的 goal 目标，轮次只给剩余部分；关掉后新会话改用链目标新建 goal。自动续行统一由原生 goal 驱动' },
-          { key: 'goalRoundsPerHandoff', label: '新目标的轮次上限', kind: 'int', min: 1, hint: '给链头、子会话和交接后的新会话分配的 goal 续轮上限' },
-          { key: 'rearmGoalOnReload', label: '重启后恢复目标续行', kind: 'boolean', hint: 'DSH 重启或插件重载后，恢复本插件建的 goal 的自动续行；关掉后需要人在输入框里手动恢复（用户自己建的 goal 不受影响）' },
-          { key: 'pauseGoalOnRetire', label: '退役时暂停旧目标', kind: 'boolean', hint: '交接后暂停旧会话的 goal' },
-          { key: 'inheritPlanMode', label: '新会话继承计划模式', kind: 'boolean', hint: '旧会话处于计划模式时，接力会话和子会话也以计划模式启动；关掉后新会话退出计划模式' },
-          { key: 'maxClusterSessions', label: '集群最多分几组', kind: 'int', min: 1, max: 12, hint: '集群模式一次启动最多开几个并行会话' },
+          { key: 'pluginVerify', label: { zh: '插件执行验证', en: 'Plugin runs verification' }, kind: 'boolean', primary: true,
+            hint: { zh: '标通过时由插件执行 verify 命令，结束时重跑；关闭后回到看证据文本的旧规则。', en: 'The plugin runs each verify command on a pass claim and re-runs all at finish; when off, written evidence alone counts.' } },
+          { key: 'requireCommandApproval', label: { zh: '验证命令需人工批准', en: 'Approve verify commands' }, kind: 'boolean', primary: true,
+            hint: { zh: '每条 verify 命令首次执行前要你在面板批准（插件在会话沙箱外执行命令）。', en: 'Each verify command needs your approval in the panel before its first run (the plugin runs commands outside the session sandbox).' } },
+          { key: 'verifyTimeoutSeconds', label: { zh: '验证命令超时', en: 'Verify timeout' }, kind: 'int', min: 5, max: 86400, unit: 'seconds', primary: true,
+            hint: { zh: '单条 verify 命令最多跑多久（5–86400 秒）；超时杀掉进程树并按失败处理。', en: 'Longest a single verify command may run (5–86400 s) before its process tree is killed and counted as failed.' } },
+          { key: 'finishMinFreeGiB', label: { zh: '收尾前最少空闲空间', en: 'Minimum free space before finish' }, kind: 'number', min: 0, step: 0.5, unit: 'gib', primary: true,
+            hint: { zh: '结束链时工作区所在盘剩余少于这个数就不跑复验并直接说明；0 不检查。', en: 'Skip the final re-run and say so when the workspace volume has less free space than this; 0 disables the check.' } },
+          { key: 'independentReview', label: { zh: '独立评审', en: 'Independent review' }, kind: 'boolean', primary: true,
+            hint: { zh: 'finish 后开一个只读评审会话，对照 SPEC 与 PLAN 核验交付。', en: 'After finish, a fresh read-only review session checks the delivery against SPEC and PLAN.' } },
+          { key: 'featureReview', label: { zh: '功能级评审', en: 'Feature review' }, kind: 'boolean', primary: true,
+            hint: { zh: '每个功能通过后开只读会话单独审它，不符就重开（需开启独立评审）。', en: 'Review each passing feature in its own read-only session and reopen it on a mismatch (requires independent review).' } },
+          { key: 'maxReviewRounds', label: { zh: '评审轮数上限', en: 'Review round limit' }, kind: 'int', min: 1, max: 20, primary: true,
+            hint: { zh: '独立评审连续不通过几轮后交给你决定（1–20）。', en: 'Failed review rounds before the decision goes to you (1–20).' } },
+          { key: 'requireHumanFinish', label: { zh: '完成后需人工确认', en: 'Human sign-off' }, kind: 'boolean', primary: true,
+            hint: { zh: '评审与复验通过后等你在面板确认完成；关闭后评审通过即完成。', en: 'Wait for your confirmation in the panel after review and final verification pass; when off the chain finishes once review passes.' } },
+          { key: 'autoMergeOnFinish', label: { zh: '结束时自动合并 worktree 组', en: 'Merge worktrees on finish' }, kind: 'boolean', primary: true,
+            hint: { zh: '功能全部通过、只差合并时由结束流程合并；关闭后在面板逐组合并。', en: 'The finish flow merges worktree groups once their features all pass and only merging is left; when off merge each group from the panel.' } },
+          { key: 'requireHumanAcceptedCoverage', label: { zh: '部分验证需人工接受', en: 'Accept partial coverage' }, kind: 'boolean', primary: true,
+            hint: { zh: '只做到部分验证的功能，要你接受后链才能完成。', en: 'Features verified only partly need your acceptance before the chain can finish.' } },
+          { key: 'baselineTrialTimeoutSeconds', label: { zh: '验证试跑超时', en: 'Trial run timeout' }, kind: 'int', min: 5, max: 86400, unit: 'seconds',
+            hint: { zh: '命令刚批准、功能开工前的试跑时限（5–86400 秒）；测试文件还没写好的命令会跳过试跑，verifyFull 仍用验证命令超时。', en: 'Time allowed for the baseline trial right after approval and before work starts (5–86400 s); commands without their test files yet are skipped, and verifyFull keeps the verify timeout.' } },
+          { key: 'finishStopEarly', label: { zh: '复验先跑上次失败的命令', en: 'Retry failures first' }, kind: 'boolean',
+            hint: { zh: '结束链复验时先跑上一轮失败的命令；仍然失败就停在这里、不跑其余命令。', en: 'At finish, run commands that failed last round first and stop there when they fail again.' } },
+          { key: 'verifySandbox', label: { zh: '验证命令在链头沙箱里跑', en: 'Run verify commands in the head\'s sandbox' }, kind: 'boolean',
+            hint: { zh: '开启后验证命令由宿主的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行，本次运行目录和它的临时目录另加为可写；Git Bash 语法的命令会失败，宿主没有壳或沙箱策略时不执行。', en: 'Verify commands run through the host\'s shell (PowerShell on Windows) under the head session\'s sandbox policy, with the run\'s folder and its temporary folder writable on top; a command written in Git Bash syntax fails, and without a host shell or sandbox policy nothing runs.' } },
+          { key: 'verifyPassEnv', label: { zh: '放行给验证命令的环境变量', en: 'Environment variables passed to verify commands' }, kind: 'list',
+            hint: { zh: '变量名，逗号或空格分隔（如 NPM_TOKEN GH_TOKEN）；插件按名字从宿主环境取值传给验证命令，不记录值。', en: 'Variable names, separated by commas or spaces (such as NPM_TOKEN GH_TOKEN); the plugin takes their values from the host\'s environment by name and never records them.' } },
+          { key: 'verifyLanePerWorktree', label: { zh: '工作树分组的验证并行跑', en: 'Parallel verify per worktree' }, kind: 'boolean',
+            hint: { zh: '开启后 worktree 分组的验证不再排在整条链的验证队列后面；项目测试共用端口或数据库时会互相打架，默认关。', en: 'Worktree groups verify beside the rest of the chain instead of queuing behind it; tests sharing a port or database may collide, so off by default.' } },
+          { key: 'requireAcceptance', label: { zh: '要求验收条目', en: 'Require acceptance items' }, kind: 'boolean',
+            hint: { zh: '冻结或追加功能时，每个功能至少要有一条可观察的 acceptance 验收条目。', en: 'Every feature needs at least one observable acceptance item when the list is frozen or appended.' } },
+          { key: 'requireStrongEvidence', label: { zh: '要求命令输出作证据', en: 'Require command-like evidence' }, kind: 'boolean',
+            hint: { zh: '功能通过必须附带像命令结果的证据；验证只打印自由文本的项目可以关掉。', en: 'A pass claim must carry evidence that looks like a command result; turn it off for projects whose verification prints free-form prose.' } },
+          { key: 'autoPickRecommended', label: { zh: '跳过权限时自动采用推荐项', en: 'Auto-pick recommended when approval is off' }, kind: 'boolean',
+            hint: { zh: '会话以完全访问权限（不再询问审批）运行时，要人选的阻塞直接按会话推荐的选项走并记为可推翻的裁定；带接受部分覆盖或豁免整体验证的选项仍等人。', en: 'With full access (no approval prompts) the option the session recommends is taken for human-choice blockers and logged as an overturnable ruling; options that accept partial coverage or waive full verification still wait for you.' } },
         ],
       },
       {
-        id: 'verify',
-        title: '验收与阻塞',
+        id: 'notify',
+        title: { zh: '通知', en: 'Notifications' },
+        desc: {
+          zh: '有待办、阻塞或授权请求时怎么提醒你；站内面板始终显示，不需要设置。',
+          en: 'How to reach you for pending items, blockers or approval requests; the in-panel inbox always shows them.',
+        },
         fields: [
-          { key: 'pluginVerify', label: '插件执行验证', kind: 'boolean', hint: '标通过时由插件执行 verify 命令、finish 时重跑；关掉回到看证据文本的旧规则' },
-          { key: 'requireCommandApproval', label: '验证命令需人工批准', kind: 'boolean', hint: '每条 verify 命令首次执行前要人在面板批准（插件在会话沙箱外执行命令）' },
-      { key: 'verifyTimeoutSeconds', label: '验证命令超时（秒）', kind: 'int', min: 5, max: 86400, hint: '单条 verify 命令的超时，超时杀掉进程树并按失败处理' },
-      { key: 'baselineTrialTimeoutSeconds', label: '验证试跑超时（秒）', kind: 'int', min: 5, max: 86400, hint: '命令刚批准、功能开工前的试跑时限；测试文件还没写好的命令直接跳过试跑。verifyFull 计时仍用验证命令超时' },
-          { key: 'autoPickRecommended', label: '跳过权限时自动采用推荐项', kind: 'boolean', hint: '会话以完全访问权限（不再询问审批）预设运行时，要人选的阻塞直接按会话推荐的选项走，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带接受部分覆盖或豁免整体验证的选项仍等人' },
-          { key: 'finishMinFreeGiB', label: '收尾前最少空闲空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '结束链时工作区所在盘剩余少于这个数就不跑复验、直接说明，免得跑到一半写满磁盘、看着像功能回退；0 不检查' },
-          { key: 'finishStopEarly', label: '复验先跑上次失败的命令', kind: 'boolean', hint: '结束链复验时先跑上一轮失败的命令；仍失败就停在这里、不跑其余命令（反正要先修），省下整轮复验的时间' },
-          { key: 'verifySandbox', label: '验证命令在链头沙箱里跑', kind: 'boolean', hint: '开启后验证命令由宿主的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行，本次运行目录和它的临时目录另加为可写；Git Bash 语法的命令会失败，宿主没有壳或沙箱策略时不执行' },
-          { key: 'verifyPassEnv', label: '放行给验证命令的环境变量', kind: 'list', hint: '变量名，逗号或空格分隔（如 NPM_TOKEN GH_TOKEN）；插件按名字从宿主环境取值传给验证命令，不记录值' },
-          { key: 'verifyLanePerWorktree', label: '工作树分组的验证并行跑', kind: 'boolean', hint: '开启后 worktree 分组的验证不再排在整条链的验证队列后面，和其他验证同时跑；项目测试用固定端口或同一个数据库时两边会互相打架，默认关' },
-          { key: 'independentReview', label: '独立评审', kind: 'boolean', hint: 'finish 后开只读评审会话对照 SPEC / PLAN 核验交付' },
-          { key: 'featureReview', label: '功能级评审', kind: 'boolean', hint: '每个功能通过后开只读会话单独审它，不符即重开（需独立评审）' },
-          { key: 'requireAcceptance', label: '要求验收条目', kind: 'boolean', hint: '冻结和追加功能时每个功能至少一条 acceptance（可观察的结果）' },
-          { key: 'maxReviewRounds', label: '评审轮数上限', kind: 'int', min: 1, hint: '评审连续不通过几轮后交给人决定' },
-          { key: 'requireHumanFinish', label: '完成后需人工确认', kind: 'boolean', hint: '评审通过后等人在面板确认完成；关掉后评审通过即完成' },
-          { key: 'autoMergeOnFinish', label: '结束时自动合并 worktree 组', kind: 'boolean', hint: '功能全部通过、只差合并时由结束流程合并；关掉则在面板逐组合并' },
-          { key: 'requireStrongEvidence', label: '要求命令输出作证据', kind: 'boolean', hint: '功能通过必须附带像命令结果的证据；验证输出是自由文本的项目可以关掉' },
-          { key: 'requireHumanAcceptedCoverage', label: '部分验证需人工接受', kind: 'boolean', hint: '只做到部分验证的功能，要人工接受后链才能完成' },
-          { key: 'pauseOnExternalBlocker', label: '等待人工时暂停', kind: 'boolean', hint: '遇到只有人能解决的阻塞时暂停这条链，不再消耗交接次数' },
-          { key: 'inheritPermission', label: '新会话继承权限预设', kind: 'boolean', hint: '接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略）；关掉后新会话用 DSH 设置里的默认预设' },
-          { key: 'workerApproval', label: '自建会话的审批', kind: 'select', options: ['inherit', 'ask', 'never'], hint: '在继承预设之后再覆盖审批策略：inherit 不覆盖；ask 每次询问，无人值守时会一直等；never 不询问，需要升级权限的操作直接失败并记为阻塞；开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 ask，否则宿主不发审批请求、链头和飞书都收不到' },
-          { key: 'headApprovesWorkers', label: '链头可批准工作会话的越权请求', kind: 'boolean', hint: '开启后，工作会话等待批准的工具调用也会告诉链头，链头可用 relay_control 批准或拒绝；只限本链的工作会话，不含提问，不记成长期规则。生产数据、凭证、主分支、部署发版仍应留给人。面板和飞书照旧可批，先到先算。「自建会话的审批」为 never 时工作会话自动改用 ask；为 inherit 时跟链头，链头是 never 就不生效，要改成 ask。默认关闭。' },
-          { key: 'maxConcurrentSessions', label: '后台会话并发上限', kind: 'int', min: 1, max: 16, hint: '插件自行开的接力/工作/评审会话最多同时几个；用户自己的初始会话不算。满了会排队并自动重试' },
-          { key: 'workerMcp', label: '工作会话加载 MCP', kind: 'select', options: ['all', 'relay'], hint: 'relay：工作会话不加载用户 MCP 工具（更小上下文、更快启动），仍保留 DSH 内置工具；all：全部加载' },
-        ],
-      },
-      {
-        id: 'environment',
-        title: '环境',
-        fields: [
-          { key: 'truthDir', label: '真理源目录', kind: 'text', hint: '相对工作区的目录' },
-          { key: 'commitTruth', label: '要求提交真理源', kind: 'boolean', hint: '收尾 / 初始化提示里是否要求提交真理源' },
-          { key: 'agentPreset', label: '新会话的 preset', kind: 'text', hint: '留空继承当前会话' },
-          { key: 'worktreeRoot', label: '工作树存放目录', kind: 'text', hint: '留空放在仓库旁边；也可以填仓库外的绝对路径' },
-          { key: 'worktreeSymlinkDirectories', label: '链接进组工作树的目录', kind: 'text', hint: '相对仓库根的目录，逗号或空格分隔（如 node_modules dist）；新建组 worktree 时从主检出链接进去，Windows 用 junction，删除前先解除' },
-          { key: 'worktreeSparsePaths', label: '组工作树稀疏检出目录', kind: 'text', hint: '相对仓库根的目录，逗号或空格分隔；填了就用 cone 模式只检出这些目录，留空检出全部' },
-          { key: 'worktreeReserveGiB', label: '磁盘保留空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '工作树所在卷至少保留这么多空闲空间' },
-          { key: 'worktreeBudgetGiB', label: '每个工作树预算（GiB）', kind: 'number', min: 0.1, step: 0.5, hint: '按每组占用估算并发工作树数量' },
-          { key: 'worktreeConcurrency', label: '工作树并发上限', kind: 'int', min: 1, max: 12, hint: '每条链同时活跃的独立工作树组数量；空间或名额不足时自动排队重试' },
-        ],
-      },
-      {
-        id: 'aftercare',
-        title: '链结束后的跟进会话',
-        fields: [
-          { key: 'aftercareEnabled', label: '链完成后自动触发', kind: 'boolean', hint: '任务链真正变为已完成（done）后，自动开一个全新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话' },
-          { key: 'aftercarePromptFile', label: '提示词文件', kind: 'text', hint: 'UTF-8 文本文件，触发时原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare' },
-          { key: 'aftercareCwd', label: '新会话工作目录', kind: 'text', hint: '绝对路径；留空使用刚结束那条链的工作区' },
-          { key: 'aftercareAgentPreset', label: '新会话 preset', kind: 'text', hint: '留空使用宿主默认 preset' },
+          { key: 'notifyEnabled', label: { zh: '启用外部通知', en: 'External notifications' }, kind: 'boolean', primary: true,
+            hint: { zh: '有待办时通过 Webhook 或本机命令提醒；关掉只保留站内面板。', en: 'Send pending items through the webhook or local command; when off only the in-panel inbox shows them.' } },
+          { key: 'notifyWebhook', label: { zh: '通知 Webhook', en: 'Notification webhook' }, kind: 'text', secret: true, primary: true,
+            hint: { zh: 'POST JSON；飞书或 Lark 自定义机器人地址会自动按文本消息格式发送。地址存进 DSH 凭据服务，不写进配置文件。留空即关闭；已设置的值不回显。', en: 'Posts JSON; a Feishu or Lark custom bot URL automatically switches to text-message format. It is stored in the DSH credential service, not in the config file. Leave empty to turn off; a stored value is never shown again.' } },
+          { key: 'notifyCommand', label: { zh: '通知命令', en: 'Notification command' }, kind: 'text', secret: true, primary: true,
+            hint: { zh: '有待办时以 shell 执行，内容在 RELAY_NOTICE_* 环境变量里：调用一个脚本，在脚本里读环境变量（PowerShell $env:RELAY_NOTICE_TEXT），不要在命令行里写 %RELAY_NOTICE_TEXT%（Windows 会把正文当命令执行，插件不执行这种命令）。留空即关闭；已设置的值不回显。', en: 'Run through the shell when something is waiting, with the content in RELAY_NOTICE_* variables: call a script and read them there (PowerShell $env:RELAY_NOTICE_TEXT); a command line with %RELAY_NOTICE_TEXT% is refused, as Windows would run the text. Leave empty to turn off; a stored value is never shown again.' } },
+          { key: 'feishuEnabled', label: { zh: '飞书侧挂', en: 'Feishu companion' }, kind: 'boolean', primary: true,
+            hint: { zh: '用自建飞书应用把待办和 DSH 工具授权发成交互卡片，按钮经长连接回到本机；未连接或未配置审批人时回退到 DSH 原生界面。', en: 'Push pending items and DSH tool approvals as interactive cards through your own Feishu app; button presses return over the long connection. Falls back to the DSH native UI when disconnected or no approver is configured.' } },
+          { key: 'feishuAppId', label: { zh: '飞书 App ID', en: 'Feishu App ID' }, kind: 'text',
+            hint: { zh: '飞书开放平台自建应用的 App ID（cli_…）。', en: 'App ID of your self-built app on the Feishu open platform (cli_…).' } },
+          { key: 'feishuAppSecret', label: { zh: '飞书 App Secret', en: 'Feishu App Secret' }, kind: 'text', secret: true,
+            hint: { zh: '飞书应用密钥，存进 DSH 凭据服务，不写进配置文件。留空并保存即清除；已设置的值不回显。', en: 'Feishu app secret, stored in the DSH credential service, not in the config file. Save an empty value to clear it; a stored value is never shown again.' } },
+          { key: 'feishuChatId', label: { zh: '飞书会话 ID', en: 'Feishu chat ID' }, kind: 'text',
+            hint: { zh: '群 oc_… 或个人 ou_…；留空自动查找机器人所在的群。', en: 'Group oc_… or person ou_…; empty finds the bot group automatically.' } },
+          { key: 'feishuApprovers', label: { zh: '飞书审批人 open_id', en: 'Feishu approvers' }, kind: 'text',
+            hint: { zh: '允许按卡片和远程授权的 open_id（ou_…），逗号分隔；为空时远程授权回退到 DSH 原生界面。', en: 'open_ids (ou_…) allowed to press cards and approve remotely, comma separated; when empty remote approvals fall back to the DSH native UI.' } },
         ],
       },
       {
         id: 'budget',
-        title: '预算与通知',
+        title: { zh: '费用与预算', en: 'Cost and budget' },
+        desc: {
+          zh: '只估算、不是账单：按 DSH 原生 token 用量与高峰单价计算；DeepSeek 官方渠道闲时自动半价（工作日北京时间 9:00–12:00、14:00–18:00 为高峰，法定节假日除外）。单价全为 0 且没有旧链估算时不显示费用。',
+          en: 'Estimates only, not a bill: computed from DSH native token usage at the peak rates; DeepSeek official routes are half price off-peak (peak is Mon–Fri 09:00–12:00 and 14:00–18:00 Beijing time, public holidays excluded). Cost stays hidden while rates are 0 and no legacy chain has an estimate.',
+        },
         fields: [
-          { key: 'maxChainTokens', label: '单链 Token 上限', kind: 'int', min: 0, hint: '累计 DSH 会话上报的输入（含缓存）与输出 token；0 表示不限' },
-          { key: 'maxChainCostCny', label: '单链费用上限（人民币，估算）', kind: 'number', min: 0, step: 0.1, hint: '按 DSH 原生 token 用量与下面的高峰单价估算费用（DeepSeek 官方渠道闲时自动半价），不是账单金额；0 表示不限' },
-          { key: 'inputCnyPerMillion', label: '输入单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算未缓存输入；DeepSeek 官方渠道闲时按此价一半' },
-          { key: 'cachedCnyPerMillion', label: '缓存输入单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算缓存读取；DeepSeek 官方渠道闲时按此价一半' },
-          { key: 'outputCnyPerMillion', label: '输出单价（高峰，元 / 百万 token）', kind: 'number', min: 0, step: 0.01, hint: '用于估算输出；DeepSeek 官方渠道闲时按此价一半' },
-          { key: 'notifyEnabled', label: '启用外部通知', kind: 'boolean', hint: '有待办时通过 Webhook 或本机命令提醒；站内面板始终显示' },
-          { key: 'notifyWebhook', label: '通知 Webhook', kind: 'text', secret: true, hint: 'POST JSON；飞书/Lark 自定义机器人地址会自动按文本消息格式发送。地址存进 DSH 凭据服务，不写进配置文件。清空即关闭；不改请保持 (set)' },
-          { key: 'notifyCommand', label: '通知命令', kind: 'text', secret: true, hint: '有待办时以 shell 执行，内容在 RELAY_NOTICE_* 环境变量里：调用一个脚本，在脚本里读环境变量（PowerShell $env:RELAY_NOTICE_TEXT），不要在命令行里写 %RELAY_NOTICE_TEXT%（Windows 会把正文当命令执行，插件不执行这种命令）。清空即关闭；不改请保持 (set)' },
-          { key: 'feishuEnabled', label: '飞书侧挂（待办卡片与远程授权）', kind: 'boolean', hint: '用自建飞书应用把接力待办和 DSH 工具授权发成交互卡片，按钮经长连接回到本机；未连接或未配置审批人时回退到 DSH 原生界面' },
-          { key: 'feishuAppId', label: '飞书 App ID', kind: 'text', hint: '飞书开放平台自建应用的 App ID（cli_…）' },
-          { key: 'feishuAppSecret', label: '飞书 App Secret', kind: 'text', secret: true, hint: '飞书应用密钥，存进 DSH 凭据服务，不写进配置文件；留空即清除，不改请保持 (set)' },
-          { key: 'feishuChatId', label: '飞书会话 ID', kind: 'text', hint: '群 oc_… 或个人 ou_…；留空自动查找机器人所在群' },
-          { key: 'feishuApprovers', label: '飞书审批人 open_id', kind: 'text', hint: '允许按卡片和远程授权的飞书 open_id（ou_…），逗号分隔；为空时远程授权回退到 DSH 原生界面' },
+          { key: 'maxChainTokens', label: { zh: '单链 Token 上限', en: 'Chain token cap' }, kind: 'int', min: 0, primary: true,
+            hint: { zh: '累计输入（含缓存）与输出 token 达到这个数就阻塞；0 表示不限。', en: 'Block the chain at this many cumulative input (including cache) and output tokens; 0 means no cap.' } },
+          { key: 'maxChainCostCny', label: { zh: '单链费用上限', en: 'Chain cost cap' }, kind: 'number', min: 0, max: 1000000, step: 0.1, unit: 'cny', primary: true,
+            hint: { zh: '估算费用达到这个数就阻塞；0 表示不限。', en: 'Block the chain when its estimated cost reaches this much; 0 means no cap.' } },
+          { key: 'inputCnyPerMillion', label: { zh: '输入单价', en: 'Input rate' }, kind: 'number', min: 0, max: 1000000, step: 0.01, unit: 'cnyPerM', primary: true,
+            hint: { zh: '高峰时每百万未缓存输入 token 的价格；官方渠道闲时按一半估算。', en: 'Peak price per million uncached input tokens; official routes pay half off-peak.' } },
+          { key: 'cachedCnyPerMillion', label: { zh: '缓存输入单价', en: 'Cached input rate' }, kind: 'number', min: 0, max: 1000000, step: 0.01, unit: 'cnyPerM', primary: true,
+            hint: { zh: '高峰时每百万缓存读取 token 的价格。', en: 'Peak price per million cached input tokens.' } },
+          { key: 'outputCnyPerMillion', label: { zh: '输出单价', en: 'Output rate' }, kind: 'number', min: 0, max: 1000000, step: 0.01, unit: 'cnyPerM', primary: true,
+            hint: { zh: '高峰时每百万输出 token 的价格。', en: 'Peak price per million output tokens.' } },
+        ],
+      },
+      {
+        id: 'aftercare',
+        title: { zh: '结束之后', en: 'After a chain ends' },
+        desc: {
+          zh: '链真正完成后，可以自动开一个全新会话，按你写的提示词做后续跟进。',
+          en: 'Once a chain is truly done, optionally open a fresh session with your prompt to follow up on the delivered work.',
+        },
+        fields: [
+          { key: 'aftercareEnabled', label: { zh: '完成后自动触发', en: 'Run after completion' }, kind: 'boolean', primary: true,
+            hint: { zh: '任务链真正变为已完成（done）后，自动开新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话。', en: 'Open a fresh session with the prompt below once a chain becomes done; waiting for review or acceptance does not count. Finished chains queue, and one follow-up runs at a time.' } },
+          { key: 'aftercarePromptFile', label: { zh: '提示词文件', en: 'Prompt file' }, kind: 'text', primary: true,
+            hint: { zh: 'UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。开启跟进会话时必填。', en: 'UTF-8 text file delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when follow-up sessions are on.' } },
+          { key: 'aftercareCwd', label: { zh: '新会话工作目录', en: 'Working directory' }, kind: 'text', primary: true,
+            hint: { zh: '绝对路径；留空使用刚结束那条链的工作区。', en: 'Absolute path; empty uses the finished chain workspace.' } },
+          { key: 'aftercareAgentPreset', label: { zh: '新会话 preset', en: 'Session preset' }, kind: 'text', primary: true,
+            hint: { zh: '留空使用宿主默认 preset。', en: 'Empty uses the host default preset.' } },
+        ],
+      },
+      {
+        id: 'advanced',
+        title: { zh: '高级', en: 'Advanced' },
+        desc: {
+          zh: '真理源位置、提交要求，以及旧版本保留的兼容字段。',
+          en: 'Truth source location, commit behavior and compatibility fields kept from earlier versions.',
+        },
+        fields: [
+          { key: 'truthDir', label: { zh: '真理源目录', en: 'Truth source directory' }, kind: 'text', required: true, primary: true,
+            hint: { zh: '工作区内保存任务定义、进度与交接说明的目录，相对工作区路径，默认 .relay。', en: 'Workspace-relative directory holding task definitions, progress and handoff notes; .relay by default.' } },
+          { key: 'commitTruth', label: { zh: '要求提交真理源', en: 'Ask sessions to commit truth files' }, kind: 'boolean', primary: true,
+            hint: { zh: '收尾与初始化提示里是否要求会话提交真理源文件。', en: 'Whether wrap-up and initialization prompts ask the session to commit truth-source files.' } },
         ],
       },
     ]
 
-    /** L19: settings text goes through t(): Chinese from CONFIG_GROUPS, English below, both keyed by group id and field key. */
-    const CONFIG_STRINGS = {}
-    for (const group of CONFIG_GROUPS) {
-      CONFIG_STRINGS[`cfgGroup_${group.id}`] = group.title
-      for (const field of group.fields) {
-        CONFIG_STRINGS[`cfgLabel_${field.key}`] = field.label
-        if (field.hint) CONFIG_STRINGS[`cfgHint_${field.key}`] = field.hint
+    /**
+     * Build the locale dictionaries for CONFIG_GROUPS: group titles and
+     * descriptions, field labels and hints, option labels and unit labels.
+     * Keys are stable (`cfg_<field>_label` and so on) so both editors route
+     * every visible string through the Client locale service.
+     */
+    const CONFIG_STRINGS = { zh: {}, en: {} }
+    for (const lang of ['zh', 'en']) {
+      for (const [unit, label] of Object.entries(CONFIG_UNITS)) CONFIG_STRINGS[lang][`cfg_unit_${unit}`] = label[lang]
+      for (const group of CONFIG_GROUPS) {
+        CONFIG_STRINGS[lang][`cfg_group_${group.id}_title`] = group.title[lang]
+        if (group.desc !== undefined) CONFIG_STRINGS[lang][`cfg_group_${group.id}_desc`] = group.desc[lang]
+        for (const field of group.fields) {
+          CONFIG_STRINGS[lang][`cfg_${field.key}_label`] = field.label[lang]
+          CONFIG_STRINGS[lang][`cfg_${field.key}_hint`] = field.hint[lang]
+          for (const option of field.options ?? []) CONFIG_STRINGS[lang][`cfg_${field.key}_opt_${option.value}`] = option.label[lang]
+        }
       }
-    }
-    const CONFIG_STRINGS_EN = {
-      cfgGroup_trigger: 'Handoff triggers',
-      cfgLabel_wrapupRatio: 'Wrap-up ratio',
-      cfgHint_wrapupRatio: 'Context usage at which a session starts wrapping up; must be below the forced handoff ratio',
-      cfgLabel_handoffRatio: 'Forced handoff ratio',
-      cfgHint_handoffRatio: 'Still at this ratio after wrap-up, the session is handed off; must be below the DSH auto-compaction threshold (default 0.8)',
-      cfgLabel_handoffAfterCompactions: 'Compactions before wrap-up',
-      cfgHint_handoffAfterCompactions: 'After this many compactions, reaching the ratio below also starts wrap-up',
-      cfgLabel_compactedRatioFloor: 'Wrap-up ratio after compaction',
-      cfgHint_compactedRatioFloor: 'Lowest ratio that starts wrap-up in a session that has been compacted',
-      cfgLabel_hardCompactions: 'Compactions for immediate handoff',
-      cfgHint_hardCompactions: 'After this many compactions the session is handed off without waiting for a boundary',
-      cfgLabel_compactTokenLimit: 'Token limit for early wrap-up',
-      cfgHint_compactTokenLimit: '0 uses the model context window; a smaller value starts wrap-up earlier without changing the model\'s own compaction settings',
-      cfgLabel_wrapupTimeoutMinutes: 'Wrap-up timeout (minutes)',
-      cfgHint_wrapupTimeoutMinutes: 'Idle this many minutes after wrap-up, the session is handed off anyway',
-      cfgLabel_staleHandoffMinutes: 'Stale handoff grace (minutes)',
-      cfgHint_staleHandoffMinutes: 'Grace given when HANDOFF is still stale after wrap-up',
-      cfgLabel_stallMinutes: 'No-progress notice (minutes)',
-      cfgHint_stallMinutes: 'When the head keeps running this long without writing the truth source or taking any action (messages, tool calls, background job events), the panel shows "no progress for N minutes"; it only notes it, it neither pauses nor hands off',
-      cfgLabel_cooldownMs: 'Check interval (ms)',
-      cfgHint_cooldownMs: 'Shortest interval between two checks of the same session',
-      cfgGroup_behavior: 'Handoff behavior',
-      cfgLabel_autoHandoff: 'Automatic handoff',
-      cfgHint_autoHandoff: 'Allow automatic wrap-up and handoff; turned off, only manual actions remain',
-      cfgLabel_maxHandoffs: 'Handoff limit',
-      cfgHint_maxHandoffs: 'Default handoff limit for new chains; for a running chain use "Raise handoff limit +8" in the panel detail (a count passed explicitly when the chain starts wins)',
-      cfgLabel_notifyOldSession: 'Leave a note in the old session',
-      cfgHint_notifyOldSession: 'After a handoff, leave a retirement note in the old session',
-      cfgGroup_goals: 'Goals and planning',
-      cfgLabel_inheritGoal: 'New session inherits the goal',
-      cfgHint_inheritGoal: 'On handoff the new session keeps the goal you set for the old one, with only the remaining rounds; turned off, it gets a new goal from the chain objective. Continuation is always driven by native goals',
-      cfgLabel_goalRoundsPerHandoff: 'Round limit of a new goal',
-      cfgHint_goalRoundsPerHandoff: 'Goal continuation rounds given to the head, workers and the session after a handoff',
-      cfgLabel_rearmGoalOnReload: 'Resume goals after restart',
-      cfgHint_rearmGoalOnReload: 'After DSH restarts or the plugin reloads, resume continuation of goals this plugin created; turned off, a human resumes them in the input box (goals you created yourself are not affected)',
-      cfgLabel_pauseGoalOnRetire: 'Pause the old goal on retirement',
-      cfgHint_pauseGoalOnRetire: 'Pause the old session\'s goal after a handoff',
-      cfgLabel_inheritPlanMode: 'New session inherits plan mode',
-      cfgHint_inheritPlanMode: 'When the old session is in plan mode, relay sessions and workers also start in plan mode; turned off, new sessions leave plan mode',
-      cfgLabel_maxClusterSessions: 'Most groups in a cluster',
-      cfgHint_maxClusterSessions: 'How many parallel sessions cluster mode opens at most in one launch',
-      cfgGroup_verify: 'Verification and blockers',
-      cfgLabel_pluginVerify: 'Plugin runs verification',
-      cfgHint_pluginVerify: 'The plugin runs the verify command when a feature is marked passing and again at finish; turned off, the old rule of reading evidence text applies',
-      cfgLabel_requireCommandApproval: 'Verify commands need approval',
-      cfgHint_requireCommandApproval: 'Each verify command must be approved in the panel before its first run (the plugin runs commands outside the session sandbox)',
-      cfgLabel_verifyTimeoutSeconds: 'Verify command timeout (seconds)',
-      cfgHint_verifyTimeoutSeconds: 'Timeout of one verify command; on timeout the process tree is killed and the run counts as failed',
-      cfgLabel_baselineTrialTimeoutSeconds: 'Trial run timeout (seconds)',
-      cfgHint_baselineTrialTimeoutSeconds: 'Time limit of the trial run after a command is approved and before work on the feature starts; a command whose test file is not written yet skips the trial. verifyFull still uses the verify command timeout',
-      cfgLabel_autoPickRecommended: 'Take the recommended option without prompts',
-      cfgHint_autoPickRecommended: 'When a session runs with the full-access preset (no approval prompts), a blocker that needs a human choice takes the session\'s recommended option at once; the pick is recorded as a user-visible ruling you can overturn among the rulings to confirm. Options that accept partial coverage or waive full verification still wait for a human',
-      cfgLabel_finishMinFreeGiB: 'Free space needed to finish (GiB)',
-      cfgHint_finishMinFreeGiB: 'When finishing a chain, if the workspace drive has less free space than this, the re-verification is skipped with an explanation, so a full disk halfway through does not look like a regression; 0 disables the check',
-      cfgLabel_finishStopEarly: 'Re-verify last failures first',
-      cfgHint_finishStopEarly: 'When finishing, run the commands that failed last time first; if they still fail, stop there without running the rest (they need fixing first), saving a full round',
-      cfgLabel_verifySandbox: 'Run verify commands in the head\'s sandbox',
-      cfgHint_verifySandbox: 'Turned on, verify commands run through the host\'s shell (PowerShell on Windows) under the head session\'s sandbox policy, with the run\'s folder and its temporary folder writable on top; a command written in Git Bash syntax fails, and without a host shell or sandbox policy nothing runs',
-      cfgLabel_verifyPassEnv: 'Environment variables passed to verify commands',
-      cfgHint_verifyPassEnv: 'Variable names, separated by commas or spaces (such as NPM_TOKEN GH_TOKEN); the plugin takes their values from the host\'s environment by name and never records them',
-      cfgLabel_verifyLanePerWorktree: 'Run worktree group verification in parallel',
-      cfgHint_verifyLanePerWorktree: 'Turned on, worktree groups no longer wait in the chain\'s verification queue and run alongside other verification; projects whose tests use a fixed port or the same database will collide, so it is off by default',
-      cfgLabel_independentReview: 'Independent review',
-      cfgHint_independentReview: 'After finish, open a read-only review session that checks the delivery against SPEC / PLAN',
-      cfgLabel_featureReview: 'Feature review',
-      cfgHint_featureReview: 'After each feature passes, open a read-only session to review it alone and reopen it on a mismatch (needs independent review)',
-      cfgLabel_requireAcceptance: 'Require acceptance items',
-      cfgHint_requireAcceptance: 'Every feature needs at least one acceptance item (an observable result) when the list is frozen or extended',
-      cfgLabel_maxReviewRounds: 'Review round limit',
-      cfgHint_maxReviewRounds: 'After this many failing reviews in a row the decision goes to a human',
-      cfgLabel_requireHumanFinish: 'Human confirms completion',
-      cfgHint_requireHumanFinish: 'After the review passes, wait for a human to confirm completion in the panel; turned off, a passing review completes the chain',
-      cfgLabel_autoMergeOnFinish: 'Merge worktree groups at finish',
-      cfgHint_autoMergeOnFinish: 'When every feature passes and only merging is left, the finish merges them; turned off, merge each group in the panel',
-      cfgLabel_requireStrongEvidence: 'Require command output as evidence',
-      cfgHint_requireStrongEvidence: 'A passing feature must carry evidence that looks like a command result; projects whose verification prints free text can turn this off',
-      cfgLabel_requireHumanAcceptedCoverage: 'Partial coverage needs human acceptance',
-      cfgHint_requireHumanAcceptedCoverage: 'Features verified only partially must be accepted by a human before the chain can complete',
-      cfgLabel_pauseOnExternalBlocker: 'Pause while waiting for a human',
-      cfgHint_pauseOnExternalBlocker: 'Pause the chain on a blocker only a human can clear, so it uses no more handoffs',
-      cfgLabel_inheritPermission: 'New session inherits the permission preset',
-      cfgHint_inheritPermission: 'Relay sessions and workers keep the previous session\'s permission preset (sandbox mode + approval policy); turned off, new sessions use the default preset from DSH settings',
-      cfgLabel_workerApproval: 'Approval for plugin-opened sessions',
-      cfgHint_workerApproval: 'Overrides the approval policy after the inherited preset: inherit keeps it; ask asks every time and waits forever when nobody is there; never does not ask, and operations that need more permission fail and are recorded as blockers',
-      cfgLabel_headApprovesWorkers: 'Head may approve workers\' escalation requests',
-      cfgHint_headApprovesWorkers: 'Turned on, tool calls of worker sessions waiting for approval are also told to the head, which can approve or deny them with relay_control; only this chain\'s workers, not questions, and never a standing rule. Production data, credentials, the main branch, deploys and releases should still be left to a human. The panel and Feishu can still approve; the first answer counts. Off by default.',
-      cfgLabel_maxConcurrentSessions: 'Background session limit',
-      cfgHint_maxConcurrentSessions: 'How many relay, worker and review sessions the plugin itself keeps open at once; your own first session does not count. When full, requests queue and retry automatically',
-      cfgLabel_workerMcp: 'MCP in worker sessions',
-      cfgHint_workerMcp: 'relay: worker sessions load none of your MCP tools (smaller context, faster start) and keep DSH built-in tools; all: load everything',
-      cfgGroup_environment: 'Environment',
-      cfgLabel_truthDir: 'Truth source directory',
-      cfgHint_truthDir: 'Directory relative to the workspace',
-      cfgLabel_commitTruth: 'Require committing the truth source',
-      cfgHint_commitTruth: 'Whether wrap-up and initialization prompts ask for the truth source to be committed',
-      cfgLabel_agentPreset: 'Preset for new sessions',
-      cfgHint_agentPreset: 'Empty inherits the current session',
-      cfgLabel_worktreeRoot: 'Worktree directory',
-      cfgHint_worktreeRoot: 'Empty places them beside the repository; an absolute path outside the repository also works',
-      cfgLabel_worktreeSymlinkDirectories: 'Directories linked into group worktrees',
-      cfgHint_worktreeSymlinkDirectories: 'Directories relative to the repository root, separated by commas or spaces (such as node_modules dist); a new group worktree links them from the main checkout, as junctions on Windows, unlinked before removal',
-      cfgLabel_worktreeSparsePaths: 'Sparse checkout paths of group worktrees',
-      cfgHint_worktreeSparsePaths: 'Directories relative to the repository root, separated by commas or spaces; when set, cone mode checks out only these; empty checks out everything',
-      cfgLabel_worktreeReserveGiB: 'Reserved disk space (GiB)',
-      cfgHint_worktreeReserveGiB: 'Keep at least this much free space on the volume holding worktrees',
-      cfgLabel_worktreeBudgetGiB: 'Budget per worktree (GiB)',
-      cfgHint_worktreeBudgetGiB: 'Estimated use per group, for working out how many worktrees fit at once',
-      cfgLabel_worktreeConcurrency: 'Worktree concurrency limit',
-      cfgHint_worktreeConcurrency: 'How many separate worktree groups each chain keeps active at once; without enough space or slots they queue and retry automatically',
-      cfgGroup_aftercare: 'Follow-up session after a chain ends',
-      cfgLabel_aftercareEnabled: 'Start when a chain completes',
-      cfgHint_aftercareEnabled: 'After a chain really becomes done, open a fresh session that runs the prompt below; waiting for review or acceptance does not count. Several finished chains queue, and only one follow-up session runs at a time',
-      cfgLabel_aftercarePromptFile: 'Prompt file',
-      cfgHint_aftercarePromptFile: 'UTF-8 text file delivered verbatim to the new session; a relative path is relative to <DSH_HOME>/longtask-relay/aftercare',
-      cfgLabel_aftercareCwd: 'Working directory of the new session',
-      cfgHint_aftercareCwd: 'Absolute path; empty uses the workspace of the chain that just ended',
-      cfgLabel_aftercareAgentPreset: 'Preset of the new session',
-      cfgHint_aftercareAgentPreset: 'Empty uses the host default preset',
-      cfgGroup_budget: 'Budget and notifications',
-      cfgLabel_maxChainTokens: 'Token limit per chain',
-      cfgHint_maxChainTokens: 'Total input (cache included) and output tokens reported by DSH sessions; 0 means no limit',
-      cfgLabel_maxChainCostCny: 'Cost limit per chain (CNY, estimated)',
-      cfgHint_maxChainCostCny: 'Estimated from DSH\'s native token usage at the peak prices below (the official DeepSeek channel halves them off-peak automatically); not a billed amount; 0 means no limit',
-      cfgLabel_inputCnyPerMillion: 'Input price (peak, CNY per million tokens)',
-      cfgHint_inputCnyPerMillion: 'Used to estimate uncached input; the official DeepSeek channel charges half off-peak',
-      cfgLabel_cachedCnyPerMillion: 'Cached input price (peak, CNY per million tokens)',
-      cfgHint_cachedCnyPerMillion: 'Used to estimate cache reads; the official DeepSeek channel charges half off-peak',
-      cfgLabel_outputCnyPerMillion: 'Output price (peak, CNY per million tokens)',
-      cfgHint_outputCnyPerMillion: 'Used to estimate output; the official DeepSeek channel charges half off-peak',
-      cfgLabel_notifyEnabled: 'External notifications',
-      cfgHint_notifyEnabled: 'Remind through the webhook or a local command when something waits; the in-app panel always shows it',
-      cfgLabel_notifyWebhook: 'Notification webhook',
-      cfgHint_notifyWebhook: 'POST JSON; a Feishu/Lark custom bot address is sent as a text message automatically. The address is stored in the DSH credential service, not in the config file. Clear it to turn off; keep (set) to leave it unchanged',
-      cfgLabel_notifyCommand: 'Notification command',
-      cfgHint_notifyCommand: 'Run in a shell when something waits, with the content in RELAY_NOTICE_* environment variables: call a script and read the variables there (PowerShell $env:RELAY_NOTICE_TEXT); do not write %RELAY_NOTICE_TEXT% on the command line (Windows would run the text as a command, and the plugin refuses such a command). Clear it to turn off; keep (set) to leave it unchanged',
-      cfgLabel_feishuEnabled: 'Feishu companion (to-do cards and remote approval)',
-      cfgHint_feishuEnabled: 'A self-built Feishu app sends relay to-dos and DSH tool approvals as interactive cards whose buttons come back to this machine over a long connection; when not connected or without approvers, the native DSH interface is used',
-      cfgLabel_feishuAppId: 'Feishu App ID',
-      cfgHint_feishuAppId: 'App ID (cli_…) of the self-built app on the Feishu open platform',
-      cfgLabel_feishuAppSecret: 'Feishu App Secret',
-      cfgHint_feishuAppSecret: 'Feishu app secret, stored in the DSH credential service, not in the config file; clear it to remove, keep (set) to leave it unchanged',
-      cfgLabel_feishuChatId: 'Feishu chat ID',
-      cfgHint_feishuChatId: 'Group oc_… or person ou_…; empty finds the group the bot is in automatically',
-      cfgLabel_feishuApprovers: 'Feishu approver open_ids',
-      cfgHint_feishuApprovers: 'Feishu open_ids (ou_…) allowed to press card buttons and approve remotely, comma-separated; when empty, remote approval falls back to the native DSH interface',
     }
 
     const CSS = `
@@ -1699,8 +1681,33 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpEnded": "已结束",
           "rpSettings": "设置",
           "rpTrash": "回收站",
-          "rpSettingsSub": "长任务接力的全局配置。改动会写入 profile，并按新配置重载插件；进行中的链继续运行。",
-          "rpSettingsSide": "配置变更写审计",
+          "rpSettingsSub": "长任务接力的全局配置。改动会写入 profile 并记录审计，插件按新配置重载；进行中的链继续运行，新配置作用于后续判定。",
+          "rpSaveApply": "保存并生效",
+          "rpSaving": "保存中…",
+          "rpDiscardChanges": "放弃更改",
+          "rpUnsavedCount": "已修改 {n} 项，尚未保存",
+          "rpFixIssues": "请先修正标出的问题",
+          "rpGroupChanged": "已修改 {n} 项",
+          "rpModified": "已修改",
+          "rpMoreOptions": "更多选项",
+          "rpHideOptions": "收起",
+          "rpSecretSet": "已设置",
+          "rpSecretNotSet": "未设置",
+          "rpSecretChange": "更换",
+          "rpSecretClear": "清除",
+          "rpSecretCancel": "取消",
+          "rpSecretNewPlaceholder": "输入新的值",
+          "rpSecretSetPlaceholder": "输入要设置的值",
+          "cfgErrRequired": "此项必填",
+          "cfgErrNumber": "请输入数字",
+          "cfgErrInt": "请输入整数",
+          "cfgErrRatio": "需大于 0 且小于 1",
+          "cfgErrRange": "需在 {min} 到 {max} 之间",
+          "cfgErrMin": "不能小于 {min}",
+          "cfgErrMax": "不能大于 {max}",
+          "cfgErrTruthDir": "请输入工作区内的相对目录，不能以盘符或斜杠开头，也不能包含 ..",
+          "cfgErrUrl": "请输入 http:// 或 https:// 开头的地址",
+          "cfgErrAftercarePrompt": "开启跟进会话后必须填写提示词文件",
           "rpUpdatedNow": "刚刚更新",
           "rpUpdated": "更新于",
           "rpInboxSub": "有些事只有你能定，处理完会话会自动继续。",
@@ -2368,8 +2375,33 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpEnded": "Finished",
           "rpSettings": "Settings",
           "rpTrash": "Trash",
-          "rpSettingsSub": "Global settings for Longtask Relay. Changes are saved to the profile and reload the plugin; running chains keep going.",
-          "rpSettingsSide": "Changes are audited",
+          "rpSettingsSub": "Global settings for Longtask Relay. Changes are written to the profile and audited, then the plugin reloads; running chains keep going and the new values apply to later decisions.",
+          "rpSaveApply": "Save and apply",
+          "rpSaving": "Saving…",
+          "rpDiscardChanges": "Discard changes",
+          "rpUnsavedCount": "{n} changed, not saved yet",
+          "rpFixIssues": "Fix the highlighted fields first",
+          "rpGroupChanged": "{n} changed",
+          "rpModified": "Modified",
+          "rpMoreOptions": "More options",
+          "rpHideOptions": "Collapse",
+          "rpSecretSet": "Set",
+          "rpSecretNotSet": "Not set",
+          "rpSecretChange": "Change",
+          "rpSecretClear": "Clear",
+          "rpSecretCancel": "Cancel",
+          "rpSecretNewPlaceholder": "Enter a new value",
+          "rpSecretSetPlaceholder": "Enter a value",
+          "cfgErrRequired": "This field is required",
+          "cfgErrNumber": "Enter a number",
+          "cfgErrInt": "Enter a whole number",
+          "cfgErrRatio": "Must be greater than 0 and less than 1",
+          "cfgErrRange": "Must be between {min} and {max}",
+          "cfgErrMin": "Must be at least {min}",
+          "cfgErrMax": "Must be at most {max}",
+          "cfgErrTruthDir": "Enter a relative directory inside the workspace, without a drive letter, leading slash or ..",
+          "cfgErrUrl": "Enter an address starting with http:// or https://",
+          "cfgErrAftercarePrompt": "A prompt file is required when follow-up sessions are on",
           "rpUpdatedNow": "Updated just now",
           "rpUpdated": "Updated",
           "rpInboxSub": "Some things only you can settle; sessions continue once handled.",
@@ -3666,13 +3698,23 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-problem-row .rp-r-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rp-problem-form { display: flex; align-items: center; gap: 8px; }
 .rp-problem-input { flex: 1; min-width: 0; width: auto; }
-.rp-settings-version { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
+.rp-settings-intro { flex: 1; min-width: 0; }
+.rp-settings-version { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-family: var(--mono); font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .rp-settings-form { padding-bottom: 12px; }
 .rp-settings-form .rp-sg:first-of-type { margin-top: 14px; }
 .rp-settings-form .rp-set-ctl .rp-text-input { width: min(280px, 42vw); }
-.rp-settings-form .rp-set-ctl .rp-num-input { width: 96px; }
+.rp-settings-form .rp-set-ctl .rp-num-input { width: 108px; }
 .rp-settings-form [aria-invalid="true"] { border-color: var(--red); }
-.rp-set-bar { position: sticky; bottom: 0; display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-md); z-index: 5; }
+.rp-settings-form .rp-set-row.is-invalid .rp-num-input:focus,
+.rp-settings-form .rp-set-row.is-invalid .rp-text-input:focus { border-color: var(--red); box-shadow: 0 0 0 3px color-mix(in srgb, var(--red) 22%, transparent); }
+.rp-settings-form .rp-secret-ctl { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.rp-settings-form .rp-secret-input { width: min(220px, 42vw); }
+.rp-settings-form .rp-secret-clear { color: var(--red); }
+.rp-settings-form .rp-secret-clear:hover:not(:disabled) { background: var(--red-soft); color: var(--red); }
+.rp-set-bar { position: sticky; bottom: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 14px; padding: 12px 16px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-md); z-index: 5; }
+.rp-set-bar .rp-set-status { flex: 1 1 160px; min-width: 0; font-size: 12px; line-height: 1.55; color: var(--text-3); }
+.rp-set-bar .rp-set-status.rp-ok { color: var(--green); }
+.rp-set-bar .rp-set-status.rp-err { color: var(--red); }
 .rp-verify-settings-row { flex-wrap: wrap; }
 .rp-verify-settings-row .rp-vs-input { flex: 1; min-width: 140px; width: auto; }
 .rp-verify-settings-row .rp-btn { flex: none; }
@@ -3729,14 +3771,27 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-set-top .rp-st-sub { font-size: 12px; color: var(--text-3); margin-top: 2px; }
 .rp-set-top .rp-btn { flex: none; }
 .rp-sg { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin-top: 12px; overflow: hidden; }
-.rp-sg-head { padding: 14px 18px 10px; }
+.rp-sg-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px 12px; }
+.rp-sg-head-main { flex: 1; min-width: 0; }
 .rp-sg-title { font-size: 13.5px; font-weight: 650; margin: 0; }
 .rp-sg-desc { margin: 3px 0 0; font-size: 12px; color: var(--text-3); line-height: 1.55; }
-.rp-set-row { display: flex; align-items: center; gap: 18px; padding: 11px 18px; border-top: 1px solid var(--border); }
+.rp-sg-changed { flex: none; margin-top: 1px; padding: 1px 8px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11.5px; font-weight: 600; line-height: 1.6; white-space: nowrap; }
+.rp-set-row { display: flex; align-items: center; gap: 18px; padding: 12px 18px; border-top: 1px solid var(--border); }
+.rp-set-row.is-modified { box-shadow: inset 2px 0 0 var(--accent); }
+.rp-set-row.is-invalid { background: color-mix(in srgb, var(--red-strong) 6%, transparent); }
+.rp-set-row.is-invalid:hover { background: color-mix(in srgb, var(--red-strong) 9%, transparent); }
 .rp-set-left { flex: 1; min-width: 0; }
-.rp-set-label { font-size: 13px; font-weight: 550; color: var(--text); line-height: 1.5; }
+.rp-set-label { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; font-weight: 550; color: var(--text); line-height: 1.5; cursor: pointer; }
+.rp-set-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .rp-set-help { margin-top: 2px; font-size: 12px; color: var(--text-3); line-height: 1.55; }
-.rp-set-ctl { flex: none; display: flex; align-items: center; gap: 8px; }
+.rp-set-error { margin-top: 4px; font-size: 12px; color: var(--red); line-height: 1.55; }
+.rp-set-ctl { flex: none; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.rp-sg-more { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 18px; border: 0; border-top: 1px solid var(--border); background: transparent; color: var(--text-2); font-size: 12.5px; font-weight: 550; text-align: left; }
+.rp-sg-more:hover { background: color-mix(in srgb, var(--surface-2) 55%, transparent); color: var(--text); }
+.rp-sg-more .rp-ico { color: var(--text-3); transition: transform .15s ease; }
+.rp-sg-more.rp-open .rp-ico { transform: rotate(90deg); }
+.rp-sg-more-count { color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
+.rp-sg-more-changed { margin-left: auto; color: var(--accent); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .rp-switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: none; }
 .rp-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
 .rp-switch span { position: absolute; inset: 0; background: var(--border-2); border-radius: 999px; transition: background .15s; cursor: pointer; }
@@ -3747,8 +3802,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-num-input:focus, .rp-text-input:focus, .rp-search-box:focus-within { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .rp-unit { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .rp-text-input { width: 210px; border: 1px solid var(--border-2); border-radius: 7px; padding: 5px 9px; font-size: 12.5px; background: var(--surface); }
-.rp-secret-value { font-size: 12px; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
-.rp-compat-note { padding: 10px 18px 12px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-3); }
+.rp-secret-value { display: inline-flex; align-items: center; font-size: 12px; color: var(--text-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; white-space: nowrap; }
+.rp-secret-value.rp-set { color: var(--green); border-color: var(--green-border); background: var(--green-soft); }
 
 .rp-trash-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); margin-top: 18px; overflow: hidden; }
 .rp-trash-row { display: flex; align-items: center; gap: 14px; padding: 15px 18px; }
@@ -3826,6 +3881,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
   .rp-acc-card { padding: 2px 14px 6px; }
   .rp-gate-result { margin-left: 0; }
 }
+@container rp (max-width: 700px) {
+  .rp-settings-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .rp-settings-actions { padding-top: 0; }
+  .rp-sg-head { padding: 13px 16px 11px; }
+  .rp-set-row { flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 16px; }
+  .rp-set-ctl { justify-content: flex-start; }
+  .rp-settings-form .rp-set-ctl .rp-text-input, .rp-settings-form .rp-secret-input { flex: 1 1 180px; width: 100%; max-width: 100%; }
+  .rp-settings-form .rp-set-ctl .rp-num-input { width: 140px; }
+  .rp-settings-form .rp-secret-ctl { justify-content: flex-start; }
+  .rp-sg-more { padding: 10px 16px; }
+  .rp-set-bar { padding: 10px 12px; }
+  .rp-set-bar .rp-set-status { flex-basis: 100%; }
+}
 @media (prefers-reduced-motion: reduce) { .rp-app *, .rp-app *::before, .rp-app *::after { transition: none !important; animation: none !important; } }
 
 /* host additions for the new panel */
@@ -3862,8 +3930,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
     return {
       inject: ['connection', 'slots', 'locale', 'layout', 'uiWorkspace', 'remote'],
       apply(ctx) {
-        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS, ...CONFIG_STRINGS }
-        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN, ...CONFIG_STRINGS_EN }
+        const ALL_STRINGS = { ...STRINGS, ...RP_STRINGS, ...CONFIG_STRINGS.zh }
+        const ALL_STRINGS_EN = { ...STRINGS_EN, ...RP_STRINGS_EN, ...CONFIG_STRINGS.en }
         /** Locale lookup when the service accepted the namespace; null otherwise. */
         let lookup = null
         try {
@@ -4016,28 +4084,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             .finally(() => { rpReads.inflight.delete(key) })
           rpReads.inflight.set(key, read)
           return read
-        }
-
-        /**
-         * Open this bundle's page in the Plugins panel.
-         * `pluginNavigation` needs the Plugins page mounted, so the fallback
-         * only switches to the panel itself.
-         */
-        const openPluginPage = () => {
-          const navigation = ctx.get('pluginNavigation')
-          if (navigation !== undefined && typeof navigation.openBundle === 'function') {
-            try {
-              navigation.openBundle('dsh-longtask-relay')
-              return
-            } catch {
-              /* fall through to the panel switch */
-            }
-          }
-          try {
-            ctx.layout.selectPanel('plugins')
-          } catch {
-            /* the Plugins panel is unavailable in this shell */
-          }
         }
 
         /** Focus another session, when the shell can navigate. */
@@ -4466,10 +4512,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             strokeLinejoin: 'round',
             'aria-hidden': true,
           },
-            h('circle', { cx: 6, cy: 17, r: 2.6 }),
-            h('circle', { cx: 18, cy: 7, r: 2.6 }),
-            h('path', { d: 'M8.2 15.4c3-2 4.6-4.4 7.6-6.4' }),
-            h('path', { d: 'M13.6 8.6l3.2-.2.2 3.2' }),
+            h('rect', { x: 4, y: 14, width: 6.67, height: 6.67, rx: 2, strokeWidth: 1.7 }),
+            h('rect', { x: 13.33, y: 3.33, width: 6.67, height: 6.67, rx: 2, strokeWidth: 1.7 }),
+            h('path', { d: 'M7.33 14V11.47C7.33 8.8 8.93 6.67 11.6 6.67H12.5' }),
+            h('path', { d: 'M12.3 4.6 14.6 6.67 12.3 8.73', strokeWidth: 1.7 }),
           )
         }
 
@@ -5941,13 +5987,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Last config payload, so the plugin page does not flash its form. */
         const configCache = { value: null, editable: false, revision: null }
 
-        /** P64: what the page read back, with the keys the person edited since `shown` was drawn kept over it. */
-        function keepEdits(edited, shown, next) {
-          if (edited === null || shown === null) return next
-          const keys = Object.keys(edited).filter(key => JSON.stringify(edited[key]) !== JSON.stringify(shown[key]))
-          return keys.length === 0 ? next : { ...next, ...Object.fromEntries(keys.map(key => [key, edited[key]])) }
-        }
-
         /** The context window split by the two ratios being edited. */
         function ZoneBar({ wrapup, handoff }) {
           const low = Math.max(0, Math.min(1, wrapup))
@@ -5966,15 +6005,88 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           )
         }
 
-        /** The plugin page's configuration card, registered in `plugins.bundle.config`. */
-        function PluginConfigCard({ view, showUpdate = true }) {
+        /** The masked marker relay/getConfig returns for a stored credential. */
+        const CONFIG_SECRET_SET = '(set)'
+        /** A list field (verifyPassEnv) as the text its input shows. */
+        const configText = value => (Array.isArray(value) ? value.join(' ') : value ?? '')
+        /** P64: what the page read back, with the keys the person edited since `shown` was drawn kept over it. */
+        function keepEdits(edited, shown, next) {
+          if (edited === null || shown === null) return next
+          const keys = Object.keys(edited).filter(key => JSON.stringify(edited[key]) !== JSON.stringify(shown[key]))
+          return keys.length === 0 ? next : { ...next, ...Object.fromEntries(keys.map(key => [key, edited[key]])) }
+        }
+        /** Every editable field, in display order. */
+        const CONFIG_FIELDS = CONFIG_GROUPS.flatMap(group => group.fields)
+
+        /** One field's client-side problem in the reader's language, or null. */
+        const configFieldIssue = (field, value) => {
+          if (field.kind === 'number' || field.kind === 'int') {
+            if (value === '' || value === undefined || value === null) return t('cfgErrRequired')
+            if (typeof value !== 'number' || !Number.isFinite(value)) return t('cfgErrNumber')
+            if (field.kind === 'int' && !Number.isInteger(value)) return t('cfgErrInt')
+            // Ratios: the Host accepts any share strictly between 0 and 1.
+            if (field.ratio === true) return value > 0 && value < 1 ? null : t('cfgErrRatio')
+            if (field.min !== undefined && field.max !== undefined && (value < field.min || value > field.max)) {
+              return t('cfgErrRange').replace('{min}', String(field.min)).replace('{max}', String(field.max))
+            }
+            if (field.min !== undefined && value < field.min) return t('cfgErrMin').replace('{min}', String(field.min))
+            if (field.max !== undefined && value > field.max) return t('cfgErrMax').replace('{max}', String(field.max))
+            return null
+          }
+          if (field.kind === 'text') {
+            const text = typeof value === 'string' ? value : ''
+            if (field.required === true && text.trim() === '') return t('cfgErrRequired')
+            if (field.key === 'truthDir' && text.trim() !== '' && (/^([A-Za-z]:|[\\/])/.test(text.trim()) || text.split(/[\\/]/).includes('..'))) return t('cfgErrTruthDir')
+            if (field.key === 'notifyWebhook' && text !== '' && text !== CONFIG_SECRET_SET && !/^https?:\/\/\S+$/.test(text)) return t('cfgErrUrl')
+          }
+          return null
+        }
+
+        /** All field problems for one candidate config, including the cross-field rules. */
+        const configIssuesOf = (config) => {
+          const issues = {}
+          if (config === null || config === undefined) return issues
+          for (const field of CONFIG_FIELDS) {
+            const issue = configFieldIssue(field, config[field.key])
+            if (issue !== null) issues[field.key] = issue
+          }
+          const wrapup = config.wrapupRatio
+          const handoff = config.handoffRatio
+          if (issues.wrapupRatio === undefined && issues.handoffRatio === undefined
+            && typeof wrapup === 'number' && Number.isFinite(wrapup)
+            && typeof handoff === 'number' && Number.isFinite(handoff) && wrapup >= handoff) {
+            issues.wrapupRatio = t('ratioOrder')
+            issues.handoffRatio = t('ratioOrder')
+          }
+          if (config.aftercareEnabled === true && String(config.aftercarePromptFile ?? '').trim() === '') {
+            issues.aftercarePromptFile = t('cfgErrAftercarePrompt')
+          }
+          return issues
+        }
+
+        /** Keys whose value differs from the loaded baseline. */
+        const configChangedKeys = (config, baseline) => {
+          if (config === null || config === undefined || baseline === null || baseline === undefined) return []
+          return CONFIG_FIELDS
+            .filter(field => JSON.stringify(config[field.key]) !== JSON.stringify(baseline[field.key]))
+            .map(field => field.key)
+        }
+
+        /**
+         * Shared configuration editor state for the Plugins page card and the
+         * relay panel settings page: load, drafts for numeric inputs, inline
+         * validation, discarding local edits and saving with the revision guard.
+         */
+        function useConfigEditor() {
           const [config, setConfig] = useState(() => configCache.value)
+          const [baseline, setBaseline] = useState(() => configCache.value)
+          const [drafts, setDrafts] = useState({})
           const [editable, setEditable] = useState(() => configCache.editable)
           const [error, setError] = useState(null)
           const [status, setStatus] = useState(null)
           const [loading, setLoading] = useState(() => configCache.value === null)
           const [busy, setBusy] = useState(false)
-          const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
+          const inFlight = useRef(false)
 
           const load = useCallback(async (keep = false) => {
             try {
@@ -5987,6 +6099,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               if (typeof next.wrapupRatio === 'number') thresholds.wrapup = next.wrapupRatio
               if (typeof next.handoffRatio === 'number') thresholds.handoff = next.handoffRatio
               setConfig(previous => (keep ? keepEdits(previous, shown, next) : next))
+              setBaseline(next)
+              if (!keep) setDrafts({})
               setEditable(configCache.editable)
               setError(null)
             } catch (failure) {
@@ -5996,33 +6110,54 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
           }, [])
 
-          useEffect(() => { void load(true) }, [load])
+          // Mount once: callers trigger a reload explicitly through `load`.
+          useEffect(() => { void load(true) }, [])
 
-          if (view !== 'page') return null
-
-          const setField = (key, value) => {
+          const setField = useCallback((key, value) => {
             setStatus(null)
             setConfig(previous => ({ ...(previous ?? {}), [key]: value }))
-          }
+          }, [])
 
-          const save = async () => {
-            if (config === null) return
+          /** Numeric inputs keep their raw text while editing, so "0." or "0.50" survives a keystroke. */
+          const setNumberField = useCallback((key, raw) => {
+            setStatus(null)
+            setDrafts(previous => ({ ...previous, [key]: raw }))
+            const trimmed = raw.trim()
+            // "0.4." is a number in progress: judge the digits already typed, keep the raw text on screen.
+            const finished = trimmed.endsWith('.') ? trimmed.slice(0, -1) : trimmed
+            const parsed = finished === '' ? '' : Number(finished)
+            setConfig(previous => ({ ...(previous ?? {}), [key]: trimmed === '' ? '' : (Number.isFinite(parsed) ? parsed : raw) }))
+          }, [])
+
+          const discard = useCallback(() => {
+            setStatus(null)
+            setDrafts({})
+            setConfig(baseline)
+          }, [baseline])
+
+          const save = useCallback(async () => {
+            if (config === null || config === undefined || editable !== true) return false
+            if (inFlight.current) return false
+            const problems = configIssuesOf(config)
+            if (Object.keys(problems).length > 0) {
+              setStatus({ kind: 'error', text: Object.values(problems)[0] })
+              return false
+            }
+            inFlight.current = true
             setBusy(true)
             setStatus(null)
             const cleaned = { ...config }
-            for (const group of CONFIG_GROUPS) {
-              for (const field of group.fields) {
-                const value = cleaned[field.key]
-                if (field.kind === 'number' || field.kind === 'int') {
-                  if (typeof value !== 'number' || Number.isNaN(value)) delete cleaned[field.key]
-                }
-                if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
-                if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
-                // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
-                if (field.kind === 'list') {
-                  if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
-                  else if (!Array.isArray(value)) delete cleaned[field.key]
-                }
+            for (const field of CONFIG_FIELDS) {
+              const value = cleaned[field.key]
+              if (field.kind === 'number' || field.kind === 'int') {
+                if (typeof value !== 'number' || !Number.isFinite(value) || (field.kind === 'int' && !Number.isInteger(value))) delete cleaned[field.key]
+              }
+              if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
+              if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
+              // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
+              if (field.kind === 'list') {
+                if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
+                else if (!Array.isArray(value)) delete cleaned[field.key]
               }
             }
             try {
@@ -6031,11 +6166,97 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const warnings = Array.isArray(answer?.warnings) ? answer.warnings : []
               setStatus(warnings.length === 0 ? { kind: 'ok', text: t('saved') } : { kind: 'error', text: [t('saved'), ...warnings].join('；') })
               await load()
+              return true
             } catch (failure) {
               setStatus({ kind: 'error', text: messageOf(failure) })
+              return false
             } finally {
+              inFlight.current = false
               setBusy(false)
             }
+          }, [config, editable, load])
+
+          const dirty = config !== null && config !== undefined && JSON.stringify(config) !== JSON.stringify(baseline)
+          const issues = configIssuesOf(config)
+          return {
+            config, baseline, drafts, editable, error, status, loading, busy, dirty, issues,
+            valid: Object.keys(issues).length === 0,
+            setField, setNumberField, discard, save, load, setStatus,
+          }
+        }
+
+        /** The plugin page's configuration card, registered in `plugins.bundle.config`. */
+        function PluginConfigCard({ view, showUpdate = true }) {
+          const editor = useConfigEditor()
+          const [editingSecret, setEditingSecret] = useState(null)
+          const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
+
+          if (view !== 'page') return null
+
+          const { config, baseline, editable, error, status, loading, busy, dirty, issues, valid } = editor
+          const changed = new Set(configChangedKeys(config, baseline))
+          const firstIssue = Object.values(issues)[0] ?? null
+
+          const control = (field) => {
+            const locked = !editable || busy
+            const value = config[field.key]
+            const issue = issues[field.key]
+            if (field.kind === 'boolean') {
+              return h('div', { className: 'relay-check-field' },
+                h('input', {
+                  id: `relay-field-${field.key}`,
+                  className: 'relay-switch',
+                  type: 'checkbox',
+                  role: 'switch',
+                  checked: config[field.key] === true,
+                  disabled: locked,
+                  onChange: event => editor.setField(field.key, event.target.checked),
+                }))
+            }
+            if (field.kind === 'select') {
+              return h('select', {
+                id: `relay-field-${field.key}`,
+                className: 'relay-input',
+                value: typeof value === 'string' ? value : '',
+                disabled: locked,
+                onChange: event => editor.setField(field.key, event.target.value),
+              }, field.options.map(option => h('option', { key: option.value, value: option.value }, t(`cfg_${field.key}_opt_${option.value}`))))
+            }
+            if (field.secret === true) {
+              const stored = baseline === null || baseline === undefined ? undefined : baseline[field.key]
+              const isSet = value === CONFIG_SECRET_SET
+              const active = editingSecret === field.key || (typeof value === 'string' && value !== '' && value !== stored && value !== CONFIG_SECRET_SET)
+              if (!active) {
+                return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                  h('span', { style: { fontSize: '12px', color: isSet ? 'var(--dsw-alias-state-success-primary, #22c55e)' : 'var(--dsw-alias-label-tertiary, #8a8f98)' } }, isSet ? t('rpSecretSet') : t('rpSecretNotSet')),
+                  h('button', { type: 'button', className: 'relay-btn', disabled: locked, onClick: () => setEditingSecret(field.key) }, isSet ? t('rpSecretChange') : t('rpSecretSet')),
+                  isSet ? h('button', { type: 'button', className: 'relay-btn is-danger', disabled: locked, onClick: () => { editor.setField(field.key, ''); setEditingSecret(null) } }, t('rpSecretClear')) : null)
+              }
+              return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
+                h('input', {
+                  id: `relay-field-${field.key}`,
+                  className: 'relay-input',
+                  type: 'password',
+                  autoComplete: 'off',
+                  value: value === CONFIG_SECRET_SET ? '' : (typeof value === 'string' ? value : ''),
+                  placeholder: isSet ? t('rpSecretNewPlaceholder') : t('rpSecretSetPlaceholder'),
+                  disabled: locked,
+                  onChange: event => editor.setField(field.key, event.target.value === '' && stored === CONFIG_SECRET_SET ? CONFIG_SECRET_SET : event.target.value),
+                }),
+                h('button', { type: 'button', className: 'relay-btn', disabled: busy, onClick: () => { editor.setField(field.key, stored); setEditingSecret(null) } }, t('rpSecretCancel')))
+            }
+            const shown = Object.prototype.hasOwnProperty.call(editor.drafts, field.key) ? editor.drafts[field.key] : configText(value)
+            return h('input', {
+              id: `relay-field-${field.key}`,
+              className: `relay-input${issue !== undefined ? ' is-invalid' : ''}`,
+              type: 'text',
+              inputMode: field.kind === 'int' ? 'numeric' : (field.kind === 'number' ? 'decimal' : undefined),
+              autoComplete: 'off',
+              value: shown,
+              disabled: locked,
+              'aria-invalid': issue !== undefined ? 'true' : undefined,
+              onChange: event => field.kind === 'text' || field.kind === 'list' ? editor.setField(field.key, event.target.value) : editor.setNumberField(field.key, event.target.value),
+            })
           }
 
           const body = (() => {
@@ -6044,70 +6265,28 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (config === null) return null
             const wrapup = typeof config.wrapupRatio === 'number' ? config.wrapupRatio : 0
             const handoff = typeof config.handoffRatio === 'number' ? config.handoffRatio : 0
-            const disordered = wrapup >= handoff
-            const dirty = JSON.stringify(config) !== JSON.stringify(configCache.value)
-            const control = (field) => {
-              const locked = !editable || busy
-              if (field.kind === 'boolean') {
-                return h('div', { className: 'relay-check-field' },
-                  h('input', {
-                    id: `relay-field-${field.key}`,
-                    className: 'relay-switch',
-                    type: 'checkbox',
-                    role: 'switch',
-                    checked: config[field.key] === true,
-                    disabled: locked,
-                    onChange: event => setField(field.key, event.target.checked),
-                  }))
-              }
-              if (field.kind === 'select') {
-                return h('select', {
-                  id: `relay-field-${field.key}`,
-                  className: 'relay-input',
-                  value: config[field.key] ?? '',
-                  disabled: locked,
-                  onChange: event => setField(field.key, event.target.value),
-                }, field.options.map(option => h('option', { key: option, value: option }, option)))
-              }
-              const ratioField = field.key === 'wrapupRatio' || field.key === 'handoffRatio'
-              return h('input', {
-                id: `relay-field-${field.key}`,
-                className: `relay-input${ratioField && disordered ? ' is-invalid' : ''}`,
-                type: field.secret === true ? 'password' : field.kind === 'text' || field.kind === 'list' ? 'text' : 'number',
-                value: field.kind === 'list' && Array.isArray(config[field.key]) ? config[field.key].join(' ') : config[field.key] ?? '',
-                step: field.step,
-                min: field.min,
-                max: field.max,
-                disabled: locked,
-                onChange: event => setField(
-                  field.key,
-                  field.kind === 'text' || field.kind === 'list' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value)),
-                ),
-              })
-            }
             return h('div', {},
               h(ZoneBar, { wrapup, handoff }),
-              CONFIG_GROUPS.map(group => h('div', { key: group.title, className: 'relay-group' },
-                h('div', { className: 'relay-group-title' }, t(`cfgGroup_${group.id}`)),
+              CONFIG_GROUPS.map(group => h('div', { key: group.id, className: 'relay-group' },
+                h('div', { className: 'relay-group-title' }, t(`cfg_group_${group.id}_title`)),
                 group.fields.map(field => h('div', { key: field.key, className: 'relay-field' },
                   h('label', { className: 'relay-field-label', htmlFor: `relay-field-${field.key}` },
                     h('span', { className: 'relay-field-name' },
-                      t(`cfgLabel_${field.key}`),
-                      h('span', { className: 'relay-field-key' }, field.key),
+                      t(`cfg_${field.key}_label`),
+                      h('span', { className: 'relay-field-key' }, `${field.key}${changed.has(field.key) ? ' •' : ''}`),
                     ),
-                    field.hint ? h('span', { className: 'relay-field-hint' }, t(`cfgHint_${field.key}`)) : null,
+                    h('span', { className: 'relay-field-hint' }, t(`cfg_${field.key}_hint`)),
                   ),
                   control(field),
                 )),
               )),
               h('div', { className: 'relay-config-actions' },
-                h('button', { type: 'button', className: 'relay-btn is-primary', disabled: !editable || busy || disordered || !dirty, onClick: () => { void save() } }, t('save')),
-                h('button', { type: 'button', className: 'relay-btn', disabled: busy || !dirty, onClick: () => { setStatus(null); void load() } }, t('reset')),
-                disordered ? h('span', { className: 'relay-config-status is-error' }, t('ratioOrder')) : null,
-                status === null || disordered
-                  ? null
-                  : h('span', { className: `relay-config-status${status.kind === 'ok' ? ' is-ok' : ' is-error'}` }, status.text),
-                status === null && !disordered && !editable
+                h('button', { type: 'button', className: 'relay-btn is-primary', disabled: !editable || busy || !valid || !dirty, onClick: () => { void editor.save().then((ok) => { if (ok) setEditingSecret(null) }) } }, t('save')),
+                h('button', { type: 'button', className: 'relay-btn', disabled: busy || !dirty, onClick: () => { setEditingSecret(null); editor.discard() } }, t('reset')),
+                status !== null || firstIssue !== null
+                  ? h('span', { className: `relay-config-status ${status === null || status.kind !== 'ok' ? 'is-error' : 'is-ok'}` }, status !== null ? status.text : firstIssue)
+                  : null,
+                status === null && !editable
                   ? h('span', { className: 'relay-config-status' }, t('readonlyHost'))
                   : null,
               ),
@@ -6135,7 +6314,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                       onClick: () => { void runUpdate() },
                     }, updateBusy ? t('updating') : t('updateNow').replace('{version}', update.latestVersion ?? '')),
                   )
-                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`, updateNote === null ? null : ` · ${updateNote}`))
+                  : h('div', { className: 'relay-config-status' }, `v${update.currentVersion ?? PLUGIN_VERSION}`))
               : null,
             body,
           )
@@ -6260,7 +6439,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * ───────────────────────────────────────────────────────────────── */
 
         const RP_ICONS = {
-          logo: [['circle', { cx: 4.2, cy: 12, r: 1.9 }], ['circle', { cx: 11.8, cy: 4, r: 1.9 }], ['path', { d: 'M5.4 10.6c1.5-3.2 3.6-5 6.3-5.3' }]],
+          logo: [['rect', { x: 2.67, y: 9.33, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['rect', { x: 8.89, y: 2.22, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['path', { d: 'M4.89 9.33V7.65C4.89 5.87 5.95 4.45 7.73 4.45H8.33', strokeWidth: 1.2 }], ['path', { d: 'M8.2 3.07 9.73 4.45 8.2 5.82', strokeWidth: 1.05 }]],
           inbox: [['path', { d: 'M2.2 9.2l1.9-4.9h7.8l1.9 4.9v3.1a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z' }], ['path', { d: 'M2.2 9.2h3.2l1 1.5h3.2l1-1.5h3.2' }]],
           sliders: [['path', { d: 'M2.5 5h11M2.5 11h11' }], ['circle', { cx: 6, cy: 5, r: 1.6, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 10.4, cy: 11, r: 1.6, fill: 'currentColor', stroke: 'none' }]],
           trash: [['path', { d: 'M2.8 4.7h10.4M6 4.7V3.2h4v1.5M4.3 4.7l.6 8.5h6.2l.6-8.5' }], ['path', { d: 'M6.6 7v3.7M9.4 7v3.7' }]],
@@ -7285,7 +7464,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-dot-breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
 @keyframes rp-chip-breathe { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 16%, transparent); } }
 @keyframes rp-wait-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
-@keyframes rp-stripes { to { background-position: 16px 0; } }
+/* 8px repeat along 135deg is 11.314px horizontally: one full shift loops seamlessly. */
+@keyframes rp-stripes { to { background-position: 11.314px 0; } }
 @keyframes rp-loading { from { background-position: -40% 0; } to { background-position: 140% 0; } }
 @keyframes rp-soft-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .62; } }
 
@@ -7375,7 +7555,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-block-chip { transition: background-color .2s ease; }
 .rp-menu-tag { transition: background-color .2s ease; }
 
-/* 做到哪了: cells sweep in with a small stagger; live states breathe */
+/* 做到哪了: cells sweep in with a small stagger; state blocks carry their own motion */
 .rp-fp-cell { animation: rp-cell-in .34s cubic-bezier(.2,.8,.2,1) backwards; transition: transform .18s ease; }
 .rp-fp-cell:hover { transform: translateY(-2px); }
 .rp-fp-cell:active { transform: translateY(0) scale(.96); }
@@ -7396,7 +7576,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-fp-run .rp-fp-bar { animation: rp-wait-breathe 1.9s ease-in-out infinite; }
 .rp-fp-wait .rp-fp-bar { animation: rp-wait-breathe 2.6s ease-in-out infinite; }
 .rp-fp-attn .rp-fp-bar { animation: rp-wait-breathe 1.5s ease-in-out infinite; }
-.rp-fp-partial:hover .rp-fp-bar { animation: rp-stripes .9s linear infinite; }
+.rp-fp-partial .rp-fp-bar { background-size: 11.314px 100%; animation: rp-stripes .62s linear infinite; }
 .rp-fp-leg { transition: transform .16s ease; }
 .rp-fp-leg:hover { transform: translateY(-1px); }
 
@@ -7447,7 +7627,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-cmd-item + .rp-cmd-item { border-top: 1px solid var(--border); }
 .rp-cmd-item .rp-evidence-note { border-top: none; background: transparent; padding-top: 0; }
 .rp-track-wrap .relay-track { margin: 0; }
-.rp-settings-actions { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.rp-settings-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 3px; }
 .rp-update .rp-btn { flex: none; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -7508,8 +7688,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-fi.rp-run { animation: rp-run-ring 1.8s ease-in-out infinite; }
 .rp-fi.rp-wait { animation: rp-wait-breathe 2.4s ease-in-out infinite; }
 .rp-fi.rp-attn { animation: rp-dot-breathe 1.6s ease-in-out infinite; }
-.rp-fp-run .rp-fp-bar { position: relative; overflow: hidden; animation: rp-run-glow 1.8s ease-in-out infinite; }
-.rp-fp-run .rp-fp-bar::after { content: ""; position: absolute; inset: 0; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.7s ease-in-out infinite; }
+.rp-fp-run .rp-fp-bar { animation: rp-run-glow 1.8s ease-in-out infinite; }
+.rp-fp-pass .rp-fp-bar,
+.rp-fp-run .rp-fp-bar,
+.rp-fp-wait .rp-fp-bar,
+.rp-fp-attn .rp-fp-bar { position: relative; overflow: hidden; }
+.rp-fp-pass .rp-fp-bar::after,
+.rp-fp-run .rp-fp-bar::after,
+.rp-fp-wait .rp-fp-bar::after,
+.rp-fp-attn .rp-fp-bar::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .5), transparent); animation: rp-run-sweep 1.7s ease-in-out infinite; pointer-events: none; }
+.rp-fp-pass .rp-fp-bar::after { animation-duration: 3.6s; }
+.rp-fp-run .rp-fp-bar::after { animation-duration: 1.7s; }
+.rp-fp-wait .rp-fp-bar::after { animation-duration: 2.6s; }
+.rp-fp-attn .rp-fp-bar::after { animation-duration: 1.25s; }
 .rp-session-card.rp-session-running { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 8px; }
 .rp-session-running .rp-session-head .rp-pill.rp-blue:first-of-type::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: rp-dot-breathe 1.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
@@ -9290,7 +9481,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /* ───────── settings & trash pages ───────── */
-        /** The plugin settings page: same fields, validation and save path as the bundle config card, in the new workbench layout. */
         /** L17: the settings page's Feishu test card (relay/feishuTest → the sidecar's sendTest): sent, or why not. */
         function RpFeishuTest() {
           const [busy, setBusy] = useState(false)
@@ -9316,115 +9506,122 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy, onClick: send }, t('rpFeishuTest'))))
         }
 
+        /**
+         * The plugin settings page in the workbench layout. It shares the
+         * config editor state, inline validation and save path with the bundle
+         * config card, and groups fields by intent: common fields come first,
+         * the rest sit under "More options".
+         */
         function RpSettingsForm({ ctx }) {
-          const [config, setConfig] = useState(() => configCache.value)
-          const [editable, setEditable] = useState(() => configCache.editable)
-          const [error, setError] = useState(null)
-          const [status, setStatus] = useState(null)
-          const [loading, setLoading] = useState(() => configCache.value === null)
-          const [busy, setBusy] = useState(false)
-          const load = useCallback(async (keep = false) => {
-            try {
-              const value = await call('relay/getConfig')
-              const next = value?.config ?? {}
-              const shown = configCache.value
-              configCache.value = next
-              configCache.editable = value?.editable === true
-              configCache.revision = typeof value?.revision === 'string' ? value.revision : null
-              if (typeof next.wrapupRatio === 'number') thresholds.wrapup = next.wrapupRatio
-              if (typeof next.handoffRatio === 'number') thresholds.handoff = next.handoffRatio
-              setConfig(previous => (keep ? keepEdits(previous, shown, next) : next))
-              setEditable(configCache.editable)
-              setError(null)
-            } catch (failure) {
-              setError(messageOf(failure))
-            } finally {
-              setLoading(false)
-            }
-          }, [])
-          useEffect(() => { void load(true) }, [load])
-          if (loading && config === null) return h('div', { className: 'rp-card', style: { marginTop: '14px', padding: '18px' } }, h('div', { className: 'rp-hint' }, t('loading')))
-          if (error !== null) return h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, `${t('failed')}: ${error}`), rpLink(t('refresh'), () => { void load() }))
-          if (config === null) return null
-          const wrapup = typeof config.wrapupRatio === 'number' ? config.wrapupRatio : 0
-          const handoff = typeof config.handoffRatio === 'number' ? config.handoffRatio : 0
-          const disordered = wrapup >= handoff
-          const dirty = JSON.stringify(config) !== JSON.stringify(configCache.value)
-          const setField = (key, value) => { setStatus(null); setConfig(previous => ({ ...(previous ?? {}), [key]: value })) }
-          const save = async () => {
-            if (config === null) return
-            setBusy(true)
-            setStatus(null)
-            const cleaned = { ...config }
-            for (const group of CONFIG_GROUPS) {
-              for (const field of group.fields) {
-                const value = cleaned[field.key]
-                if (field.kind === 'number' || field.kind === 'int') {
-                  if (typeof value !== 'number' || Number.isNaN(value)) delete cleaned[field.key]
-                }
-                if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
-                if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
-                // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
-                if (field.kind === 'list') {
-                  if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
-                  else if (!Array.isArray(value)) delete cleaned[field.key]
-                }
-              }
-            }
-            try {
-              const answer = await call('relay/saveConfig', { config: cleaned, ...(configCache.revision === null ? {} : { revision: configCache.revision }) })
-              // M41: saved, with what the plugin warns about (a notify command that names %RELAY_NOTICE_TEXT%).
-              const warnings = Array.isArray(answer?.warnings) ? answer.warnings : []
-              setStatus(warnings.length === 0 ? { kind: 'ok', text: t('saved') } : { kind: 'error', text: [t('saved'), ...warnings].join('；') })
-              await load()
-            } catch (failure) {
-              setStatus({ kind: 'error', text: messageOf(failure) })
-            } finally {
-              setBusy(false)
-            }
+          const editor = useConfigEditor()
+          const [expanded, setExpanded] = useState({})
+          const [editingSecret, setEditingSecret] = useState(null)
+
+          if (editor.loading && editor.config === null) {
+            return h('div', { className: 'rp-card', style: { marginTop: '14px', padding: '18px' } }, h('div', { className: 'rp-hint' }, t('loading')))
           }
-          const control = (field) => {
-            const locked = !editable || busy
+          if (editor.error !== null) {
+            return h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, `${t('failed')}: ${editor.error}`), rpLink(t('refresh'), () => { void editor.load() }))
+          }
+          const config = editor.config
+          if (config === null || config === undefined) return null
+          const baseline = editor.baseline ?? {}
+          const { editable, busy, dirty, issues, valid, status } = editor
+          const changedKeys = configChangedKeys(config, baseline)
+          const changedSet = new Set(changedKeys)
+          const locked = !editable || busy
+
+          const rowFor = (field) => {
             const id = `rp-set-field-${field.key}`
+            const value = config[field.key]
+            const issue = issues[field.key]
+            const modified = changedSet.has(field.key)
+            const describedBy = issue === undefined ? undefined : `${id}-err`
+            let control = null
             if (field.kind === 'boolean') {
-              return h('label', { className: 'rp-switch' },
-                h('input', { id, type: 'checkbox', role: 'switch', checked: config[field.key] === true, disabled: locked, onChange: event => setField(field.key, event.target.checked) }),
-                h('span', {}))
+              control = h('label', { className: 'rp-switch' },
+                h('input', { id, type: 'checkbox', role: 'switch', checked: value === true, disabled: locked, 'aria-describedby': describedBy, onChange: event => editor.setField(field.key, event.target.checked) }),
+                h('span', { 'aria-hidden': true }))
+            } else if (field.kind === 'select') {
+              control = h('select', { id, className: 'rp-text-input', value: typeof value === 'string' ? value : '', disabled: locked, 'aria-describedby': describedBy, onChange: event => editor.setField(field.key, event.target.value) },
+                field.options.map(option => h('option', { key: option.value, value: option.value }, t(`cfg_${field.key}_opt_${option.value}`))))
+            } else if (field.secret === true) {
+              const stored = baseline[field.key]
+              const isSet = value === CONFIG_SECRET_SET
+              const active = editingSecret === field.key || (typeof value === 'string' && value !== '' && value !== stored && value !== CONFIG_SECRET_SET)
+              if (!active) {
+                control = h('div', { className: 'rp-secret-ctl' },
+                  h('span', { className: `rp-secret-value${isSet ? ' rp-set' : ''}` }, isSet ? t('rpSecretSet') : t('rpSecretNotSet')),
+                  h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: locked, onClick: () => setEditingSecret(field.key) }, isSet ? t('rpSecretChange') : t('rpSecretSet')),
+                  isSet ? h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm rp-secret-clear', disabled: locked, onClick: () => { setEditingSecret(null); editor.setField(field.key, '') } }, t('rpSecretClear')) : null)
+              } else {
+                control = h('div', { className: 'rp-secret-ctl' },
+                  h('input', { id, className: 'rp-text-input rp-secret-input', type: 'password', autoComplete: 'off', value: value === CONFIG_SECRET_SET ? '' : (typeof value === 'string' ? value : ''), placeholder: isSet ? t('rpSecretNewPlaceholder') : t('rpSecretSetPlaceholder'), disabled: locked, 'aria-invalid': issue === undefined ? undefined : 'true', 'aria-describedby': describedBy, onChange: event => editor.setField(field.key, event.target.value === '' && stored === CONFIG_SECRET_SET ? CONFIG_SECRET_SET : event.target.value) }),
+                  h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm', disabled: busy, onClick: () => { editor.setField(field.key, stored); setEditingSecret(null) } }, t('rpSecretCancel')))
+              }
+            } else {
+              const hasDraft = Object.prototype.hasOwnProperty.call(editor.drafts, field.key)
+              const shown = hasDraft ? editor.drafts[field.key] : configText(value)
+              control = h('input', {
+                id,
+                className: field.kind === 'text' || field.kind === 'list' ? 'rp-text-input' : 'rp-num-input',
+                type: 'text',
+                inputMode: field.kind === 'int' ? 'numeric' : (field.kind === 'number' ? 'decimal' : undefined),
+                autoComplete: 'off',
+                spellCheck: false,
+                value: shown,
+                disabled: locked,
+                'aria-invalid': issue === undefined ? undefined : 'true',
+                'aria-describedby': describedBy,
+                onChange: event => field.kind === 'text' || field.kind === 'list' ? editor.setField(field.key, event.target.value) : editor.setNumberField(field.key, event.target.value),
+              })
             }
-            if (field.kind === 'select') {
-              return h('select', { id, className: 'rp-text-input', value: config[field.key] ?? '', disabled: locked, onChange: event => setField(field.key, event.target.value) },
-                field.options.map(option => h('option', { key: option, value: option }, option)))
-            }
-            const ratioField = field.key === 'wrapupRatio' || field.key === 'handoffRatio'
-            return h('input', {
-              id, className: field.kind === 'text' || field.kind === 'list' || field.secret === true ? 'rp-text-input' : 'rp-num-input',
-              type: field.secret === true ? 'password' : field.kind === 'text' || field.kind === 'list' ? 'text' : 'number',
-              value: field.kind === 'list' && Array.isArray(config[field.key]) ? config[field.key].join(' ') : config[field.key] ?? '', step: field.step, min: field.min, max: field.max, disabled: locked,
-              'aria-invalid': ratioField && disordered ? 'true' : undefined,
-              onChange: event => setField(field.key, field.kind === 'text' || field.kind === 'list' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value))),
-            })
+            return h('div', { key: field.key, className: `rp-set-row${modified ? ' is-modified' : ''}${issue === undefined ? '' : ' is-invalid'}` },
+              h('div', { className: 'rp-set-left' },
+                h('label', { className: 'rp-set-label', htmlFor: id }, t(`cfg_${field.key}_label`), modified ? h('span', { className: 'rp-set-dot', title: t('rpModified'), 'aria-hidden': true }) : null),
+                h('div', { className: 'rp-set-help' }, t(`cfg_${field.key}_hint`)),
+                issue === undefined ? null : h('div', { id: `${id}-err`, className: 'rp-set-error', role: 'alert' }, issue)),
+              h('div', { className: 'rp-set-ctl' }, control, field.unit === undefined ? null : h('span', { className: 'rp-unit' }, t(`cfg_unit_${field.unit}`))),
+            )
           }
+
+          const groups = CONFIG_GROUPS.map((group) => {
+            const common = group.fields.filter(field => field.primary === true)
+            const extra = group.fields.filter(field => field.primary !== true)
+            const groupChanged = group.fields.filter(field => changedSet.has(field.key)).length
+            const hiddenChanged = extra.filter(field => changedSet.has(field.key)).length
+            const extraInvalid = extra.some(field => issues[field.key] !== undefined)
+            const open = expanded[group.id] === true || extraInvalid
+            return h('section', { key: group.id, className: 'rp-sg' },
+              h('div', { className: 'rp-sg-head' },
+                h('div', { className: 'rp-sg-head-main' },
+                  h('h2', { className: 'rp-sg-title' }, t(`cfg_group_${group.id}_title`)),
+                  group.desc === undefined ? null : h('p', { className: 'rp-sg-desc' }, t(`cfg_group_${group.id}_desc`))),
+                groupChanged > 0 ? h('span', { className: 'rp-sg-changed' }, t('rpGroupChanged').replace('{n}', String(groupChanged))) : null),
+              common.map(rowFor),
+              extra.length === 0 ? null : h('div', { className: 'rp-sg-more-wrap' },
+                open ? extra.map(rowFor) : null,
+                h('button', { type: 'button', className: `rp-sg-more${open ? ' rp-open' : ''}`, 'aria-expanded': open ? 'true' : 'false', onClick: () => setExpanded(previous => ({ ...previous, [group.id]: !(previous[group.id] === true || extraInvalid) })) },
+                  rpIcon('chevR', 'sm'),
+                  h('span', {}, open ? t('rpHideOptions') : t('rpMoreOptions')),
+                  h('span', { className: 'rp-sg-more-count' }, String(extra.length)),
+                  hiddenChanged > 0 && !open ? h('span', { className: 'rp-sg-more-changed' }, t('rpGroupChanged').replace('{n}', String(hiddenChanged))) : null)),
+              group.fields.some(field => field.key === 'feishuAppId') ? h(RpFeishuTest, { key: 'feishu-test' }) : null)
+          })
+
+          const changedCount = changedKeys.length
+          const showBar = dirty || busy || status !== null
           return h('div', { className: 'rp-settings-form' },
-            disordered ? h('div', { className: 'rp-notice rp-red', style: { marginTop: '14px' } }, rpIcon('alert', 'sm'), h('div', { className: 'rp-grow' }, t('ratioOrder'))) : null,
-            !editable ? h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info', 'sm'), h('div', { className: 'rp-grow' }, t('readonlyHost'))) : null,
-            CONFIG_GROUPS.map(group => h('section', { key: group.title, className: 'rp-sg' },
-              h('div', { className: 'rp-sg-head' }, h('h2', { className: 'rp-sg-title' }, t(`cfgGroup_${group.id}`))),
-              group.fields.map(field => h('div', { key: field.key, className: 'rp-set-row' },
-                h('div', { className: 'rp-set-left' },
-                  h('label', { className: 'rp-set-label', htmlFor: `rp-set-field-${field.key}` }, t(`cfgLabel_${field.key}`)),
-                  field.hint ? h('div', { className: 'rp-set-help' }, t(`cfgHint_${field.key}`)) : null),
-                h('div', { className: 'rp-set-ctl' }, control(field)),
-              )),
-              group.fields.some(field => field.key === 'feishuAppId') ? h(RpFeishuTest, { key: 'feishu-test' }) : null,
-            )),
-            dirty || busy || status !== null
-              ? h('div', { className: 'rp-set-bar' },
-                status === null ? null : h('span', { className: `rp-rulings-note rp-${status.kind === 'ok' ? 'ok' : 'err'}`, role: 'status' }, status.text),
-                h('span', { className: 'rp-spacer' }),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy, onClick: () => { setStatus(null); void load() } }, t('reset')),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: !editable || busy || disordered || !dirty, onClick: () => { void save() } }, t('save')),
-              )
-              : null,
+            editable ? null : h('div', { className: 'rp-notice', style: { marginTop: '14px' } }, rpIcon('info', 'sm'), h('div', { className: 'rp-grow' }, t('readonlyHost'))),
+            groups,
+            showBar ? h('div', { className: 'rp-set-bar' },
+              status !== null
+                ? h('span', { className: `rp-set-status rp-rulings-note rp-${status.kind === 'ok' ? 'ok' : 'err'}`, role: 'status' }, status.text)
+                : h('span', { className: 'rp-set-status' }, `${t('rpUnsavedCount').replace('{n}', String(changedCount))}${valid ? '' : ` · ${t('rpFixIssues')}`}`),
+              h('span', { className: 'rp-spacer' }),
+              h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy || !dirty, onClick: () => { setEditingSecret(null); editor.discard() } }, t('rpDiscardChanges')),
+              h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: !editable || busy || !dirty || !valid, onClick: () => { void editor.save().then((ok) => { if (ok) setEditingSecret(null) }) } }, busy ? t('rpSaving') : t('rpSaveApply')),
+            ) : null,
           )
         }
 
@@ -9432,13 +9629,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const update = ctx.update ?? null
           return h('div', { className: 'rp-page' },
             ...rpBanners(ctx),
-            h('div', { className: 'rp-page-head' },
-              h('div', {}, h('h1', { className: 'rp-page-title' }, t('rpSettings')), h('p', { className: 'rp-page-sub' }, t('rpSettingsSub'))),
+            h('div', { className: 'rp-page-head rp-settings-head' },
+              h('div', { className: 'rp-settings-intro' },
+                h('h1', { className: 'rp-page-title' }, t('rpSettings')),
+                h('p', { className: 'rp-page-sub' }, t('rpSettingsSub'))),
               h('div', { className: 'rp-settings-actions' },
-                h('span', { className: 'rp-settings-version' }, `v${update?.currentVersion ?? PLUGIN_VERSION}`),
-                h('span', { className: 'rp-updated' }, t('rpSettingsSide')),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openPluginPage() }, rpIcon('sliders', 'sm'), h('span', {}, t('openPluginPage')))),
-            ),
+                h('span', { className: 'rp-settings-version' }, `v${update?.currentVersion ?? PLUGIN_VERSION}`))),
             update !== null && update.available === true
               ? h('div', { className: 'rp-notice rp-update', style: { marginTop: '14px' } }, rpIcon('refresh'),
                 h('div', { className: 'rp-grow' },
@@ -9793,7 +9989,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setActionError,
             refreshNow,
             runUpdate,
-            openPluginPage,
             setChainSearch,
             say,
             itemsOfChain: (chainId) => inbox.filter(item => item.chainId === chainId),

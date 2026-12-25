@@ -6401,7 +6401,7 @@ await checkAsync('GitHub #57: a verifyFull that timed out says so, is not run ag
   const first = await finish()
   assert.equal(first.code, 'verify_failed', JSON.stringify(first))
   assert.match(first.message, /verifyFull timed out: it was still running after 900 s \(verifyTimeoutSeconds\) and was killed, so it neither passed nor failed/)
-  assert.match(first.message, /「验证命令超时（秒）」 on the 「设置」 page/)
+  assert.match(first.message, /「验证命令超时」 on the 「设置」 page/)
   assert.match(first.message, /「豁免这一次」/)
   assert.equal(fullRuns, 1)
   const again = await finish()

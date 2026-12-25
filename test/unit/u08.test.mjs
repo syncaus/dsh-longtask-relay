@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { DEFAULT_CONFIG } from '../../lib/config.js'
 import { waitingItems } from '../../lib/inbox.js'
 import { analyse } from '../../scripts/dead-components.mjs'
 import { loadClient } from './client-kit.mjs'
@@ -347,7 +348,7 @@ test('X11 对话框 aria-modal，打开时焦点进去、关闭后回到原处',
 
 test('P64 设置页先用缓存画表单、取回配置前用户改过的值不被冲掉，保存键仍可点；没改过的项取新值', async () => {
   const react = fakeReact()
-  let answer = { config: { stallMinutes: 10, wrapupRatio: 0.6, handoffRatio: 0.8 }, editable: true, revision: 'r1' }
+  let answer = { config: { ...DEFAULT_CONFIG, maxHandoffs: 10, wrapupRatio: 0.6, handoffRatio: 0.8 }, editable: true, revision: 'r1' }
   const held = []
   let hold = false
   const rpc = (endpoint) => {
@@ -363,17 +364,17 @@ test('P64 设置页先用缓存画表单、取回配置前用户改过的值不�
   await react.settle(first, { ctx: {} })
   // The second visit draws from the cache at once; its read is slow, and the person edits meanwhile.
   hold = true
-  answer = { config: { stallMinutes: 10, wrapupRatio: 0.65, handoffRatio: 0.8 }, editable: true, revision: 'r2' }
+  answer = { config: { ...DEFAULT_CONFIG, maxHandoffs: 10, wrapupRatio: 0.65, handoffRatio: 0.8 }, editable: true, revision: 'r2' }
   const second = props => RpSettingsForm(props)
   let tree = await react.settle(second, { ctx: {} })
-  const field = () => nodesOf(tree).find(node => node.props?.id === 'rp-set-field-stallMinutes')
+  const field = () => nodesOf(tree).find(node => node.props?.id === 'rp-set-field-maxHandoffs')
   assert.equal(field().props.value, 10)
   field().props.onChange({ target: { value: '20' } })
   tree = await react.settle(second, { ctx: {} })
   assert.equal(buttons(tree, '保存')[0]?.props.disabled, false, 'the save button is enabled after the change')
   for (const go of held.splice(0)) go()
   tree = await react.settle(second, { ctx: {} })
-  assert.equal(field().props.value, 20, 'the edit outlives the read')
+  assert.equal(Number(field().props.value), 20, 'the edit outlives the read')
   assert.equal(nodesOf(tree).find(node => node.props?.id === 'rp-set-field-wrapupRatio')?.props.value, 0.65, 'a value not edited takes what came back')
   assert.equal(buttons(tree, '保存')[0]?.props.disabled, false, 'still savable')
 })

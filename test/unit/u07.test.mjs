@@ -312,12 +312,12 @@ test('L19 中英两套界面文案的键一致（含设置页每个分组、字�
 test('L19 英文界面里设置页（设置页与插件页的设置卡）没有中文', () => {
   const english = settingsTexts('en')
   for (const [where, texts] of Object.entries(english)) {
-    assert.ok(texts.includes('Wrap-up ratio') && texts.includes('Budget and notifications') && texts.includes('Check interval (ms)'), `the ${where} was rendered in English`)
+    assert.ok(texts.includes('Wrap-up ratio') && texts.includes('Cost and budget') && texts.includes('Notifications'), `the ${where} was rendered in English`)
     assert.deepEqual(texts.filter(text => CJK.test(text)), [], `Chinese on the English ${where}`)
   }
   const chinese = settingsTexts('zh')
   for (const [where, texts] of Object.entries(chinese)) {
-    assert.ok(texts.includes('收尾比例') && texts.includes('预算与通知'), `the Chinese ${where} keeps its Chinese labels`)
+    assert.ok(texts.includes('收尾比例') && texts.includes('费用与预算'), `the Chinese ${where} keeps its Chinese labels`)
   }
 })
 

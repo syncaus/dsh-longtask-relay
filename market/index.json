@@ -29,12 +29,12 @@
       },
       "versions": [
         {
-          "version": "2.0.0",
-          "publishTimestamp": 1795532653,
+          "version": "2.0.1",
+          "publishTimestamp": 1798094586,
           "source": {
             "type": "git",
             "url": "https://github.com/syncaus/local-kadda-rules",
-            "commit": "8183c468604f183949f3ec1e5cefa434f584e1cd"
+            "commit": "bd2ddce115160bb7d70fabe31adf5b18de2c2484"
           },
           "engines": {
             "dsh": ">=0.2.2-rc.3"
@@ -104,12 +104,12 @@
       },
       "versions": [
         {
-          "version": "1.15.0",
-          "publishTimestamp": 1798085106,
+          "version": "1.15.2",
+          "publishTimestamp": 1798184499,
           "source": {
             "type": "git",
             "url": "https://github.com/syncaus/dsh-longtask-relay",
-            "commit": "de6acdf3880e3d736fec3e785d9fc745f6775a25"
+            "commit": "b7d65798748bc35adefb0b8476e2a5208ac9affe"
           },
           "engines": {
             "dsh": "^0.3.0-rc.4"
