@@ -15,6 +15,7 @@ import { ChainIndex, ChainStore, ChainTrashIndex, RELAY_CODES, RelayError, norma
 import { parseWorktreePathList, resolveConfig } from '../lib/config.js'
 import { RelayEngine, clusterConflicts, displayRole } from '../lib/engine.js'
 import { ChainFingerprints } from '../lib/fingerprints.js'
+import { sharedFilesSettled } from '../lib/shared-file.js'
 import { SealStore } from '../lib/seals.js'
 import { relayUsageProjection } from '../lib/projection.js'
 import { COST_MODEL, formatCnyNano, isDeepSeekOffPeak, legacyEstimatesNano, sessionCostNano } from '../lib/pricing.js'
@@ -155,7 +156,8 @@ check('truth keys are absolute paths under the chain directory', () => {
   const text = prompt.replaceAll(store.paths(chainId).dir, '<truth>').replaceAll(workspace, '<workspace>')
   // 2100: the panel-wait rule (PANEL_ACTION_RULE) keeps its full sentence here so a head does not hold a question popup.
   // +130 (H07, E04b): the line telling the head not to mark its goal complete, which stops the chain's goal rounds.
-  assert.ok(text.length < 2230, `handoff prompt is ${text.length} chars without its paths`)
+  // +30 (M28): the line naming the shell the verify commands run in, beside the goal line above (merge of G2 and main).
+  assert.ok(text.length < 2260, `handoff prompt is ${text.length} chars without its paths`)
 })
 
 check('wrapup prompt names the progress and forbids new features', () => {
@@ -186,7 +188,7 @@ check('the chain index remembers a chain across lifetimes', () => {
   assert.equal(index.entries().length, 1, 'remember duplicated the entry')
 })
 
-check('a corrupt host index is rebuilt from the seals, leaving trashed chains out', () => {
+await checkAsync('a corrupt host index is rebuilt from the seals, leaving trashed chains out', async () => {
   const home = mkdtempSync(join(tmpdir(), 'relay-index-heal-'))
   const workspace = mkdtempSync(join(tmpdir(), 'relay-index-heal-ws-'))
   const local = ChainStore.forCwd(workspace)
@@ -206,6 +208,8 @@ check('a corrupt host index is rebuilt from the seals, leaving trashed chains ou
   const index = new ChainIndex(home)
   assert.deepEqual(index.entries().map(entry => entry.chainId), [live.chainId])
   assert.equal(index.locate(live.chainId), local.truthDir)
+  // H15: the repair is committed under the host's file lock, in the background.
+  await sharedFilesSettled()
   assert.deepEqual(JSON.parse(readFileSync(join(home, 'index.json'), 'utf8')).chains.map(entry => entry.chainId), [live.chainId])
   assert.equal(index.entries().map(entry => entry.chainId).length, 1, 'the repaired index is read back')
   assert.ok(readdirSync(home).some(name => name.startsWith('index.json.corrupt-')), 'the corrupt file is kept for diagnosis')
@@ -230,12 +234,13 @@ check('remember merges a new chain into a corrupt index rebuilt from the seals',
   assert.deepEqual(new Set(index.entries().map(entry => entry.chainId)), new Set([sealed.chainId, added.chainId]))
 })
 
-check('the panel list after a restart still shows the chain when the host index was zeroed', () => {
+await checkAsync('the panel list after a restart still shows the chain when the host index was zeroed', async () => {
   const world = fakeWorld()
   const indexFile = world.engine.chainIndex.file
   writeFileSync(indexFile, '\0'.repeat(1075))
   const restarted = world.rebuild()
   assert.deepEqual(restarted.status().map(chain => chain.chainId), [world.chain.chainId])
+  await sharedFilesSettled()
   assert.equal(JSON.parse(readFileSync(indexFile, 'utf8')).chains.length, 1)
   restarted.dispose()
 })
@@ -370,8 +375,11 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
   engine.members.set('session-old', { chainId: chain.chainId, truthDir: local.truthDir })
   engine.remember(local.readChain(chain.chainId), local)
   // A second engine over the same files, as after a plugin reload.
+  let latest = engine
   const rebuild = () => {
-    const next = new RelayEngine(ctx, config, {
+    // H15 (V06a): a reload unloads the engine before it, which gives up its chain claims.
+    latest.claims.releaseAll()
+    const next = latest = new RelayEngine(ctx, config, {
       chainIndex: new ChainIndex(indexHome),
       trashIndex: new ChainTrashIndex(indexHome),
       fingerprints: new ChainFingerprints(indexHome),
@@ -2304,7 +2312,7 @@ await checkAsync('GitHub #73: a session holding a relay_lock is not handed off a
   world.local.update(world.chain.chainId, record => {
     record.wrapupAt = new Date(Date.now() - 2 * 60_000).toISOString()
   })
-  const held = world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy', leaseMinutes: 2 })
+  const held = await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy', leaseMinutes: 2 })
   assert.equal(held.held, true, JSON.stringify(held))
   // GitHub #82 E-F12: the re-check waits for a real deadline, not every second.
   const delays = []
@@ -2316,15 +2324,15 @@ await checkAsync('GitHub #73: a session holding a relay_lock is not handed off a
   assert.equal(world.calls.filter(call => call.kind === 'create').length, 0, 'handed off under the lock')
   const deferred = world.local.readAudit(world.chain.chainId, 50).filter(record => record.kind === 'supervisor.decision' && record.detail.action === 'stale-deferred')
   assert.deepEqual(deferred.map(record => record.detail.locks), [['deploy']])
-  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
+  await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
   await world.engine.evaluate(world.oldAgent)
   const handoff = () => world.local.readAudit(world.chain.chainId, 50).find(record => record.kind === 'supervisor.decision' && record.detail.action === 'handoff')
   assert.equal(handoff(), undefined, 'released: the grace starts again, for the brief to be written')
   assert.ok(delays.at(-1) > 50_000, 'released: when the new grace ends: ' + delays.at(-1))
   // A second lock is noted again.
-  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy' })
+  await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'acquire', name: 'deploy' })
   await world.engine.evaluate(world.oldAgent)
-  world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
+  await world.engine.lock({ agent: world.oldAgent, chainId: world.chain.chainId, action: 'release', name: 'deploy' })
   assert.equal(world.local.readAudit(world.chain.chainId, 50).filter(record => record.detail?.action === 'stale-deferred').length, 2)
   const seen = Date.now()
   await world.engine.evaluate(world.oldAgent)
@@ -3975,6 +3983,10 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   // 3700: the code-map step, weak-acceptance rules and the DSH plan-review wording add to the list schema.
   // 4050: #120 4.1 added the size of a feature (9+ acceptance items split, keepWhole) to the schema.
   assert.ok(planning.length < 5200, `planning prompt is ${planning.length} chars`)
+  // M28: a chain started on Windows plans under the host's PowerShell, whose shell line is the longest.
+  const pwshPlanning = renderClusterPlanningPrompt({ truthDir, objective: 'build it', maxSessions: 3, verifyShell: 'pwsh' })
+  assert.ok(pwshPlanning.length < 5200, `pwsh planning prompt is ${pwshPlanning.length} chars`)
+  assert.match(pwshPlanning, /"verify" runs in PowerShell, as your pwsh tool: try it there\./)
   const notice = renderClusterLaunchedNotice({
     chainId: 'chain-x',
     truthDir,
@@ -4381,7 +4393,9 @@ await checkAsync('launchCluster seeds native goals regardless of the deprecated 
 })
 
 await checkAsync('launchCluster leaves a worktree group to the planning session', async () => {
-  const world = clusterWorld()
+  // The disk gate (reserve + one group's budget) runs first and reads this machine's temp disk: keep it out of the way so
+  // the check reaches the "not a git repository" refusal it is about on a nearly full disk too.
+  const world = clusterWorld({ worktreeReserveGiB: 0, worktreeBudgetGiB: 0.1 })
   world.engine.proposeCluster({ agent: world.head, groups: [clusterGroup('fast', ['F002']), clusterGroup('heavy', ['F003'], 'worktree')] })
   const result = await world.engine.launchCluster({ chainId: world.chain.chainId })
   assert.equal(result.results[0].launched, true)
@@ -6329,7 +6343,8 @@ await checkAsync('EFF1: a finish asked again on the same code re-runs only what 
   const refused = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
   assert.equal(refused.code, 'verify_failed', JSON.stringify(refused))
   // GitHub #112: the failed verifyFull runs once more, alone, before it counts.
-  assert.deepEqual(world.ran, [world.full, world.full], 'FLAG_CMD is reused from its passing run on this content; the failed verifyFull runs once more alone')
+  // Review of 1.15.0 (H03): the first final run takes no pass from a checkpoint: FLAG_CMD runs for real.
+  assert.deepEqual(world.ran, [FLAG_CMD, world.full, world.full], 'FLAG_CMD runs for real; the failed verifyFull runs once more alone')
   rmSync(world.flag)
   world.ran.length = 0
   const finished = await world.tool('relay_finish').execute({ evidence: 'all done' }, world.head)
@@ -7592,6 +7607,7 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
     assert.match(second.message, /number 1 in the queue/)
     const store = world.engine.storeFor(world.local.truthDir)
     world.engine.record(store, world.chain.chainId, { kind: 'handoff.completed', actor: 'system', detail: { from: head, to: 'session-next' } })
+    await world.engine.locks.queue
     assert.match(told.join('\n'), /relay_lock_granted[\s\S]*"heavy" \(machine\) is yours/)
     const status = await lock.execute({ action: 'status' }, { agent: other })
     assert.equal(status.locks[0].holder, 'session-lock-2')
@@ -10836,7 +10852,7 @@ await checkAsync('verify cache key includes RELAY_BASE and ignored-file changes 
   assert.equal(runs, 2, 'a gitignored file change invalidates the cached pass')
 })
 
-await checkAsync('verify cache: scoped to feature files, survives truth writes and unrelated feature files, invalidates on shared or ignored changes', async () => {
+await checkAsync('verify cache: keyed on the whole workspace (review of 1.15.0, H03): survives truth writes, invalidates on any feature file, shared or ignored change', async () => {
   const CMD1 = "node -e \"process.exit(require('fs').existsSync('f1.flag') ? 1 : 0)\""
   const CMD2 = "node -e \"process.exit(require('fs').existsSync('f2.flag') ? 1 : 0)\""
   const world = gateWorld({}, { features: [
@@ -10866,12 +10882,12 @@ await checkAsync('verify cache: scoped to feature files, survives truth writes a
   world.local.patchFeatures(chainId, [{ id: 'F002', notes: 'truth write' }])
   await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
   assert.equal(ran.length, 0, 'a features.json write no longer invalidates the verify cache')
-  // Another feature's own file changed: CMD1 does not read it, CMD2 does.
+  // Another feature's own file changed: H03, a command may read it (F2 broke F1 so), so CMD1 runs again too.
   writeFileSync(join(world.chain.cwd, 'b.txt'), 'b2\n')
   await world.engine.runCommands(world.local.readChain(chainId), [CMD1], chain.cwd)
-  assert.equal(ran.length, 0, 'an unrelated feature file does not invalidate CMD1')
+  assert.deepEqual(ran, [CMD1], 'a file of another feature invalidates CMD1 too')
   await world.engine.runCommands(world.local.readChain(chainId), [CMD2], chain.cwd)
-  assert.deepEqual(ran, [CMD2], 'the owning feature file change reruns CMD2')
+  assert.deepEqual(ran, [CMD1, CMD2], 'the owning feature file change reruns CMD2')
   // A shared (unowned) file changed: everything runs again.
   ran.length = 0
   writeFileSync(join(world.chain.cwd, 'shared.txt'), 's2\n')
@@ -11131,7 +11147,7 @@ await checkAsync('GitHub #117: cleanupGroupWorktree unlinks session-made links p
     writeFileSync(join(outside, 'precious.txt'), 'keep me\n')
     const tree = await createGroupWorktree({ cwd: repo, chainId: 'chain-117test', groupId: 'G1', worktreeRoot: wtRoot })
     symlinkSync(outside, join(tree.path, 'linked-out'), process.platform === 'win32' ? 'junction' : 'dir')
-    const walked = unlinkOutsideLinks(tree.path)
+    const walked = await unlinkOutsideLinks(tree.path)
     assert.equal(walked.clear, true)
     assert.equal(walked.links.includes('linked-out'), true)
     assert.equal(existsSync(join(tree.path, 'linked-out')), false)
@@ -12082,7 +12098,9 @@ await checkAsync('#121 M1: a chain\'s audit says the plugin version and settings
   w.engine.record(w.store, w.chainId, { kind: 'progress.note' })
   assert.deepEqual(contexts().map(detail => detail.settings.verifyTimeoutSeconds), [900, 1200])
   assert.deepEqual(w.audit().slice(-3).map(record => record.kind), ['chain.context', 'progress.note', 'progress.note'], 'before the first event it holds for')
-  // A restart alone is no change.
+  // A restart alone is no change. H15 / P36: a restart ends the relayd before it (its claims go), else the new one is a
+  // second DSH on a chain the first still holds and writes nothing to it.
+  w.engine.claims.releaseAll()
   const again = new RelayEngine(w.ctx, resolveConfig({ ...w.engine.config }), {
     chainIndex: new ChainIndex(w.home), trashIndex: new ChainTrashIndex(w.home), fingerprints: new ChainFingerprints(w.home), seals: w.seals, runsAs: { plugin: '1.0.0' },
   })

@@ -80,6 +80,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 冲突提示也算上主会话自己要做的活：没进任何组的功能由主会话在同一个目录里做，和共用目录的组文件范围重叠时一样会提示。路径比较不分大小写，`./` 开头和工作区下的绝对路径按同一个位置算；`.` 表示整个工作区，和任何范围都算重叠。面板里的冲突、拒绝原因和「待启动」提示都由引擎按你当前的分组现算。
 - 功能清单在启动那一刻冻结。规划阶段可以反复改清单、重新提交方案；启动之后再手改功能的 id 或标题会被拒绝。
 - worktree 组会真的在独立的 git worktree（分支 `relay/<链>/<组>`）里开会话并行做；要求工作区是 git 仓库、它起步要用的文件都已提交（本组和它依赖的功能的 `files`；还没 `git add` 的新文件也算，截图、报告这类验证产物不算），没提交就等，提交后自动开。组的功能全部通过后，`autoMergeOnFinish`（默认开）在结束链时自动合并；关掉则在面板逐个组点「合并到工作区」。合并冲突转成链头的阻塞；功能全部通过、只差合并的组在 `relay_finish` 时自动合并。合并排进验证队列，不会在命令跑到一半时换掉工作区文件；合并后被重开且仍由原会话负责的功能保留 worktree 让它在原处改；组在子模块里的提交只要远端没有，删 worktree 前先搬进工作区的同一个子模块的 `refs/relay/`（仍要你推送）。没分组的功能依赖 worktree 组时（例如用户旅程），依赖全部通过且评审结束后先合并进工作区再通知主会话，不等到结束链（`autoMergeOnFinish` 关掉时不做）。
+- DSH 默认沙箱下，worktree 组里的工作会话写不了仓库的 git 索引（`git add` / `git commit` 报 `index.lock: Permission denied`），也写不了主工作区的真理目录。所以组的提交由宿主代做：功能经 `relay_checkpoint` 通过时，宿主把该组工作树的改动提交到组分支（依赖目录、密钥文件、`.relay` 不提交，留在工作树里并在结果 `groupCommits` 里列出），合并后复验退回再返工的改动同样由宿主提交；工作会话的进度、traps、decisions 经 `relay_checkpoint` 的 `note`、`traps`、`decisions` 交上来，由插件写进主工作区的 `PROGRESS.md`、`traps.md`、`decisions.md`，委派提示词不再叫它直接写这些文件。
 - 规划中的链不能暂停；规划时记的阻塞只显示、不改状态，但有未解除的阻塞时不能启动。规划会话上下文吃紧时也会收尾并自动交接给新的规划会话（链仍是「规划中」）；离开「规划中」只有两条路：启动，或删除这条链。
 - 启动会给主会话和每个子会话各建一个原生 goal（不再受旧开关 `clusterGoals` / `seedGoalOnHandoff` 控制，旧配置键仍被接受但忽略），子会话不会跑一轮就停。子会话的 goal 跟着它的活走：手上没有未完成的功能、或链处于暂停时，它被暂停；链恢复运行且它还有活时恢复（只恢复插件暂停的，你手动暂停的不动）；链结束时标为完成；会话重新加载后恢复一次续行。子会话没加载时不处理，加载后补上。用户自己已经设在会话上的 goal 不会被覆盖。
 - 链头交接后仍然是一条集群链：新链头接手监督。交接总会按 `goalRoundsPerHandoff` 给新链头建一个新 goal（你自己建的 goal 在 `inheritGoal` 开着时沿用剩余轮次），交接提示词会列出仍在跑的 worker 和它们未完成的功能，并要求复跑 verify；新链头的「下游」页签列出整条链的 worker（包括前任链头派出的）。worker 有功能通过时会收到一条 `<relay_worker_report>` 提醒去验收；只写进度、没有功能转通过的 checkpoint 不会打扰链头。worker 会话本身不会消失，也不重新洗牌。
@@ -224,6 +225,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `finishMinFreeGiB` | `5` | 结束链前工作区所在盘至少要剩这么多 GiB，不够就不跑复验、直接说明原因；`0` 不检查 |
 | `finishStopEarly` | `true` | 结束链复验时先跑上一轮失败的命令；仍失败就停在那里，其余命令这轮不跑、对应功能不重开（反正要先修） |
 | `verifyLanePerWorktree` | `false` | worktree 组的验证在该组自己的目录里并行跑，不再排在整条链的验证队列后面；项目测试占固定端口或共用数据库时可能互相干扰，所以默认关 |
+| `verifySandbox` | `false` | 验证命令改由宿主自己的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行：沙箱模式和工作区取链头会话的，本次运行的目录和它的临时目录另加为可写。限制见下文「验证命令的执行环境」 |
+| `verifyPassEnv` | `[]` | 验证命令默认拿不到的环境变量里，要放行给它的变量名列表（如 `["NPM_TOKEN"]`），见下文「验证命令的执行环境」 |
 | `independentReview` | `true` | finish 后开一个只读评审会话，对照 SPEC / PLAN 核验交付 |
 | `featureReview` | `true` | 每个功能通过后开只读会话单独审它；不符即重开（需 `independentReview`） |
 | `requireAcceptance` | `true` | 冻结功能和追加功能时每个功能至少一条 `acceptance` 验收条目 |
@@ -304,7 +307,18 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
 - 「只有人能做」的面板动作（批准、验收、采纳、确认裁定、暂停、保存设置等，`relay/*` 里除读取以外的全部方法）在宿主端按调用者把关：插件读 DSH 网关给这次调用的调用者（`principalOf(ctx.invocation)`），不是本机主人的调用者（例如 LiveShare 的旁观者）一律拒绝，并记一条 `remote.refused` 审计，写明调用者；主人做的动作审计记 `human`；飞书侧挂代人按的按钮在宿主进程内调用、不经网关，按主人处理（`feishuApprovers` 管谁能按）。这条边界管不到：会话的 shell 以你的系统用户身份运行，能读 `<DSH_HOME>/.credentials.yaml` 自己签出登录 Cookie，用它发的调用在宿主看来就是主人本人，插件分不出来（宿主文档也写明这是约定不是边界）；同一个宿主进程里的其他插件直接调用 `relay` 服务也不经过网关，不带调用者。要防这两种，只能不给链会话完全访问权限或在沙箱里跑。
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
-- 验证命令在 Host 进程里执行，不受会话沙箱约束：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
+- 验证命令在 Host 进程里执行，默认不受会话沙箱约束（`verifySandbox` 打开后受链头会话的沙箱约束，见下）：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
+
+**验证命令的执行环境（审查 1.15.0 M27、M28、L08、L09）**：
+
+- **用哪个壳**：Windows 上宿主给模型的是 PowerShell（`pwsh` 工具），所以在 Windows 上新开的链（开链时宿主的壳是 PowerShell）记下 `verifyShell: "pwsh"`，验证命令按宿主 `pwsh` 工具的方式执行（同一个 PowerShell、`-NoLogo -NoProfile -NonInteractive -Command`、同样的 UTF-8 输出设置）；模型在 `pwsh` 工具里试通的命令原样记下即可。最后一条原生程序的退出码原样传出（`exit 75` 仍表示缺前置条件）。之前开的链照旧用 Git Bash（没装时 cmd.exe），Linux、macOS 用 `sh`；开链提示、交接与派活提示都写明这条链用哪个壳。批准命令时把它当时用的壳一起封存，此后这条命令一直在那个壳里跑。
+- **壳语法错的命令直接换**：一条从没成功跑过的命令，失败原因是壳解析不了它（bash 的 `syntax error`、PowerShell 的 `ParserError`、cmd 的 `was unexpected at this time`），这次失败不计入失败次数；模型用 `features[].verify` 交上改正后的写法，直接替换旧命令，不走等人批准的提案。`requireCommandApproval` 开着时，新命令第一次执行前仍要人批准（与任何新命令一样）。
+
+- **清掉的环境变量**：名字里含 `KEY`、`PASSWORD`、`SECRET`、`TOKEN`（不分大小写）的变量，和所有 `DSH_` 开头的变量，验证命令都拿不到（宿主的模型接口密钥 `DEEPSEEK_API_KEY` 就在其中）；规则与宿主给自己子进程用的 `scrubbedParentEnv` 相同。`PATH`、`HOME`、语言区域、代理变量照常保留。`RELAY_BASE`（链起点提交）由插件显式传入。
+- **需要时怎么放行**：在设置里把变量名写进 `verifyPassEnv`（例如 `["NPM_TOKEN", "GH_TOKEN"]`），插件按名字从宿主环境取值显式传给验证命令；只按名字放行，插件不记录、不打印变量的值。
+- **批准封存什么**：批准卡里每条命令列出这次封存的文件（`sealedFiles`：命令行上直接写到的脚本，`npm test` 这类是 `package.json`）。这些文件内容变了，命令要人重新批准。没列出的文件——脚本 `import` / `require` 的模块、测试目录里的用例、依赖包、数据文件——改了**不会**再问；要连它们一起把关，就把它们写在命令行上，或打开 `verifySandbox` 限制命令能碰的范围。
+- **进程清理**：宿主有 `subprocess` 服务时（Linux、macOS 上按 `sh` 执行的命令，Windows 上按宿主 PowerShell 执行的命令），命令和它启动的全部进程在宿主的受管范围里跑，超时或命令结束后连脱离父进程的后台服务一起停掉，结果末尾写明 `the command left processes running … stopped`。Windows 上仍按 Git Bash / cmd.exe 执行的命令（旧链、按 Git Bash 批准的命令）用 `taskkill /T` 杀进程树：Git Bash（msys）启动的程序会脱离宿主的 Job，父进程已退出的后台服务**清不掉**；超时、或命令退出后仍有进程占着输出时，结果末尾写明 `ran through Git Bash … a background service it started is not stopped when it ends`（不占输出的脱离进程插件看不出来，不另提示）。找不到 `taskkill` 时只结束命令自己的进程，宿主不退出，日志告警。
+- **`verifySandbox` 的限制**：命令由宿主的壳解释——Windows 上是 PowerShell，按 Git Bash 语法写的命令（`VAR=x cmd`、`test -f`）会失败；Windows 沙箱只做到部分隔离；要写家目录、工作区外（链头会话目录、本次运行目录和它的临时目录以外）或联网的命令会被沙箱拒绝；每条命令多约 1 秒启动开销。宿主没有 `shell` 或 `sandboxPolicy` 服务时命令不执行（记为失败并说明原因），不会退回沙箱外执行。
 - 插件验证只证明 verify 命令退出码为 0，命令本身测得够不够由人在批准命令时把关；评审会话的结论仍是模型判断，最后由人工终验兜底。
 - 评审会话通过 DSH 原生 `tools.restrict` 只保留只读工具与评审工具，并叠加计划模式；没有工具服务时仍会降级到只读提示词约束。
 - 在工作区里 `git checkout` 到旧提交、或手工改了封存文件，都会被当成篡改：这是有意的，由人选择恢复还是采纳。

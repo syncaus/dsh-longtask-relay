@@ -57,6 +57,7 @@
     }
   },
   "dependencies": {
+    "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.4",
     "@deepseek-ai/schemastery": "^3.20.1",
     "@larksuiteoapi/node-sdk": "^1.78.0"
   }

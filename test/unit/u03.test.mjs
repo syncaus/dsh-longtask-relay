@@ -160,7 +160,7 @@ test('M26 旧版存满默认值的配置行：只改数值项时其余项原样�
   const { host } = hotHost(t, full, { configEditor })
   await host.remote.saveConfig({ ...host.remote.getConfig().config, stallMinutes: 20 }, host.remote.getConfig().revision)
   const written = saved[0]
-  for (const key of Object.keys(DEFAULT_CONFIG).filter(name => !VOLATILE_KEYS.includes(name))) assert.equal(written[key], full[key], `${key} is kept as stored`)
+  for (const key of Object.keys(DEFAULT_CONFIG).filter(name => !VOLATILE_KEYS.includes(name))) assert.deepEqual(written[key], full[key], `${key} is kept as stored`)
   assert.equal(written.stallMinutes, 20)
   assert.equal('cooldownMs' in written, false, 'a numeric default goes (a volatile change)')
   // A save that changes a switch reloads the plugin anyway; it writes the changed settings only.
@@ -194,7 +194,7 @@ test('X10 README 配置表与 lib/config.js 的项和默认值一致', () => {
   assert.deepEqual([...table.keys()].sort(), Object.keys(DEFAULT_CONFIG).sort(), 'every setting has a row, and no row names a setting the code lacks')
   for (const [name, written] of table) {
     const value = DEFAULT_CONFIG[name]
-    const expected = value === '' ? '空' : `\`${value}\``
+    const expected = value === '' ? '空' : `\`${Array.isArray(value) ? JSON.stringify(value) : value}\``
     const same = written === expected || (typeof value === 'number' && written === `\`${written.slice(1, -1)}\`` && Number(written.slice(1, -1)) === value)
     assert.ok(same, `${name}: README says ${written}, the code's default is ${JSON.stringify(value)}`)
   }

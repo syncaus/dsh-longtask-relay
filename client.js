@@ -216,6 +216,9 @@ window.__ModuleLoader__.load({
       status_awaiting_acceptance: '待验收',
       paused_review_failed: '评审没能完成',
       tamperTitle: '真理源在插件之外被改动',
+      tamperSealDamaged: '封存文件本身损坏、读不出来，坏文件留在 {kept}。{restored}',
+      tamperSealRestored: '已换回上一份完好的封存，批准和篡改记录都在。',
+      tamperSealLost: '没有完好的副本，这条链的命令批准已丢失，需要重新批准。',
       tamperNote: '下列封存文件被直接改过（模型的文件工具或手工编辑）。这条链已停住，你裁决之前任何写入都会被拒绝。恢复：把封存版本写回磁盘；采纳：把磁盘上的内容当作新的封存版本，需要写明理由。',
       tamperSealed: '封存版本',
       tamperDisk: '磁盘上的版本',
@@ -466,6 +469,9 @@ window.__ModuleLoader__.load({
       hint_noChecks: '没看到测试或构建调用',
       hint_textOnly: '只读文件文本找关键字，没执行它（证明文件这么写，不证明它能跑）',
       hint_scriptChanged: '命令没变，引用的脚本改过，要重新批准',
+      commandSealed: '封存',
+      commandSealedRest: '没列出的文件（import 的模块、测试用例、依赖包）改了不会再问',
+      commandSealedNone: '无',
       continueWorker: '继续这个工作会话',
       continueWorkerTitle: '让空闲的工作会话立刻继续做它手上的功能',
       restMissing: '（没写没验到部分的去向）',
@@ -483,6 +489,9 @@ window.__ModuleLoader__.load({
       storageInfo: '可用并发 {available}，磁盘余量 {free} GiB，每组预算 {budget} GiB，保留 {reserve} GiB',
       storageShareable: '可改为共享目录的组：{groups}',
       waitSpace: '等待磁盘空间或工作树并发名额，稍后自动重试',
+      waitSlot: '等待空闲的后台会话名额（maxConcurrentSessions），有名额后自动打开',
+      waitClean: '等待主工作区未提交的改动提交或暂存（{files}），工作区干净后自动打开',
+      waitVerify: '等待插件的验证命令跑完（它临时改动了 {files}），跑完后自动打开',
         groupCandidatePreview: '预览候选提交',
         groupCandidateAgain: '预览新的变更',
       groupCandidateCommit: '确认提交候选',
@@ -674,6 +683,9 @@ window.__ModuleLoader__.load({
       status_awaiting_acceptance: 'Awaiting acceptance',
       paused_review_failed: 'Review did not finish',
       tamperTitle: 'Truth source changed outside the plugin',
+      tamperSealDamaged: 'The seal file itself is damaged and cannot be read; the bad copy is kept at {kept}. {restored}',
+      tamperSealRestored: 'Its last good copy was put back: approvals and tamper records are kept.',
+      tamperSealLost: 'No good copy was left: the command approvals of this chain are gone and need approving again.',
       tamperNote: 'These sealed files were edited directly (a model file tool or a hand edit). The chain stands still and every write is refused until you decide. Restore writes the sealed copy back; adopt makes the file on disk the new sealed copy and needs a reason.',
       tamperSealed: 'Sealed copy',
       tamperDisk: 'On disk',
@@ -924,6 +936,9 @@ window.__ModuleLoader__.load({
       hint_noChecks: 'no test or build call seen',
       hint_textOnly: 'only reads file text for words; it does not run anything (proves what the file says, not that it works)',
       hint_scriptChanged: 'the command is unchanged but a script it runs has changed; approve it again',
+      commandSealed: 'Sealed',
+      commandSealedRest: 'a file not listed (an imported module, a test case, a dependency) can change without asking again',
+      commandSealedNone: 'none',
       continueWorker: 'Continue this worker',
       continueWorkerTitle: 'Wake an idle worker to go on with the features it holds right now',
       restMissing: '(no rest written for the unverified part)',
@@ -941,6 +956,9 @@ window.__ModuleLoader__.load({
       storageInfo: 'Available places {available}, free disk {free} GiB, budget {budget} GiB each, reserve {reserve} GiB',
       storageShareable: 'Groups that could share the workspace: {groups}',
       waitSpace: 'Waiting for disk space or a worktree place; retries automatically',
+      waitSlot: 'Waiting for a free background session place (maxConcurrentSessions); opens automatically once one frees',
+      waitClean: 'Waiting for the workspace changes ({files}) to be committed or stashed; opens automatically once it is clean',
+      waitVerify: 'Waiting for a verify run of the plugin to finish (it changed {files} for a while); opens automatically after',
         groupCandidatePreview: 'Preview candidate commit',
         groupCandidateAgain: 'Preview new changes',
       groupCandidateCommit: 'Commit candidate',
@@ -1012,6 +1030,8 @@ window.__ModuleLoader__.load({
           { key: 'autoPickRecommended', label: '跳过权限时自动采用推荐项', kind: 'boolean', hint: '会话以完全访问权限（不再询问审批）预设运行时，要人选的阻塞直接按会话推荐的选项走，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带接受部分覆盖或豁免整体验证的选项仍等人' },
           { key: 'finishMinFreeGiB', label: '收尾前最少空闲空间（GiB）', kind: 'number', min: 0, step: 0.5, hint: '结束链时工作区所在盘剩余少于这个数就不跑复验、直接说明，免得跑到一半写满磁盘、看着像功能回退；0 不检查' },
           { key: 'finishStopEarly', label: '复验先跑上次失败的命令', kind: 'boolean', hint: '结束链复验时先跑上一轮失败的命令；仍失败就停在这里、不跑其余命令（反正要先修），省下整轮复验的时间' },
+          { key: 'verifySandbox', label: '验证命令在链头沙箱里跑', kind: 'boolean', hint: '开启后验证命令由宿主的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行，本次运行目录和它的临时目录另加为可写；Git Bash 语法的命令会失败，宿主没有壳或沙箱策略时不执行' },
+          { key: 'verifyPassEnv', label: '放行给验证命令的环境变量', kind: 'list', hint: '变量名，逗号或空格分隔（如 NPM_TOKEN GH_TOKEN）；插件按名字从宿主环境取值传给验证命令，不记录值' },
           { key: 'verifyLanePerWorktree', label: '工作树分组的验证并行跑', kind: 'boolean', hint: '开启后 worktree 分组的验证不再排在整条链的验证队列后面，和其他验证同时跑；项目测试用固定端口或同一个数据库时两边会互相打架，默认关' },
           { key: 'independentReview', label: '独立评审', kind: 'boolean', hint: 'finish 后开只读评审会话对照 SPEC / PLAN 核验交付' },
           { key: 'featureReview', label: '功能级评审', kind: 'boolean', hint: '每个功能通过后开只读会话单独审它，不符即重开（需独立评审）' },
@@ -1141,6 +1161,10 @@ window.__ModuleLoader__.load({
       cfgHint_finishMinFreeGiB: 'When finishing a chain, if the workspace drive has less free space than this, the re-verification is skipped with an explanation, so a full disk halfway through does not look like a regression; 0 disables the check',
       cfgLabel_finishStopEarly: 'Re-verify last failures first',
       cfgHint_finishStopEarly: 'When finishing, run the commands that failed last time first; if they still fail, stop there without running the rest (they need fixing first), saving a full round',
+      cfgLabel_verifySandbox: 'Run verify commands in the head\'s sandbox',
+      cfgHint_verifySandbox: 'Turned on, verify commands run through the host\'s shell (PowerShell on Windows) under the head session\'s sandbox policy, with the run\'s folder and its temporary folder writable on top; a command written in Git Bash syntax fails, and without a host shell or sandbox policy nothing runs',
+      cfgLabel_verifyPassEnv: 'Environment variables passed to verify commands',
+      cfgHint_verifyPassEnv: 'Variable names, separated by commas or spaces (such as NPM_TOKEN GH_TOKEN); the plugin takes their values from the host\'s environment by name and never records them',
       cfgLabel_verifyLanePerWorktree: 'Run worktree group verification in parallel',
       cfgHint_verifyLanePerWorktree: 'Turned on, worktree groups no longer wait in the chain\'s verification queue and run alongside other verification; projects whose tests use a fixed port or the same database will collide, so it is off by default',
       cfgLabel_independentReview: 'Independent review',
@@ -4750,6 +4774,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const files = Array.isArray(detail.tamperDetail?.files) ? detail.tamperDetail.files : []
           return h('section', { className: 'relay-card relay-gate is-error' },
             h(CardTitle, { sub: detail.tamperDetail?.detectedAt ? ago(detail.tamperDetail.detectedAt) : '' }, t('tamperTitle')),
+            detail.tamperDetail?.sealDamaged ? h('div', { className: 'relay-text' }, t('tamperSealDamaged').replace('{kept}', String(detail.tamperDetail.sealDamaged.kept ?? '-')).replace('{restored}', t(detail.tamperDetail.sealDamaged.restored ? 'tamperSealRestored' : 'tamperSealLost'))) : null,
             h('div', { className: 'relay-text' }, t('tamperNote')),
             files.map(file => h('details', { key: file.file, className: 'relay-gate-file' },
               h('summary', {}, h('span', { className: 'relay-mono' }, file.file)),
@@ -5027,13 +5052,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     ? rpPill(`${t('rpMergeConflict')}: ${(result.merge.files ?? []).join(', ')}`, 'red')
                     : null,
                 ),
+                // X09: a wait for a session place or a commit is said in the panel's language; the engine's English reason is not shown for it.
                 typeof result.reason === 'string' && result.reason.length > 0 && result.launched !== true
+                  && !(result.waiting === true && (result.waitsForSlot === true || result.waitsForClean === true))
                   ? h('div', { className: 'rp-hint', style: { marginTop: '6px' } }, result.reason)
                   : null,
                 result.waiting === true
-                  ? h('div', { className: 'rp-gc-dep' }, rpIcon('clock', 'sm'), h('span', {}, result.waitsForSpace === true && (result.waitsFor ?? []).length === 0
-                    ? t('waitSpace')
-                    : `${t('launchWaitsFor')} ${(result.waitsFor ?? []).join(', ')}`))
+                  ? h('div', { className: 'rp-gc-dep' }, rpIcon('clock', 'sm'), h('span', {}, (result.waitsFor ?? []).length > 0
+                    ? `${t('launchWaitsFor')} ${result.waitsFor.join(', ')}`
+                    : result.waitsForSlot === true
+                      ? t('waitSlot')
+                      : result.waitsForClean === true
+                        ? t(result.duringVerify === true ? 'waitVerify' : 'waitClean').replace('{files}', (result.files ?? []).slice(0, 5).join(', '))
+                        : t('waitSpace')))
                   : null,
                 h('div', { className: 'rp-gc-feats' }, groupFeatures.map(id => {
                   const feature = features.find(entry => entry.id === id)
@@ -5852,6 +5883,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 }
                 if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
                 if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
+                // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
+                if (field.kind === 'list') {
+                  if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
+                  else if (!Array.isArray(value)) delete cleaned[field.key]
+                }
               }
             }
             try {
@@ -5902,15 +5938,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               return h('input', {
                 id: `relay-field-${field.key}`,
                 className: `relay-input${ratioField && disordered ? ' is-invalid' : ''}`,
-                type: field.secret === true ? 'password' : field.kind === 'text' ? 'text' : 'number',
-                value: config[field.key] ?? '',
+                type: field.secret === true ? 'password' : field.kind === 'text' || field.kind === 'list' ? 'text' : 'number',
+                value: field.kind === 'list' && Array.isArray(config[field.key]) ? config[field.key].join(' ') : config[field.key] ?? '',
                 step: field.step,
                 min: field.min,
                 max: field.max,
                 disabled: locked,
                 onChange: event => setField(
                   field.key,
-                  field.kind === 'text' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value)),
+                  field.kind === 'text' || field.kind === 'list' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value)),
                 ),
               })
             }
@@ -6565,6 +6601,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     h('code', {}, `$ ${entry.command}`),
                     h('span', { className: 'rp-cmd-use', title: useLabel(entry) }, useLabel(entry))),
                   notes.length > 0 ? h('div', { className: 'rp-evidence-note rp-amber-text' }, notes.join('；')) : null,
+                  // Review of 1.15.0 (M27): which files the approval seals, so the human sees what a later edit asks again for.
+                  Array.isArray(entry.sealedFiles) ? h('div', { className: 'rp-evidence-note' }, `${t('commandSealed')}：${entry.sealedFiles.join(t('sep')) || t('commandSealedNone')}；${t('commandSealedRest')}`) : null,
                 )
               }),
               item.missing.length > 0 ? h('div', { className: 'rp-evidence-note' }, `${t('commandsMissing')}: ${item.missing.join(', ')}`) : null,
@@ -9175,6 +9213,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 }
                 if ((field.kind === 'text' || field.kind === 'select') && typeof value !== 'string') delete cleaned[field.key]
                 if (field.kind === 'boolean' && typeof value !== 'boolean') delete cleaned[field.key]
+                // A list (verifyPassEnv) is edited as text: names split by commas or spaces when it is saved.
+                if (field.kind === 'list') {
+                  if (typeof value === 'string') cleaned[field.key] = value.split(/[\s,]+/).filter(Boolean)
+                  else if (!Array.isArray(value)) delete cleaned[field.key]
+                }
               }
             }
             try {
@@ -9203,11 +9246,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
             const ratioField = field.key === 'wrapupRatio' || field.key === 'handoffRatio'
             return h('input', {
-              id, className: field.kind === 'text' || field.secret === true ? 'rp-text-input' : 'rp-num-input',
-              type: field.secret === true ? 'password' : field.kind === 'text' ? 'text' : 'number',
-              value: config[field.key] ?? '', step: field.step, min: field.min, max: field.max, disabled: locked,
+              id, className: field.kind === 'text' || field.kind === 'list' || field.secret === true ? 'rp-text-input' : 'rp-num-input',
+              type: field.secret === true ? 'password' : field.kind === 'text' || field.kind === 'list' ? 'text' : 'number',
+              value: field.kind === 'list' && Array.isArray(config[field.key]) ? config[field.key].join(' ') : config[field.key] ?? '', step: field.step, min: field.min, max: field.max, disabled: locked,
               'aria-invalid': ratioField && disordered ? 'true' : undefined,
-              onChange: event => setField(field.key, field.kind === 'text' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value))),
+              onChange: event => setField(field.key, field.kind === 'text' || field.kind === 'list' ? event.target.value : (event.target.value === '' ? '' : Number(event.target.value))),
             })
           }
           return h('div', { className: 'rp-settings-form' },
