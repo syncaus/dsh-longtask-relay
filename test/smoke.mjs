@@ -10049,6 +10049,8 @@ await checkAsync('DSH port: a reviewer turn ending or session disposal reaches t
     const reviewerSession = { id: 'session-reviewer', header: { cwd: world.chain.cwd }, events: [] }
     const reason = { kind: 'aborted', reason: { kind: 'parent' } }
     handlers.get('session/event')(reviewerSession, { type: 'turn/end', data: { reason } })
+    // M04: after the event, once the turn's usage is written.
+    await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(stopped, [['session-reviewer', reason]], 'turn/end hands the reviewer and its reason to the engine')
     handlers.get('session/disposed')(reviewerSession)
     assert.deepEqual(stopped.at(-1), ['session-reviewer', 'its session was disposed'])
