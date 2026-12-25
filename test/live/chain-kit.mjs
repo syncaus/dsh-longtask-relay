@@ -71,6 +71,8 @@ export async function proposeCluster(kit, { features, groups, answer = () => und
     if (isWorkerBody(body)) return answer('worker', body) ?? { text: 'worker: nothing more' }
     return answer('head', body) ?? { text: 'waiting for the workers' }
   }
+  // The person approved the plan: plan mode ends (R02a reads it per session), so relay_propose is taken.
+  kit.ctx.get('agentPresets')?.serviceFor?.(started.agent, 'planMode')?.set(started.agent, false)
   model.play(started.isHead, [{ tool: 'relay_propose', input: { groups, workerMcp: 'relay' } }, { text: 'proposed' }])
   await kit.say(started.agent.id, 'the plan is fine, propose the groups')
   await waitFor(() => chainOf(kit, started.chainId)?.launchPlan?.groups !== undefined, 'the proposal', 20000)
