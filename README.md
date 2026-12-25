@@ -57,7 +57,7 @@ dsh-longtask-relay-1.15.2/      长任务接力（发布到 syncaus/dsh-longtask
 ├── GATES-DESIGN.md            门禁与交付核验的设计、边界与残留
 └── package/                   插件本体
     ├── index.js               Host 端入口
-    ├── client.js              浏览器端：面板、两个会话标签页、配置卡
+    ├── client.js              浏览器端：面板、任务会话页签、提醒气泡、配置卡
     ├── lib/                   链存储、监督与交接、工具、提示词、配置
     ├── locale/                插件列表里显示的标题和描述
     ├── docs/DETAIL.md         插件页里的详细说明

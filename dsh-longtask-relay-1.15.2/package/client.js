@@ -1,6 +1,6 @@
 /**
- * Browser half: the relay monitoring panel, the two session tabs, and the
- * plugin page configuration card.
+ * Browser half: the relay monitoring panel, the single session task tab,
+ * the plugin page configuration card, and the conversation reminder bubble.
  *
  * Registered as a lazy module factory, so React comes from the harness module
  * table and no build step is involved. Data comes from the Host `relay` Remote
@@ -9,8 +9,8 @@
  *
  * The three surfaces are three scopes of the same data:
  * - the panel (`main` slot) lists every chain and shows one chain in full;
- * - the "下游" tab shows what one session delegated to child sessions;
- * - the "我的任务" tab shows what one session was given and where it stands.
+ * - the "任务" session tab shows where one session stands, what it owns, and
+ *   the child sessions it delegated to.
  * Each tab links back to its chain in the panel, and the panel opens any
  * session, so a reader can move between the scopes without losing the chain.
  *
@@ -209,8 +209,14 @@ const PLUGIN_VERSION = '1.15.2'
       zoneWork: '正常工作',
       zoneWrapup: '收尾',
       zoneHandoff: '强制交接',
-      tabChildren: '下游',
-      tabTasks: '我的任务',
+      tabSession: '任务',
+      sessionPositionTitle: '本会话',
+      sessionDownstreamTitle: '下游会话',
+      sessionNoFeatures: '这个会话目前没有负责的功能。',
+      sessionWaitApproval: '等待授权',
+      sessionWaitQuestion: '等待回答',
+      sessionWaitingYou: '等待你 {n}',
+      sessionRetiredGroup: '已退役 {n}',
       noChainTitle: '当前会话不属于任何接力链',
       noChainBody: '从会话里调用 relay_start 开始一条链。',
       deletedChainTitle: '原任务链已删除',
@@ -249,6 +255,16 @@ const PLUGIN_VERSION = '1.15.2'
       featuresLabel: '功能',
       attention: '需要你处理',
       navAttentionAria: '{n} 项需要你处理',
+      relayBubbleApprovalTitle: '任务链正在等待你授权',
+      relayBubbleTitle: '任务链需要你处理',
+      relayBubbleApprovals: '等待授权 {n}',
+      relayBubbleQuestions: '等待回答 {n}',
+      relayBubbleWaits: '其他待办 {n}',
+      relayBubbleGo: '去处理',
+      relayBubbleAll: '查看全部',
+      relayBubbleLater: '稍后',
+      relayBubbleLaterHint: '暂时收起，出现新事项时再提醒',
+      relayBubbleAria: '任务链提醒：{n} 项等待处理',
       attnApproval: '等待审批',
       attnQuestion: '等待回答',
       attnError: '出错',
@@ -788,8 +804,14 @@ const PLUGIN_VERSION = '1.15.2'
       zoneWork: 'Working',
       zoneWrapup: 'Wrap-up',
       zoneHandoff: 'Forced handoff',
-      tabChildren: 'Downstream',
-      tabTasks: 'My tasks',
+      tabSession: 'Task',
+      sessionPositionTitle: 'This session',
+      sessionDownstreamTitle: 'Downstream sessions',
+      sessionNoFeatures: 'This session has no features assigned right now.',
+      sessionWaitApproval: 'Awaiting authorization',
+      sessionWaitQuestion: 'Awaiting answer',
+      sessionWaitingYou: '{n} waiting for you',
+      sessionRetiredGroup: '{n} retired',
       noChainTitle: 'This session is not in a relay chain',
       noChainBody: 'Call relay_start from a session to open one.',
       deletedChainTitle: 'Its relay chain was deleted',
@@ -828,6 +850,16 @@ const PLUGIN_VERSION = '1.15.2'
       featuresLabel: 'Features',
       attention: 'Needs your attention',
       navAttentionAria: '{n} items need your attention',
+      relayBubbleApprovalTitle: 'A task chain is waiting for your authorization',
+      relayBubbleTitle: 'A task chain needs you',
+      relayBubbleApprovals: '{n} awaiting authorization',
+      relayBubbleQuestions: '{n} awaiting an answer',
+      relayBubbleWaits: '{n} other to-dos',
+      relayBubbleGo: 'Resolve',
+      relayBubbleAll: 'View all',
+      relayBubbleLater: 'Later',
+      relayBubbleLaterHint: 'Hide for now; remind again when something new arrives',
+      relayBubbleAria: 'Task chain reminder: {n} waiting for you',
       attnApproval: 'Approval',
       attnQuestion: 'Question',
       attnError: 'Error',
@@ -2747,7 +2779,44 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpHandoffNote": "会话正在跑时会被拒绝；交接后当前会话退役，新会话接手。",
           "rpUsedFor": "用于",
           "rpLaunchQuestionGeneric": "启动方案已就绪，确认启动吗？",
-          "rpParallelGroups": "并行组"
+          "rpParallelGroups": "并行组",
+          "rpNavOverview": "总览",
+          "rpOvEyebrow": "全景总览",
+          "rpOvTitle": "任务总览",
+          "rpOvSub": "所有任务链的进度、会话与并发，一屏看清。",
+          "rpOvRingLabel": "整体功能完成",
+          "rpOvRingSub": "{done} / {total} 项功能",
+          "rpOvLeadActive": "{n} 条任务链正在推进",
+          "rpOvLeadQuiet": "当前没有进行中的任务链",
+          "rpOvLeadEmpty": "还没有任务链，开始第一条后这里会实时跳动。",
+          "rpOvChipActive": "进行中 {n}",
+          "rpOvChipAttention": "待你处理 {n}",
+          "rpOvChipDone": "已完成 {n}",
+          "rpOvGoInbox": "去待办处理",
+          "rpOvKpiChains": "进行中任务链",
+          "rpOvKpiChainsSub": "共 {total} 条任务链",
+          "rpOvKpiSessions": "运行中会话",
+          "rpOvKpiSessionsSub": "共 {total} 个会话",
+          "rpOvKpiHandoffs": "累计交接",
+          "rpOvKpiHandoffsSub": "跨会话接力次数",
+          "rpOvKpiAttention": "待你处理",
+          "rpOvKpiAttentionSub": "需要你确认或处理",
+          "rpOvKpiAttentionClear": "暂无待你处理",
+          "rpOvCapTitle": "后台会话并发",
+          "rpOvCapBadge": "全局共享",
+          "rpOvCapBusy": "占用 {used} · 空闲 {free}",
+          "rpOvCapFull": "已满 · 新的工作会自动排队",
+          "rpOvCapNote": "所有任务链共用这一组名额；你自己打开的对话不计入，满了会排队，有空位时自动继续。",
+          "rpOvActiveTitle": "进行中的任务链",
+          "rpOvDoneTitle": "已结束的任务链",
+          "rpOvModeCluster": "集群",
+          "rpOvModeSingle": "单任务",
+          "rpOvTrackLabel": "会话轨道",
+          "rpOvMetricHandoffs": "交接",
+          "rpOvMetricSessions": "会话",
+          "rpOvQueued": "排队中 {n}",
+          "rpOvQuietTitle": "当前没有进行中的任务链",
+          "rpOvQuietSub": "已结束的任务链列在下方；要开始新任务，在会话里调用 relay_start 或输入 /relay cluster。"
         }
         const RP_STRINGS_EN = {
           "rpBrand": "Longtask Relay",
@@ -3415,7 +3484,44 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpHandoffNote": "Refused while the session is running; after the handoff the old session retires and a new one takes over.",
           "rpUsedFor": "for",
           "rpLaunchQuestionGeneric": "Launch plan is ready — start it?",
-          "rpParallelGroups": "Parallel groups"
+          "rpParallelGroups": "Parallel groups",
+          "rpNavOverview": "Overview",
+          "rpOvEyebrow": "LIVE OVERVIEW",
+          "rpOvTitle": "Task overview",
+          "rpOvSub": "Progress, sessions and concurrency across every chain, in one screen.",
+          "rpOvRingLabel": "Overall progress",
+          "rpOvRingSub": "{done} / {total} features",
+          "rpOvLeadActive": "{n} active chains",
+          "rpOvLeadQuiet": "No active chains right now",
+          "rpOvLeadEmpty": "No chains yet. Start the first one and this page will come alive.",
+          "rpOvChipActive": "{n} active",
+          "rpOvChipAttention": "{n} for you",
+          "rpOvChipDone": "{n} done",
+          "rpOvGoInbox": "Open inbox",
+          "rpOvKpiChains": "Active chains",
+          "rpOvKpiChainsSub": "{total} chains in total",
+          "rpOvKpiSessions": "Running sessions",
+          "rpOvKpiSessionsSub": "{total} sessions in total",
+          "rpOvKpiHandoffs": "Handoffs",
+          "rpOvKpiHandoffsSub": "Relays across sessions",
+          "rpOvKpiAttention": "Needs you",
+          "rpOvKpiAttentionSub": "Waiting for your decision",
+          "rpOvKpiAttentionClear": "Nothing waits for you",
+          "rpOvCapTitle": "Background session slots",
+          "rpOvCapBadge": "Shared across chains",
+          "rpOvCapBusy": "{used} in use · {free} free",
+          "rpOvCapFull": "Full · new work queues automatically",
+          "rpOvCapNote": "Every chain draws from this one pool. Conversations you open yourself are not counted; work that finds it full queues and resumes when a slot frees.",
+          "rpOvActiveTitle": "Active chains",
+          "rpOvDoneTitle": "Finished chains",
+          "rpOvModeCluster": "Cluster",
+          "rpOvModeSingle": "Single",
+          "rpOvTrackLabel": "Session track",
+          "rpOvMetricHandoffs": "Handoffs",
+          "rpOvMetricSessions": "Sessions",
+          "rpOvQueued": "{n} queued",
+          "rpOvQuietTitle": "No active chains right now",
+          "rpOvQuietSub": "Finished chains are listed below. To start new work, call relay_start in a session or type /relay cluster."
         }
         const RP_CSS = `.rp-app, .rp-app * { box-sizing: border-box; }
 .rp-app { font-family: var(--font); font-size: 13.5px; line-height: 1.55; color: var(--text); -webkit-font-smoothing: antialiased; }
@@ -4390,7 +4496,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * A session tab sets it before switching to the panel; a mounted panel
          * hears it through the listener, an unmounted one reads it on mount.
          */
-        const focus = { chainId: null, listeners: new Set() }
+        const focus = { chainId: null, listeners: new Set(), inbox: false, inboxListeners: new Set() }
 
         /** Switch to the relay panel without selecting a chain. */
         const openRelayPanel = () => {
@@ -4410,6 +4516,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           for (const listener of focus.listeners) {
             try {
               listener(chainId)
+            } catch {
+              /* one listener must not block the switch */
+            }
+          }
+          openRelayPanel()
+        }
+
+        /** Switch to the relay panel on its inbox (used by the conversation reminder). */
+        const showInboxInPanel = () => {
+          focus.inbox = focus.inboxListeners.size === 0
+          for (const listener of focus.inboxListeners) {
+            try {
+              listener()
             } catch {
               /* one listener must not block the switch */
             }
@@ -4681,58 +4800,157 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Count the same "needs your attention" items the panel lists: pending
-         * approvals/questions plus per-chain waits (blockers, command approvals,
-         * proposals, confirmations, worker blockers, errors). Kept in step with
-         * the attention list in RelayPage.
+         * Everything waiting for the human, as one list: live approval and
+         * question requests plus chain-level waits from the light listChains
+         * poll. This is the only place that decides what counts: the sidebar
+         * badge, the conversation reminder, the overview KPI and the panel
+         * inbox (rpBuildItems, which only attaches card payloads) all read this.
+         * `signature` changes whenever the set of pending items changes, letting
+         * a dismissed reminder return when something new arrives.
          */
-        function attentionCountOf(chains, decisions) {
-          let count = decisions.length
-          for (const chain of chains) {
-            if (chain.launchPending === true) count += 1
-            if (chain.blocker !== null && chain.blocker !== undefined) count += 1
-            if (chain.tamper !== null && chain.tamper !== undefined) count += 1
-            if (chain.pausedBy === 'review-failed') count += 1
-            if (chain.pausedBy === 'handoff-limit' && chain.blocker == null) count += 1
-            if (chain.status === 'awaiting_acceptance') count += 1
-            if ((chain.commandsPending ?? 0) > 0) count += 1
-            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('coverage')) count += 1
-            if (Array.isArray(chain.waitingOn) && chain.waitingOn.includes('merge')) count += 1
-            if (chain.sourcesView?.needsConfirm != null) count += 1
-            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) count += 1
-            if (chain.noBaselinePending !== null && chain.noBaselinePending !== undefined) count += 1
-            if (chain.originGapsPending !== null && chain.originGapsPending !== undefined) count += 1
-            for (const field of ['verifyProposalsPending', 'sourceReleasesPending', 'reviewDisputesPending', 'rulingsPendingUserVisible']) {
-              if ((chain[field] ?? 0) > 0) count += 1
-            }
-            if (Array.isArray(chain.sessionsDetail)) count += chain.sessionsDetail.filter(session => session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true).length
+        function attentionStateOf(chains, decisions) {
+          const approvals = []
+          const questions = []
+          const waits = []
+          const items = []
+          const info = []
+          for (const decision of Array.isArray(decisions) ? decisions : []) {
+            if (decision === null || decision === undefined) continue
+            const key = String(decision.key ?? `${decision.kind ?? 'decision'}:${decision.sessionId ?? ''}`)
+            const kind = decision.kind ?? 'approval'
+            const sessionId = typeof decision.sessionId === 'string' && decision.sessionId.length > 0 ? decision.sessionId : null
+            const title = typeof decision.title === 'string' ? decision.title.trim() : ''
+            const entry = { key, kind, sessionId, title }
+            if (kind === 'question') questions.push(entry)
+            else approvals.push(entry)
+            items.push({ key, id: `decision:${key}`, kind: 'decision', tier: 'act', priority: 0, decision, sessionId, title })
           }
-          return count
+          for (const chain of Array.isArray(chains) ? chains : []) {
+            if (chain === null || typeof chain !== 'object') continue
+            const chainId = typeof chain.chainId === 'string' ? chain.chainId : ''
+            const waitingOn = new Set(Array.isArray(chain.waitingOn) ? chain.waitingOn : [])
+            const add = (kind, { suffix = '', detail = '', tier = 'act', priority = 1, ...rest } = {}) => {
+              const item = {
+                key: `${kind}:${chainId}${detail === '' ? '' : `:${detail}`}`,
+                id: `${kind}:${chainId}${suffix}`,
+                kind, tier, priority, chainId, ...rest,
+              }
+              items.push(item)
+              waits.push({ key: item.key, kind, chainId })
+              return item
+            }
+            // A done or failed chain is history: its old commands, partial coverage,
+            // proposals and rulings no longer wait for anyone; only a write fault stays for acknowledgement.
+            if (chain.status === 'done' || chain.status === 'failed') {
+              const fault = chain.writeFault ?? null
+              if (fault !== null && fault !== undefined) info.push({ key: `writeFault:${chainId}`, id: `writeFault:${chainId}`, kind: 'writeFault', tier: 'info', priority: 1, chainId, fault })
+              continue
+            }
+            if (chain.tamper !== null && chain.tamper !== undefined) add('tamper', { priority: 0 })
+            if (chain.status === 'paused' && chain.pausedBy === 'review-failed') {
+              add('reviewFailed', { priority: 0, detail: String(chain.lastError ?? '') })
+            } else if (chain.status === 'paused' && chain.pausedBy === 'handoff-limit' && (chain.blocker === null || chain.blocker === undefined)) {
+              add('handoffLimit', { priority: 0, detail: `${chain.handoffCount ?? ''}/${chain.maxHandoffs ?? ''}` })
+            } else if (chain.blocker !== null && chain.blocker !== undefined) {
+              const blocker = chain.blocker
+              // A head's blocker that only it can answer asks nothing of the person while the chain goes on.
+              const modelsOwn = blocker.kind !== 'external' && blocker.who !== 'human' && typeof blocker.userWords !== 'string'
+                && !(Array.isArray(blocker.options) && blocker.options.length >= 2) && chain.status !== 'planning'
+                && !(chain.status === 'paused' && chain.pausedBy === 'blocked')
+              if (!modelsOwn) add('blocker', { priority: 0, detail: `${blocker.kind ?? ''}:${blocker.action ?? ''}` })
+            }
+            if (chain.launchPending === true) add('launch', { priority: 0 })
+            if (chain.status === 'awaiting_acceptance') add('accept', { tier: 'accept' })
+            if ((chain.commandsPending ?? 0) > 0) add('commands', { detail: String(chain.commandsPending), count: chain.commandsPending })
+            if ((chain.verifyProposalsPending ?? 0) > 0) add('proposals', { detail: String(chain.verifyProposalsPending), count: chain.verifyProposalsPending })
+            if ((chain.sourceReleasesPending ?? 0) > 0) add('releases', { detail: String(chain.sourceReleasesPending), count: chain.sourceReleasesPending })
+            if ((chain.reviewDisputesPending ?? 0) > 0) add('disputes', { detail: String(chain.reviewDisputesPending), count: chain.reviewDisputesPending })
+            if (waitingOn.has('coverage')) add('coverage')
+            if ((chain.rulingsPendingUserVisible ?? 0) > 0) add('rulings', { detail: String(chain.rulingsPendingUserVisible), count: chain.rulingsPendingUserVisible })
+            if (chain.projectDefaultsPending !== null && chain.projectDefaultsPending !== undefined) add('defaults')
+            if (chain.noBaselinePending !== null && chain.noBaselinePending !== undefined) add('noBaseline')
+            if (chain.originGapsPending !== null && chain.originGapsPending !== undefined) add('origin')
+            // One entry per finished worktree group: the status carries the count so the light poll and the inbox list the same cards.
+            const merges = Number.isFinite(chain.mergesPending) ? Math.max(0, Math.trunc(chain.mergesPending)) : (waitingOn.has('merge') ? 1 : 0)
+            for (let index = 0; index < merges; index += 1) add('merge', { tier: 'accept', suffix: `:${index}`, detail: String(index), index })
+            if (chain.sourcesView?.needsConfirm !== null && chain.sourcesView?.needsConfirm !== undefined) add('sources')
+            if (Array.isArray(chain.sessionsDetail)) {
+              for (const session of chain.sessionsDetail) {
+                if (session !== null && session !== undefined && session.blocker !== null && session.blocker !== undefined && session.blockerGuidance !== true) {
+                  add('worker', { suffix: `:${session.sessionId ?? ''}`, detail: String(session.sessionId ?? ''), sessionId: session.sessionId ?? null })
+                }
+              }
+            }
+            if (chain.writeFault !== null && chain.writeFault !== undefined) info.push({ key: `writeFault:${chainId}`, id: `writeFault:${chainId}`, kind: 'writeFault', tier: 'info', priority: 1, chainId, fault: chain.writeFault })
+          }
+          const ORDER = { act: 0, accept: 1, info: 2 }
+          const rank = (a, b) => (ORDER[a.tier] - ORDER[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1))
+          const ordered = items.slice().sort(rank)
+          return {
+            total: ordered.length,
+            approvals, questions, waits,
+            onPage: [...ordered, ...info.slice().sort(rank)],
+            items: ordered,
+            info: info.slice().sort(rank),
+            signature: [...approvals, ...questions, ...waits].map(item => item.key).join('|'),
+          }
+        }
+
+        /** One light listChains poll shared by the sidebar badge and the conversation reminder. */
+        const attentionWatch = { chains: [], timer: null, listeners: new Set() }
+
+        function publishAttentionChains(chains) {
+          attentionWatch.chains = chains
+          for (const listener of [...attentionWatch.listeners]) {
+            try {
+              listener(chains)
+            } catch {
+              /* one listener must not break the watch */
+            }
+          }
+        }
+
+        async function refreshAttentionChains() {
+          try {
+            const listed = await call('relay/listChains')
+            if (Array.isArray(listed?.chains)) publishAttentionChains(listed.chains)
+          } catch {
+            /* keep the last known count; the panel shows read errors itself */
+          }
+        }
+
+        function subscribeAttentionChains(listener) {
+          attentionWatch.listeners.add(listener)
+          listener(attentionWatch.chains)
+          if (attentionWatch.timer === null) {
+            attentionWatch.timer = setInterval(() => { void refreshAttentionChains() }, POLL_MS)
+            void refreshAttentionChains()
+          }
+          return () => {
+            attentionWatch.listeners.delete(listener)
+            if (attentionWatch.listeners.size === 0 && attentionWatch.timer !== null) {
+              clearInterval(attentionWatch.timer)
+              attentionWatch.timer = null
+            }
+          }
+        }
+
+        /** Subscribe a component to the shared attention chains. */
+        function useAttentionChains() {
+          const [chains, setChains] = useState(() => attentionWatch.chains)
+          useEffect(() => subscribeAttentionChains(setChains), [])
+          return chains
         }
 
         /**
          * Sidebar bubble: shows how many items on the relay panel are waiting
          * for the human. Pending approvals/questions arrive through the live
-         * decision watcher; chain waits come from a light listChains poll.
+         * decision watcher; chain waits come from the shared listChains poll.
          */
         function RelayNavCount({ wide }) {
           const decisions = usePendingDecisions()
-          const [chains, setChains] = useState(() => panelCache.chains ?? [])
-          useEffect(() => {
-            let cancelled = false
-            const load = async () => {
-              try {
-                const listed = await call('relay/listChains')
-                if (!cancelled && Array.isArray(listed?.chains)) setChains(listed.chains)
-              } catch {
-                /* keep the last known count; the panel shows read errors itself */
-              }
-            }
-            void load()
-            const timer = setInterval(() => { void load() }, POLL_MS)
-            return () => { cancelled = true; clearInterval(timer) }
-          }, [])
-          const count = attentionCountOf(chains, decisions)
+          const chains = useAttentionChains()
+          const count = attentionStateOf(chains, decisions).total
           if (count <= 0) return null
           const text = t('navAttentionAria').replace('{n}', String(count))
           return h(React.Fragment, {},
@@ -4740,6 +4958,106 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('span', { className: 'relay-nav-count', 'data-wide': wide ? '' : undefined, title: text },
               h('span', { 'aria-hidden': true }, count > 99 ? '99+' : String(count)),
               h('span', { className: 'relay-visually-hidden' }, text)))
+        }
+
+        const RELAY_BUBBLE_CSS = `
+.relay-attn-bubble { position: fixed; top: calc(var(--dsh-frame-overlay-top, 20px) + 8px); left: 50%; z-index: 1100; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; width: max-content; max-width: min(680px, calc(100vw - 28px)); padding: 10px 12px 10px 14px; border-radius: var(--dsw-radius-lg, 14px); border: 1px solid var(--dsw-alias-border-l3, rgba(255, 255, 255, .18)); background: var(--dsw-alias-toast-bg, #202632); color: var(--dsw-alias-toast-label, #f3f5f9); box-shadow: var(--dsw-shadow-lv3, 0 16px 44px rgba(0, 0, 0, .45)); font-family: var(--dsw-font-family, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif); font-size: 13px; line-height: 1.5; transform: translateX(-50%); animation: relay-attn-in .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+.relay-attn-bubble, .relay-attn-bubble * { box-sizing: border-box; }
+.relay-attn-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; color: var(--dsw-alias-state-warn-primary, #f59e0b); background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 40%, transparent); animation: relay-attn-breathe 2.4s ease-in-out infinite; }
+.relay-attn-icon .rp-ico { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.relay-attn-body { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.relay-attn-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; line-height: 1.4; letter-spacing: .005em; }
+.relay-attn-count { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 999px; background: var(--dsw-alias-state-warn-primary, #f59e0b); color: #1b1405; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.relay-attn-sub { display: block; max-width: 430px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; opacity: .76; }
+.relay-attn-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: none; margin-left: auto; }
+.relay-attn-btn { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 12px; border-radius: 999px; border: 1px solid transparent; font: inherit; font-size: 12px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease, transform .14s ease, opacity .16s ease; }
+.relay-attn-go { background: var(--dsw-alias-button-primary-fill, #f3f5f9); color: var(--dsw-alias-label-primary-foreground, #11151d); box-shadow: 0 2px 10px rgba(0, 0, 0, .3); }
+.relay-attn-go:hover { background: var(--dsw-alias-button-primary-hover, #e5eaf3); transform: translateY(-1px); }
+.relay-attn-all { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .2); color: inherit; }
+.relay-attn-all:hover { background: rgba(255, 255, 255, .15); border-color: rgba(255, 255, 255, .3); }
+.relay-attn-later { background: transparent; color: inherit; opacity: .68; padding: 0 8px; }
+.relay-attn-later:hover { opacity: 1; background: rgba(255, 255, 255, .08); }
+.relay-attn-btn:active { transform: translateY(0) scale(.97); }
+.relay-attn-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary, #7aaaff); outline-offset: 2px; }
+@keyframes relay-attn-in { from { opacity: 0; transform: translate(-50%, -10px) scale(.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes relay-attn-breathe { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 36%, transparent); } 50% { opacity: .82; box-shadow: 0 0 0 4px transparent; } }
+@media (prefers-reduced-motion: reduce) { .relay-attn-bubble, .relay-attn-icon, .relay-attn-btn { animation: none !important; transition: none !important; } }
+@media (max-width: 560px) { .relay-attn-bubble { width: auto; max-width: calc(100vw - 20px); } .relay-attn-actions { width: 100%; justify-content: flex-end; } .relay-attn-sub { max-width: 100%; } }
+`
+
+        /**
+         * Conversation reminder: a persistent bubble over the app frame while
+         * a task chain waits for the human. It only reminds and navigates:
+         * native approvals are still answered in the requesting session, and
+         * plugin-level waits still use the panel's inbox cards. Hidden on the
+         * relay panel itself (the inbox is already there), on other global
+         * panels, and after "later" until a new or changed item arrives.
+         */
+        function RelayAttentionBubble() {
+          const decisions = usePendingDecisions()
+          const chains = useAttentionChains()
+          const readPanelId = () => {
+            try {
+              const snapshot = ctx.layout?.panelInfo?.getSnapshot?.()
+              return typeof snapshot?.activePanelId === 'string' ? snapshot.activePanelId : null
+            } catch {
+              return null
+            }
+          }
+          const [panelId, setPanelId] = useState(readPanelId)
+          const [dismissed, setDismissed] = useState(null)
+          useEffect(() => {
+            let info
+            try {
+              info = ctx.layout?.panelInfo
+            } catch {
+              info = undefined
+            }
+            if (info === undefined || info === null || typeof info.subscribe !== 'function' || typeof info.getSnapshot !== 'function') return undefined
+            const update = () => {
+              try {
+                const snapshot = info.getSnapshot()
+                setPanelId(typeof snapshot?.activePanelId === 'string' ? snapshot.activePanelId : null)
+              } catch {
+                /* keep the last known panel */
+              }
+            }
+            update()
+            return info.subscribe(update)
+          }, [])
+          const state = attentionStateOf(chains, decisions)
+          useEffect(() => {
+            if (state.total === 0 && dismissed !== null) setDismissed(null)
+          }, [state.total, dismissed])
+          if (state.total <= 0 || panelId !== null || dismissed === state.signature) return null
+          const onlyApprovals = state.approvals.length > 0 && state.questions.length === 0 && state.waits.length === 0
+          const title = onlyApprovals ? t('relayBubbleApprovalTitle') : t('relayBubbleTitle')
+          const parts = []
+          if (state.approvals.length > 0) parts.push(t('relayBubbleApprovals').replace('{n}', String(state.approvals.length)))
+          if (state.questions.length > 0) parts.push(t('relayBubbleQuestions').replace('{n}', String(state.questions.length)))
+          if (state.waits.length > 0) parts.push(t('relayBubbleWaits').replace('{n}', String(state.waits.length)))
+          const focusItem = [...state.approvals, ...state.questions].find(item => item.sessionId !== null) ?? state.approvals[0] ?? state.questions[0] ?? null
+          const detail = focusItem !== null && focusItem.title.length > 0 ? focusItem.title : ''
+          const breakdown = parts.join(' · ')
+          const subtitle = detail === '' ? breakdown : `${breakdown} · ${detail}`
+          const pendingDecisions = state.approvals.length + state.questions.length
+          const go = () => {
+            if (focusItem !== null && focusItem.sessionId !== null) openSession(focusItem.sessionId)
+            else showInboxInPanel()
+          }
+          return h(React.Fragment, null,
+            h('style', { 'data-plugin': 'longtask-relay-bubble' }, RELAY_BUBBLE_CSS),
+            h('div', { className: 'relay-attn-bubble', role: 'alert', 'aria-live': 'polite', 'aria-label': t('relayBubbleAria').replace('{n}', String(state.total)) },
+              h('span', { className: 'relay-attn-icon', 'aria-hidden': true }, rpIcon('alert')),
+              h('span', { className: 'relay-attn-body' },
+                h('span', { className: 'relay-attn-title' }, title, h('span', { className: 'relay-attn-count' }, String(state.total))),
+                h('span', { className: 'relay-attn-sub', title: subtitle }, subtitle)),
+              h('span', { className: 'relay-attn-actions' },
+                h('button', { type: 'button', className: 'relay-attn-btn relay-attn-go', onClick: go }, t('relayBubbleGo')),
+                pendingDecisions > 0 && state.total > 1
+                  ? h('button', { type: 'button', className: 'relay-attn-btn relay-attn-all', onClick: showInboxInPanel }, t('relayBubbleAll'))
+                  : null,
+                h('button', { type: 'button', className: 'relay-attn-btn relay-attn-later', title: t('relayBubbleLaterHint'), onClick: () => setDismissed(state.signature) }, t('relayBubbleLater')))))
         }
 
         /**
@@ -7120,6 +7438,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function useSessionView(sessionId) {
           const [view, setView] = useState(() => sessionViewCache.get(sessionId))
           const [error, setError] = useState(null)
+          const [reloads, setReloads] = useState(0)
           useEffect(() => {
             if (typeof sessionId !== 'string' || sessionId.length === 0) {
               setView(null)
@@ -7129,6 +7448,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             // A different session reuses this component; show that session's
             // own cache instead of the previous session's data.
             setView(sessionViewCache.get(sessionId))
+            setError(null)
             loadThresholds()
             const load = () => {
               call('relay/sessionView', { sessionId })
@@ -7144,302 +7464,517 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             load()
             const timer = setInterval(load, POLL_MS)
             return () => { live = false; clearInterval(timer) }
-          }, [sessionId])
-          return { view, error }
+          }, [sessionId, reloads])
+          return { view, error, reload: () => setReloads(current => current + 1) }
         }
 
-        /** Shared frame for the two session-scoped tabs. */
-        function TabShell({ children }) {
-          return h('div', { className: 'relay-tab' },
-            h('style', { 'data-plugin': 'longtask-relay' }, CSS),
-            children,
-          )
+        /* ───────── the single conversation tab: this session's place, features and downstream sessions ───────── */
+
+        /* Session tab: follows DSH's conversation-view contract and theme tokens:
+           full-height root with composer overlay clearance, its own scroll area,
+           20px horizontal inset, 4/6/8/12/16px rhythm, host type scale and surfaces. */
+        const RELAY_SESSION_CSS = `
+.relay-session-root { isolation: isolate; container: relay-session / inline-size; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; height: 100%; min-height: 0; padding-bottom: calc(var(--dsh-composer-height, 152px) + 8px); overflow: hidden; background: transparent; color: var(--dsw-alias-label-primary); font: var(--dsw-font-xxs-12); -webkit-font-smoothing: antialiased; }
+.relay-session-root, .relay-session-root * { box-sizing: border-box; }
+.relay-session-root :where(button) { font: inherit; }
+.relay-session-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 20px 16px; overscroll-behavior-y: none; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l3) transparent; }
+.relay-session-content { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.relay-session-root .rp-card { margin: 0; background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); }
+.relay-session-root .rp-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+/* Icons: fixed boxes, centred in their own line box so they never ride high. */
+.relay-session-root .rp-ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.relay-session-root .rp-ico.rp-sm { width: 14px; height: 14px; }
+
+/* Status tags: DSH Tag geometry (11/17, 1px 8px, pill radius) with state tints. */
+.relay-session-root .rp-pill, .relay-session-root .rp-status-pill, .relay-session-root .rp-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font: var(--dsw-font-xxxs-strong-11); font-weight: 500; line-height: 17px; white-space: nowrap; }
+.relay-session-root .rp-pill.rp-blue, .relay-session-root .rp-status-pill.rp-run, .relay-session-root .rp-tag.rp-violet { color: var(--dsw-alias-state-business-primary); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); }
+.relay-session-root .rp-pill.rp-green, .relay-session-root .rp-status-pill.rp-done { color: var(--dsw-alias-state-success-primary); background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); }
+.relay-session-root .rp-pill.rp-amber, .relay-session-root .rp-status-pill.rp-act { color: var(--dsw-alias-state-warn-primary); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }
+.relay-session-root .rp-pill.rp-red, .relay-session-root .rp-status-pill.rp-fail { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.relay-session-root .rp-pill.rp-gray, .relay-session-root .rp-status-pill.rp-pause, .relay-session-root .rp-tag.rp-neutral { color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-module-platform); }
+.relay-session-root .rp-session-count { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 999px; background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); font: var(--dsw-font-xxxs-strong-11); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.relay-session-root .rp-session-dot { display: inline-block; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.relay-session-root .rp-session-dot-live { animation: relay-session-pulse 1.8s ease-in-out infinite; }
+
+/* Compact buttons: DSH Button sm metrics (28px high, 12/18, 8px radius, hairline outline). */
+.relay-session-root .rp-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 10px; border: 0.5px solid transparent; border-radius: var(--dsw-radius-sm); background: transparent; color: var(--dsw-alias-label-primary); font: var(--dsw-font-xxs-strong-12); font-weight: 500; line-height: 18px; white-space: nowrap; cursor: pointer; transition: background-color 120ms var(--ds-ease-in-out), box-shadow 120ms var(--ds-ease-in-out); }
+.relay-session-root .rp-btn-secondary { box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3); }
+.relay-session-root .rp-btn:active { background: var(--dsw-alias-interactive-bg-active); }
+.relay-session-root .rp-btn:focus-visible, .relay-session-root .rp-link-btn:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.relay-session-root .rp-link-btn { margin: 0; padding: 0; border: 0; background: none; color: var(--dsw-alias-state-business-primary); font: var(--dsw-font-xxs-strong-12); font-weight: 500; cursor: pointer; }
+@media (hover: hover) {
+  .relay-session-root .rp-btn-secondary:hover { background: var(--dsw-alias-interactive-bg-hover); }
+  .relay-session-root .rp-link-btn:hover { text-decoration: underline; }
+}
+
+/* Notices: 18px line box, 16px icon centred on the first line (1px top offset). */
+.relay-session-root .rp-notice { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: var(--dsw-radius-sm); font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-secondary); }
+.relay-session-root .rp-notice > .rp-ico { margin-top: 1px; }
+.relay-session-root .rp-notice.rp-red { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }
+.relay-session-root .rp-notice.rp-amber { color: var(--dsw-alias-state-warn-primary); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }
+
+/* Progress bars: 4px hairlines on the host surface tokens. */
+.relay-session-root .rp-ws-bar { position: relative; display: block; flex: 1 1 160px; min-width: 80px; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--dsw-alias-label-tertiary) 20%, transparent); overflow: hidden; }
+.relay-session-root .rp-ws-bar > i { display: block; height: 100%; border-radius: 999px; background: var(--dsw-alias-state-business-primary); transition: width 180ms var(--ds-ease-in-out); }
+.relay-session-root .rp-ws-bar.rp-done > i { background: var(--dsw-alias-state-success-primary); }
+.relay-session-root .rp-ws-bar.rp-warn > i { background: var(--dsw-alias-state-warn-primary); }
+.relay-session-root .rp-ws-bar.rp-fail > i { background: var(--dsw-alias-state-error-primary); }
+.relay-session-root .rp-ws-bar.rp-muted > i { background: var(--dsw-alias-label-tertiary); }
+
+/* Chain header */
+.rp-session-chain { padding: 12px 16px; }
+.rp-session-chain-head { display: flex; align-items: flex-start; gap: 12px; }
+.rp-session-chain-main { flex: 1; min-width: 0; }
+.rp-session-chain-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-bottom: 6px; }
+.rp-session-chain-title { margin: 0; font: var(--dsw-font-s-strong-14); font-weight: 500; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.rp-session-chain-objective { margin: 2px 0 0; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-session-chain-head > .rp-btn { flex: none; }
+.rp-session-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
+.rp-session-progress-text { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; flex: none; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-session-progress-text b { color: var(--dsw-alias-label-secondary); font-weight: 500; }
+
+/* Cards and this-session block */
+.rp-session-card { padding: 12px 16px; }
+.rp-session-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 8px; }
+.rp-session-card-title { margin: 0; font: var(--dsw-font-xs-strong-13); font-weight: 500; color: var(--dsw-alias-label-primary); }
+.rp-session-card-note { margin: 0 0 8px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+.rp-session-pills { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.rp-session-context { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 0.5px solid var(--dsw-alias-border-l1); }
+.rp-session-context-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rp-session-k { flex: none; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.rp-session-v { flex: none; min-width: 34px; text-align: right; font: var(--dsw-font-xxs-strong-12); font-weight: 500; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.rp-session-gauge { flex: 1 1 80px; min-width: 60px; }
+.rp-session-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.rp-session-relation { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--dsw-alias-border-l1); }
+.rp-session-rel-id { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--dsw-radius-xs); background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-secondary); font: 11px/14px var(--ds-font-family-code); }
+.rp-session-relation > .rp-btn { margin-left: auto; }
+.rp-session-goal-section { min-width: 0; margin-top: 10px; padding-top: 10px; border-top: 0.5px solid var(--dsw-alias-border-l1); }
+.rp-session-goal-block { min-width: 0; }
+.rp-session-subhead { margin: 0 0 6px; font: var(--dsw-font-xxs-strong-12); font-weight: 500; color: var(--dsw-alias-label-tertiary); }
+.rp-session-muted { font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+.rp-session-goal-bar { display: block; flex: none; width: 100%; height: 3px; margin-top: 6px; }
+.rp-session-goal-note { margin-top: 8px; padding: 6px 8px; }
+
+/* Owned features: 20px first line, 16px icon box centred on that line. */
+.rp-session-feature-bar { display: block; flex: none; width: 100%; height: 4px; margin-bottom: 8px; }
+.rp-session-feature-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.rp-session-feature { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-top: 0.5px solid var(--dsw-alias-border-l1); }
+.rp-session-feature:first-child { padding-top: 0; border-top: none; }
+.rp-session-feature:last-child { padding-bottom: 0; }
+.rp-session-feature-check { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 16px; height: 20px; color: var(--dsw-alias-label-tertiary); }
+.rp-session-feature-check .rp-ico { width: 14px; height: 14px; }
+.rp-session-feature-check.is-done { color: var(--dsw-alias-state-success-primary); }
+.rp-session-feature-main { flex: 1; min-width: 0; }
+.rp-session-feature-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; margin: 0; font: var(--dsw-font-xs-13); line-height: 20px; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.rp-session-feature.is-done .rp-session-feature-title { color: var(--dsw-alias-label-secondary); }
+.rp-session-feature-title .rp-fid, .rp-session-child-feature .rp-fid { flex: none; font: 11px/17px var(--ds-font-family-code); color: var(--dsw-alias-label-tertiary); white-space: nowrap; }
+.rp-session-feature-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.rp-session-proof { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-top: 2px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+.rp-session-proof-k { flex: none; }
+.rp-session-proof code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: none; background: transparent; font: 12px/18px var(--ds-font-family-code); color: var(--dsw-alias-label-secondary); }
+.rp-session-empty-line { padding: 2px 0 0; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+
+/* Downstream sessions */
+.rp-session-downstream { margin-top: 4px; min-width: 0; }
+.rp-session-downstream-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin: 0 0 8px; }
+.rp-session-downstream-title { margin: 0; display: inline-flex; align-items: center; gap: 6px; font: var(--dsw-font-xs-strong-13); font-weight: 500; color: var(--dsw-alias-label-primary); }
+.rp-session-downstream-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-left: auto; }
+.rp-session-cluster-note { margin: 0 0 8px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+.rp-session-children-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; align-items: start; }
+.rp-session-child { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px; }
+.rp-session-child-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+.rp-session-child-id { margin-right: 2px; font: 12px/18px var(--ds-font-family-code); font-weight: 500; color: var(--dsw-alias-label-primary); }
+.rp-session-child-open { margin-left: auto; }
+.rp-session-child-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); font-variant-numeric: tabular-nums; }
+.rp-session-child-context .rp-ws-bar { flex: 1 1 80px; min-width: 60px; height: 3px; }
+.rp-session-child-context .rp-session-v { min-width: 0; }
+.rp-session-child-features { min-width: 0; }
+.rp-session-child-feature-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+.rp-session-child-feature-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rp-session-child-feature { display: flex; align-items: baseline; gap: 6px; min-width: 0; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-secondary); }
+.rp-session-child-feature-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-session-child-feature.is-done .rp-session-child-feature-title, .rp-session-child-feature.is-done .rp-fid { color: var(--dsw-alias-label-tertiary); }
+.rp-session-child .rp-session-goal-bar { height: 3px; margin-top: 6px; }
+.rp-session-child .rp-session-goal-note { margin-top: 6px; padding: 6px 8px; }
+.rp-session-retired { margin-top: 4px; }
+.rp-session-retired > summary { width: fit-content; padding: 2px 0; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); cursor: pointer; user-select: none; }
+@media (hover: hover) { .rp-session-retired > summary:hover { color: var(--dsw-alias-label-secondary); } }
+.rp-session-retired .rp-session-children-grid { margin-top: 8px; opacity: .72; }
+.rp-session-downstream-empty { margin-top: 4px; padding: 0; border: none; background: transparent; }
+.rp-session-downstream-empty b { display: block; margin-bottom: 2px; font: var(--dsw-font-xxs-strong-12); font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.rp-session-downstream-empty span { display: block; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-tertiary); }
+
+/* Loading, error, empty and deleted states */
+.rp-session-state { padding: 16px; }
+.rp-session-state-row { display: flex; align-items: flex-start; gap: 12px; }
+.rp-session-state-ico { display: grid; place-items: center; flex: none; width: 32px; height: 32px; margin-top: 4px; border-radius: var(--dsw-radius-sm); background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); color: var(--dsw-alias-state-business-primary); }
+.rp-session-state-body { flex: 1; min-width: 0; }
+.rp-session-state-title { margin: 0 0 2px; font: var(--dsw-font-s-strong-14); font-weight: 500; color: var(--dsw-alias-label-primary); }
+.rp-session-state-text { margin: 0; font: var(--dsw-font-xxs-12); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.rp-session-state-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.rp-session-skeleton { display: flex; flex-direction: column; gap: 8px; }
+.rp-session-sk { height: 12px; border-radius: var(--dsw-radius-xs); background: linear-gradient(90deg, var(--dsw-alias-bg-skeleton) 25%, var(--dsw-alias-border-l2) 50%, var(--dsw-alias-bg-skeleton) 75%); background-size: 200% 100%; animation: relay-session-sk 1.4s linear infinite; }
+.rp-session-sk-title { width: 42%; height: 16px; }
+.rp-session-sk-short { width: 62%; }
+@keyframes relay-session-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .45; } }
+@keyframes relay-session-sk { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+@container relay-session (max-width: 720px) {
+  .rp-session-children-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@container relay-session (max-width: 640px) {
+  .rp-session-chain-head { flex-direction: column; gap: 8px; }
+  .rp-session-chain-head > .rp-btn { align-self: flex-start; }
+  .rp-session-chain-objective { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+  .rp-session-downstream-summary { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .relay-session-root, .relay-session-root *, .relay-session-root *::before, .relay-session-root *::after { animation: none !important; transition: none !important; }
+}
+`
+
+        /** Frame of the conversation tab: DSH's view contract (composer overlay clearance, own scroll area, host tokens). */
+        function sessionShell(...children) {
+          return h('div', { className: 'relay-session-root rp-session-app', 'data-conversation-composer-overlay': '' },
+            h('style', { 'data-plugin': 'longtask-relay' }, RELAY_SESSION_CSS),
+            h('div', { className: 'relay-session-scroll' },
+              h('div', { className: 'relay-session-content' }, ...children)))
         }
 
-        /** Empty state inside a session tab. */
-        function TabEmpty({ title, body, action = null }) {
-          return h('section', { className: 'relay-card' },
-            h('div', { className: 'relay-empty' },
-              h('div', { className: 'relay-empty-title' }, title),
-              h('div', {}, body),
-              action,
-            ),
-          )
+        function sessionStatePill(state) {
+          if (state === null || state === undefined) return null
+          const tone = state === 'running' ? 'rp-blue' : state === 'idle' ? 'rp-green' : 'rp-gray'
+          return h('span', { className: `rp-pill ${tone}` },
+            h('span', { className: `rp-session-dot${state === 'running' ? ' rp-session-dot-live' : ''}`, 'aria-hidden': true }),
+            label('state', state) || state)
         }
 
-        /** The tab state for a session whose chain is only in the trash. */
-        function DeletedChainTab({ deleted }) {
-          const title = typeof deleted.title === 'string' && deleted.title.length > 0 ? deleted.title : deleted.chainId
-          const body = t('deletedChainBody')
-            .replace('{title}', title)
-            .replace('{when}', stamp(deleted.deletedAt))
-          return h(TabShell, {}, h(TabEmpty, {
-            title: t('deletedChainTitle'),
-            body,
-            action: h('button', { type: 'button', className: 'relay-btn', onClick: openRelayPanel }, t('openPanel')),
-          }))
+        function sessionGoalTone(phase) {
+          if (phase === 'active') return 'rp-blue'
+          if (phase === 'complete') return 'rp-green'
+          if (phase === 'blocked') return 'rp-red'
+          return 'rp-gray'
         }
 
-        /** The chain a session tab belongs to, with the way back to the panel. */
-        function ChainBanner({ chain, head }) {
-          const total = chain.featuresTotal ?? 0
-          const done = chain.featuresDone ?? 0
-          const blocker = chain.blocker ?? null
-          const phase = phaseOf(chain)
-          return h('section', { className: `relay-card relay-banner is-${chain.status}` },
-            h('div', { className: 'relay-banner-main' },
-              h('div', { className: 'relay-banner-title' },
-                h('b', {}, chain.title || chain.chainId),
-                modeChip(chain),
-                h('span', { className: `relay-status is-${chain.status}` }, label('status', chain.status)),
-                phase === null ? null : h('span', { className: 'relay-status is-warn' }, t(phase)),
-                stallChip(chain),
-                conflictChip(chain),
-                jobChip(chain),
-                blocker === null
-                  ? null
-                  : h('span', { className: `relay-status is-${blocker.kind === 'external' ? 'failed' : 'paused'}`, title: blocker.action }, label('blocker', blocker.kind)),
-                head?.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-              ),
-              h('div', { className: 'relay-banner-objective', title: chain.objective }, chain.objective ?? ''),
-            ),
-            h('div', { className: 'relay-banner-side' },
-              h('div', { className: 'relay-banner-progress' },
-                h('span', {},
-                  `${t('statProgress')} `, h('b', {}, `${done}/${total}`),
-                  `${t('sep')}${t('statHandoffs')} `, h('b', {}, `${chain.handoffCount ?? 0}/${chain.maxHandoffs ?? 0}`)),
-                h(Bar, { done, total }),
-              ),
-              h('button', { type: 'button', className: 'relay-btn', onClick: () => showChainInPanel(chain.chainId) }, t('viewInPanel')),
-            ),
-          )
-        }
-
-        /** Context reading of one live session, as a labelled meter. */
-        function GaugeRow({ session }) {
-          const state = stateOf(session)
-          if (state === 'unloaded') return h('div', { className: 'relay-gauge-row' }, t('unloadedNote'))
-          const retired = state === 'retired'
-          const reading = retired ? (session.peakRatio ?? 0) : (session.pressureRatio ?? 0)
-          return h('div', { className: 'relay-gauge-row' },
-            h('span', {}, retired ? t('peak') : t('pressure')),
-            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired }),
-            h('span', {}, `${pct(reading)}%`),
-          )
-        }
-
-        /**
-         * Pill and chip for a session's goal, with the round budget as a bar;
-         * nothing when it has none. `held` and `pausedByRelay` explain why a
-         * disarmed goal is not continuing: the plugin did it on purpose.
-         */
-        function GoalPills({ goal, held = false, pausedByRelay = false }) {
+        /** Goal phase, activation and round budget, shared by this session and its children. */
+        function sessionGoalLine(goal, { held = false, pausedByRelay = false } = {}) {
           if (goal === null || goal === undefined) return null
           const activation = pausedByRelay && goal.phase === 'paused'
             ? t('goalPausedWithChain')
             : held ? t('goalHeld') : (goal.activation === 'armed' ? t('goalArmed') : t('goalDisarmed'))
-          return h('div', { className: 'relay-goal' },
-            h('div', { className: 'relay-pills' },
-              h('span', { className: `relay-status is-${GOAL_TONES[goal.phase] ?? 'paused'}` }, label('goal', goal.phase)),
-              h('span', { className: `relay-chip${goal.activation === 'armed' ? '' : ' is-warn'}` }, activation),
-              h('span', { className: 'relay-tag' }, `${t('goalRounds')} ${goal.roundsStarted ?? 0}/${goal.maxGoalRounds ?? 0}`),
-            ),
-            h('div', { className: 'relay-goal-bar' }, h(Bar, { done: goal.roundsStarted ?? 0, total: goal.maxGoalRounds ?? 0 })),
-          )
+          const started = Number.isFinite(goal.roundsStarted) ? goal.roundsStarted : 0
+          const max = Number.isFinite(goal.maxGoalRounds) ? goal.maxGoalRounds : 0
+          const ratio = max > 0 ? Math.max(0, Math.min(100, Math.round((started / max) * 100))) : 0
+          return h('div', { className: 'rp-session-goal-block' },
+            h('div', { className: 'rp-session-pills' },
+              h('span', { className: `rp-pill ${sessionGoalTone(goal.phase)}` }, label('goal', goal.phase) || goal.phase || ''),
+              h('span', { className: `rp-pill ${goal.activation === 'armed' ? 'rp-green' : 'rp-gray'}` }, activation),
+              h('span', { className: 'rp-pill rp-gray' }, `${t('goalRounds')} ${started}/${max}`)),
+            max > 0 ? h('div', { className: 'rp-ws-bar rp-session-goal-bar' }, h('i', { style: { width: `${ratio}%` } })) : null,
+            typeof goal.blockedMessage === 'string' && goal.blockedMessage.length > 0
+              ? h('div', { className: 'rp-notice rp-amber rp-session-goal-note' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, goal.blockedMessage))
+              : null)
         }
 
-        /** One delegated child session card. */
-        function ChildCard({ child, waiting, onReclaim }) {
+        /** One feature this session owns: pass state, partial-coverage note and a one-line proof. */
+        function sessionFeatureRow(feature) {
+          const pass = feature.passes === true
+          const coverage = typeof feature.coverage === 'string' ? feature.coverage : null
+          const partial = pass && coverage !== null && coverage !== 'full'
+          // The engine's gate also requires the acceptance stamp; an acceptedBy written without acceptedAt is not accepted.
+          const acceptedBy = coverageAccepted(feature) && (feature.acceptedBy === 'human' || feature.acceptedBy === 'review') ? feature.acceptedBy : null
+          const acceptedTone = acceptedBy === 'human' ? 'green' : acceptedBy === 'review' ? 'blue' : 'amber'
+          const proof = pass ? (typeof feature.evidence === 'string' ? feature.evidence : '') : (typeof feature.verify === 'string' ? feature.verify : '')
+          const coverageText = acceptedBy !== null
+            ? `${label('coverage', coverage)} · ${t(acceptedBy === 'human' ? 'acceptedByHuman' : 'acceptedByReview')}`
+            : label('coverage', coverage)
+          return h('li', { key: feature.id, className: `rp-session-feature${pass ? ' is-done' : ''}` },
+            h('span', { className: `rp-session-feature-check${pass ? ' is-done' : ''}`, 'aria-hidden': true }, rpIcon(pass ? 'check' : 'circle', 'sm')),
+            h('div', { className: 'rp-session-feature-main' },
+              h('div', { className: 'rp-session-feature-title' },
+                h('span', { className: 'rp-fid' }, feature.id),
+                h('span', {}, feature.title || '')),
+              partial ? h('div', { className: 'rp-session-feature-tags' }, rpPill(coverageText, acceptedTone)) : null,
+              proof.trim() !== ''
+                ? h('div', { className: 'rp-session-proof', title: proof },
+                  h('span', { className: 'rp-session-proof-k' }, pass ? t('evidence') : t('verify')),
+                  h('code', {}, proof.trim()))
+                : null))
+        }
+
+        /** One child session card: identity, live state, context, owned features and goal. */
+        function sessionChildCard(child, wait, { retired = false } = {}) {
           const state = stateOf(child) ?? 'idle'
           const owned = Array.isArray(child.featureList)
             ? child.featureList
             : (Array.isArray(child.features) ? child.features.map(id => ({ id, title: '', passes: false })) : [])
-          const passed = child.featuresPassed ?? owned.filter(feature => feature.passes).length
-          return h('section', { className: `relay-card relay-child is-${waiting ? 'waiting' : state}` },
-            h('div', { className: 'relay-child-top' },
-              h('span', { className: 'relay-mono', title: child.sessionId }, shortId(child.sessionId)),
-              waiting ? h('span', { className: 'relay-status is-warn' }, t('decisionShort')) : null,
-              h(StatePill, { session: child }),
-              child.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-              h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(child.sessionId) }, t('open')),
-              onReclaim !== undefined && state !== 'retired' && owned.some(feature => !feature.passes)
-                ? h(ConfirmButton, {
-                  small: true,
-                  title: t('reclaimNote'),
-                  confirmLabel: t('confirmReclaim'),
-                  onConfirm: () => onReclaim(child.sessionId),
-                }, t('reclaim'))
+          const passed = Number.isFinite(child.featuresPassed) ? child.featuresPassed : owned.filter(feature => feature.passes === true).length
+          const peak = Number.isFinite(child.peakRatio) ? child.peakRatio : 0
+          const pressure = Number.isFinite(child.pressureRatio) ? child.pressureRatio : 0
+          const reading = state === 'retired' ? peak : pressure
+          const tone = state === 'retired' || state === 'unloaded' ? 'rp-muted' : reading >= thresholds.handoff ? 'rp-fail' : reading >= thresholds.wrapup ? 'rp-warn' : ''
+          const role = typeof child.role === 'string' ? label('role', child.role) : ''
+          const waitKind = wait?.kind === 'approval' || wait?.kind === 'question' ? wait.kind : null
+          return h('article', { key: child.sessionId, className: `rp-card rp-session-child${retired ? ' is-retired' : ''}` },
+            h('div', { className: 'rp-session-child-head' },
+              h('span', { className: 'rp-session-child-id', title: child.sessionId }, shortId(child.sessionId)),
+              role !== '' ? h('span', { className: 'rp-pill rp-gray' }, role) : null,
+              sessionStatePill(state),
+              waitKind !== null
+                ? h('span', { className: 'rp-pill rp-amber', title: typeof wait.title === 'string' ? wait.title : '' },
+                  h('span', { className: 'rp-session-dot rp-session-dot-live', 'aria-hidden': true }),
+                  waitKind === 'approval' ? t('sessionWaitApproval') : t('sessionWaitQuestion'))
                 : null,
-            ),
-            h(GaugeRow, { session: child }),
-            h('div', { className: 'relay-metas' },
-              h('div', { className: 'relay-meta is-brand' },
-                h('span', { className: 'relay-meta-value' }, label('role', child.role)),
-                h('span', { className: 'relay-meta-label' }, t('roleLabel'))),
-              h('div', { className: `relay-meta is-${owned.length > 0 && passed === owned.length ? 'success' : 'brand'}` },
-                h('span', { className: 'relay-meta-value' }, `${passed}/${owned.length}`),
-                h('span', { className: 'relay-meta-label' }, t('featuresLabel'))),
-              h('div', { className: `relay-meta${(child.compactions ?? 0) > 0 ? ' is-warn' : ''}` },
-                h('span', { className: 'relay-meta-value' }, String(child.compactions ?? 0)),
-                h('span', { className: 'relay-meta-label' }, t('compactions'))),
-            ),
-            state === 'retired' && typeof child.retireReason === 'string'
-              ? h('div', { className: 'relay-tag' }, label('reason', child.retireReason))
+              child.planMode === true ? h('span', { className: 'rp-pill rp-amber' }, t('planModeChip')) : null,
+              h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-session-child-open', onClick: () => openSession(child.sessionId) }, t('openSession'))),
+            state === 'unloaded'
+              ? h('div', { className: 'rp-session-muted' }, t('unloadedNote'))
+              : h('div', { className: 'rp-session-child-context' },
+                h('span', { className: 'rp-session-k' }, state === 'retired' ? t('peak') : t('pressure')),
+                h('div', { className: `rp-ws-bar ${tone}` }, h('i', { style: { width: `${pct(reading)}%` } })),
+                h('span', { className: 'rp-session-v' }, `${pct(reading)}%`),
+                state !== 'retired' && peak > 0 ? h('span', null, `${t('peak')} ${pct(peak)}%`) : null,
+                Number.isFinite(child.compactions) && child.compactions > 0 ? h('span', null, `${t('compactions')} ${child.compactions}`) : null),
+            owned.length > 0
+              ? h('div', { className: 'rp-session-child-features' },
+                h('div', { className: 'rp-session-child-feature-head' },
+                  h('span', null, t('featuresLabel')),
+                  h('span', { className: 'rp-session-count' }, `${passed}/${owned.length}`)),
+                h('ul', { className: 'rp-session-child-feature-list' }, owned.map(feature => h('li', {
+                  key: feature.id,
+                  className: `rp-session-child-feature${feature.passes === true ? ' is-done' : ''}`,
+                }, h('span', { className: 'rp-fid' }, feature.id), h('span', { className: 'rp-session-child-feature-title' }, feature.title || '')))))
               : null,
-            h(GoalPills, { goal: child.goal }),
-            owned.length === 0
-              ? null
-              : h('ul', { className: 'relay-child-list' }, owned.map(feature => h('li', {
-                key: feature.id,
-                className: `relay-child-feature${feature.passes ? ' is-done' : ''}`,
-              },
-                h('span', { className: 'relay-check', 'aria-hidden': true }, feature.passes ? '✓' : '○'),
-                h('span', { className: 'relay-mono' }, feature.id),
-                h('span', {}, feature.title),
-              ))),
-          )
+            child.goal !== null && child.goal !== undefined ? sessionGoalLine(child.goal) : null)
         }
 
-        /** Session tab: the children this session delegated work to. */
-        function ChildrenTab({ sessionId }) {
-          const { view, error } = useSessionView(sessionId)
-          // Every hook runs before the early returns below: a render that
-          // gains a hook after the data arrives throws in React.
+        /** Session tab: where this session stands, what it owns, and the sessions it delegated to. */
+        function SessionTab({ sessionId }) {
+          const { view, error, reload } = useSessionView(sessionId)
           const decisions = usePendingDecisions()
-          const [actionError, setActionError] = useState(null)
-          if (error !== null) return h(TabShell, {}, h(TabEmpty, { title: t('failed'), body: error }))
-          if (view === undefined) return h(TabShell, {}, h('div', { className: 'relay-text' }, t('loading')))
-          if (view !== null && view.deleted !== undefined) return h(DeletedChainTab, { deleted: view.deleted })
-          if (view === null || view.chain === null) return h(TabShell, {}, h(TabEmpty, { title: t('noChainTitle'), body: t('noChainBody') }))
-          const children = Array.isArray(view.children) ? view.children : []
-          const running = children.filter(child => stateOf(child) === 'running').length
-          const owned = children.reduce((sum, child) => sum + (Array.isArray(child.features) ? child.features.length : 0), 0)
-          const passed = children.reduce((sum, child) => sum + (child.featuresPassed ?? 0), 0)
-          const reclaim = (childId) => {
-            setActionError(null)
-            call('relay/reclaimWorker', { chainId: view.chain.chainId, sessionId: childId })
-              .catch((failure) => { setActionError(messageOf(failure)) })
+          const retry = h('button', { type: 'button', className: 'rp-link-btn', onClick: reload }, t('refresh'))
+          if (view === undefined) {
+            return sessionShell(error !== null
+              ? h('div', { className: 'rp-card rp-session-state' },
+                h('div', { className: 'rp-notice rp-red', role: 'alert', style: { margin: 0 } },
+                  rpIcon('alert'), h('div', { className: 'rp-grow' }, `${t('failed')} · ${error}`), retry))
+              : h('div', { className: 'rp-card rp-session-state' },
+                h('div', { className: 'rp-session-skeleton', role: 'status', 'aria-label': t('loading') },
+                  h('div', { className: 'rp-session-sk rp-session-sk-title' }),
+                  h('div', { className: 'rp-session-sk' }),
+                  h('div', { className: 'rp-session-sk rp-session-sk-short' }))))
           }
-          const waiting = new Set(decisions.map(decision => decision.sessionId).filter(id => typeof id === 'string'))
-          const isCurrent = view.chain.currentSessionId === sessionId
-          return h(TabShell, {},
-            h(ChainBanner, { chain: view.chain, head: view.head }),
-            children.length === 0
-              ? h(TabEmpty, { title: t('noChildrenTitle'), body: isCurrent ? t('noChildrenBody') : t('noChildrenNotCurrent') })
-              : h(React.Fragment, {},
-                view.chain.mode === 'cluster' && isCurrent
-                  && children.some(child => typeof child.parentSessionId === 'string' && child.parentSessionId !== sessionId)
-                  ? h('div', { className: 'relay-text', style: { marginBottom: '8px' } }, t('childrenClusterNote'))
-                  : null,
-                h('div', { className: 'relay-section-line' },
-                  h('b', {}, `${t('childCount')} ${children.length}`),
-                  h('span', {}, `${running} ${t('statRunning')}`),
-                  h('span', {}, `${t('featuresLabel')} ${passed}/${owned}`),
-                ),
-                actionError === null ? null : h('div', { className: 'relay-error' }, actionError),
-                h('div', { className: 'relay-children' },
-                  children.map(child => h(ChildCard, {
-                    key: child.sessionId,
-                    child,
-                    waiting: waiting.has(child.sessionId),
-                    onReclaim: reclaim,
-                  }))),
-              ),
-          )
-        }
+          if (view !== null && view.deleted !== undefined) {
+            const deleted = view.deleted
+            const title = typeof deleted.title === 'string' && deleted.title.length > 0 ? deleted.title : deleted.chainId
+            const body = t('deletedChainBody').replace('{title}', title).replace('{when}', stamp(deleted.deletedAt))
+            return sessionShell(h('div', { className: 'rp-card rp-session-state' },
+              h('div', { className: 'rp-session-state-row' },
+                h('span', { className: 'rp-session-state-ico', 'aria-hidden': true }, rpIcon('trash')),
+                h('div', { className: 'rp-session-state-body' },
+                  h('h2', { className: 'rp-session-state-title' }, t('deletedChainTitle')),
+                  h('p', { className: 'rp-session-state-text' }, body),
+                  h('div', { className: 'rp-session-state-actions' }, rpBtn(t('openPanel'), openRelayPanel, 'rp-btn-secondary rp-btn-sm'))))))
+          }
+          if (view === null || view.chain === null || view.chain === undefined) {
+            return sessionShell(h('div', { className: 'rp-card rp-session-state' },
+              h('div', { className: 'rp-session-state-row' },
+                h('span', { className: 'rp-session-state-ico', 'aria-hidden': true }, rpIcon('logo')),
+                h('div', { className: 'rp-session-state-body' },
+                  h('h2', { className: 'rp-session-state-title' }, t('noChainTitle')),
+                  h('p', { className: 'rp-session-state-text' }, t('noChainBody')),
+                  h('div', { className: 'rp-session-state-actions' }, rpBtn(t('openPanel'), openRelayPanel, 'rp-btn-secondary rp-btn-sm'))))))
+          }
 
-        /** Session tab: the work this session received and how far it got. */
-        function TasksTab({ sessionId }) {
-          const { view, error } = useSessionView(sessionId)
-          if (error !== null) return h(TabShell, {}, h(TabEmpty, { title: t('failed'), body: error }))
-          if (view === undefined) return h(TabShell, {}, h('div', { className: 'relay-text' }, t('loading')))
-          if (view !== null && view.deleted !== undefined) return h(DeletedChainTab, { deleted: view.deleted })
-          if (view === null || view.chain === null) return h(TabShell, {}, h(TabEmpty, { title: t('noChainTitle'), body: t('noChainBody') }))
+          const chain = view.chain
           const self = view.self ?? {}
           const parent = view.parent ?? null
-          const delegated = parent !== null
-          // A delegated session owns what it was assigned; a main-line session
-          // owns the features no child worker holds, including ones a retired
-          // mainline leg still owns.
+          const delegated = parent !== null && parent !== undefined
           const features = delegated
             ? (Array.isArray(view.assignedFeatures) ? view.assignedFeatures : [])
             : (Array.isArray(view.mainlineFeatures)
               ? view.mainlineFeatures
               : (Array.isArray(view.openFeatures) ? view.openFeatures : []))
-          const done = features.filter(feature => feature.passes).length
+          const passedFeatures = features.filter(feature => feature.passes === true).length
           const state = stateOf(self)
-          const currentId = view.chain.currentSessionId
+          const currentId = chain.currentSessionId
           const isCurrent = currentId === sessionId
           const handedOver = !delegated && state === 'retired' && typeof currentId === 'string' && !isCurrent
           const goal = self.goal ?? null
-          return h(TabShell, {},
-            h(ChainBanner, { chain: view.chain, head: view.head }),
-            h('div', { className: 'relay-task-grid' },
-              h('div', { className: 'relay-task-side' },
-                h('section', { className: 'relay-card' },
-                  h(CardTitle, {}, t('positionTitle')),
-                  h('div', { className: 'relay-pills' },
-                    h('span', { className: 'relay-chip' }, delegated ? t('posChild') : t('posMainline')),
-                    typeof self.role === 'string' ? h('span', { className: 'relay-chip' }, label('role', self.role)) : null,
-                    isCurrent ? h('span', { className: 'relay-chip is-human' }, t('posCurrent')) : null,
-                    self.planMode === true ? h('span', { className: 'relay-chip is-human' }, t('planModeChip')) : null,
-                    h(StatePill, { session: self }),
-                  ),
-                  state === null
-                    ? null
-                    : h('div', { style: { marginTop: '10px' } },
-                      h(GaugeRow, { session: self }),
-                      h('div', { className: 'relay-tag', style: { marginTop: '4px' } }, `${t('compactions')} ${self.compactions ?? 0}`),
-                    ),
-                  delegated
-                    ? h('dl', { className: 'relay-facts' },
-                      h('dt', {}, t('parentTitle')),
-                      h('dd', {},
-                        h('span', { className: 'relay-mono', title: parent.sessionId }, shortId(parent.sessionId)),
-                        h(StatePill, { session: parent }),
-                        h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(parent.sessionId) }, t('open')),
-                      ),
-                    )
-                    : null,
-                  handedOver
-                    ? h('dl', { className: 'relay-facts' },
-                      h('dt', {}, t('posSuccessor')),
-                      h('dd', {},
-                        h('span', { className: 'relay-mono', title: currentId }, shortId(currentId)),
-                        h('button', { type: 'button', className: 'relay-btn is-small', onClick: () => openSession(currentId) }, t('open')),
-                      ),
-                    )
-                    : null,
-                  state === 'retired' && typeof self.retireReason === 'string'
-                    ? h('div', { className: 'relay-tag', style: { marginTop: '6px' } }, label('reason', self.retireReason))
-                    : null,
-                ),
-                h('section', { className: 'relay-card' },
-                  h(CardTitle, {}, t('goalTitle')),
-                  goal === null
-                    ? h('div', { className: 'relay-text' }, t('noGoal'))
-                    : h('div', {},
-                      // The head state describes the chain's current session only.
-                      h(GoalPills, {
-                        goal,
-                        held: isCurrent && view.head?.goalHeld === true,
-                        pausedByRelay: isCurrent && view.head?.goalPausedByRelay === true,
-                      }),
-                      goal.blockedMessage === null || goal.blockedMessage === undefined
-                        ? null
-                        : h('div', { className: 'relay-text', style: { marginTop: '6px' } }, goal.blockedMessage),
-                    ),
-                ),
-              ),
-              h('section', { className: `relay-card is-${view.chain.status}` },
-                h(CardTitle, { sub: `${done}/${features.length}` }, delegated ? t('assignedTitle') : t('mainlineTitle')),
-                delegated ? null : h('div', { className: 'relay-text', style: { marginBottom: '8px' } }, t('mainlineNote')),
-                h('div', { style: { marginBottom: '10px' } }, h(Bar, { done, total: features.length })),
-                features.length === 0
-                  ? h('div', { className: 'relay-text' }, t('none'))
-                  : h('ul', { className: 'relay-list' }, features.map(feature => h(FeatureRow, { key: feature.id, feature }))),
-              ),
-            ),
+          const held = isCurrent && view.head?.goalHeld === true
+          const pausedByRelay = isCurrent && view.head?.goalPausedByRelay === true
+          const chainTotal = Number.isFinite(chain.featuresTotal) ? chain.featuresTotal : 0
+          const chainDone = Number.isFinite(chain.featuresDone) ? chain.featuresDone : 0
+          const chainPct = chainTotal > 0 ? Math.max(0, Math.min(100, Math.round((chainDone / chainTotal) * 100))) : 0
+          const chainTone = chain.status === 'done' ? 'done'
+            : chain.status === 'failed' ? 'fail'
+              : chain.status === 'paused' ? ((chain.blocker !== null && chain.blocker !== undefined) || chain.pausedBy === 'review-failed' || chain.pausedBy === 'handoff-limit' ? 'act' : 'pause')
+                : chain.status === 'awaiting_acceptance' ? 'act' : 'run'
+          const chainBarTone = chain.status === 'done' ? 'rp-done' : chain.status === 'failed' ? 'rp-fail' : (chain.status === 'paused' && chain.blocker !== null && chain.blocker !== undefined) ? 'rp-warn' : ''
+          const phase = phaseOf(chain)
+          const conflicts = Array.isArray(chain.conflicts) ? chain.conflicts : []
+          const jobsRunning = chain.jobs !== null && chain.jobs !== undefined && Number.isFinite(chain.jobs.running) ? chain.jobs.running : 0
+          const featureDone = passedFeatures
+          const featureTotal = features.length
+          const featurePct = featureTotal > 0 ? Math.round((featureDone / featureTotal) * 100) : 0
+
+          // Pending approvals/questions by session: children waiting for the human sort first and get a clear pill.
+          const waitingBySession = new Map()
+          for (const decision of Array.isArray(decisions) ? decisions : []) {
+            const sid = decision?.sessionId
+            if (typeof sid !== 'string' || sid.length === 0) continue
+            const prior = waitingBySession.get(sid)
+            if (prior === undefined || decision.kind === 'approval') waitingBySession.set(sid, decision)
+          }
+          const children = Array.isArray(view.children) ? view.children : []
+          const childState = child => stateOf(child) ?? 'idle'
+          const rank = child => {
+            if (waitingBySession.has(child.sessionId)) return 0
+            const stateName = childState(child)
+            return stateName === 'running' ? 1 : stateName === 'idle' ? 2 : stateName === 'unloaded' ? 3 : 4
+          }
+          const liveChildren = children.filter(child => childState(child) !== 'retired').sort((a, b) => rank(a) - rank(b) || (a.index ?? 0) - (b.index ?? 0))
+          const retiredChildren = children.filter(child => childState(child) === 'retired').sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+          const waitingCount = liveChildren.filter(child => waitingBySession.has(child.sessionId)).length
+          const runningCount = liveChildren.filter(child => !waitingBySession.has(child.sessionId) && childState(child) === 'running').length
+          const idleCount = liveChildren.filter(child => !waitingBySession.has(child.sessionId) && childState(child) === 'idle').length
+          const unloadedCount = liveChildren.filter(child => !waitingBySession.has(child.sessionId) && childState(child) === 'unloaded').length
+          const inherited = chain.mode === 'cluster' && isCurrent && children.some(child => typeof child.parentSessionId === 'string' && child.parentSessionId !== sessionId)
+
+          const tags = [
+            h('span', { key: 'status', className: `rp-status-pill rp-${chainTone}` }, label('status', chain.status) || chain.status || ''),
+            h('span', { key: 'mode', className: `rp-tag ${chain.mode === 'cluster' ? 'rp-violet' : 'rp-neutral'}` }, chain.mode === 'cluster' ? t('modeCluster') : t('modeRelay')),
+          ]
+          if (phase !== null) tags.push(h('span', { key: 'phase', className: 'rp-pill rp-amber' }, t(phase)))
+          if (view.head?.planMode === true) tags.push(h('span', { key: 'plan-mode', className: 'rp-pill rp-amber' }, t('planModeChip')))
+          if (chain.stall !== null && chain.stall !== undefined) {
+            tags.push(h('span', { key: 'stall', className: 'rp-pill rp-amber', title: t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')) }, t('stallChip').replace('{n}', String(chain.stall.minutes ?? '?'))))
+          }
+          if (jobsRunning > 0) {
+            tags.push(h('span', { key: 'jobs', className: 'rp-pill rp-blue', title: t('jobNote').replace('{labels}', Array.isArray(chain.jobs.labels) ? chain.jobs.labels.join('\n') : '') }, t('jobChip').replace('{n}', String(jobsRunning))))
+          }
+          if (conflicts.length > 0) {
+            const first = conflicts[0]
+            tags.push(h('span', {
+              key: 'conflicts', className: 'rp-pill rp-amber',
+              title: t('conflictNote').replace('{title}', String(first.title ?? first.chainId ?? '')).replace('{paths}', Array.isArray(first.paths) ? first.paths.join(', ') : ''),
+            }, conflicts.length === 1 ? t('conflictChip') : `${t('conflictChip')} +${conflicts.length - 1}`))
+          }
+          if (chain.blocker !== null && chain.blocker !== undefined) {
+            tags.push(h('span', { key: 'blocker', className: `rp-pill ${chain.blocker.kind === 'external' ? 'rp-red' : 'rp-amber'}`, title: typeof chain.blocker.action === 'string' ? chain.blocker.action : '' }, label('blocker', chain.blocker.kind) || chain.blocker.kind || ''))
+          }
+
+          const header = h('section', { className: 'rp-card rp-session-chain', 'aria-label': chain.title || chain.chainId },
+            h('div', { className: 'rp-session-chain-head' },
+              h('div', { className: 'rp-session-chain-main' },
+                h('div', { className: 'rp-session-chain-tags' }, ...tags),
+                h('h1', { className: 'rp-session-chain-title' }, chain.title || chain.chainId),
+                typeof chain.objective === 'string' && chain.objective.length > 0
+                  ? h('p', { className: 'rp-session-chain-objective', title: chain.objective }, chain.objective)
+                  : null),
+              rpBtn(t('viewInPanel'), () => showChainInPanel(chain.chainId), 'rp-btn-secondary rp-btn-sm')),
+            h('div', { className: 'rp-session-progress' },
+              h('div', { className: `rp-ws-bar ${chainBarTone}` }, h('i', { style: { width: `${chainPct}%` } })),
+              h('div', { className: 'rp-session-progress-text' },
+                h('span', null, `${t('featuresLabel')} `, h('b', null, `${chainDone}/${chainTotal}`)),
+                h('span', null, `${t('statHandoffs')} `, h('b', null, `${chain.handoffCount ?? 0}/${chain.maxHandoffs ?? 0}`)))))
+
+          const retired = state === 'retired'
+          const reading = retired ? (Number.isFinite(self.peakRatio) ? self.peakRatio : 0) : (Number.isFinite(self.pressureRatio) ? self.pressureRatio : 0)
+          const peak = Number.isFinite(self.peakRatio) ? self.peakRatio : 0
+          const gaugeTone = state === 'unloaded' || retired ? 'rp-muted' : reading >= thresholds.handoff ? 'rp-fail' : reading >= thresholds.wrapup ? 'rp-warn' : ''
+          const selfParts = [
+            h('span', { key: 'position', className: `rp-pill ${delegated ? 'rp-blue' : 'rp-gray'}` }, delegated ? t('posChild') : t('posMainline')),
+            typeof self.role === 'string' && label('role', self.role) !== '' ? h('span', { key: 'role', className: 'rp-pill rp-gray' }, label('role', self.role)) : null,
+            isCurrent ? h('span', { key: 'current', className: 'rp-pill rp-amber' }, t('posCurrent')) : null,
+            self.planMode === true ? h('span', { key: 'plan-mode', className: 'rp-pill rp-amber' }, t('planModeChip')) : null,
+            retired && typeof self.retireReason === 'string' && self.retireReason.length > 0 ? h('span', { key: 'retire', className: 'rp-pill rp-gray', title: self.retireReason }, label('reason', self.retireReason) || self.retireReason) : null,
+          ].filter(Boolean)
+          const selfCard = h('section', { className: 'rp-card rp-session-card', 'aria-label': t('sessionPositionTitle') },
+            h('div', { className: 'rp-session-card-head' },
+              h('h2', { className: 'rp-session-card-title' }, t('sessionPositionTitle')),
+              sessionStatePill(state)),
+            h('div', { className: 'rp-session-pills' }, ...selfParts),
+            state !== null
+              ? h('div', { className: 'rp-session-context' },
+                state === 'unloaded'
+                  ? h('div', { className: 'rp-session-muted' }, t('unloadedNote'))
+                  : h('div', { className: 'rp-session-context-row' },
+                    h('span', { className: 'rp-session-k' }, retired ? t('peak') : t('pressure')),
+                    h('div', { className: `rp-ws-bar rp-session-gauge ${gaugeTone}` }, h('i', { style: { width: `${pct(reading)}%` } })),
+                    h('span', { className: 'rp-session-v' }, `${pct(reading)}%`)),
+                state !== 'unloaded' && !retired && (peak > reading || (Number.isFinite(self.compactions) && self.compactions > 0))
+                  ? h('div', { className: 'rp-session-meta' },
+                    peak > reading ? h('span', null, `${t('peak')} ${pct(peak)}%`) : null,
+                    Number.isFinite(self.compactions) && self.compactions > 0 ? h('span', null, `${t('compactions')} ${self.compactions}`) : null)
+                  : null,
+                delegated
+                  ? h('div', { className: 'rp-session-relation' },
+                    h('span', { className: 'rp-session-k' }, t('parentTitle')),
+                    h('span', { className: 'rp-session-rel-id', title: parent.sessionId }, shortId(parent.sessionId)),
+                    stateOf(parent) !== null ? sessionStatePill(stateOf(parent)) : null,
+                    h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', onClick: () => openSession(parent.sessionId) }, t('open')))
+                  : null,
+                handedOver
+                  ? h('div', { className: 'rp-session-relation' },
+                    h('span', { className: 'rp-session-k' }, t('posSuccessor')),
+                    h('span', { className: 'rp-session-rel-id', title: currentId }, shortId(currentId)),
+                    h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', onClick: () => openSession(currentId) }, t('open')))
+                  : null)
+              : null,
+            h('div', { className: 'rp-session-goal-section' },
+              h('div', { className: 'rp-session-subhead' }, t('goalTitle')),
+              goal === null ? h('div', { className: 'rp-session-muted' }, t('noGoal')) : sessionGoalLine(goal, { held, pausedByRelay })))
+
+          const featureTone = featureTotal > 0 && featureDone === featureTotal ? 'rp-done' : ''
+          const featuresCard = h('section', { className: 'rp-card rp-session-card', 'aria-label': delegated ? t('assignedTitle') : t('mainlineTitle') },
+            h('div', { className: 'rp-session-card-head' },
+              h('h2', { className: 'rp-session-card-title' }, delegated ? t('assignedTitle') : t('mainlineTitle')),
+              h('span', { className: 'rp-session-count' }, `${featureDone}/${featureTotal}`)),
+            delegated ? null : h('p', { className: 'rp-session-card-note' }, t('mainlineNote')),
+            h('div', { className: `rp-ws-bar rp-session-feature-bar ${featureTone}` }, h('i', { style: { width: `${featurePct}%` } })),
+            featureTotal === 0
+              ? h('div', { className: 'rp-session-empty-line' }, t('sessionNoFeatures'))
+              : h('ul', { className: 'rp-session-feature-list' }, features.map(sessionFeatureRow)))
+
+          let downstream = null
+          if (children.length > 0) {
+            const summary = []
+            if (waitingCount > 0) summary.push(h('span', { key: 'waiting', className: 'rp-pill rp-amber' }, t('sessionWaitingYou').replace('{n}', String(waitingCount))))
+            if (runningCount > 0) summary.push(h('span', { key: 'running', className: 'rp-pill rp-blue' }, `${t('statRunning')} ${runningCount}`))
+            if (idleCount > 0) summary.push(h('span', { key: 'idle', className: 'rp-pill rp-gray' }, `${label('state', 'idle') || 'idle'} ${idleCount}`))
+            if (unloadedCount > 0) summary.push(h('span', { key: 'unloaded', className: 'rp-pill rp-gray' }, `${label('state', 'unloaded') || 'unloaded'} ${unloadedCount}`))
+            downstream = h('section', { className: 'rp-session-downstream', 'aria-label': t('sessionDownstreamTitle') },
+              h('div', { className: 'rp-session-downstream-head' },
+                h('h2', { className: 'rp-session-downstream-title' }, t('sessionDownstreamTitle'), h('span', { className: 'rp-session-count' }, String(children.length))),
+                summary.length > 0 ? h('div', { className: 'rp-session-downstream-summary' }, ...summary) : null),
+              inherited ? h('p', { className: 'rp-session-cluster-note' }, t('childrenClusterNote')) : null,
+              h('div', { className: 'rp-session-children-grid' },
+                liveChildren.map(child => sessionChildCard(child, waitingBySession.get(child.sessionId)))),
+              retiredChildren.length > 0
+                ? h('details', { className: 'rp-session-retired' },
+                  h('summary', null, t('sessionRetiredGroup').replace('{n}', String(retiredChildren.length))),
+                  h('div', { className: 'rp-session-children-grid' },
+                    retiredChildren.map(child => sessionChildCard(child, waitingBySession.get(child.sessionId), { retired: true }))))
+                : null)
+          } else if (!delegated) {
+            downstream = h('section', { className: 'rp-session-downstream-empty', 'aria-label': t('sessionDownstreamTitle') },
+              h('b', null, t('noChildrenTitle')),
+              h('span', null, isCurrent ? t('noChildrenBody') : t('noChildrenNotCurrent')))
+          }
+
+          const failure = error !== null
+            ? h('div', { className: 'rp-notice rp-red rp-session-notice', role: 'alert' },
+              rpIcon('alert'), h('div', { className: 'rp-grow' }, `${t('failed')} · ${error}`), retry)
+            : null
+
+          return sessionShell(
+            failure,
+            header,
+            selfCard,
+            featuresCard,
+            downstream,
           )
         }
 
@@ -7983,7 +8518,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Last panel payload, so reopening the panel renders before the poll.
          * `chains === null` means nothing has loaded yet.
          */
-        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {} }
+        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, capacity: null }
 
         /**
          * Shared plugin self-update state: checks once per mount, then applies a
@@ -8162,6 +8697,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         const RP_ICONS = {
           logo: [['rect', { x: 2.67, y: 9.33, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['rect', { x: 8.89, y: 2.22, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['path', { d: 'M4.89 9.33V7.65C4.89 5.87 5.95 4.45 7.73 4.45H8.33', strokeWidth: 1.2 }], ['path', { d: 'M8.2 3.07 9.73 4.45 8.2 5.82', strokeWidth: 1.05 }]],
+          overview: [['rect', { x: 2.2, y: 2.2, width: 4.9, height: 4.9, rx: 1.3 }], ['rect', { x: 8.9, y: 2.2, width: 4.9, height: 4.9, rx: 1.3 }], ['rect', { x: 2.2, y: 8.9, width: 4.9, height: 4.9, rx: 1.3 }], ['rect', { x: 8.9, y: 8.9, width: 4.9, height: 4.9, rx: 1.3 }]],
+          bolt: [['path', { d: 'M9.1 1.9 3.6 9h4.1l-.7 5.1L12.4 7H8.4z' }]],
+          layers: [['path', { d: 'M8 2.2 13.5 5 8 7.8 2.5 5z' }], ['path', { d: 'M2.5 8 8 10.8 13.5 8' }], ['path', { d: 'M2.5 11 8 13.8 13.5 11' }]],
           inbox: [['path', { d: 'M2.2 9.2l1.9-4.9h7.8l1.9 4.9v3.1a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z' }], ['path', { d: 'M2.2 9.2h3.2l1 1.5h3.2l1-1.5h3.2' }]],
           sliders: [['path', { d: 'M2.5 5h11M2.5 11h11' }], ['circle', { cx: 6, cy: 5, r: 1.6, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 10.4, cy: 11, r: 1.6, fill: 'currentColor', stroke: 'none' }]],
           trash: [['path', { d: 'M2.8 4.7h10.4M6 4.7V3.2h4v1.5M4.3 4.7l.6 8.5h6.2l.6-8.5' }], ['path', { d: 'M6.6 7v3.7M9.4 7v3.7' }]],
@@ -8360,118 +8898,167 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Everything waiting for a human, across chains, most actionable first.
-         * Each descriptor carries what its card needs; actions call the Remote in `ctx`.
+         * Attach the payload each inbox card renders to the entries of the single
+         * attention model (attentionStateOf). What waits for a human is decided
+         * only there; this function never adds or drops an item by its own rule,
+         * so the panel count and the sidebar/reminder count cannot drift apart.
          */
-        function rpBuildItems(chains, details, decisions) {
+        function rpBuildItems(chains, details, decisions, attention = attentionStateOf(chains, decisions)) {
           const items = []
-          for (const decision of decisions) {
-            if (decision?.sessionId === undefined || decision?.sessionId === null) continue
-            const owner = chains.find(chain => (chain.sessionsDetail ?? []).some(session => session.sessionId === decision.sessionId)
-              || (details[chain.chainId]?.sessions ?? []).some(session => session.sessionId === decision.sessionId))
-            const approval = decision.kind === 'approval'
-            items.push({
-              id: `decision:${decision.key}`,
-              tier: 'act', kind: 'decision', priority: 0,
-              chainId: owner?.chainId ?? null, chainTitle: owner?.title ?? '', repo: owner !== undefined ? rpRepo(owner) : '',
-              summary: approval ? t('rpDecisionApproval') : t('rpDecisionQuestion'),
-              decision,
-            })
-          }
-          for (const chain of chains) {
-            const detail = details[chain.chainId] ?? null
-            const base = { chainId: chain.chainId, chainTitle: chain.title || chain.chainId, repo: rpRepo(chain) }
-            const waitingOn = new Set(Array.isArray(chain.waitingOn) ? chain.waitingOn : [])
-            const blockKeyByKind = { commands: 'commands', proposals: 'verify-proposals', coverage: 'coverage', releases: 'source-releases', disputes: 'review-disputes', defaults: 'project-defaults', noBaseline: 'no-baseline', sources: 'sources', merge: 'merge' }
-            const blockByKind = { tamper: true, reviewFailed: true, handoffLimit: true, blocker: true, worker: true }
-            const push = (tier, kind, extra = {}) => {
-              const blocking = blockByKind[kind] === true || (blockKeyByKind[kind] !== undefined && waitingOn.has(blockKeyByKind[kind]))
-              const blockLabel = extra.blockLabel ?? (blocking ? t('rpBlocksProgress') : undefined)
-              items.push({ tier, kind, id: `${kind}:${chain.chainId}${extra.suffix ?? ''}`, ...base, ...extra, ...(blockLabel !== undefined ? { blockLabel } : {}) })
-            }
-            const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
-            const features = Array.isArray(detail?.features) ? detail.features : []
-            // A done or failed chain is history: its old commands, partial coverage or pending rulings no longer wait for anyone.
-            if (chain.status === 'done' || chain.status === 'failed') {
-              const staleFault = chain.writeFault ?? null
-              if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
+          const chainList = Array.isArray(chains) ? chains : []
+          const detailMap = details ?? {}
+          const chainsById = new Map(chainList.map(chain => [chain.chainId, chain]))
+          const blockKeyByKind = { commands: 'commands', proposals: 'verify-proposals', coverage: 'coverage', releases: 'source-releases', disputes: 'review-disputes', defaults: 'project-defaults', noBaseline: 'no-baseline', sources: 'sources', merge: 'merge' }
+          const blockByKind = { tamper: true, reviewFailed: true, handoffLimit: true, blocker: true, worker: true }
+          for (const entry of attention.onPage) {
+            if (entry.kind === 'decision') {
+              const decision = entry.decision
+              const owner = chainList.find(chain => (chain.sessionsDetail ?? []).some(session => session.sessionId === entry.sessionId)
+                || (detailMap[chain.chainId]?.sessions ?? []).some(session => session.sessionId === entry.sessionId))
+              const approval = decision.kind === 'approval'
+              items.push({
+                id: entry.id,
+                tier: 'act', kind: 'decision', priority: 0,
+                chainId: owner?.chainId ?? null, chainTitle: owner?.title ?? '', repo: owner !== undefined ? rpRepo(owner) : '',
+                summary: approval ? t('rpDecisionApproval') : t('rpDecisionQuestion'),
+                decision,
+              })
               continue
             }
-            if (chain.tamper != null) {
-              push('act', 'tamper', {
-                priority: 0, summary: t('rpTamperSummary'),
-                files: Array.isArray(chain.tamper.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : []),
-              })
+            const chain = chainsById.get(entry.chainId)
+            if (chain === undefined) continue
+            const detail = detailMap[chain.chainId] ?? null
+            const waitingOn = new Set(Array.isArray(chain.waitingOn) ? chain.waitingOn : [])
+            const blocking = blockByKind[entry.kind] === true || (blockKeyByKind[entry.kind] !== undefined && waitingOn.has(blockKeyByKind[entry.kind]))
+            const item = {
+              id: entry.id, tier: entry.tier, kind: entry.kind, priority: entry.priority,
+              chainId: chain.chainId, chainTitle: chain.title || chain.chainId, repo: rpRepo(chain),
+              ...(blocking ? { blockLabel: t('rpBlocksProgress') } : {}),
             }
-            if (chain.status === 'paused' && chain.pausedBy === 'review-failed') {
-              push('act', 'reviewFailed', { priority: 0, summary: t('rpReviewFailedSummary'), reason: errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || '' })
-            } else if (chain.status === 'paused' && chain.pausedBy === 'handoff-limit' && chain.blocker == null) {
-              push('act', 'handoffLimit', { priority: 0, summary: t('rpHandoffLimitSummary'), count: chain.handoffCount ?? 0, max: chain.maxHandoffs ?? 0 })
-            } else if (chain.blocker != null) {
-              const blocker = chain.blocker
-              const goalOwned = typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
-              // GitHub #124 5.9: a head's blocker that waits on a session asks nothing of the person while the chain goes on;
-              // a planning chain is the exception (its plan is not launched past it) and shows it here.
-              const modelsOwn = blocker.kind !== 'external' && blocker.who !== 'human' && typeof blocker.userWords !== 'string'
-                && !(Array.isArray(blocker.options) && blocker.options.length >= 2) && chain.status !== 'planning' && !(chain.status === 'paused' && chain.pausedBy === 'blocked')
-              if (!modelsOwn) push('act', 'blocker', { priority: 0, summary: blocker.action || label('blocker', blocker.kind), blocker, goalOwned })
-            }
-            if (chain.launchPending === true) {
-              push('act', 'launch', { priority: 0, summary: t('rpLaunchSummary'), plan: detail?.launchPlan ?? null })
-            }
-            if (chain.status === 'awaiting_acceptance') {
-              push('accept', 'accept', { summary: rpReviewEndText(chain.review) })
-            }
-            if (detail !== null) {
-              const pendingCommands = (Array.isArray(detail.commands) ? detail.commands : []).filter(entry => entry.approved !== true && entry.deferred !== true)
-              if (pendingCommands.length > 0) {
-                push('act', 'commands', { summary: t('rpWaitApproval').replace('{n}', String(pendingCommands.length)), commands: pendingCommands, all: Array.isArray(detail.commands) ? detail.commands : [], missing: Array.isArray(detail.missingVerify) ? detail.missingVerify : [] })
+            const features = Array.isArray(detail?.features) ? detail.features : []
+            switch (entry.kind) {
+              case 'tamper':
+                item.summary = t('rpTamperSummary')
+                item.files = Array.isArray(chain.tamper?.files) ? chain.tamper.files : (Array.isArray(detail?.tamperDetail?.files) ? detail.tamperDetail.files.map(file => file.file) : [])
+                break
+              case 'reviewFailed':
+                item.summary = t('rpReviewFailedSummary')
+                item.reason = errorOf(chain) || chain.lastError || chain.review?.error || chain.pauseReason || ''
+                break
+              case 'handoffLimit':
+                item.summary = t('rpHandoffLimitSummary')
+                item.count = chain.handoffCount ?? 0
+                item.max = chain.maxHandoffs ?? 0
+                break
+              case 'blocker': {
+                const blocker = chain.blocker ?? {}
+                item.summary = blocker.action || label('blocker', blocker.kind) || t('rpNeedYou')
+                item.blocker = blocker
+                item.goalOwned = typeof blocker.action === 'string' && blocker.action.startsWith('goal blocked:')
+                break
               }
-              const proposals = Array.isArray(detail.verifyProposals) ? detail.verifyProposals : []
-              if (proposals.length > 0) push('act', 'proposals', { summary: t('rpProposalsSummary').replace('{n}', String(proposals.length)), proposals })
-              const releases = Array.isArray(detail.sourceReleases) ? detail.sourceReleases : []
-              if (releases.length > 0) push('act', 'releases', { summary: t('rpReleasesSummary').replace('{n}', String(releases.length)), releases })
-              const disputes = Array.isArray(detail.reviewDisputes) ? detail.reviewDisputes : []
-              if (disputes.length > 0) push('act', 'disputes', { summary: t('rpDisputesSummary').replace('{n}', String(disputes.length)), disputes })
-              const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
-              if (coverage.length > 0) {
-                push('act', 'coverage', { summary: t('rpWaitCoverage').replace('{n}', String(coverage.length)), features: coverage })
+              case 'launch':
+                item.summary = t('rpLaunchSummary')
+                item.plan = detail?.launchPlan ?? null
+                break
+              case 'worker': {
+                const session = (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []).find(candidate => candidate.sessionId === entry.sessionId)
+                  ?? (Array.isArray(detail?.sessions) ? detail.sessions : []).find(candidate => candidate.sessionId === entry.sessionId)
+                const blocker = session?.blocker ?? null
+                item.summary = blocker?.action || t('rpWorkerSummary')
+                item.session = session
+                item.blocker = blocker
+                item.priority = 1
+                break
               }
-              const rulings = (Array.isArray(detail.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending' && ruling.userVisible === true)
-              if (rulings.length > 0) {
-                push('act', 'rulings', { summary: t('rpRulingsSummary').replace('{n}', String(rulings.length)), rulings })
+              case 'accept':
+                item.summary = rpReviewEndText(chain.review)
+                break
+              case 'commands': {
+                const pendingCommands = (Array.isArray(detail?.commands) ? detail.commands : []).filter(command => command.approved !== true && command.deferred !== true)
+                item.summary = t('rpWaitApproval').replace('{n}', String(pendingCommands.length || entry.count || 0))
+                item.commands = pendingCommands
+                item.all = Array.isArray(detail?.commands) ? detail.commands : []
+                item.missing = Array.isArray(detail?.missingVerify) ? detail.missingVerify : []
+                break
               }
-              const defaults = detail.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
-              if (defaults != null) push('act', 'defaults', { summary: t('rpDefaultsSummary'), pending: defaults })
-              const noBaseline = detail.noBaselinePending ?? chain.noBaselinePending ?? null
-              if (noBaseline != null) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
-              const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
-              if (origin != null) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
-              const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
-              const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
-              for (const result of groups) {
-                if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
-                const group = (detail.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
-                const ids = Array.isArray(group?.features) ? group.features : []
-                if (ids.length > 0 && ids.every(id => passing.has(id)) && !items.some(item => item.id === `merge:${chain.chainId}:${result.id}`)) {
-                  push('accept', 'merge', { suffix: `:${result.id}`, summary: t('rpMergeSummary').replace('{id}', result.id), result, group })
+              case 'proposals': {
+                const proposals = Array.isArray(detail?.verifyProposals) ? detail.verifyProposals : []
+                item.summary = t('rpProposalsSummary').replace('{n}', String(proposals.length || entry.count || 0))
+                item.proposals = proposals
+                break
+              }
+              case 'releases': {
+                const releases = Array.isArray(detail?.sourceReleases) ? detail.sourceReleases : []
+                item.summary = t('rpReleasesSummary').replace('{n}', String(releases.length || entry.count || 0))
+                item.releases = releases
+                break
+              }
+              case 'disputes': {
+                const disputes = Array.isArray(detail?.reviewDisputes) ? detail.reviewDisputes : []
+                item.summary = t('rpDisputesSummary').replace('{n}', String(disputes.length || entry.count || 0))
+                item.disputes = disputes
+                break
+              }
+              case 'coverage': {
+                const coverage = features.filter(feature => rpPartialPending(feature) && feature.reviewPending !== true)
+                item.summary = t('rpWaitCoverage').replace('{n}', String(coverage.length))
+                item.features = coverage
+                break
+              }
+              case 'rulings': {
+                const rulings = (Array.isArray(detail?.rulings) ? detail.rulings : []).filter(ruling => ruling.status === 'pending' && ruling.userVisible === true)
+                item.summary = t('rpRulingsSummary').replace('{n}', String(rulings.length || entry.count || 0))
+                item.rulings = rulings
+                break
+              }
+              case 'defaults':
+                item.summary = t('rpDefaultsSummary')
+                item.pending = detail?.projectDefaultsPending ?? chain.projectDefaultsPending ?? null
+                break
+              case 'noBaseline':
+                item.summary = t('rpNoBaselineSummary')
+                item.pending = detail?.noBaselinePending ?? chain.noBaselinePending ?? null
+                break
+              case 'origin':
+                item.summary = t('rpOriginSummary')
+                item.pending = detail?.originGapsPending ?? chain.originGapsPending ?? null
+                break
+              case 'merge': {
+                const results = Array.isArray(detail?.launchPlan?.results) ? detail.launchPlan.results : []
+                const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
+                const candidates = []
+                for (const result of results) {
+                  if (result?.launched !== true || result.worktree === undefined || result.merge?.status === 'merged') continue
+                  const group = (detail?.launchPlan?.groups ?? []).find(candidate => candidate.id === result.id)
+                  const ids = Array.isArray(group?.features) ? group.features : []
+                  if (ids.length > 0 && ids.every(id => passing.has(id))) candidates.push({ result, group })
                 }
+                const candidate = candidates[entry.index] ?? null
+                const groupId = candidate?.result?.id ?? ''
+                item.id = `merge:${chain.chainId}:${groupId !== '' ? groupId : entry.index}`
+                item.result = candidate?.result ?? { id: groupId }
+                item.group = candidate?.group ?? {}
+                item.summary = t('rpMergeSummary').replace('{id}', groupId !== '' ? groupId : '?')
+                break
               }
-            }
-            const sourcesView = chain.sourcesView ?? detail?.sourcesView ?? null
-            if (sourcesView !== null && sourcesView !== undefined && sourcesView.needsConfirm !== null && sourcesView.needsConfirm !== undefined) {
-              push('act', 'sources', { summary: t('rpSourcesSummary'), view: sourcesView })
-            }
-            for (const session of sessions) {
-              if (session?.blocker != null && session.blockerGuidance !== true) {
-                push('act', 'worker', {
-                  suffix: `:${session.sessionId}`, priority: 1, summary: session.blocker.action || t('rpWorkerSummary'),
-                  session, blocker: session.blocker,
-                })
+              case 'sources':
+                item.summary = t('rpSourcesSummary')
+                item.view = chain.sourcesView ?? detail?.sourcesView ?? null
+                break
+              case 'writeFault': {
+                const fault = (chain.status === 'done' || chain.status === 'failed')
+                  ? (entry.fault ?? null)
+                  : (detail?.writeFault ?? entry.fault ?? chain.writeFault ?? null)
+                item.summary = fault === null ? '' : writeFaultText(fault).split('\n')[0]
+                item.fault = fault
+                break
               }
+              default:
+                item.summary = t('rpNeedYou')
+                break
             }
-            const fault = detail?.writeFault ?? chain.writeFault ?? null
-            if (fault != null) push('info', 'writeFault', { summary: writeFaultText(fault).split('\n')[0], fault })
+            items.push(item)
           }
           const order = { act: 0, accept: 1, info: 2 }
           return items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
@@ -8593,7 +9180,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     ...(withRefs ? { refs: pending.map(entry => entry.ref) } : {}),
                     ...(trusted ? { trust: true } : {}),
                   })
-                }, 'rp-btn-primary', { disabled: ctx.busy }),
+                }, 'rp-btn-primary', { disabled: ctx.busy || pending.length === 0 }),
                 rpLink(t('rpViewEach'), () => ctx.openChain(item.chainId, 'features')),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpCommandsRemembered')),
@@ -8631,7 +9218,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-card-actions' },
                 rpBtn(t('rpAcceptN').replace('{n}', String(item.features.length)), () => {
                   void ctx.act('relay/acceptCoverageMany', { chainId: item.chainId, featureIds: item.features.map(feature => feature.id) })
-                }, 'rp-btn-primary', { disabled: ctx.busy }),
+                }, 'rp-btn-primary', { disabled: ctx.busy || item.features.length === 0 }),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpCoverageNote')),
             ),
@@ -8727,7 +9314,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             ))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rulingsConfirmAll'), () => { void ctx.act('relay/decideRulings', { chainId: item.chainId, ids: list.map(ruling => ruling.id), confirm: true }) }, 'rp-btn-primary', { disabled: ctx.busy || list.length === 0 }),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpRulingsMeta')),
             ),
@@ -8977,13 +9564,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         function rpMergeCard(item, ctx) {
           const group = item.group ?? {}
+          const groupId = typeof item.result?.id === 'string' ? item.result.id : ''
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
             rpCardHead(item, t('rpTagMerge'), ''),
-            h('h3', { className: 'rp-card-title' }, t('rpMergeQuestion').replace('{id}', item.result.id)),
-            h('p', { className: 'rp-card-why' }, t('rpMergeWhy').replace('{title}', group.title ?? item.result.id)),
+            h('h3', { className: 'rp-card-title' }, t('rpMergeQuestion').replace('{id}', groupId !== '' ? groupId : '?')),
+            h('p', { className: 'rp-card-why' }, t('rpMergeWhy').replace('{title}', group.title ?? (groupId !== '' ? groupId : '?'))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpMergeNow'), () => { void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId: item.result.id }) }, 'rp-btn-primary', { disabled: ctx.busy }),
+                rpBtn(t('rpMergeNow'), () => { if (groupId !== '') void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId }) }, 'rp-btn-primary', { disabled: ctx.busy || groupId === '' }),
                 rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost'),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpMergeMeta')),
@@ -8999,7 +9587,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             decision.detail ? h('p', { className: 'rp-card-why' }, decision.detail) : null,
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpGoSession'), () => ctx.openSession(decision.sessionId), 'rp-btn-primary'),
+                typeof decision.sessionId === 'string' && decision.sessionId.length > 0
+                  ? rpBtn(t('rpGoSession'), () => ctx.openSession(decision.sessionId), 'rp-btn-primary')
+                  : null,
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpNativeApprovalNote')),
             ),
@@ -9325,7 +9915,414 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 }
 `
 
+        /* Overview home: every motion is decorative, scoped to the page and turned off by prefers-reduced-motion. */
+        const RP_OVERVIEW_CSS = `
+@keyframes rp-ov-drift-a { 0% { transform: translate3d(-6%, -4%, 0) scale(1); } 50% { transform: translate3d(12%, 10%, 0) scale(1.16); } 100% { transform: translate3d(-4%, 12%, 0) scale(1.04); } }
+@keyframes rp-ov-drift-b { 0% { transform: translate3d(6%, 4%, 0) scale(1.04); } 50% { transform: translate3d(-10%, -8%, 0) scale(1.2); } 100% { transform: translate3d(4%, -12%, 0) scale(.96); } }
+@keyframes rp-ov-stars { to { background-position: 18px 18px; } }
+@keyframes rp-ov-spin { to { transform: rotate(360deg); } }
+@keyframes rp-ov-spin-rev { to { transform: rotate(-360deg); } }
+@keyframes rp-ov-ring-draw { from { stroke-dashoffset: 402.12; } to { stroke-dashoffset: var(--rp-ov-o); } }
+@keyframes rp-ov-orbit-breathe { 0%, 100% { opacity: .55; transform: scale(.94); } 50% { opacity: .95; transform: scale(1.06); } }
+@keyframes rp-ov-live-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 60%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
+@keyframes rp-ov-card-in { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes rp-ov-slot-flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes rp-ov-border-flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes rp-ov-eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+@keyframes rp-ov-leg-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
+@keyframes rp-ov-sweep { 0% { transform: translateX(-120%); } 55% { opacity: .8; } 100% { transform: translateX(260%); } }
+@keyframes rp-ov-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.rp-rail-nav { display: flex; flex-direction: column; gap: 2px; }
+
+/* hero */
+.rp-ov-hero { position: relative; overflow: hidden; display: flex; align-items: center; gap: 26px; padding: 26px 28px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border)); background: radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 56%), radial-gradient(110% 130% at 100% 100%, color-mix(in srgb, var(--violet) 15%, transparent), transparent 60%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0%, var(--surface) 54%, color-mix(in srgb, var(--violet) 6%, var(--surface)) 100%); box-shadow: 0 20px 44px -28px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .06); }
+.rp-ov-hero::before, .rp-ov-hero::after { content: ""; position: absolute; z-index: 0; pointer-events: none; border-radius: 50%; }
+.rp-ov-hero::before { width: 300px; height: 300px; left: -110px; top: -170px; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 50%, transparent) 0%, transparent 66%); opacity: .55; animation: rp-ov-drift-a 18s ease-in-out infinite alternate; }
+.rp-ov-hero::after { width: 340px; height: 340px; right: -130px; bottom: -230px; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 48%, transparent) 0%, transparent 66%); opacity: .5; animation: rp-ov-drift-b 22s ease-in-out infinite alternate; }
+.rp-ov-hero-bg { position: absolute; inset: 0; z-index: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .14) 1px, transparent 1.4px); background-size: 18px 18px; opacity: .32; -webkit-mask-image: linear-gradient(105deg, rgba(0, 0, 0, .9) 0%, rgba(0, 0, 0, .35) 45%, transparent 78%); mask-image: linear-gradient(105deg, rgba(0, 0, 0, .9) 0%, rgba(0, 0, 0, .35) 45%, transparent 78%); animation: rp-ov-stars 14s linear infinite; }
+.rp-ov-hero > *:not(.rp-ov-hero-bg) { position: relative; z-index: 1; }
+.rp-ov-hero-main { flex: 1; min-width: 0; }
+.rp-ov-eyebrow { display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; font-weight: 700; letter-spacing: .16em; color: var(--accent); text-transform: uppercase; }
+.rp-ov-eyebrow-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; animation: rp-ov-live-ring 2.2s ease-out infinite; }
+.rp-ov-title { margin: 8px 0 0; font-size: 28px; font-weight: 720; letter-spacing: -.02em; line-height: 1.2; color: var(--text); }
+.rp-ov-sub { margin: 8px 0 0; font-size: 13px; line-height: 1.65; color: var(--text-2); max-width: 46ch; }
+.rp-ov-lead { margin-top: 14px; font-size: 14px; font-weight: 650; line-height: 1.5; color: var(--text); }
+.rp-ov-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+.rp-ov-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 72%, transparent); color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 1.55; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-ov-chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.rp-ov-chip.rp-blue { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.rp-ov-chip.rp-green { color: var(--green); border-color: var(--green-border); background: var(--green-soft); }
+.rp-ov-chip.rp-amber { color: var(--amber); border-color: var(--amber-border); background: var(--amber-soft); }
+.rp-ov-chip.rp-amber i { animation: rp-ov-dot-pulse 1.5s ease-in-out infinite; }
+button.rp-ov-chip { cursor: pointer; transition: transform .16s ease, background-color .16s ease, border-color .16s ease, box-shadow .16s ease; }
+button.rp-ov-chip:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0, 0, 0, .3); }
+button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-ov-orbit-wrap { position: relative; flex: none; width: 184px; height: 184px; display: grid; place-items: center; }
+.rp-ov-orbit-glow { position: absolute; inset: 16%; border-radius: 50%; background: radial-gradient(circle, color-mix(in srgb, var(--accent) 42%, transparent), transparent 68%); pointer-events: none; animation: rp-ov-orbit-breathe 3.8s ease-in-out infinite; }
+.rp-ov-orbit { position: relative; width: 100%; height: 100%; overflow: visible; }
+.rp-ov-halo { fill: color-mix(in srgb, #0a0d14 58%, transparent); stroke: rgba(255, 255, 255, .06); stroke-width: 1; }
+.rp-ov-dash { fill: none; stroke: color-mix(in srgb, var(--accent) 42%, transparent); stroke-width: 1.1; stroke-dasharray: 2 7; }
+.rp-ov-dash-2 { stroke: color-mix(in srgb, var(--violet) 46%, transparent); stroke-dasharray: 1 9; }
+.rp-ov-ring-track { fill: none; stroke: rgba(255, 255, 255, .09); stroke-width: 9; }
+.rp-ov-ring-progress { fill: none; stroke: url(#rp-ov-grad); stroke-width: 9; stroke-linecap: round; filter: drop-shadow(0 0 6px rgba(122, 170, 255, .55)); animation: rp-ov-ring-draw 1.25s cubic-bezier(.2, .8, .2, 1) backwards; }
+.rp-ov-sat { fill: var(--accent); filter: drop-shadow(0 0 5px var(--accent)); }
+.rp-ov-sat-b { fill: var(--violet); filter: drop-shadow(0 0 5px var(--violet)); }
+.rp-ov-spin-slow { transform-box: view-box; transform-origin: 90px 90px; animation: rp-ov-spin 22s linear infinite; }
+.rp-ov-spin-rev { transform-box: view-box; transform-origin: 90px 90px; animation: rp-ov-spin-rev 32s linear infinite; }
+.rp-ov-orbit-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; pointer-events: none; text-align: center; }
+.rp-ov-orbit-value { font-size: 30px; font-weight: 720; letter-spacing: -.02em; line-height: 1.15; color: var(--text); font-variant-numeric: tabular-nums; text-shadow: 0 2px 16px rgba(122, 170, 255, .35); }
+.rp-ov-orbit-value small { margin-left: 1px; font-size: 15px; font-weight: 650; color: var(--text-2); }
+.rp-ov-orbit-label { font-size: 10.5px; font-weight: 600; letter-spacing: .03em; color: var(--text-2); }
+.rp-ov-orbit-sub { font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* KPI tiles */
+.rp-ov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.rp-ov-kpi { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 3px; padding: 14px 15px 13px; border-radius: 14px; border: 1px solid var(--border); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 66%, transparent), var(--surface)); box-shadow: var(--shadow-sm); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 70ms + 110ms); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
+.rp-ov-kpi::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, transparent, var(--rp-ov-tone, var(--accent)), transparent); opacity: .75; }
+.rp-ov-kpi:hover { transform: translateY(-2px); border-color: var(--border-2); box-shadow: 0 12px 26px -16px rgba(0, 0, 0, .85); }
+.rp-ov-tone-blue { --rp-ov-tone: var(--accent); }
+.rp-ov-tone-green { --rp-ov-tone: var(--green); }
+.rp-ov-tone-violet { --rp-ov-tone: var(--violet); }
+.rp-ov-tone-amber { --rp-ov-tone: var(--amber); }
+.rp-ov-tone-gray { --rp-ov-tone: var(--text-3); }
+.rp-ov-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 600; color: var(--text-3); }
+.rp-ov-kpi-ico { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--rp-ov-tone, var(--accent)) 14%, transparent); color: var(--rp-ov-tone, var(--accent)); flex: none; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+.rp-ov-kpi:hover .rp-ov-kpi-ico { transform: scale(1.1) rotate(-4deg); }
+.rp-ov-kpi-value { margin-top: 2px; font-size: 26px; font-weight: 720; line-height: 1.2; letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.rp-ov-kpi-sub { font-size: 11.5px; line-height: 1.5; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* shared background-session capacity */
+.rp-ov-cap { margin-top: 14px; padding: 16px 18px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 380ms; }
+.rp-ov-cap-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rp-ov-cap-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
+.rp-ov-cap-title { font-size: 13.5px; font-weight: 650; color: var(--text); }
+.rp-ov-cap-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; letter-spacing: .02em; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); white-space: nowrap; }
+.rp-ov-cap-figure { margin-left: auto; display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-ov-cap-figure b { font-size: 20px; font-weight: 720; line-height: 1.2; color: var(--text); }
+.rp-ov-cap-figure span { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.rp-ov-cap-figure.rp-ov-cap-full b { color: var(--amber); }
+.rp-ov-slots { display: flex; gap: 6px; margin-top: 12px; }
+.rp-ov-slot { position: relative; flex: 1 1 0; min-width: 0; height: 26px; border-radius: 8px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 62%, transparent); overflow: hidden; }
+.rp-ov-slot i { position: absolute; inset: 0; display: block; opacity: 0; transform: scaleY(.35); background: linear-gradient(90deg, #5b8cf5, #8f7cf8 50%, #5b8cf5); background-size: 200% 100%; }
+.rp-ov-slot.rp-ov-slot-on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); animation: rp-ov-card-in .45s cubic-bezier(.34, 1.56, .64, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 480ms); }
+.rp-ov-slot.rp-ov-slot-on i { opacity: 1; transform: none; animation: rp-ov-slot-flow 2.4s linear infinite; }
+.rp-ov-slot.rp-ov-slot-hot { border-color: var(--amber-border); }
+.rp-ov-slot.rp-ov-slot-hot i { background-image: linear-gradient(90deg, #f59e0b, #fcd34d 50%, #f59e0b); box-shadow: 0 0 12px rgba(245, 158, 11, .4); }
+.rp-ov-cap-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
+.rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.rp-ov-cap-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }
+.rp-ov-cap-status.rp-ov-cap-full { color: var(--amber); }
+.rp-ov-cap-status.rp-ov-cap-full i { background: var(--amber); animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
+.rp-ov-cap-note { flex: 1 1 260px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); text-align: right; }
+
+/* sections, active chain cards and the finished list */
+.rp-ov-sec-head { display: flex; align-items: center; gap: 8px; margin: 26px 2px 12px; }
+.rp-ov-sec-head h2 { margin: 0; display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 680; letter-spacing: .01em; color: var(--text); }
+.rp-ov-sec-head h2::before { content: ""; width: 3px; height: 13px; border-radius: 3px; background: linear-gradient(180deg, var(--accent), var(--violet)); }
+.rp-ov-sec-done h2::before { background: var(--green); }
+.rp-ov-sec-count { padding: 0 7px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 11px; font-weight: 650; line-height: 1.7; font-variant-numeric: tabular-nums; }
+.rp-ov-sec-aside { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
+.rp-ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.rp-ov-chain { position: relative; display: flex; flex-direction: column; align-items: stretch; width: 100%; overflow: hidden; padding: 16px 18px 14px; border-radius: 16px; border: 1px solid var(--border); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 42%, var(--surface)) 0%, var(--surface) 58%); color: var(--text); text-align: left; box-shadow: var(--shadow-sm); animation: rp-ov-card-in .52s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 65ms + 180ms); transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; }
+.rp-ov-chain:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 42%, var(--border)); box-shadow: 0 16px 32px -20px rgba(0, 0, 0, .85), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); }
+.rp-ov-chain:active { transform: translateY(-1px) scale(.995); }
+.rp-ov-chain:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-ov-chain-live::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); background-size: 200% 100%; animation: rp-ov-border-flow 3.2s linear infinite; opacity: .9; pointer-events: none; }
+.rp-ov-chain-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rp-ov-chain-when { margin-left: auto; font-size: 11px; color: var(--text-3); white-space: nowrap; }
+.rp-ov-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; flex: none; }
+.rp-ov-eq i { display: block; width: 2.5px; height: 100%; border-radius: 2px; background: var(--accent); transform-origin: bottom; animation: rp-ov-eq 1s ease-in-out infinite; animation-delay: calc(var(--rp-ov-i, 0) * -0.18s); opacity: .9; }
+.rp-ov-chain-title { margin-top: 10px; font-size: 16px; font-weight: 680; line-height: 1.4; letter-spacing: -.005em; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.rp-ov-chain-sentence { margin-top: 4px; font-size: 12.5px; line-height: 1.55; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.rp-ov-chain-meta { display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 8px; font-size: 11.5px; color: var(--text-3); }
+.rp-ov-chain-repo { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-family: var(--mono); line-height: 1.65; }
+.rp-ov-chain-obj { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-ov-dot { color: var(--text-3); flex: none; }
+.rp-ov-chain-progress { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.rp-ov-bar { position: relative; flex: 1; min-width: 0; height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.rp-ov-bar i { position: relative; display: block; height: 100%; border-radius: inherit; overflow: hidden; background: linear-gradient(90deg, var(--accent), var(--violet)); transform-origin: left center; animation: rp-bar-grow .8s cubic-bezier(.2, .8, .2, 1) backwards; transition: width .6s cubic-bezier(.2, .8, .2, 1), background-color .35s ease; }
+.rp-ov-bar.rp-done i { background: linear-gradient(90deg, var(--green), #4ade80); }
+.rp-ov-bar.rp-warn i { background: linear-gradient(90deg, var(--amber), #fcd34d); }
+.rp-ov-bar.rp-fail i { background: linear-gradient(90deg, var(--red-strong), var(--red)); }
+.rp-ov-bar.rp-muted i, .rp-ov-bar.rp-plan i { background: var(--text-3); }
+.rp-ov-bar i.rp-ov-bar-live::after { content: ""; position: absolute; inset: 0; width: 46%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent); animation: rp-ov-sweep 1.9s ease-in-out infinite; }
+.rp-ov-frac { flex: none; font-size: 11.5px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.rp-ov-legs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 11px; min-height: 22px; }
+.rp-ov-leg { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
+.rp-ov-leg-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); flex: none; }
+.rp-ov-leg.rp-idle .rp-ov-leg-dot { background: var(--green); }
+.rp-ov-leg.rp-run { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+.rp-ov-leg.rp-run .rp-ov-leg-dot { background: var(--accent); animation: rp-ov-leg-pulse 1.7s ease-out infinite; }
+.rp-ov-leg.rp-retired { opacity: .42; }
+.rp-ov-leg[data-role="worker"] .rp-ov-leg-dot { border-radius: 2px; }
+.rp-ov-leg[data-role="reviewer"] .rp-ov-leg-dot { border-radius: 1px; transform: rotate(42deg); }
+.rp-ov-leg-more { color: var(--text-3); background: transparent; border-style: dashed; }
+.rp-ov-chain-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-3); }
+.rp-ov-chain-foot b { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rp-ov-chain-go { margin-left: auto; display: inline-flex; color: var(--text-3); transition: transform .2s ease, color .2s ease; }
+.rp-ov-chain:hover .rp-ov-chain-go { color: var(--accent); transform: translateX(3px); }
+.rp-ov-queue { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-weight: 600; }
+.rp-ov-done-list { display: flex; flex-direction: column; gap: 8px; }
+.rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--text); text-align: left; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 160ms); transition: transform .18s ease, border-color .18s ease, background-color .18s ease; }
+.rp-ov-done-row:hover { transform: translateX(3px); border-color: var(--border-2); background: var(--surface-2); }
+.rp-ov-done-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-ov-done-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-ov-done-meta { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-ov-done-row .rp-ico { color: var(--text-3); flex: none; }
+.rp-ov-quiet { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 18px 20px; border-radius: 14px; border: 1px dashed var(--border-2); background: color-mix(in srgb, var(--surface) 70%, transparent); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+.rp-ov-quiet-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
+.rp-ov-quiet b { display: block; margin-bottom: 3px; font-size: 13.5px; font-weight: 650; color: var(--text); }
+.rp-ov-quiet > div > span { display: block; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
+.rp-ov-empty { margin-top: 16px; padding: 22px; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+.rp-ov-empty h2 { margin: 0 0 6px; font-size: 15px; font-weight: 650; color: var(--text); }
+.rp-ov-empty .rp-card-why { margin-bottom: 10px; }
+
+@container rp (max-width: 1020px) {
+  .rp-ov-hero { gap: 16px; padding: 22px 20px; }
+  .rp-ov-orbit-wrap { width: 158px; height: 158px; }
+}
+@container rp (max-width: 720px) {
+  .rp-ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rp-ov-cap-note { flex-basis: 100%; text-align: left; }
+}
+@container rp (max-width: 560px) {
+  .rp-ov-hero { flex-direction: column; align-items: flex-start; }
+  .rp-ov-orbit-wrap { align-self: center; width: 150px; height: 150px; }
+  .rp-ov-title { font-size: 24px; }
+  .rp-ov-orbit-value { font-size: 25px; }
+  .rp-ov-grid { grid-template-columns: minmax(0, 1fr); }
+  .rp-ov-kpi { padding: 12px 13px 11px; }
+  .rp-ov-kpi-value { font-size: 23px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
+}
+`
+
         /* ───────── rail, inbox page, overview, features, records, drawer ───────── */
+        const RP_OV_RING_R = 64
+        const RP_OV_RING_C = Number((2 * Math.PI * RP_OV_RING_R).toFixed(2))
+
+        /** The overview home: every chain at a glance, with live motion. Purely presentational over the panel payload. */
+        function rpOverviewPage(ctx) {
+          const chains = Array.isArray(ctx.chains) ? ctx.chains : []
+          const active = chains.filter(chain => chain.status !== 'done' && chain.status !== 'failed')
+          const ended = chains.filter(chain => chain.status === 'done' || chain.status === 'failed')
+          const doneCount = ended.filter(chain => chain.status === 'done').length
+          const attention = ctx.attention.total
+          const featuresDone = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.featuresDone) ? chain.featuresDone : 0), 0)
+          const featuresTotal = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.featuresTotal) ? chain.featuresTotal : 0), 0)
+          const overall = featuresTotal > 0 ? Math.max(0, Math.min(100, Math.round((featuresDone / featuresTotal) * 100))) : 0
+          const ringOffset = Number((RP_OV_RING_C * (1 - overall / 100)).toFixed(2))
+          const sessionsAll = chains.flatMap(chain => (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []))
+          const runningSessions = sessionsAll.filter(session => session.running === true && (session.retiredAt === null || session.retiredAt === undefined)).length
+          const totalSessions = chains.reduce((sum, chain) => sum + (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)), 0)
+          const handoffs = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.handoffCount) ? chain.handoffCount : 0), 0)
+          const lead = active.length > 0
+            ? t('rpOvLeadActive').replace('{n}', String(active.length))
+            : (chains.length > 0 ? t('rpOvLeadQuiet') : t('rpOvLeadEmpty'))
+
+          const chips = [
+            { key: 'active', tone: 'rp-blue', text: t('rpOvChipActive').replace('{n}', String(active.length)), onClick: null },
+            { key: 'attention', tone: attention > 0 ? 'rp-amber' : 'rp-gray', text: t('rpOvChipAttention').replace('{n}', String(attention)), onClick: attention > 0 ? () => ctx.setView('inbox') : null, title: t('rpOvGoInbox') },
+            { key: 'done', tone: 'rp-green', text: t('rpOvChipDone').replace('{n}', String(doneCount)), onClick: null },
+          ]
+          const hero = h('section', { className: 'rp-ov-hero', 'aria-label': t('rpOvTitle') },
+            h('div', { className: 'rp-ov-hero-bg', 'aria-hidden': true }),
+            h('div', { className: 'rp-ov-hero-main' },
+              h('div', { className: 'rp-ov-eyebrow' }, h('span', { className: 'rp-ov-eyebrow-dot' }), t('rpOvEyebrow')),
+              h('h1', { className: 'rp-ov-title' }, t('rpOvTitle')),
+              h('p', { className: 'rp-ov-sub' }, t('rpOvSub')),
+              h('div', { className: 'rp-ov-lead' }, lead),
+              h('div', { className: 'rp-ov-chips' }, ...chips.map(chip => (chip.onClick !== null
+                ? h('button', { key: chip.key, type: 'button', className: `rp-ov-chip ${chip.tone}`, title: chip.title, onClick: chip.onClick },
+                  h('i', { 'aria-hidden': true }), chip.text)
+                : h('span', { key: chip.key, className: `rp-ov-chip ${chip.tone}` }, h('i', { 'aria-hidden': true }), chip.text)))),
+            ),
+            h('div', { className: 'rp-ov-orbit-wrap' },
+              h('div', { className: 'rp-ov-orbit-glow', 'aria-hidden': true }),
+              h('svg', { className: 'rp-ov-orbit', viewBox: '0 0 180 180', role: 'img', 'aria-label': `${t('rpOvRingLabel')} ${overall}%` },
+                h('defs', null, h('linearGradient', { id: 'rp-ov-grad', x1: '0', y1: '0', x2: '1', y2: '1' },
+                  h('stop', { offset: '0%', stopColor: '#7aaaff' }),
+                  h('stop', { offset: '55%', stopColor: '#a78bfa' }),
+                  h('stop', { offset: '100%', stopColor: '#22c55e' }))),
+                h('circle', { className: 'rp-ov-halo', cx: 90, cy: 90, r: 87 }),
+                h('g', { className: 'rp-ov-spin-slow' },
+                  h('circle', { className: 'rp-ov-dash', cx: 90, cy: 90, r: 82 }),
+                  h('circle', { className: 'rp-ov-sat', cx: 90, cy: 8, r: 2.6 })),
+                h('g', { className: 'rp-ov-spin-rev' },
+                  h('circle', { className: 'rp-ov-dash rp-ov-dash-2', cx: 90, cy: 90, r: 75 }),
+                  h('circle', { className: 'rp-ov-sat rp-ov-sat-b', cx: 165, cy: 90, r: 2.2 })),
+                h('circle', { className: 'rp-ov-ring-track', cx: 90, cy: 90, r: RP_OV_RING_R }),
+                h('circle', {
+                  className: 'rp-ov-ring-progress', cx: 90, cy: 90, r: RP_OV_RING_R, transform: 'rotate(-90 90 90)',
+                  strokeDasharray: `${RP_OV_RING_C} ${RP_OV_RING_C}`, strokeDashoffset: ringOffset, style: { '--rp-ov-o': String(ringOffset) },
+                }),
+              ),
+              h('div', { className: 'rp-ov-orbit-center' },
+                h('div', { className: 'rp-ov-orbit-value' }, String(overall), h('small', null, '%')),
+                h('div', { className: 'rp-ov-orbit-label' }, t('rpOvRingLabel')),
+                h('div', { className: 'rp-ov-orbit-sub' }, t('rpOvRingSub').replace('{done}', String(featuresDone)).replace('{total}', String(featuresTotal))),
+              ),
+            ),
+          )
+
+          const kpiItems = [
+            { key: 'chains', tone: 'rp-ov-tone-blue', icon: 'layers', label: t('rpOvKpiChains'), value: active.length, sub: t('rpOvKpiChainsSub').replace('{total}', String(chains.length)) },
+            { key: 'sessions', tone: runningSessions > 0 ? 'rp-ov-tone-green' : 'rp-ov-tone-gray', icon: 'bolt', label: t('rpOvKpiSessions'), value: runningSessions, sub: t('rpOvKpiSessionsSub').replace('{total}', String(totalSessions)) },
+            { key: 'handoffs', tone: 'rp-ov-tone-violet', icon: 'handoff', label: t('rpOvKpiHandoffs'), value: handoffs, sub: t('rpOvKpiHandoffsSub') },
+            { key: 'attention', tone: attention > 0 ? 'rp-ov-tone-amber' : 'rp-ov-tone-green', icon: 'inbox', label: t('rpOvKpiAttention'), value: attention, sub: attention > 0 ? t('rpOvKpiAttentionSub') : t('rpOvKpiAttentionClear') },
+          ]
+          const kpiRow = chains.length > 0
+            ? h('div', { className: 'rp-ov-kpis' }, ...kpiItems.map((item, index) => h('div', { key: item.key, className: `rp-ov-kpi ${item.tone}`, style: { '--rp-ov-i': String(index) } },
+              h('div', { className: 'rp-ov-kpi-head' }, h('span', null, item.label), h('span', { className: 'rp-ov-kpi-ico' }, rpIcon(item.icon))),
+              h('div', { className: 'rp-ov-kpi-value' }, String(item.value)),
+              h('div', { className: 'rp-ov-kpi-sub' }, item.sub))))
+            : null
+
+          // The capacity figure comes from the Host's own gate, so the overview and the refusal can never disagree.
+          const cap = ctx.capacity
+          const hasCap = cap !== null && cap !== undefined && Number.isFinite(cap.max) && cap.max > 0 && Number.isFinite(cap.used)
+          let capCard = null
+          if (hasCap) {
+            const max = Math.round(cap.max)
+            const used = Math.max(0, Math.round(cap.used))
+            const free = Math.max(0, max - used)
+            const full = used >= max
+            capCard = h('section', { className: 'rp-ov-cap', 'aria-label': t('rpOvCapTitle') },
+              h('div', { className: 'rp-ov-cap-head' },
+                h('span', { className: 'rp-ov-cap-ico' }, rpIcon('bolt')),
+                h('span', { className: 'rp-ov-cap-title' }, t('rpOvCapTitle')),
+                h('span', { className: 'rp-ov-cap-badge' }, t('rpOvCapBadge')),
+                h('span', { className: `rp-ov-cap-figure${full ? ' rp-ov-cap-full' : ''}` }, h('b', null, String(used)), h('span', null, `/ ${max}`)),
+              ),
+              h('div', { className: 'rp-ov-slots', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)) },
+                ...Array.from({ length: max }, (_, index) => h('span', {
+                  key: String(index),
+                  className: `rp-ov-slot${index < used ? ' rp-ov-slot-on' : ''}${index < used && full ? ' rp-ov-slot-hot' : ''}`,
+                  style: { '--rp-ov-i': String(index) },
+                }, h('i', null)))),
+              h('div', { className: 'rp-ov-cap-foot' },
+                h('span', { className: `rp-ov-cap-status${full ? ' rp-ov-cap-full' : ''}` }, h('i', { 'aria-hidden': true }), full ? t('rpOvCapFull') : t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free))),
+                h('span', { className: 'rp-ov-cap-note' }, t('rpOvCapNote')),
+              ),
+            )
+          }
+
+          const chainCard = (chain, index) => {
+            const status = ctx.statusOf(chain)
+            const sessions = (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+            const liveSessions = sessions.filter(session => session.retiredAt === null || session.retiredAt === undefined)
+            const runningNow = liveSessions.some(session => session.running === true)
+            const shown = liveSessions.slice(0, 8)
+            const extra = liveSessions.length - shown.length
+            const peak = sessions.reduce((max, session) => Math.max(max, Number.isFinite(session.peakRatio) ? session.peakRatio : 0), 0)
+            const repo = rpRepo(chain)
+            const title = chain.title || chain.chainId
+            const queued = Array.isArray(chain.delegationQueue) ? chain.delegationQueue.length : 0
+            const sessionCount = liveSessions.length > 0 ? liveSessions.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)
+            const legs = shown.map((session, legIndex) => {
+              const state = stateOf(session) ?? 'idle'
+              const role = typeof session.role === 'string' ? session.role : ''
+              const roleText = label('role', role) || t('rpActorSession')
+              const stateText = label('state', state) || state
+              return h('span', {
+                key: session.sessionId ?? String(legIndex),
+                className: `rp-ov-leg rp-${state === 'running' ? 'run' : state}`,
+                'data-role': role,
+                title: `${roleText} · ${stateText}`,
+              }, h('span', { className: 'rp-ov-leg-dot', 'aria-hidden': true }), roleText)
+            })
+            if (extra > 0) legs.push(h('span', { key: 'more', className: 'rp-ov-leg rp-ov-leg-more' }, `+${extra}`))
+            return h('button', {
+              key: chain.chainId, type: 'button',
+              className: `rp-ov-chain${runningNow ? ' rp-ov-chain-live' : ''}`,
+              style: { '--rp-ov-i': String(index) },
+              onClick: () => ctx.openChain(chain.chainId),
+              'aria-label': `${t('rpOpenChain')}: ${title}`,
+            },
+            h('span', { className: 'rp-ov-chain-top' },
+              h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
+              h('span', { className: `rp-tag ${chain.mode === 'cluster' ? 'rp-violet' : 'rp-neutral'}` }, chain.mode === 'cluster' ? t('rpOvModeCluster') : t('rpOvModeSingle')),
+              h('span', { className: 'rp-ov-chain-when' }, ago(chain.updatedAt)),
+              runningNow ? h('span', { className: 'rp-ov-eq', 'aria-hidden': true }, [0, 1, 2, 3, 4].map(i => h('i', { key: String(i), style: { '--rp-ov-i': String(i) } }))) : null,
+            ),
+            h('span', { className: 'rp-ov-chain-title' }, title),
+            h('span', { className: 'rp-ov-chain-sentence' }, status.sentence),
+            repo !== '' || (typeof chain.objective === 'string' && chain.objective.length > 0)
+              ? h('span', { className: 'rp-ov-chain-meta' },
+                repo !== '' ? h('span', { className: 'rp-ov-chain-repo' }, repo) : null,
+                repo !== '' && typeof chain.objective === 'string' && chain.objective.length > 0 ? h('span', { className: 'rp-ov-dot' }, '·') : null,
+                typeof chain.objective === 'string' && chain.objective.length > 0 ? h('span', { className: 'rp-ov-chain-obj' }, chain.objective) : null)
+              : null,
+            h('span', { className: 'rp-ov-chain-progress' },
+              h('span', { className: `rp-ov-bar${status.barCls ? ` rp-${status.barCls}` : ''}` }, h('i', { className: runningNow ? 'rp-ov-bar-live' : '', style: { width: `${status.barPct}%` } })),
+              h('span', { className: 'rp-ov-frac' }, status.frac),
+            ),
+            liveSessions.length > 0 ? h('span', { className: 'rp-ov-legs', role: 'group', 'aria-label': t('rpOvTrackLabel') }, ...legs) : null,
+            h('span', { className: 'rp-ov-chain-foot' },
+              h('span', null, t('rpOvMetricHandoffs'), ' ', h('b', null, String(chain.handoffCount ?? 0))),
+              h('span', null, t('rpOvMetricSessions'), ' ', h('b', null, String(sessionCount))),
+              h('span', null, t('rpPeak'), ' ', h('b', null, `${Math.round(peak * 100)}%`)),
+              queued > 0 ? h('span', { className: 'rp-ov-queue' }, t('rpOvQueued').replace('{n}', String(queued))) : null,
+              h('span', { className: 'rp-ov-chain-go', 'aria-hidden': true }, rpIcon('chevR', 'sm')),
+            ))
+          }
+
+          const activeSection = active.length > 0
+            ? h('section', { key: 'active', className: 'rp-ov-active' },
+              h('div', { className: 'rp-ov-sec-head' },
+                h('h2', null, t('rpOvActiveTitle')),
+                h('span', { className: 'rp-ov-sec-count' }, String(active.length)),
+                h('span', { className: 'rp-ov-sec-aside' }, t('rpUpdatedNow'))),
+              h('div', { className: 'rp-ov-grid' }, ...active.map(chainCard)))
+            : null
+          const loadingFirst = ctx.loading === true && chains.length === 0 && ctx.error === null
+          const quiet = loadingFirst
+            ? h('div', { className: 'rp-ov-quiet' },
+              h('span', { className: 'rp-ov-quiet-ico' }, rpIcon('clock')),
+              h('div', null, h('b', null, t('rpLoading'))))
+            : active.length === 0 && chains.length > 0
+            ? h('div', { className: 'rp-ov-quiet' },
+              h('span', { className: 'rp-ov-quiet-ico' }, rpIcon('check')),
+              h('div', null, h('b', null, t('rpOvQuietTitle')), h('span', null, t('rpOvQuietSub'))))
+            : null
+          const empty = !loadingFirst && ctx.error === null && chains.length === 0
+            ? h('div', { className: 'rp-card rp-ov-empty' },
+              h('h2', null, t('rpNoChains')),
+              h('p', { className: 'rp-card-why' }, t('rpNoChainsBody')),
+              h('div', { className: 'rp-code-block' }, h('span', { className: 'rp-muted' }, '$'), h('span', null, 'relay_start(objective: "…")　/　/relay cluster <需求>')))
+            : null
+          const doneSection = ended.length > 0
+            ? h('section', { key: 'ended', className: 'rp-ov-ended' },
+              h('div', { className: 'rp-ov-sec-head rp-ov-sec-done' },
+                h('h2', null, t('rpOvDoneTitle')),
+                h('span', { className: 'rp-ov-sec-count' }, String(ended.length))),
+              h('div', { className: 'rp-ov-done-list' }, ...ended.map((chain, index) => {
+                const status = ctx.statusOf(chain)
+                return h('button', {
+                  key: chain.chainId, type: 'button', className: 'rp-ov-done-row', style: { '--rp-ov-i': String(index) },
+                  onClick: () => ctx.openChain(chain.chainId), 'aria-label': `${t('rpOpenChain')}: ${chain.title || chain.chainId}`,
+                },
+                h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
+                h('span', { className: 'rp-ov-done-title' }, chain.title || chain.chainId),
+                h('span', { className: 'rp-ov-done-meta' }, `${status.frac} · ${ago(chain.updatedAt)}`),
+                rpIcon('chevR', 'sm'))
+              })))
+            : null
+
+          return h('div', { className: 'rp-page rp-ov-page' },
+            ...rpBanners(ctx),
+            hero,
+            kpiRow,
+            capCard,
+            quiet,
+            activeSection,
+            empty,
+            doneSection,
+          )
+        }
+
         function rpBanners(ctx) {
           const out = []
           if (ctx.error !== null && ctx.error !== undefined) {
@@ -9345,7 +10342,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         function rpRail(ctx) {
-          const total = ctx.inbox.filter(item => item.tier !== 'info').length
+          const total = ctx.attention.total
           const needle = String(ctx.chainSearch ?? '').trim().toLowerCase()
           const matches = chain => needle === '' || [chain.title, chain.objective, chain.cwd].some(text => typeof text === 'string' && text.toLowerCase().includes(needle))
           const active = ctx.chains.filter(chain => chain.status !== 'done' && chain.status !== 'failed')
@@ -9400,6 +10397,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               ),
             ),
             h('div', { className: 'rp-rail-nav' },
+              h('button', { type: 'button', className: `rp-nav-item${ctx.view === 'overview' ? ' rp-active' : ''}`, onClick: () => ctx.setView('overview') },
+                rpIcon('overview'), h('span', {}, t('rpNavOverview'))),
               h('button', { type: 'button', className: `rp-nav-item${ctx.view === 'inbox' ? ' rp-active' : ''}`, onClick: () => ctx.setView('inbox') },
                 rpIcon('inbox'), h('span', {}, t('rpInbox')),
                 h('span', { key: String(total), className: `rp-nav-count${total === 0 ? ' rp-zero' : ''}` }, String(total))),
@@ -9440,7 +10439,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         function rpInboxPage(ctx) {
-          const total = ctx.inbox.filter(item => item.tier !== 'info').length
+          const total = ctx.attention.total
           const activeChains = ctx.chains.filter(chain => chain.status !== 'done' && chain.status !== 'failed')
           const sessionsOf = chain => (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
           const featureDone = ctx.chains.reduce((sum, chain) => sum + (chain.featuresDone ?? 0), 0)
@@ -11266,8 +12265,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
           const [deleted, setDeleted] = useState(() => panelCache.deleted ?? [])
           const [details, setDetails] = useState(() => panelCache.details ?? {})
+          const [capacity, setCapacity] = useState(() => panelCache.capacity ?? null)
           const [selectedId, setSelectedId] = useState(() => initialFocus ?? panelCache.selectedId ?? null)
-          const [view, setView] = useState(() => (initialFocus !== null ? 'chain' : 'inbox'))
+          const [view, setView] = useState(() => (initialFocus !== null ? 'chain' : 'overview'))
           const [tab, setTab] = useState('overview')
           const [recordsSub, setRecordsSub] = useState('progress')
           const [drawer, setDrawer] = useState(null)
@@ -11291,7 +12291,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           detailsRef.current = details
           const flashRef = useRef(null)
           const endedAutoRef = useRef(false)
-          const landedRef = useRef(initialFocus !== null)
           const decisions = usePendingDecisions()
           const balance = useAccountBalance(true)
           const { update, busy: updateBusy, note: updateNote, run: runUpdate } = usePluginUpdate()
@@ -11306,6 +12305,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             try {
               const listed = await call('relay/listChains')
               const next = Array.isArray(listed?.chains) ? listed.chains : []
+              const nextCapacity = listed?.capacity ?? null
               let wanted = selectedRef.current
               if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
@@ -11334,10 +12334,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 }
               }))
               panelCache.chains = next
+              panelCache.capacity = nextCapacity
               panelCache.deleted = nextDeleted
               panelCache.details = merged
               panelCache.detail = wanted !== null && wanted !== undefined ? (merged[wanted] ?? null) : null
               setChains(next)
+              setCapacity(nextCapacity)
               setDeleted(nextDeleted)
               setDetails(merged)
               setError(null)
@@ -11359,7 +12361,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
           const openChain = useCallback((chainId, nextTab) => {
             if (typeof chainId !== 'string' || chainId.length === 0) return
-            landedRef.current = true
             selectedRef.current = chainId
             panelCache.selectedId = chainId
             setSelectedId(chainId)
@@ -11374,12 +12375,25 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
           useEffect(() => {
             focus.chainId = null
+            const openInbox = () => {
+              focus.inbox = false
+              setView('inbox')
+              setDrawer(null)
+              setModal(null)
+              void refresh()
+            }
             focus.listeners.add(openChain)
+            focus.inboxListeners.add(openInbox)
+            if (focus.inbox) {
+              focus.inbox = false
+              setView('inbox')
+            }
             loadThresholds()
             void refresh()
             const timer = setInterval(() => { void refresh() }, POLL_MS)
             return () => {
               focus.listeners.delete(openChain)
+              focus.inboxListeners.delete(openInbox)
               clearInterval(timer)
               if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
@@ -11441,28 +12455,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return { ok: failure === null, value, failure }
           }, [refresh, say])
 
-          const inbox = rpBuildItems(chains, details, decisions)
-          useEffect(() => {
-            if (loading || landedRef.current) return
-            landedRef.current = true
-            if (inbox.some(item => item.tier === 'act' || item.tier === 'accept')) return
-            const active = chains
-              .filter(chain => chain.status !== 'done' && chain.status !== 'failed')
-              .sort((a, b) => (Date.parse(b.updatedAt ?? '') || 0) - (Date.parse(a.updatedAt ?? '') || 0))
-            if (active.length === 0) return
-            const target = active[0]
-            selectedRef.current = target.chainId
-            panelCache.selectedId = target.chainId
-            setSelectedId(target.chainId)
-            setView('chain')
-            setTab('overview')
-            void refresh()
-          }, [loading, chains, inbox, refresh])
+          const attention = attentionStateOf(chains, decisions)
+          const inbox = rpBuildItems(chains, details, decisions, attention)
           const chainsById = new Map(chains.map(chain => [chain.chainId, chain]))
           const selectedChain = selectedId === null || selectedId === undefined ? null : (chainsById.get(selectedId) ?? null)
           const selectedDetail = selectedId === null || selectedId === undefined ? null : (details[selectedId] ?? null)
           const ctx = {
-            chains, details, deleted, inbox, decisions, chainsById, busy, error, actionError, flash, loading,
+            chains, details, deleted, capacity, attention, inbox, decisions, chainsById, busy, error, actionError, flash, loading,
             featureFilter, featureSearch, chainSearch, trust, finishEvidence, recordsSub, endedOpen, refreshing,
             balance, update, updateBusy, updateNote,
             view, selectedId, selectedChain, selectedDetail, tab, drawer, modal,
@@ -11470,9 +12469,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             actRaw: (endpoint, args) => act(endpoint, args),
             openChain,
             openSession,
-            openTab: (next) => { landedRef.current = true; setTab(next); setDrawer(null) },
+            openTab: (next) => { setTab(next); setDrawer(null) },
             openRecords: (sub) => { setRecordsSub(sub); setTab('records') },
-            setView: (next) => { landedRef.current = true; setView(next); setDrawer(null); setModal(null) },
+            setView: (next) => { setView(next); setDrawer(null); setModal(null) },
             setRecordsSub,
             setEndedOpen,
             setDrawer,
@@ -11495,6 +12494,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           let main = null
           if (view === 'settings') main = rpSettingsPage(ctx)
           else if (view === 'trash') main = rpTrashPage(ctx)
+          else if (view === 'overview') main = rpOverviewPage(ctx)
           else if (view === 'chain') {
             if (selectedChain !== null && selectedDetail !== null) {
               main = h('div', { className: 'rp-page' },
@@ -11505,7 +12505,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           } else main = rpInboxPage(ctx)
 
           return h('div', { className: 'rp-app' },
-            h('style', { 'data-plugin': 'longtask-relay' }, `${CSS}\n${RP_CSS}\n${RP_MOTION_CSS}`),
+            h('style', { 'data-plugin': 'longtask-relay' }, `${CSS}\n${RP_CSS}\n${RP_MOTION_CSS}\n${RP_OVERVIEW_CSS}`),
             h('div', { className: 'rp-shell' },
               rpRail(ctx),
               h('main', { key: `${view}:${selectedId ?? ''}:${view === 'chain' ? tab : ''}`, className: 'rp-main', 'data-refreshing': refreshing ? 'true' : undefined }, main),
@@ -11529,21 +12529,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           locale: 'relay',
         }, UpdateAction))
 
-        // Session tabs: what this session delegated, and what it was given.
-        // Registration order is the tab order, so children come before tasks.
+        // One session tab: where this session stands, what it owns, and its downstream sessions.
         ctx.slots.inject('conversation.view', () => ctx.slots.register({
           name: 'conversation.view',
-          id: 'relay-children',
+          id: 'relay-session',
           locale: 'relay',
-          label: () => t('tabChildren'),
-        }, ChildrenTab))
-
-        ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view',
-          id: 'relay-tasks',
-          locale: 'relay',
-          label: () => t('tabTasks'),
-        }, TasksTab))
+          label: () => t('tabSession'),
+        }, SessionTab))
 
         // The launch bar above the composer: the planning head confirms the
         // parallel launch without opening the panel. Renders nothing outside
@@ -11584,6 +12576,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           order: 10,
           locale: 'relay',
         }, RelayNavCount))
+
+        // Frame-wide reminder over the conversation: the same pending items as
+        // the sidebar badge, shown as a bubble that can jump to answer them.
+        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'relay-attention',
+          order: 10,
+          locale: 'relay',
+        }, RelayAttentionBubble))
 
         // Observe (never intercept) the approval and question streams so the
         // panel can list pending decisions for sessions nobody is looking at.

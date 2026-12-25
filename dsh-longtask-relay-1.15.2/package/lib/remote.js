@@ -64,7 +64,10 @@ export class RelayRemote {
 
   /** Every live chain this Host knows about. */
   listChains() {
-    return { chains: this.engine.status() }
+    // One chain-record read per chain for the whole poll: status() and the capacity figure share it,
+    // instead of the 5-second badge/panel polls reading and validating every record twice.
+    const read = () => ({ chains: this.engine.status(), capacity: this.engine.capacityUsage?.() ?? null })
+    return typeof this.engine.withChainReads === 'function' ? this.engine.withChainReads(read) : read()
   }
 
   /** Chains moved to their workspace's trash that can still be restored. */

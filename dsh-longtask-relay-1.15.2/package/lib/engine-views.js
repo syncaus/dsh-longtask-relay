@@ -162,12 +162,24 @@ export const viewMethods = {
     }
     // #116 9.3 (GitHub #119): a partial pass whose feature review runs or waits in line is the review's to accept, not a human's yet.
     if (this.config.requireHumanAcceptedCoverage && document.features.some(feature => feature.passes === true && feature.coverage !== undefined && feature.coverage !== 'full' && !coverageAccepted(feature) && this.featureReviewPending?.has(`${chain.chainId}\n${feature.id}`) !== true)) waits.push('coverage')
+    if (this.mergeGroupsPending(chain, document).length > 0) waits.push('merge')
+    return waits
+  },
+
+  /**
+   * Worktree groups finished and waiting for a human to merge. One rule feeds
+   * the engine's `waitingOn` and the `mergesPending` count in `status()`, so the
+   * panel's inbox and the sidebar/reminder badges agree on how many merge cards there are.
+   * @param {object} chain - chain record.
+   * @param {object|undefined} document - its features.
+   * @returns {Array<object>} the pending `launchPlan.results` entries, in plan order.
+   */
+  mergeGroupsPending(chain, document) {
+    if (document === undefined) return []
     const passing = new Set(document.features.filter(feature => feature.passes === true).map(feature => feature.id))
     const groups = new Map((chain.launchPlan?.groups ?? []).map(group => [group.id, group.features ?? []]))
-    const done = (chain.launchPlan?.results ?? []).some(item => item.launched === true && item.worktree !== undefined && item.merge?.status !== 'merged'
+    return (chain.launchPlan?.results ?? []).filter(item => item.launched === true && item.worktree !== undefined && item.merge?.status !== 'merged'
       && (groups.get(item.id) ?? []).length > 0 && (groups.get(item.id) ?? []).every(id => passing.has(id)))
-    if (done) waits.push('merge')
-    return waits
   },
 
   /**
@@ -490,6 +502,8 @@ export const viewMethods = {
               underReview: (document?.features ?? []).filter(feature => feature.passes && feature.coverage !== 'full' && !coverageAccepted(feature) && this.isUnderReview(chain, feature.id)).length,
               stall: this.stallOf(chain, document, waitingOn),
               waitingOn,
+              // How many merge cards the inbox will hold for this chain (a chain can finish several groups at once).
+              mergesPending: this.mergeGroupsPending(chain, document).length,
               conflicts: this.crossChainConflicts(chain, document, peers),
               jobs: this.jobsOf(chain),
               tamper: this.guard.tamperOf(chainId),
@@ -906,6 +920,8 @@ export const viewMethods = {
       verify: feature.verify,
       coverage: feature.coverage ?? null,
       acceptedBy: feature.acceptedBy ?? null,
+      // The acceptance gate requires a stamp; without it the session tab must not claim the partial coverage was accepted.
+      acceptedAt: feature.acceptedAt ?? null,
       assignedSessionId: feature.assignedSessionId ?? null,
     })
     const children = chain.sessions

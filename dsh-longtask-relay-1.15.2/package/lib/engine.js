@@ -252,7 +252,7 @@ export function displayRole(session) {
   return session.parentSessionId !== null && session.parentSessionId !== undefined ? 'worker' : 'head'
 }
 
-export function chainSummary(chain, { progress, underReview = 0, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], estimatedCnyNano } = {}) {
+export function chainSummary(chain, { progress, underReview = 0, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], mergesPending = 0, estimatedCnyNano } = {}) {
   const current = chain.sessions.find(session => session.sessionId === chain.currentSessionId)
   return {
     chainId: chain.chainId,
@@ -270,6 +270,8 @@ export function chainSummary(chain, { progress, underReview = 0, stall = null, c
     currentRole: displayRole(current),
     // K35: what the chain waits for a human to do in the panel; no stall is reported meanwhile.
     waitingOn,
+    // How many finished worktree groups the inbox will list separately as merge cards.
+    mergesPending,
     sessions: chain.sessions.length,
     createdAt: chain.createdAt ?? null,
     updatedAt: chain.updatedAt,
@@ -5288,22 +5290,23 @@ export class RelayEngine {
   }
 
   /**
-   * DSH native concurrency gate for the sessions this plugin opens. The user's
-   * own sessions are never counted. A session that is still live and running,
-   * has queued work, or has not emitted its first event yet holds one of the
-   * `maxConcurrentSessions` places.
-   * @returns {string|null} refusal text, or null when a place is free.
+   * Background session places in use across every chain of this Host. The
+   * user's own sessions are never counted. A session that is still live and
+   * running, has queued work, or has not emitted its first event yet holds one
+   * of the `maxConcurrentSessions` places. One source for the creation gate and
+   * the overview's capacity display.
+   * @returns {{ max: number, used: number|null }} `used` is null when there is no limit or it cannot be counted.
    */
-  capacityRefusal() {
+  capacityUsage() {
     const max = this.config.maxConcurrentSessions ?? 0
-    if (!(max > 0)) return null
+    if (!(max > 0)) return { max: 0, used: null }
     const agents = this.ctx.get('agents')
-    if (agents === undefined) return null
+    if (agents === undefined) return { max, used: null }
     let indexed = []
     try {
       indexed = this.chainIndex.entries()
     } catch {
-      return null
+      return { max, used: null }
     }
     const seen = new Set()
     let running = this.sessionReservations ?? 0
@@ -5346,10 +5349,17 @@ export class RelayEngine {
       seen.add(sessionId)
       running += 1
     }
-    if (running >= max) {
-      return `后台会话已有 ${running} 个在运行，再开一个会超过上限 ${max}（maxConcurrentSessions）。等已有会话结束，或在设置里调高上限。`
-    }
-    return null
+    return { max, used: running }
+  }
+
+  /**
+   * DSH native concurrency gate for the sessions this plugin opens.
+   * @returns {string|null} refusal text, or null when a place is free.
+   */
+  capacityRefusal() {
+    const { max, used } = this.capacityUsage()
+    if (used === null || used < max) return null
+    return `后台会话已有 ${used} 个在运行，再开一个会超过上限 ${max}（maxConcurrentSessions）。等已有会话结束，或在设置里调高上限。`
   }
 
   /** Throw the capacity refusal when all background session places are taken. */
