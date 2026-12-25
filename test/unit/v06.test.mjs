@@ -602,3 +602,27 @@ test('H15 P36: a DSH whose claim another DSH took over writes nothing more to th
   assert.deepEqual(fresh.fingerprints.get(chainId).features, [{ id: 'F1', title: 'one' }])
   await assert.rejects(fresh.groupCandidate(chainId, 'G1'), (error) => error.code !== 'chain_elsewhere', 'the holder reaches the delivery itself')
 })
+
+test('P62: a fingerprint file that cannot be read (not missing) is not taken as empty; the next set keeps the other chains', async () => {
+  const { mkdirSync } = await import('node:fs')
+  const { ChainFingerprints } = await import(lib('fingerprints.js'))
+  const { sharedFilesSettled } = await import(lib('shared-file.js'))
+  // A directory where the file should be: readFileSync fails with EISDIR, as it would with EBUSY or EPERM.
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-p62-'))
+  mkdirSync(join(home, 'fingerprints.json'))
+  writeFileSync(join(home, 'fingerprints.json.bak'), JSON.stringify({ version: 1, chains: { 'chain-a': { features: [{ id: 'F1', title: 'one' }], frozenAt: 'x' } } }))
+  const prints = new ChainFingerprints(home)
+  assert.deepEqual(prints.get('chain-a')?.features, [{ id: 'F1', title: 'one' }], 'the last good copy is read, not an empty list')
+  prints.set('chain-b', [{ id: 'F9', title: 'nine' }])
+  assert.deepEqual(Object.keys(prints.read().chains).sort(), ['chain-a', 'chain-b'], 'the set keeps the other chain')
+  // No good copy either: the read fails instead of answering "no list frozen".
+  const bare = mkdtempSync(join(tmpdir(), 'relay-v06-p62-'))
+  mkdirSync(join(bare, 'fingerprints.json'))
+  assert.throws(() => new ChainFingerprints(bare).get('chain-a'), /EISDIR|EPERM|illegal operation/i)
+  // Missing: an empty list, as before.
+  const fresh = mkdtempSync(join(tmpdir(), 'relay-v06-p62-'))
+  assert.equal(new ChainFingerprints(fresh).get('chain-a'), undefined)
+  new ChainFingerprints(fresh).set('chain-a', [{ id: 'F1', title: 'one' }])
+  await sharedFilesSettled()
+  assert.deepEqual(JSON.parse(readFileSync(join(fresh, 'fingerprints.json'), 'utf8')).chains['chain-a'].features, [{ id: 'F1', title: 'one' }])
+})
