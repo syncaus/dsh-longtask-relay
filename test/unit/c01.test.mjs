@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 
 const { gitCounts } = await import(new URL('../../lib/git.js', import.meta.url).href)
-const { renderDelegationPrompt, renderReclaimNotice, renderReplanReclaimNotice, renderWorkerWrapupPrompt } = await import(new URL('../../lib/prompts.js', import.meta.url).href)
+const { renderDelegationPrompt, renderFeatureReviewDisputeNotice, renderFeatureReviewOutcomeNotice, renderReclaimNotice, renderReplanReclaimNotice, renderWorkerWrapupPrompt } = await import(new URL('../../lib/prompts.js', import.meta.url).href)
 
 const SCRIPT = 'test/check.mjs'
 const COMMAND = `node ${SCRIPT}`
@@ -251,4 +251,30 @@ test('H04 4 prompt: a worktree worker\'s brief sends its progress, traps and dec
     assert.match(text, /relay_checkpoint note/)
     assert.doesNotMatch(text, /(Append|write)[^.]*(traps\.md|PROGRESS\.md)/, text)
   }
+})
+
+test('P50 ledgers: a head checkpoint with only continuity, traps and decisions still writes traps.md and decisions.md', async () => {
+  const { world } = threeGroups()
+  const paths = world.local.paths(world.chainId)
+  const handed = await world.call('relay_checkpoint', {
+    continuity: { revision: 0, next: 'run the merge check' },
+    traps: ['P50 trap: git show needs MSYS_NO_PATHCONV=1'],
+    decisions: ['P50 decision: keep one ledger entry per call'],
+  })
+  assert.equal(handed.ok, true, JSON.stringify(handed))
+  assert.match(readFileSync(paths.traps, 'utf8'), /P50 trap: git show needs MSYS_NO_PATHCONV=1/)
+  assert.match(readFileSync(paths.decisions, 'utf8'), /P50 decision: keep one ledger entry per call/)
+  assert.equal(world.local.readChain(world.chainId).continuity?.next, 'run the merge check', 'the continuity is still recorded')
+  world.engine.clearChainTimers(world.local.readChain(world.chainId))
+})
+
+test('P51 notices: the feature review notices send disagreement through relay_checkpoint, not by writing decisions.md or PROGRESS.md', () => {
+  const failed = renderFeatureReviewOutcomeNotice({ chainId: 'chain-x', featureId: 'F1', verdict: 'mismatch', findings: 'f', count: 1, max: 3 })
+  const disputed = renderFeatureReviewDisputeNotice({ chainId: 'chain-x', featureId: 'F1', verdict: 'mismatch', findings: 'f' })
+  for (const notice of [failed, disputed]) {
+    assert.doesNotMatch(notice, /decisions\.md|PROGRESS\.md/)
+    assert.match(notice, /relay_checkpoint/)
+  }
+  assert.match(failed, /relay_checkpoint \(decisions/)
+  assert.match(disputed, /note of a relay_checkpoint/)
 })
