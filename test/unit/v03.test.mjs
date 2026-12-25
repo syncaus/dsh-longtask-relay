@@ -245,6 +245,16 @@ test('M27: with verifySandbox on, the command runs through the host\'s shell und
   assert.equal(run.exitCode, 0)
   assert.match(run.outputTail, /ran sandboxed/)
   assert.equal(run.shell, 'host-pwsh')
+  // claude-longtask-relay #127 15: a DSH started from a git hook hands its GIT_DIR on.
+  const before = process.env.GIT_DIR
+  process.env.GIT_DIR = 'elsewhere'
+  try {
+    await world.engine.runCommand('node check.js', { cwd: world.cwd, timeoutMs: 30_000, env: {}, chain })
+  } finally {
+    if (before === undefined) delete process.env.GIT_DIR
+    else process.env.GIT_DIR = before
+  }
+  assert.equal(seen.at(-1).command, 'Remove-Item Env:GIT_DIR; node check.js')
   delete world.services.shell
   const refused = await world.engine.runCommand('node check.js', { cwd: world.cwd, timeoutMs: 30_000, env: {}, chain })
   assert.equal(refused.exitCode, null, 'no shell to sandbox it: not run outside the sandbox instead')
