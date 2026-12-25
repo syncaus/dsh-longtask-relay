@@ -360,6 +360,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - **链头可以把功能先放着。** `relay_checkpoint` 的 `hold` 写明等哪个功能通过、或等哪个组合并；条件满足前它的目标不为这个功能续跑，满足时发一次提醒。会话在排锁时目标也停着；工作会话排锁超过一小时，告诉链头一次。锁的排队和占用时间记进审计，`scripts/relay-metrics.mjs` 有合计。
 - **给正在干活的工作会话留话**：`relay_control` 的 `continue` 带 `note`，对方在忙就排到这一轮结束后送达。
 - **一次报多个功能通过**：通过的照记，没过的列在 `failedPasses`。选项替人说「我已…」「我会…」的会被退回；要人动手的事用不带选项的阻塞，按钮是「已做完，解除阻塞」。
+- **合并后没过的功能还在原会话名下时**，宿主先把它的分支快进到合并后的工作区再交还给它改；沙箱里的会话不用自己 `git merge`。两个组的冲突由链头在工作区解决。
+- **验证命令和插件自己的 git 不再继承 `GIT_DIR` 这类变量**，结束一条验证命令时连它启动的子进程一起结束。
 - 没有移植「对话转到后台、换了会话号后仍可留话」：DSH 的会话不换号。
 
 **给自定义 relay skill/链头会话的提示**：DSH 包自带 `skills/relay-chain/SKILL.md`，插件启动时把它注册为运行时技能（`index.js` 的 `skills` 注入），提示词让会话读的就是它。如项目自己给链头另配了 relay skill，应包含：发现范围外问题时用 `relay_checkpoint`/`relay_review` 的 `problems: [{what, where, evidence}]` 上报，链头用 `problemDecisions` 三选一（`not_real` 写 reason、`feature` 指向未通过功能、`elsewhere` 写 ref）；单个功能评审退回或 verify 连续失败达 3 次需用 `replan: [{id, cause, change}]` 或 `addFeatures` 的 `splitFrom` 重新规划，重新规划 2 次后再到上限由插件挂问人阻塞；功能评审退回计入 `reviews`、checkpoint 报通过但 verify 不过计入 `verifies`，超时/#96 暂挂/缺依赖/收尾复验失败不计。工具 schema（`tools.js`）与内置 prompts 已含这些字段说明。
