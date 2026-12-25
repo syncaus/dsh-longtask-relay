@@ -28,6 +28,8 @@ export const phases = [
       stopped = worker.sessionId
       return new Promise(() => {})
     }
+    // The person approved the plan: plan mode ends (R02a reads it per session), so relay_propose is taken.
+    kit.ctx.get('agentPresets')?.serviceFor?.(started.agent, 'planMode')?.set(started.agent, false)
     model.play(started.isHead, [{ tool: 'relay_propose', input: { groups: [{ title: 'group one', features: ['F001'], isolation: 'worktree', reason: 'own file' }], workerMcp: 'relay' } }, { text: 'proposed' }])
     await kit.say(started.agent.id, 'the plan is fine, propose the groups')
     check(await waitFor(() => stopped, 'the worker to get its brief', 60000), 'the worker got its brief')
