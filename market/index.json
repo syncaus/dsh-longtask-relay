@@ -1,0 +1,160 @@
+{
+  "format": 1,
+  "title": {
+    "en": "syncaus plugins",
+    "zh": "syncaus 插件"
+  },
+  "plugins": [
+    {
+      "name": "@local/kadda-rules",
+      "title": {
+        "en": "Kadda Rules",
+        "zh": "Kadda 工作规则"
+      },
+      "description": {
+        "en": "Work rules plus a staged development workflow: prompt sections, /dev /verify /review commands, and plan/stop gates.",
+        "zh": "工作规则与分阶段开发流程：提示词段落、/dev /verify /review 命令，以及计划与停止门禁。"
+      },
+      "icon": "https://cdn.jsdelivr.net/gh/syncaus/local-kadda-rules@main/icon.svg",
+      "author": "syncaus",
+      "repository": {
+        "url": "https://github.com/syncaus/local-kadda-rules"
+      },
+      "metadata": {
+        "keywords": [
+          "rules",
+          "workflow",
+          "prompt"
+        ]
+      },
+      "versions": [
+        {
+          "version": "2.0.1",
+          "publishTimestamp": 1798094586,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/local-kadda-rules",
+            "commit": "bd2ddce115160bb7d70fabe31adf5b18de2c2484"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "@local/dsh-mcp-playwright",
+      "title": {
+        "en": "Playwright MCP",
+        "zh": "Playwright 浏览器"
+      },
+      "description": {
+        "en": "Playwright MCP server wired into the DSH profile as a bundle.",
+        "zh": "以组合包形式接入 DSH profile 的 Playwright MCP 服务。"
+      },
+      "author": "syncaus",
+      "repository": {
+        "url": "https://github.com/syncaus/dsh-mcp-playwright"
+      },
+      "metadata": {
+        "keywords": [
+          "mcp",
+          "playwright",
+          "browser"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishTimestamp": 1795532653,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-mcp-playwright",
+            "commit": "4e35de7a129ad44f5fa21462abf66037a12eab13"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-longtask-relay",
+      "title": {
+        "en": "Long-task relay",
+        "zh": "长任务接力"
+      },
+      "description": {
+        "en": "Turn a long task into a session chain: the truth source lives in workspace files, and when context nears its limit the plugin wraps up, opens a fresh session, and hands the work over. The new session keeps the permission preset, goal, and plan mode. The truth source is sealed on the host, so edits that bypass the plugin are caught; the plugin runs each feature's verify command itself to decide a pass, an independent session reviews the delivery against the design, and you confirm it done. Cluster mode plans first and opens several parallel sessions once you confirm the grouping, in separate git worktrees where isolation is needed. The panel gathers what needs a human, chain-level token and estimated cost budgets are available, and Feishu notices and remote approvals for background sessions can come through the sidecar plugin.",
+        "zh": "把长任务变成一条会话链：真理源落在工作区文件，上下文逼近上限时自动收尾、开新会话并交接，新会话沿用权限预设、目标和计划模式。真理源在宿主侧封存，绕过插件改文件会被拦下；功能是否通过由插件亲自跑验证命令判定，结束前由独立评审会话对照设计核验，最后由你确认。集群模式先规划、再由你确认分组，多组会话并行执行，需要隔离的在独立 git worktree 里做。面板集中列出需要你处理的事，也可设 token 与估算费用预算；待办和后台会话的远程授权可经飞书侧挂推送。"
+      },
+      "icon": "https://cdn.jsdelivr.net/gh/syncaus/dsh-longtask-relay@main/icon.svg",
+      "author": "syncaus",
+      "repository": {
+        "url": "https://github.com/syncaus/dsh-longtask-relay"
+      },
+      "metadata": {
+        "keywords": [
+          "relay",
+          "handoff",
+          "context",
+          "long-running",
+          "session"
+        ]
+      },
+      "versions": [
+        {
+          "version": "1.15.2",
+          "publishTimestamp": 1798184499,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "b7d65798748bc35adefb0b8476e2a5208ac9affe"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-dev-guard",
+      "title": {
+        "en": "Dev guard",
+        "zh": "开发操作守卫"
+      },
+      "description": {
+        "en": "Checks every bash and pwsh command against a table of real-world pitfalls before it runs and denies dangerous forms (git push into a pipe, git add -A, --no-verify, directory checkout, full CI rerun, and more), returning the rule name and the fix. Denials are appended to ~/.dev-guard/denials.log. Also registers the harvest-rules skill for turning local rules into new guards.",
+        "zh": "在 bash / pwsh 命令执行前按规则表检查命令文本，命中踩过坑的写法（git push 接管道、git add -A、--no-verify、整目录 checkout、CI 整轮重跑等）就拒绝，并告诉模型规则 id 和改法。每次拒绝追加到 ~/.dev-guard/denials.log。另注册 harvest-rules 技能，把本机规则整理成新守卫。"
+      },
+      "icon": "https://cdn.jsdelivr.net/gh/syncaus/dsh-dev-guard@main/icon.svg",
+      "author": "syncaus",
+      "repository": {
+        "url": "https://github.com/syncaus/dsh-dev-guard"
+      },
+      "metadata": {
+        "keywords": [
+          "guard",
+          "rules",
+          "shell",
+          "git",
+          "dev-guard"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.6.0",
+          "publishTimestamp": 1797928779,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-dev-guard",
+            "commit": "dd5537de352a4f50929146b4de765c5cbe901512"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ]
+    }
+  ]
+}
