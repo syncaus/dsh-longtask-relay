@@ -169,8 +169,8 @@ function playRoles(kit, roles, chainIds) {
     }
     const tag = Object.keys(roles).find(name => first.includes(`${name}-HEAD`))
     if (tag === undefined) return HANG
-    if (afterTool) return { text: 'noted' }
     const role = roles[tag]
+    if (afterTool) return role.afterFinish !== undefined && chainIds[tag] !== undefined && chainOf(kit, chainIds[tag])?.status === 'reviewing' ? role.afterFinish : { text: 'noted' }
     // By its title (the objective): the request may come before startChain returns the chain's id.
     const chainId = chainIds[tag] ?? kit.engine.status().find(entry => entry.title === `${tag.toLowerCase()} demo`)?.chainId
     const chain = chainId === undefined ? undefined : chainOf(kit, chainId)
@@ -207,10 +207,11 @@ export const phases = [
       BUDGET: { step: () => ({ text: 'a long think', usage: { input_tokens: 4_000_000, output_tokens: 20 } }) },
       SPAWN: { step: () => ({ tool: 'relay_spawn', input: { features: ['F002'], note: 'take F002' } }) },
       ROUNDS: { step: () => ({ tool: 'relay_spawn', input: { features: ['F002'], note: 'take F002' } }) },
-      // Passes both, finishes; the final review then waits (its model never answers) and the finish turn's usage passes the cap.
-      REVIEWING: { steps: [
+      // Passes both, finishes; the final review then waits (its model never answers) and the usage of the head's words after
+      // relay_finish passes the cap: on the finish call itself the cap could stop the head before its finish was taken.
+      REVIEWING: { afterFinish: { text: 'waiting for the review', usage: { input_tokens: 4_000_000, output_tokens: 20 } }, steps: [
         { tool: 'relay_checkpoint', input: { features: ['F001', 'F002'].map(id => ({ id, passes: true, evidence: `ran node check.js for ${id}: exit 0`, coverage: 'full' })) } },
-        { tool: 'relay_finish', input: { evidence: 'every feature passes; node check.js exits 0' }, usage: { input_tokens: 4_000_000, output_tokens: 20 } },
+        { tool: 'relay_finish', input: { evidence: 'every feature passes; node check.js exits 0' } },
       ] },
       worker: {},
     }
@@ -268,6 +269,9 @@ export const phases = [
       await kit.panel('listChains')
       for (const [key, at] of kit.engine.inboxSince ?? new Map()) kit.engine.inboxSince.set(key, at - 3 * 60_000)
     }
+    // The plugin's own resume a minute after the stop fails too, and its next comes two minutes later: pressed around the
+    // first one, resume-goal could find the head just resumed and its item gone.
+    check(await waitFor(() => kit.model.requests.filter(record => record.step?.error !== undefined).length >= 2, 'the plugin\'s own resume of the stopped head', 90000), 'STALLED: the round the plugin resumed by itself failed too')
     await waitFor(async () => { await pastGrace(); return (await kit.panel('listChains')).inbox.some(item => item.kind === 'stalled' && item.chainId === chainIds.STALLED) }, 'the stalled head', 30000)
     await waitFor(async () => (await kit.panel('listChains')).inbox.filter(item => item.kind === 'budget').length >= 2, 'the budget items', 30000)
 
@@ -296,10 +300,11 @@ export const phases = [
       const settled = await waitFor(async () => !(await fourPlaces(kit, fake, client, attentionItems, known)).feishu.has(item.key), `${item.key}'s card settled`, 30000)
       check(settled, `${item.key}: its Feishu card no longer asks`)
     }
-    await press(itemOf('BLOCKER', 'blocker'), 'choose:0')
-    await press(itemOf('PLANNING', 'planning-blocked'), 'planning-note', 'target v2')
+    // First: within the two minutes before the plugin resumes that head again.
     roles.STALLED.steps = []
     await press(itemOf('STALLED', 'stalled'), 'resume-goal')
+    await press(itemOf('BLOCKER', 'blocker'), 'choose:0')
+    await press(itemOf('PLANNING', 'planning-blocked'), 'planning-note', 'target v2')
     await press(itemOf('HANDOFF', 'handoff-failed'), 'resume')
     // GONE: its delete button is pressed after the restart (phase 2), to see it listed the same way there.
     await press(workerItem, 'clear-blocker', 'the key is in')
