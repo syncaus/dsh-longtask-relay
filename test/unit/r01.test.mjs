@@ -236,3 +236,19 @@ test('L03: a reviewer opened as a separate session has only the read-only and re
   assert.ok(opened.sessionId)
   assert.deepEqual(before, { write: false, bash: false, review: true })
 })
+
+test('P63: a feature review queued before the head asked to finish, run once the chain is no longer active, is recorded as skipped, not dropped silently', async (t) => {
+  const world = await chainHost({ featureReview: true, independentReview: true })
+  t.after(() => world.host.dispose())
+  const skipped = () => world.host.engine.audit(world.chainId, 500)
+  const skips = () => (Array.isArray(skipped()) ? skipped() : skipped().records ?? []).filter(record => record.kind === 'feature-review.skipped')
+  // Active: no skip is recorded (F404 is not in the list, so nothing opens either).
+  world.store.update(world.chainId, (record) => { record.status = 'active' })
+  await world.host.engine.runFeatureReview(world.chainId, 'F404')
+  assert.equal(skips().length, 0)
+  world.store.update(world.chainId, (record) => { record.status = 'reviewing' })
+  await world.host.engine.runFeatureReview(world.chainId, 'F002')
+  const [skip] = skips()
+  assert.equal(skip?.detail?.id, 'F002', 'the audit names the feature whose review did not open')
+  assert.match(skip.detail.reason, /chain-status reviewing/)
+})
