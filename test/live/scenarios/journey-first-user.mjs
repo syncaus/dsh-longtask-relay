@@ -25,7 +25,13 @@ export default async function scenario(kit) {
   const state = { chainId: undefined, head: undefined, asked: false, rejectedSeen: false }
   const chain = () => (state.chainId === undefined ? undefined : chainOf(kit, state.chainId))
   const audit = () => (state.chainId === undefined ? [] : auditLines(kit, state.chainId, 400))
-  const answered = body => /"ok":\s*true/.test(lastText(kit, body)) && /tool_result/.test(lastText(kit, body))
+  // A reviewer gives its verdict once: after any tool result it ends the turn (a refusal is logged, not retried forever).
+  const answered = body => {
+    const last = lastText(kit, body)
+    if (!/tool_result/.test(last)) return false
+    if (!/"ok":\s*true/.test(last)) log('review refused', last.replace(/\s+/g, ' ').slice(0, 400))
+    return true
+  }
   const done = { text: 'done for this turn' }
 
   // The fake model: it plays every role from what the request says and what the chain record shows, as a model would
@@ -82,6 +88,10 @@ export default async function scenario(kit) {
       return { tool: 'relay_checkpoint', input: { features: [{ id: next, passes: true, evidence: `ran node check.js for ${next}: exit 0`, coverage: 'full' }], note: `${next} done` } }
     }
     if (now.sessions.some(session => typeof session.featureReview === 'string' && session.retiredAt == null)) return WAIT
+    // As a model reading its tool results would: the last feature's review opens a few seconds after its pass; the head
+    // finishes once every feature's review has said match (a finish before that skips the review not opened yet).
+    const reviewed = audit().filter(line => line.startsWith('feature-review.passed ')).map(line => /"id":"([^"]+)"/.exec(line)?.[1])
+    if (now.review?.outcome === undefined && !['F001', 'F002'].every(id => reviewed.includes(id))) return WAIT
     if (now.review?.outcome === 'rejected') {
       // The rework the person asked for, then the delivery again.
       if (text.includes(REASON)) state.rejectedSeen = true

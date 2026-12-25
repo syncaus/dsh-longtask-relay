@@ -47,7 +47,11 @@ export function apply(ctx) {
       if (req.method !== 'POST' || !/\/messages$/.test(req.url.split('?')[0])) { res.writeHead(404); res.end('{}'); return }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
       const isTitle = (body.tools ?? []).length === 0 && /title/i.test(JSON.stringify(body.system ?? '') + textOf(body.messages.at(-1)?.content).slice(0, 2000))
-      const record = { at: Date.now(), tools: (body.tools ?? []).length, body, session: isTitle ? undefined : lastHeaderSession, title: isTitle }
+      // The host names the calling session in a request header (dsh-llm-deepseek: x-deepseek-harness-session-id, the
+      // session's id). `request/header` events are only a fallback: a session logs one only when its request header
+      // changes, so with two sessions running the last one to log it is not always the one calling.
+      const named = req.headers['x-deepseek-harness-session-id']
+      const record = { at: Date.now(), tools: (body.tools ?? []).length, body, session: isTitle ? undefined : (typeof named === 'string' && named !== '' ? named : lastHeaderSession), title: isTitle }
       requests.push(record)
       let step
       if (isTitle) step = { text: 'demo title' }
