@@ -84,6 +84,30 @@ test('H07: a model error ends the head\'s turn: its goal goes on after the backo
   assert.equal(world.chain().blocker ?? null, null, 'a retried error raises no blocker')
 })
 
+test('H07: a notice that comes during the backoff does not wake the head; it goes in once the goal is resumed', async (t) => {
+  const world = await chainWorld()
+  t.after(() => world.host.dispose())
+  await ready(world)
+  await failedRound(world, serverError)
+  const agent = world.drive.agent
+  assert.equal(world.engine.notifySession('s1', '<relay_worker_report>\nF002 passed\n</relay_worker_report>'), true, 'the notice is kept')
+  await settle(3)
+  world.engine.flushNotices('s1')
+  await look(world)
+  assert.equal(agent.status, 'idle', 'nothing asks the model during the backoff')
+  assert.equal(agent.inbox.nextTurn.length, 0, 'no follow-up queued')
+  assert.equal(goalOf(world).activation, 'disarmed')
+  backdate(world, 1)
+  await look(world)
+  assert.equal(goalOf(world).activation, 'armed', 'the goal goes on after the backoff')
+  world.engine.flushNotices('s1')
+  await settle(3)
+  const first = world.drive.step({ text: 'going on' })
+  await settle(3)
+  const second = world.drive.step({ text: 'read the report' })
+  assert.match(texts([...first, ...second]), /F002 passed/, 'the held notice goes in after the resume')
+})
+
 test('H07: more failed turns in a row than the retries wait for a human: a blocker the panel and Feishu list', async (t) => {
   const world = await chainWorld()
   t.after(() => world.host.dispose())
