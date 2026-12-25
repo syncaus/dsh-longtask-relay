@@ -104,6 +104,25 @@ async function reviewing(config) {
   return world
 }
 
+test('M04: a reviewer whose turn reaches the cap is stopped for the budget, not asked for its verdict again (with H13)', async (t) => {
+  const world = await reviewing({ maxChainTokens: 1_000_000 })
+  t.after(() => world.host.dispose())
+  const reviewer = world.chain().review.sessionId
+  const drive = world.host.drive(reviewer)
+  raise(world, (world.chain().tokens ?? 0) + 1000)
+  drive.step({ text: 'reviewer: read the plan, the verdict comes next' })
+  // The step's usage is only in the host's projection; nothing wrote it to the chain yet.
+  world.meter.add(reviewer, 5000)
+  const ended = await drive.endTurn()
+  await settle(3)
+  assert.equal(ended.continued, false, 'no further round is asked for')
+  assert.ok(!world.engine.audit(world.chainId, 500).some(record => record.kind === 'review.nudged'), 'no review.nudged')
+  const chain = world.chain()
+  assert.equal(chain.pausedBy, 'review-failed')
+  assert.match(chain.lastError ?? '', /maxChainTokens/, 'the reason is the budget, not a missing verdict')
+  assert.equal(chain.blocker?.budget, true)
+})
+
 test('M04: the final review at its budget stops (a reviewer not yet in its first round too) with a budget blocker; running it again under the cap is refused first', async (t) => {
   const world = await reviewing({ maxChainTokens: 1_000_000 })
   t.after(() => world.host.dispose())

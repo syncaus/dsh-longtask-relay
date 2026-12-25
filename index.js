@@ -169,6 +169,9 @@ export function apply(ctx, config) {
     // host run another step of the same turn (a follow-up from turn/end would throw: that event is still publishing).
     const offStopping = ctx.on('agent/turn-stopping', ({ agent }) => {
       try {
+        // M04: the step's usage counts first, so a reviewer of a chain at its cap is stopped for the budget, not asked
+        // for another round.
+        if (engine.openReviewerEntry(agent.id) !== undefined) noteUsage(agent.session, { immediate: true })
         engine.reviewerTurnStopping(agent)
       } catch (error) {
         engine.warn(`could not ask reviewer ${agent?.id} for its verdict: ${error instanceof Error ? error.message : String(error)}`)
@@ -282,12 +285,15 @@ export function apply(ctx, config) {
         else engine.turnEndedNormally(session.id)
         // H07: the look at the idle that follows decides whether the goal the driver stopped goes on.
         engine.noteTurnEnd(session.id, reason)
-        try {
-          engine.reviewerTurnEnded(session.id, reason)
-        } catch (error) {
-          engine.warn(`could not record the ended turn of reviewer ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-        queueMicrotask(() => noteUsage(session, { immediate: true }))
+        // M04: the turn's usage is written first, so a review the budget stopped is not judged as one left unanswered.
+        queueMicrotask(() => {
+          noteUsage(session, { immediate: true })
+          try {
+            engine.reviewerTurnEnded(session.id, reason)
+          } catch (error) {
+            engine.warn(`could not record the ended turn of reviewer ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        })
       }
       if (event.type === 'assistant/message' || event.type === 'assistant/attempt' || event.type === 'llm/retry-started') {
         queueMicrotask(() => noteUsage(session))
