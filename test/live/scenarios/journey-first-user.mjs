@@ -147,12 +147,17 @@ export default async function scenario(kit) {
     await page.evaluate(`[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '设置')?.click()`)
     const field = await page.waitFor(`document.querySelector('#rp-set-field-stallMinutes') ? true : null`, 15000)
     check(field === true, 'the settings page shows the stall setting')
-    await page.evaluate(`(() => {
+    // The page draws the cached settings first and reads them again on opening; a value typed before that read lands is
+    // replaced by it (the save button stays off). A person sees the old value back and types it again: so does this.
+    const saveReady = await page.waitFor(`(() => {
+      if ([...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存' && !node.disabled)) return true
       const input = document.querySelector('#rp-set-field-stallMinutes')
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '20')
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    })()`)
-    const saveReady = await page.waitFor(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存' && !node.disabled) ? true : null`, 10000)
+      if (input && input.value !== '20') {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '20')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      return null
+    })()`, 10000)
     check(saveReady === true, 'the save button is enabled after the change')
     await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存').click()`)
     const savedNote = await page.waitFor(`document.querySelector('.rp-set-bar [role=status]')?.innerText || null`, 15000)
