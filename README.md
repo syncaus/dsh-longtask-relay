@@ -137,7 +137,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
    - 人在面板的篡改卡里对照两份内容，选「恢复封存版本」或「采纳磁盘改动」（必填理由，写进审计），链才继续。
    冻结时，清单里所有没有插件验证记录的 `passes: true` 一律打回 `false`，防止初始化会话在冻结前预置「已完成」。审计日志同时写一份到 `~/.dsh/longtask-relay/audit/`，面板和 `relay_audit` 读这份，工作区里的 `audit.jsonl` 被删改不影响记录。
 2. **插件执行验证命令**。见上文：`passes=true` 时插件亲自跑 verify，退出码 0 才通过。插件是在 Host 进程里执行命令的，不在会话沙箱里，所以每条命令第一次执行前要由人在面板的「验证命令」卡里批准（`requireCommandApproval`）；未批准时 checkpoint 返回 `verify_unapproved`，命令已经写进 `features.json`，模型继续做别的、稍后重试。功能的 `verify` 为空时可以在同一次 checkpoint 里补一条，同样走「先落盘、再由人批准」。**已经存在的命令工具改不了**（返回 `verify_locked`）：要换命令只能手改 `features.json` 里的 `verify`，再在面板的篡改卡里「采纳磁盘改动」并重新批准这条命令。批准按「命令 + 它验证的功能」记：后来新增的功能复用一条已批准的命令，也要重新批准。worker 因为等这条批准而挂起 external 阻塞时，批准命令（或批准 verify 提案、面板直接设定 verify）会自动清掉该 worker 的这条阻塞、恢复它的 goal 并唤醒它，不再需要人再点一次「继续」；与之无关的阻塞（例如等密码、等本人回复）不会被清掉。
-3. **finish 重跑 + 独立评审**。`relay_finish` 的门禁全过后，插件把所有功能的命令（去重）和 `verifyFull` 在当前状态下重跑一遍：某条功能的命令现在失败了，这条功能被重开（审计 `feature.regressed`），finish 被拒。成功跑过的验证结果按「工作区内容指纹 + 目录 + 命令」缓存，同一份代码上的 baseline、功能验证和终验不重复执行；任何已跟踪或未跟踪文件变化都会使指纹变化而重新运行。全部通过后链进入「评审中」，插件在活着的链头下启动一个**原生 subagent 评审员**（`startActivation` provider `spawn`、`delivery: caller`、独立只读工具策略，不是任何实现过的会话；无原生 subagent 服务的宿主回退为单独顶层评审会话），给它 SPEC / PLAN / decisions 的路径和建链时记录的起点提交，要求它对照设计逐条判定 match / mismatch / missing，并列出设计里没有功能覆盖的需求，用 `relay_review` 提交：
+3. **finish 重跑 + 独立评审**。`relay_finish` 的门禁全过后，插件把所有功能的命令（去重）和 `verifyFull` 在当前状态下重跑一遍：某条功能的命令现在失败了，这条功能被重开（审计 `feature.regressed`），finish 被拒。终验每条命令都真跑，不取 checkpoint 时记下的缓存通过（缓存按「工作区内容指纹 + 目录 + 命令」存，只给 checkpoint 和 baseline 用）；终验自己的通过按内容指纹留着，同一份代码上再次收尾不重跑，合并后在同一份代码上真跑过的组验证也算；指纹变了，只有在设了 `verifyFull`、上次终验是在已提交的代码上通过、此后工作区没有任何文件变化、该命令的功能也没重新验证过时，才沿用上次终验的通过（`carriedPasses`），任何已跟踪或未跟踪文件变化都会使指纹变化而重新运行。`remoteGate` 和 `noCode` 功能的命令不沿用。全部通过后链进入「评审中」，插件在活着的链头下启动一个**原生 subagent 评审员**（`startActivation` provider `spawn`、`delivery: caller`、独立只读工具策略，不是任何实现过的会话；无原生 subagent 服务的宿主回退为单独顶层评审会话），给它 SPEC / PLAN / decisions 的路径和建链时记录的起点提交，要求它对照设计逐条判定 match / mismatch / missing，并列出设计里没有功能覆盖的需求，用 `relay_review` 提交：
    - 全部 match 且没有未覆盖需求 → 进入「待验收」；
    - 有不一致或缺失 → 对应功能重开（发现写进 notes 和 `REVIEW.md`），未覆盖需求写进 PROGRESS，链回到进行中并唤醒链头会话；
    - 连续 `maxReviewRounds` 轮没通过 → 不再开新评审，直接交给人决定。
@@ -199,8 +199,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `commitTruth` | `true` | 收尾/初始化提示里是否要求提交真理源；关掉只记录 sha256 |
 | `agentPreset` | 空 | 新会话使用的 preset；空表示继承当前会话 |
 | `inheritPermission` | `true` | 接力会话和子会话沿用上一个会话的权限预设（沙箱模式 + 审批策略，例如完全权限）；关掉后新会话用 DSH 设置里的默认预设。上一个会话是自定义组合（不对应任何预设）时不继承 |
-| `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作直接失败并记为阻塞；开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 `ask`，否则宿主不发审批请求、链头和飞书都收不到 |
-| `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；面板和飞书照旧可批，先到先算。DSH 下通过原生 `approval/request` 衔接；`workerApproval` 为 `never` 时工作会话自动改用 `ask`，为 `inherit` 且链头是 `never` 时不生效，要改成 `ask` |
+| `workerApproval` | `never` | 继承预设之后再覆盖审批策略：`inherit` 不覆盖；`ask` 每次询问，无人值守时会一直等；`never` 不询问，需要升级权限的操作由宿主直接拒绝（宿主问过审批却被拒或没人能答的调用，插件记审计 `session.permission-denied`，会话同一回合里提的阻塞随之改成只能在会话里回话、不再给面板按钮）；开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 `ask`，否则宿主不发审批请求、链头和飞书都收不到 |
+| `headApprovesWorkers` | `false` | 工作会话等待批准的工具调用也告诉链头，链头可用 `relay_control action=approve/deny` 批准或拒绝（只限本链工作会话，不含提问，不记成长期规则）；链头、飞书卡片和 DSH 会话里的网页审批卡同时等，先答的算，其余的卡被收回（飞书卡写明是谁答的）；链头 15 分钟没答就退出这场比赛，所有人都答不了时按「不可用」结束、不授权。DSH 下通过原生 `approval/request` 衔接；`workerApproval` 为 `never` 时工作会话自动改用 `ask`，为 `inherit` 且链头是 `never` 时不生效，要改成 `ask` |
 | `autoPickRecommended` | `true` | 会话以 DSH 完全访问权限预设（沙箱 `danger-full-access` + 审批 `never`，不再询问审批）运行时，要人选的阻塞（带选项和推荐项）直接采用会话推荐的选项，不等人；选了什么记成用户可见裁定，事后可在待确认裁定里推翻。带 `acceptCoverage` / `waiveVerifyFull` 动作的选项仍等人 |
 | `pauseGoalOnRetire` | `true` | 交接后暂停旧会话的 goal |
 | `goalRoundsPerHandoff` | `16` | 给链头、worker 和交接后的新会话分配的 goal 续轮上限 |
@@ -241,7 +241,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `notifyEnabled` | `true` | Webhook 与本机命令两种外部通知的开关；飞书不看它，由 `feishuEnabled` 单独开关（站内面板不受影响） |
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送。地址带令牌，存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_WEBHOOK`），配置文件里没有明文 |
 | `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。不要在命令行里写 `%RELAY_NOTICE_TEXT%`：Windows 的 cmd 先把变量展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；保存这种写法时设置页给警告，Windows 上插件不执行它 |
-| `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表 |
+| `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表，留空时没有人能按待办卡片的按钮，也不发远程授权卡；`feishuEnabled` 默认开，没填 App ID / Secret 时不连接 |
 | `aftercareEnabled` | `false` | 链变为 `done` 后自动开一个跟进会话，见「链完成后的跟进会话」 |
 | `aftercarePromptFile` | 空 | 跟进会话的提示词文件（UTF-8）；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`；开启时必填 |
 | `aftercareCwd` | 空 | 跟进会话的工作目录（绝对路径）；留空用刚结束链的工作区 |
@@ -284,12 +284,29 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 - 收尾指令发出后和交接开始时，插件会取消旧会话 goal 的自动续行（只取消续行，goal 本身的阶段不变），避免旧会话在收尾后又被目标轮推着继续干活，或在新会话已经启动时多跑一轮。
 - 交接时新会话继承旧会话的 goal：你自己建的 goal 会被继承，目标不变、轮次只给剩余部分；本会话显示的是它拿到的剩余额度。旧 goal 轮次用完时不继承，链记一条阻塞等你处理。插件建的 goal 不继承，每次交接都按 `goalRoundsPerHandoff` 新建（链头、worker 一律如此，不论旧配置 `seedGoalOnHandoff` / `clusterGoals`）。你的 goal 处于阻塞或被你暂停时，不会被换成新建的 goal；阻塞的 goal 在交接后还会留下一条阻塞，等你处理。`inheritGoal` 关掉后一律新建链 goal。
-- 本插件建的 goal 在 Host 重启或插件重载后会被恢复自动续行；用户自己建的 goal 不动。链进入评审或待验收时，链头 goal 先暂停；人在面板确认完成时，本插件建的 goal 一并标为完成；评审不通过或被驳回时 goal 恢复。
+- DSH 重启后不需要有人点开会话：插件启动时对每条在做事的链，经宿主的 `sessionController.resolveAgent` 加载链头和没退役的工作会话（宿主晚于插件发布这个服务时每秒找一次、最多 30 秒；审计 `session.revived`）；加载失败就给链头记一条等人的阻塞、给工作会话记一条阻塞，写明宿主回的原因，在面板「已处理，解除阻塞」后再加载一次（`session.revive-failed`）。重启时在评审的链，评审员（原生子代理不随重启复活）重新开评审，已出结论但最终运行没跑完的接着跑；映射评审被打断的重跑。同一台电脑上开着多个 DSH 时，一条链只由认领它的那个驱动，其他 DSH 对它只读，操作被拒并说明是哪个进程在驱动；认领的进程退出后，别的 DSH 在 15 秒一次的巡检里接手。
+- 本插件建的 goal 在 Host 重启或插件重载后会被恢复自动续行（每次会话加载各恢复一次）；用户自己建的 goal 不动。链进入评审或待验收时，链头 goal 先暂停；人在面板确认完成时，本插件建的 goal 一并标为完成；评审不通过或被驳回时 goal 恢复。
 - 在面板里暂停一条链会同时暂停链头会话的 goal，恢复链时把这个 goal 一并恢复；会话自己调用 `relay_control` 暂停链不动 goal。
 - 链完成（`done`）时插件会取消仍在运行的链头当前 turn（审计 `chain.head-stopped`），避免面板显示结束而对话框还在跑；链头自己的交付动作（提交推送、回填/关闭 issue、释放认领）要在 `relay_finish` 前完成。用户/模型自建的 goal 插件不完成它，只保持暂停/disarm，不会再自动续轮。
 - 旧会话处于计划模式时，接力会话和子会话也以计划模式启动。
-- 计划模式下 `relay_start` 会被拒绝：先把计划做完并批准，再开链。批准后的计划写进 `PLAN.md`，`features.json` 据此拆分。
+- 计划模式下单任务模式的 `relay_start` 会被拒绝：先把计划做完并批准，再开链。批准后的计划写进 `PLAN.md`，`features.json` 据此拆分。集群模式相反：`relay_start` 会把主会话切进计划模式，计划批准前 `relay_propose` 被拒，面板启动也被拒并说明计划还没批准；集群启动后的子会话不继承计划模式。
 - 面板和两个会话标签页会标出处于计划模式的会话；链详情的「目标」一行显示当前会话 goal 的阶段、轮次用量，以及续行是被插件暂缓（等待交接）还是随链暂停。
+
+## 1.15.0 审查修复后用户看得到的变化
+
+括号里是审查清单（`.relay/sets/review-1.15.0.md`）的编号。
+
+- DSH 重启后，进行中的链自己接着走：链头和工作会话被加载，评审重开，没跑完的最终运行接着跑；加载不了时出一条写明原因的待办（H05）。
+- 同一台电脑上开着多个 DSH 时，一条链只由认领它的那个驱动，其余 DSH 只读、操作被拒并说明；认领者退出后 15 秒一次的巡检里被接手（H15）。
+- 收尾时的最终运行每条命令真跑，不再取 checkpoint 缓存的通过；`remoteGate` 和 `noCode` 功能的命令从不沿用旧通过（H03）。
+- 集群链的主会话被切进计划模式，计划批准前不能提交启动方案，面板启动也被拒；单任务的 `relay_start` 在计划模式下被拒（H10）。
+- 带审批的工具调用由链头、飞书卡片、DSH 会话里的网页审批卡同时等，先答的算、其余的卡被收回；被拒的调用记审计，同一回合里提的阻塞改成要你在会话里回话（H14）。
+- `workerApproval=never` 时，只要链头可批准或配好了飞书审批人，相应的会话改用 `ask`，否则宿主在问之前就拒绝，没人收得到请求（M14、X01）。
+- `feishuEnabled` 默认 `true`，只有 App ID 和 App Secret 都填了才连接；`notifyEnabled` 只管 Webhook 和本机命令，不管飞书（X07、L30）。
+- 评审员回合结束没交结论，先催一次，第二次还没交就把链暂停为 `review-failed`，可「重新评审」（H13）。
+- 设置里的数值项保存后热生效、插件不重启；改开关和文字项才重载（M26）。
+- 在会话里按停止，会杀掉这次调用正在跑的验证命令，不再等它跑完后写通过（M06）。
+- 包里带 `skills/relay-chain/SKILL.md`，启动时注册为运行时技能（L24）。
 
 ## 已知限制
 
@@ -307,7 +324,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 新会话会重新支付一遍 system prompt 与工具 schema 的成本。
 - 「只有人能做」的面板动作（批准、验收、采纳、确认裁定、暂停、保存设置等，`relay/*` 里除读取以外的全部方法）在宿主端按调用者把关：插件读 DSH 网关给这次调用的调用者（`principalOf(ctx.invocation)`），不是本机主人的调用者（例如 LiveShare 的旁观者）一律拒绝，并记一条 `remote.refused` 审计，写明调用者；主人做的动作审计记 `human`；飞书侧挂代人按的按钮在宿主进程内调用、不经网关，按主人处理（`feishuApprovers` 管谁能按）。这条边界管不到：会话的 shell 以你的系统用户身份运行，能读 `<DSH_HOME>/.credentials.yaml` 自己签出登录 Cookie，用它发的调用在宿主看来就是主人本人，插件分不出来（宿主文档也写明这是约定不是边界）；同一个宿主进程里的其他插件直接调用 `relay` 服务也不经过网关，不带调用者。要防这两种，只能不给链会话完全访问权限或在沙箱里跑。
 - 封存只防工作区里的改动。会话拿到完全访问权限时，它也能用 shell 直接改 `.relay/<链>/relay.json`、真理源文件和 `~/.dsh/longtask-relay/seals/` 下的封存与审计；改写封印会让防篡改检测失效，防这种情况只能靠沙箱/权限预设（不要给链会话完全访问权限，或在规则里明确禁止）。遇到 `no-baseline` 等待时只能由人在面板确认或删除链，不要直接改文件。
-- 验证命令在 Host 进程里执行，默认不受会话沙箱约束（`verifySandbox` 打开后受链头会话的沙箱约束，见下）：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。详见 GATES-DESIGN.md 第 4、7 节。
+- 验证命令在 Host 进程里执行，默认不受会话沙箱约束（`verifySandbox` 打开后受链头会话的沙箱约束，见下）：被批准的是命令字符串，命令实际跑的测试代码模型可以改。所以封存挡得住直接改真理源，挡不住借测试代码去改宿主侧文件。这是验证命令由插件在宿主侧执行带来的固有边界，要收紧用 `verifySandbox`。
 
 **验证命令的执行环境（审查 1.15.0 M27、M28、L08、L09）**：
 
@@ -333,4 +350,4 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **0.2.145–0.2.147 移植补充**：同步 Claude 上游 #122、#123、#124。用户旅程：改页面的功能（按 `files` 判断）必须被一条标了 `journey` 的旅程功能经过，或在 `noJourney` 写明理由，否则清单不能冻结、集群不能启动（`journeys_missing`）；旅程从什么都没做过的新账号走到用户看到结果，`dependsOn` 列出经过的功能，验证命令不替用户写他自己做的数据；清单冻结后追加的页面不再查这一条。功能评审必答测试前置数据与对端是不是替身（`setup`），替身那一段转给经过它的旅程或最终评审；规划、映射评审、最终评审和提示词补上页面操作结果、跨功能写入方/读取方成对核对（`lib/journeys.js`、`lib/rules.js`、`lib/prompts.js`）。`dependsOn` 写错编号或互相等待时拒绝冻结、追加、启动，旧清单里走不通的依赖不再白等（`lib/dependencies.js`）。子模块内容（提交、改动、新文件、`files` 写在子模块里）计入内容/代码/范围指纹与工作区路径比较；组 worktree 保留子模块提交。收尾复跑途中命令被改、代码改动但整体验证已豁免、Host 停止都不再误判功能；未提交时记下的通过提交后归到新提交；合并排进验证队列，合并后重开的功能留给原会话；表格/面板/飞书/指标按无评审、到轮数上限、暂停原因、链头自有阻塞、过期按键与实际运行次数修正。DSH 没有按查询下发的 SDK 费用硬停；新链头首轮查询的用量在交接登记完成前通过 `openingHeads` 归属到链（`membershipForSession`），费用上限照常统计。评审回合结束没交结论时按 DSH 原生 `turn/end` → `reviewerTurnEnded` 催一次（`review.nudged`），第二次暂停等「重新评审」；飞书/Webhook 通知命令超时在 Windows 上连子进程一起结束。
 
-**给自定义 relay skill/链头会话的提示**：DSH 包不自带 Claude 的 `skills/relay-chain` 目录。如项目自己给链头配了 relay skill，应包含：发现范围外问题时用 `relay_checkpoint`/`relay_review` 的 `problems: [{what, where, evidence}]` 上报，链头用 `problemDecisions` 三选一（`not_real` 写 reason、`feature` 指向未通过功能、`elsewhere` 写 ref）；单个功能评审退回或 verify 连续失败达 3 次需用 `replan: [{id, cause, change}]` 或 `addFeatures` 的 `splitFrom` 重新规划，重新规划 2 次后再到上限由插件挂问人阻塞；功能评审退回计入 `reviews`、checkpoint 报通过但 verify 不过计入 `verifies`，超时/#96 暂挂/缺依赖/收尾复验失败不计。工具 schema（`tools.js`）与内置 prompts 已含这些字段说明。
+**给自定义 relay skill/链头会话的提示**：DSH 包自带 `skills/relay-chain/SKILL.md`，插件启动时把它注册为运行时技能（`index.js` 的 `skills` 注入），提示词让会话读的就是它。如项目自己给链头另配了 relay skill，应包含：发现范围外问题时用 `relay_checkpoint`/`relay_review` 的 `problems: [{what, where, evidence}]` 上报，链头用 `problemDecisions` 三选一（`not_real` 写 reason、`feature` 指向未通过功能、`elsewhere` 写 ref）；单个功能评审退回或 verify 连续失败达 3 次需用 `replan: [{id, cause, change}]` 或 `addFeatures` 的 `splitFrom` 重新规划，重新规划 2 次后再到上限由插件挂问人阻塞；功能评审退回计入 `reviews`、checkpoint 报通过但 verify 不过计入 `verifies`，超时/#96 暂挂/缺依赖/收尾复验失败不计。工具 schema（`tools.js`）与内置 prompts 已含这些字段说明。

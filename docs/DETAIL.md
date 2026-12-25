@@ -72,7 +72,7 @@
 5. 投递交接说明：目标、链 id、交接序号、真理源绝对路径、当前进度、下一件事、热身步骤（读三份文件、跑验证）、以及「一次只做一个功能」的规则。有原生 goals 服务时，插件总会按链目标和当前进度给新会话建一个 goal，交给原生 goal-round-driver 继续（旧的 `seedGoalOnHandoff` 开关只被兼容接受，不再起作用）。
 6. 旧会话收到退役说明，其 goal 被暂停，不再参与判定。插件同时把旧会话写的 `HANDOFF.md` 全文追加到 `history.md`（带会话 id、交接原因、时间），所以更早的交接不会因为 `HANDOFF.md` 被覆盖而丢失；新会话用 `relay_recall` 按关键词检索这些历史，而不是全量读。
 
-与目标模式、计划模式的关系：收尾指令发出后和交接开始时，插件取消旧会话 goal 的自动续行，防止旧会话在收尾后继续被目标轮驱动。新会话继承你自己建的 goal，轮次只给剩余部分（`inheritGoal`），没有剩余轮次就不继承并记一条阻塞；本插件建的 goal 不继承，每次交接重新建；本插件建的 goal 在每次会话加载时各恢复一次续行（`rearmGoalOnReload`，不是每次空闲都恢复），链进入评审 / 待验收时暂停，你在面板确认完成时标为完成，面板暂停 / 恢复链时同步暂停 / 恢复它。旧会话处于计划模式时新会话也以计划模式启动（`inheritPlanMode`），而计划模式下不能 `relay_start`，批准后的计划写进 `PLAN.md`。自动续行只由原生 goal-round-driver 驱动；插件自有的续跑回退仅在没有 goals 服务的旧宿主上生效。
+与目标模式、计划模式的关系：收尾指令发出后和交接开始时，插件取消旧会话 goal 的自动续行，防止旧会话在收尾后继续被目标轮驱动。新会话继承你自己建的 goal，轮次只给剩余部分（`inheritGoal`），没有剩余轮次就不继承并记一条阻塞；本插件建的 goal 不继承，每次交接重新建；本插件建的 goal 在每次会话加载时各恢复一次续行（`rearmGoalOnReload`，不是每次空闲都恢复），链进入评审 / 待验收时暂停，你在面板确认完成时标为完成，面板暂停 / 恢复链时同步暂停 / 恢复它。旧会话处于计划模式时新会话也以计划模式启动（`inheritPlanMode`），而计划模式下不能 `relay_start`（单任务模式；集群模式的 `relay_start` 反而把主会话切进计划模式，计划批准前 `relay_propose` 被拒），批准后的计划写进 `PLAN.md`。自动续行只由原生 goal-round-driver 驱动；插件自有的续跑回退仅在没有 goals 服务的旧宿主上生效。
 
 链头会话的 goal 如果进入 `blocked`（例如轮次耗尽），插件把它记成 external 阻塞并暂停链；在目标条里恢复或清除 goal 后，这条阻塞会自动解除。`pauseOnExternalBlocker=false` 时只记录阻塞、继续交接，让新会话拿到新的轮次预算；这只适用于插件自己建的 goal。你自己建的 goal 处于 `blocked` 时，交接后会留下一条阻塞，不会换成新 goal。
 
@@ -108,6 +108,7 @@
 - 链结构由插件记录，DSH 本身不维护顶层会话之间的关系。
 - 新会话要重新付一遍 system prompt 和工具 schema 的成本。
 - 未加载的会话没有实时上下文数字。
+- DSH 重启后链自己接着走：`lib/engine.js::resumeChain` 对每条链重新安排评审、最终运行、映射评审，`reviveSessions` / `reviveSession` 经 `sessionController.resolveAgent` 加载链头和没退役的工作会话，失败记 `session.revive-failed` 和带原因的阻塞（面板解除后再加载）；原生评审员不随重启复活，`engine-review.js::reopenLostReview` 重开评审。同一台电脑上多个 DSH 时一条链只由认领它的那个写（`lib/owner.js` 的认领、`assertChainHere` / `assertChainWritable`，其余 DSH 的操作被拒为 `chain_elsewhere`），认领者退出后 `adoptOrphanedChains` 每 15 秒巡检接手。
 - 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。索引文件损坏或丢失时，从 Host 的封印（`seals/`）重建活链索引，损坏的文件另存为 `index.json.corrupt-<时间戳>`。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。
@@ -115,9 +116,9 @@
 ## DSH 原生适配补充（对齐 Claude 版 0.2.128–0.2.132）
 
 - 写盘失败在面板、飞书和通知里显示为可清除的「写盘失败」待办（`writeFaults` / `dismissWriteFault`），审计、收尾缓存、费用、评审状态、失败输出文件写入失败都会登记。
-- 收尾复验先跑上一轮失败命令，再失败即停（`finishStopEarly`）；失败输出存 `.relay/<链>/verify-output/`；偶发失败单独重跑记 `verify.flaky` 并在验收卡片提示；跨轮只复用文件改动不涉及的命令（`carriedPasses`）；收尾前检查磁盘余量（`finishMinFreeGiB`）；工作树组验证可独立排队并行（`verifyLanePerWorktree`）。
+- 收尾复验先跑上一轮失败命令，再失败即停（`finishStopEarly`）；失败输出存 `.relay/<链>/verify-output/`；偶发失败单独重跑记 `verify.flaky` 并在验收卡片提示；跨轮只在设了 `verifyFull`、工作区自上次终验通过的提交起没有任何文件变化时，沿用上次终验的通过（`carriedPasses`；`remoteGate` 和 `noCode` 功能的命令不沿用，终验不取 checkpoint 缓存的通过）；收尾前检查磁盘余量（`finishMinFreeGiB`）；工作树组验证可独立排队并行（`verifyLanePerWorktree`）。
 - 集群组 worktree 清理：结束链、链头空闲、插件启动和每小时检查已合并组；占用的 worktree 不再派给链头，委派排队等待；`.worktreeinclude` 把被忽略文件复制进新组 worktree；`worktreeSymlinkDirectories` / `worktreeSparsePaths` 控制主检出目录链接（Windows junction）与稀疏检出，删除前安全解除链接。
-- 链头可用 `relay_control action=approve|deny` 回答本链工作会话的 DSH `approval/request`（`headApprovesWorkers`，默认关）；与人工的飞书卡片、DSH 原生审批界面同时等待，先回答者生效。
+- 链头可用 `relay_control action=approve|deny` 回答本链工作会话的 DSH `approval/request`（`headApprovesWorkers`，默认关）；与人工的飞书卡片、DSH 原生审批界面同时等待，先回答者生效，其余的卡被收回（`lib/head-approval.js::handleApprovalRequest`）；链头 15 分钟没答退出，都答不了时按「不可用」结束、不授权。宿主问过审批却被拒或不可用的调用记 `session.permission-denied`（`lib/engine.js::noteDenied`），会话同一回合里提的阻塞改成只能在会话里回话。
 - 费用/Token 上限到顶时除暂停与阻塞外，用 DSH 原生 `agent.cancel({ kind: 'hook' })` 取消该链活跃会话；DSH 没有 SDK 的 `maxBudgetUsd` 和 Claude 订阅额度窗口，这部分以 DSH 原生取消等价实现。
 - 面板新增验证命令编辑（根命令与每个功能）、清空远端门禁、工作会话「继续」按钮、命令提示、验收汇总（CI 漏检与已接受部分覆盖去向）；统计用 `scripts/relay-metrics.mjs` 从 Host 审计日志读取。
 
