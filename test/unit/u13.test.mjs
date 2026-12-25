@@ -214,7 +214,7 @@ test('4: a conflict between two branches is told with what can be done, and once
   clash('a/x.js', 'G1'); clash('a/x.js', 'G2')
   await w.engine.probeClusterConflicts(w.chainId)
   assert.equal(told().length, 1)
-  assert.match(told()[0], /- G1 with G2: a\/x\.js\n[\s\S]*git merge <the workspace branch>/)
+  assert.match(told()[0], /- G1 with G2: a\/x\.js\n[\s\S]*a worker cannot run `git merge` in its sandbox, so you settle/)
   clash('b/x.js', 'G1'); clash('b/x.js', 'G2')
   await w.engine.probeClusterConflicts(w.chainId)
   assert.match(told()[1], /- G1 with G2: b\/x\.js \(and 1 you were told of\)/)

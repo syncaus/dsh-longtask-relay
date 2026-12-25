@@ -93,6 +93,49 @@ test('2: a group merged while another is checked joins the round; one that fails
   w.engine.dispose()
 })
 
+test('review of 1.15.0 (H04): a worker that still owns a feature the merge broke finds the merged workspace on its branch', async () => {
+  const w = await launched({ features: [feature('F1', file('F1.js', check('one')))], groups: [['F1']] })
+  const { sessionId, worktree } = w.results()[0]
+  commit(w.cwd, 'other.js', 'the head\'s own work\n')
+  w.say('exit-one', '1 broken')
+  await w.merge('G1')
+  assert.ok(await w.over())
+  assert.equal(w.feature('F1').passes, false)
+  assert.equal(git(worktree.path, 'rev-parse', 'HEAD'), git(w.cwd, 'rev-parse', 'HEAD'))
+  const heard = [...w.sent.filter(item => item.to === sessionId), ...(w.engine.pendingNotices.get(sessionId) ?? []), ...(w.chain().untold ?? []).filter(item => item.to === sessionId)]
+  const text = heard.map(item => item.text).find(item => item.includes('<relay_merge_regressed>'))
+  assert.match(text ?? JSON.stringify([w.sent, w.chain().untold, w.warnings, w.chain().sessions]), /host brought your branch up to the merged workspace/)
+  assert.doesNotMatch(text, /git merge/, 'its sandbox refuses that')
+  w.engine.dispose()
+})
+
+test('review of 1.15.0 (H02): a head with everything passed waits for the check, and is looked at when it is over', async () => {
+  const w = await launched({ features: [feature('F1', file('F1.js', check('one')))], groups: [['F1']] })
+  const waits = () => w.engine.headWaitsFor(w.chain(), w.store)
+  w.store.update(w.chainId, (chain) => { chain.status = 'active' })
+  assert.equal(waits(), null)
+  w.hold('one')
+  await w.merge('G1')
+  assert.ok(await until(() => w.ran().includes('one')))
+  assert.equal(waits(), 'merge-check', 'its goal rounds would run out on saying that it waits')
+  const looked = []
+  const schedule = w.engine.scheduleEvaluate
+  w.engine.scheduleEvaluate = function (id, ...rest) { looked.push(id); return schedule.call(this, id, ...rest) }
+  // A failure over uncommitted work waits for the head: that is work of its own.
+  writeFileSync(join(w.cwd, 'open.js'), 'x\n')
+  w.say('exit-one', '1 broken')
+  w.free('one')
+  assert.ok(await until(() => w.shown()?.waiting === 'uncommitted'), JSON.stringify(w.shown()))
+  assert.equal(waits(), null)
+  w.say('exit-one', '0')
+  looked.length = 0
+  commit(w.cwd, 'open.js', 'x\n')
+  w.engine.resumeEvaluations()
+  assert.ok(await w.over(), JSON.stringify(w.chain().mergeCheck))
+  assert.ok(await until(() => looked.includes(w.headId)))
+  w.engine.dispose()
+})
+
 test('2: a plugin restart in the middle runs only what had not been judged, and what had failed is not lost', async () => {
   const w = await launched({ features: ['one', 'two', 'three'].map((name, at) => feature(`F${at + 1}`, file(`F${at + 1}.js`, check(name)))), groups: [['F1', 'F2', 'F3']] })
   w.hold('three')

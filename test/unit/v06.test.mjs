@@ -271,6 +271,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (line === 'acquire') say({ acquire: await locks.acquire(request) })
   if (line === 'release') say({ release: await locks.release(request) })
   if (line === 'status') say({ status: locks.status('chain-v06') })
+  if (line === 'wait') say({ wait: locks.waitOf(session)?.name ?? null })
   if (line.startsWith('race ')) {
     const [, at, name] = line.split(' ')
     while (Date.now() < Number(at)) {}
@@ -382,6 +383,24 @@ test('H15: a lease that runs out in one relayd passes the lock to the waiter of 
   assert.equal(a.status('chain-v06')[0].holder, 'session-b')
   assert.equal((await b.release(request('session-b'))).released, true)
   assert.deepEqual(a.status('chain-v06'), [])
+})
+
+test('claude-longtask-relay #127 9: a session whose DSH restarted while it stood in line does not count as waiting until it asks again, and gets its turn then', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'relay-v06-line-'))
+  const [path, owners] = [join(home, 'locks.json'), join(home, 'owners')]
+  const open = (session) => { const it = locker(path, owners, session); t.after(() => { try { it.child.kill() } catch { /* gone */ } }); return it }
+  const holder = open('session-a')
+  assert.equal((await holder.send('acquire')).held, true)
+  const before = open('session-b')
+  assert.equal((await before.send('acquire')).held, false)
+  assert.equal(await before.send('wait'), 'heavy')
+  before.child.kill()
+  await new Promise(resolve => before.child.once('close', resolve))
+  const after = open('session-b')
+  assert.equal(await after.send('wait'), null, 'its turn would pass by: it must not be left standing')
+  assert.deepEqual([(await after.send('acquire')).position, await after.send('wait')], [1, 'heavy'])
+  await holder.send('release')
+  assert.equal(await after.next('granted'), 'session-b')
 })
 
 test('H15: a relayd that reloads in the same process keeps the locks its live sessions hold, and tells their waiters', async (t) => {
