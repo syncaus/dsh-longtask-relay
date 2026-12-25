@@ -133,6 +133,9 @@ export function chainMetrics({ audit }) {
   const waits = {
     continueIdleMinutes: sumMinutes('session.continued', 'idleMs'),
     verifyQueueMinutes: sumMinutes('verify.waited', 'waitedMs'),
+    // GitHub #127 7: sessions in line for a lock, and how long the locks were held.
+    lockQueueMinutes: sumMinutes('lock.taken', 'waitedMs') + sumMinutes('lock.left', 'waitedMs'),
+    lockHeldMinutes: sumMinutes('lock.released', 'heldMs'),
     handoffFirstEdit: { count: firstEdits.length, medianSeconds: firstEdits.length === 0 ? null : Math.round(firstEdits[Math.floor(firstEdits.length / 2)] / 1000) },
   }
   return {
@@ -159,7 +162,9 @@ export function chainMetrics({ audit }) {
 export function loadChain(home, chain) {
   const auditDir = join(home, 'audit')
   if (!existsSync(auditDir)) throw new Error(`no audit directory at ${auditDir}`)
-  const matches = readdirSync(auditDir).filter(name => name.startsWith(`chain-${chain}`) && name.endsWith('.jsonl'))
+  // L18: a full chain id (chain-…) and a short one both name the chain.
+  const prefix = `chain-${String(chain).replace(/^chain-/, '')}`
+  const matches = readdirSync(auditDir).filter(name => name.startsWith(prefix) && name.endsWith('.jsonl'))
   if (matches.length !== 1) throw new Error(matches.length === 0 ? `no audit log for chain ${chain} in ${auditDir}` : `chain ${chain} is ambiguous: ${matches.join(', ')}`)
   const audit = readJsonl(join(auditDir, matches[0]))
   return { chainId: matches[0].slice(0, -'.jsonl'.length), audit }

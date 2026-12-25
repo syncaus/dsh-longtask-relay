@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
+import { waitingItems } from '../lib/inbox.js'
 import { DEFAULT_CONFIG } from '../lib/config.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -252,7 +253,8 @@ function boot(options = {}) {
           requests.push({ endpoint, args: payload?.args })
           if (options.failSessionViewOnce && endpoint === 'relay/sessionView' && !failedOnce) { failedOnce = true; return Promise.reject(new Error('transport down')) }
           if (endpoint === 'relay/sessionView') return Promise.resolve({ ok: true, value: options.planning === true ? planningChainView : activeChainView })
-          if (endpoint === 'relay/listChains') return Promise.resolve({ ok: true, value: env.chains })
+          // H18: the host answers its inbox beside the chains, as lib/remote.js listChains does (lib/inbox.js waitingItems).
+          if (endpoint === 'relay/listChains') return Promise.resolve({ ok: true, value: { ...env.chains, inbox: env.chains.inbox ?? waitingItems(env.chains.chains ?? [], { detail: chainId => ((env.chains.chains ?? []).find(item => item.chainId === chainId)?.status === 'planning' || options.planning === true ? planningDetail : env.detail ?? defaultDetail) }).map(item => ({ ...item, buttons: [] })) } })
           if (endpoint === 'relay/listDeleted') return Promise.resolve({ ok: true, value: env.deleted })
           if (endpoint === 'relay/chainDetail') {
             const chain = (env.chains.chains ?? []).find(item => item.chainId === payload?.args?.chainId)
@@ -296,6 +298,7 @@ function boot(options = {}) {
     uiWorkspace: { openSession: sessionId => { env.opened = sessionId } },
     remote: undefined,
     get: () => undefined,
+    effect: (fn) => { fn() },
     inject: (_deps, callback) => { callback(context) },
   }
   const sandbox = {
@@ -356,6 +359,63 @@ function boot(options = {}) {
   assert.ok(approveCall, 'approving commands must reach the Host')
   assert.deepEqual(Array.from(approveCall.args.commands), ['npm run check'])
   assert.equal(approveCall.args.chainId, 'chain-1')
+}
+
+/* ───────── review of 1.15.0 (M27, V03b): the approval card names the files each approval seals ───────── */
+{
+  const detail = {
+    chain: { chainId: 'chain-1', status: 'active', title: 'demo', objective: 'ship it', cwd: 'D:/demo', featuresTotal: 2, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1, currentSessionId: 'session-1', commandsPending: 2, waitingOn: ['commands'] },
+    features: [{ id: 'F001', title: 'first', passes: false, verify: 'node scripts/check.mjs', coverage: 'full', acceptance: ['works'] }, { id: 'F002', title: 'second', passes: false, verify: 'grep -q x y', coverage: 'full', acceptance: ['works'] }],
+    commands: [
+      { command: 'node scripts/check.mjs', features: ['F001'], approved: false, sealedFiles: ['scripts/check.mjs', 'scripts/other.mjs'] },
+      { command: 'grep -q x y', features: ['F002'], approved: false, sealedFiles: [] },
+    ],
+    sessions: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+    truthDir: 'D:/demo/.relay/chain-1',
+    handoff: null,
+  }
+  const app = boot({ detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  const tree = await app.react.settle(panel.component, {})
+  const text = collectText(tree)
+  assert.ok(text.includes('rpCommandsQuestion'), 'the inbox shows the commands card')
+  const sealed = text.filter(part => typeof part === 'string' && part.startsWith('commandSealed'))
+  assert.ok(sealed.some(part => part.includes('scripts/check.mjs') && part.includes('scripts/other.mjs')), `the card names the sealed files of each command (saw ${JSON.stringify(sealed)})`)
+  assert.ok(sealed.some(part => part.includes('commandSealedNone')), 'a command that seals nothing says so')
+}
+
+/* ───────── claude-longtask-relay #126, #127: the line of delegations, the check after a merge, a feature put off ───────── */
+{
+  const chain = {
+    chainId: 'chain-1', status: 'active', title: 'demo', objective: 'ship it', cwd: 'D:/demo', mode: 'cluster', featuresTotal: 4, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1, currentSessionId: 'session-1',
+    delegationQueue: [
+      { id: 'q1', position: 1, features: ['F002'], group: 'G1', batch: true, wait: { kind: 'worker', ids: [], group: 'G1' } },
+      { id: 'q2', position: 2, features: ['F003'], group: null, wait: { kind: 'dependencies', ids: ['F002'] } },
+    ],
+    mergeCheck: { groups: ['G2'], done: 1, total: 3, command: 'npm test', waiting: null },
+    holds: [{ id: 'F004', until: { group: 'G1' }, why: 'its table' }],
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+  }
+  const detail = {
+    chain, commands: [], sessions: chain.sessionsDetail, truthDir: 'D:/demo/.relay/chain-1', handoff: null,
+    features: ['F001', 'F002', 'F003', 'F004'].map(id => ({ id, title: id, passes: false, verify: 'npm test', coverage: 'full', acceptance: ['works'] })),
+  }
+  const app = boot({ detail, chains: { chains: [chain] } })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const text = collectText(tree).join(' ')
+  for (const key of ['queueTitle', 'queueWaitBatch', 'queueWaitDependencies', 'mergeCheckRunning']) assert.ok(text.includes(key), `the overview shows ${key}`)
+  assert.ok(text.includes('1/3'), 'how far the check is')
+  assert.equal(findButtons(tree, 'queueFirst').length, 1, 'only one not in front moves to the front')
+  findButtons(tree, 'queueFirst')[0].props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  const moved = app.requests.find(request => request.endpoint === 'relay/changeQueue')
+  assert.deepEqual([moved?.args.chainId, moved?.args.id], ['chain-1', 'q2'], JSON.stringify(moved))
+  findButtons(tree, 'rpFeatures')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(collectText(tree).join(' ').includes('holdGroup'), 'the feature put off says what it waits for')
 }
 
 /* ───────── new panel: feature progress grid, features tab, drawer ───────── */
@@ -909,6 +969,18 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(saves[2].args.config.notifyWebhook, '', 'clearing a credential sends an empty string')
   assert.equal(saves[2].args.config.notifyCommand, '(set)', 'other credentials stay set')
 
+  // A list (verifyPassEnv) is edited as text and saved as names.
+  const moreOf = key => nodesOf(formTree).filter(node => node.type === 'section').find(node => collectText(node).join('|').includes(key))
+  nodesOf(moreOf('cfg_group_gates_title')).find(node => node.type === 'button' && hasClass(node, 'rp-sg-more')).props.onClick()
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  fieldInput('verifyPassEnv').props.onChange({ target: { value: 'NPM_TOKEN, GH_TOKEN' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.equal(fieldInput('verifyPassEnv').props.value, 'NPM_TOKEN, GH_TOKEN')
+  findButtons(formTree, 'rpSaveApply')[0].props.onClick()
+  await flush(8)
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.deepEqual([...app.requests.filter(request => request.endpoint === 'relay/saveConfig').at(-1).args.config.verifyPassEnv], ['NPM_TOKEN', 'GH_TOKEN'])
+
   // Follow-up sessions require a prompt file; the rule is checked before saving.
   fieldInput('aftercareEnabled').props.onChange({ target: { checked: true } })
   formTree = await app.react.settle(formNode.type, formNode.props)
@@ -916,9 +988,10 @@ const openRecordsTab = async (app, panel) => {
   assert.ok(text.includes('cfgErrAftercarePrompt'), 'enabling follow-up sessions without a prompt file is explained inline')
   assert.ok(findButtons(formTree, 'rpSaveApply')[0].props.disabled === true, 'the missing prompt file blocks saving')
 
-  // Compatibility fields are listed read-only, not as editable controls.
-  assert.ok(text.includes('rpLegacyTitle') && text.includes('autoContinue') && text.includes('headMode'), 'advanced lists retained compatibility fields')
-  assert.equal(fieldInput('autoContinue'), undefined, 'compatibility fields are not editable here')
+  // X10: settings nothing reads any more are neither shown nor written back.
+  assert.ok(!text.includes('autoContinue') && !text.includes('headMode'), 'retired settings are not shown')
+
+  assert.ok(findButtons(formTree, 'rpFeishuTest').length === 1, 'the Feishu test card stays on the page')
 
   // The Plugins page card shares the same editor, labels and validation.
   const card = app.registrations.find(entry => entry.options.name === 'plugins.bundle.config')

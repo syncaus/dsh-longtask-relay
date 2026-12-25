@@ -72,7 +72,7 @@
 5. 投递交接说明：目标、链 id、交接序号、真理源绝对路径、当前进度、下一件事、热身步骤（读三份文件、跑验证）、以及「一次只做一个功能」的规则。有原生 goals 服务时，插件总会按链目标和当前进度给新会话建一个 goal，交给原生 goal-round-driver 继续（旧的 `seedGoalOnHandoff` 开关只被兼容接受，不再起作用）。
 6. 旧会话收到退役说明，其 goal 被暂停，不再参与判定。插件同时把旧会话写的 `HANDOFF.md` 全文追加到 `history.md`（带会话 id、交接原因、时间），所以更早的交接不会因为 `HANDOFF.md` 被覆盖而丢失；新会话用 `relay_recall` 按关键词检索这些历史，而不是全量读。
 
-与目标模式、计划模式的关系：收尾指令发出后和交接开始时，插件取消旧会话 goal 的自动续行，防止旧会话在收尾后继续被目标轮驱动。新会话继承你自己建的 goal，轮次只给剩余部分（`inheritGoal`），没有剩余轮次就不继承并记一条阻塞；本插件建的 goal 不继承，每次交接重新建；本插件建的 goal 在每次会话加载时各恢复一次续行（`rearmGoalOnReload`，不是每次空闲都恢复），链进入评审 / 待验收时暂停，你在面板确认完成时标为完成，面板暂停 / 恢复链时同步暂停 / 恢复它。旧会话处于计划模式时新会话也以计划模式启动（`inheritPlanMode`），而计划模式下不能 `relay_start`，批准后的计划写进 `PLAN.md`。自动续行只由原生 goal-round-driver 驱动；插件自有的续跑回退仅在没有 goals 服务的旧宿主上生效。
+与目标模式、计划模式的关系：收尾指令发出后和交接开始时，插件取消旧会话 goal 的自动续行，防止旧会话在收尾后继续被目标轮驱动。新会话继承你自己建的 goal，轮次只给剩余部分（`inheritGoal`），没有剩余轮次就不继承并记一条阻塞；本插件建的 goal 不继承，每次交接重新建；本插件建的 goal 在每次会话加载时各恢复一次续行（`rearmGoalOnReload`，不是每次空闲都恢复），链进入评审 / 待验收时暂停，你在面板确认完成时标为完成，面板暂停 / 恢复链时同步暂停 / 恢复它。旧会话处于计划模式时新会话也以计划模式启动（`inheritPlanMode`），而计划模式下不能 `relay_start`（单任务模式；集群模式的 `relay_start` 反而把主会话切进计划模式，计划批准前 `relay_propose` 被拒），批准后的计划写进 `PLAN.md`。自动续行只由原生 goal-round-driver 驱动；插件自有的续跑回退仅在没有 goals 服务的旧宿主上生效。
 
 链头会话的 goal 如果进入 `blocked`（例如轮次耗尽），插件把它记成 external 阻塞并暂停链；在目标条里恢复或清除 goal 后，这条阻塞会自动解除。`pauseOnExternalBlocker=false` 时只记录阻塞、继续交接，让新会话拿到新的轮次预算；这只适用于插件自己建的 goal。你自己建的 goal 处于 `blocked` 时，交接后会留下一条阻塞，不会换成新 goal。
 
@@ -87,7 +87,7 @@
 | 成功压缩 ≥ `hardCompactions`（默认 2） | 不等边界直接交接；若 HANDOFF 陈旧则先收尾 |
 | 已收尾，且 `ready=true` / 比例 ≥ `handoffRatio`（默认 0.70）/ 空闲超 `wrapupTimeoutMinutes` / 陈旧宽限到期 | 交接（陈旧时交接说明带警告） |
 | 链头有原生 goal 且仍有轮次（由 DSH goal-round-driver 驱动） | 新会话自动续跑下一个未委派功能；轮次耗尽由原生 goal 记 blocker，插件按原逻辑交接或等人处理 |
-| worker 上下文比例 ≥ `wrapupRatio` 或压缩达到 `hardCompactions` | 让它收尾并交还未完成的功能 |
+| worker 上下文比例 ≥ `wrapupRatio` 或压缩达到 `hardCompactions` | 让它收尾：当前功能只差验证和提交就做完再停（到 `handoffRatio` 为止），再用 `relay_checkpoint` 的 `returning` 报哪些没开始、哪些只差验证。这两类原样放回队列；做到一半的交回链头，链头收到 `<relay_worker_returned>` 拆分再派，拆出的部分排在同组后面几批之前 |
 
 判定只在会话**完全空闲**（没有排队的下一步输入）时进行，所以不会打断正在输入的人类。每次判定之间有 `cooldownMs` 冷却；被冷却挡掉的判定会补一次，收尾后还会挂一个 `wrapupTimeoutMinutes` 的到期重评，插件重载时会按持久化的 `wrapupAt` 重新挂上。
 
@@ -108,6 +108,7 @@
 - 链结构由插件记录，DSH 本身不维护顶层会话之间的关系。
 - 新会话要重新付一遍 system prompt 和工具 schema 的成本。
 - 未加载的会话没有实时上下文数字。
+- DSH 重启后链自己接着走：`lib/engine.js::resumeChain` 对每条链重新安排评审、最终运行、映射评审，`reviveSessions` / `reviveSession` 经 `sessionController.resolveAgent` 加载链头和没退役的工作会话，失败记 `session.revive-failed` 和带原因的阻塞（面板解除后再加载）；原生评审员不随重启复活，`engine-review.js::reopenLostReview` 重开评审。同一台电脑上多个 DSH 时一条链只由认领它的那个写（`lib/owner.js` 的认领、`assertChainHere` / `assertChainWritable`，其余 DSH 的操作被拒为 `chain_elsewhere`），认领者退出后 `adoptOrphanedChains` 每 15 秒巡检接手。
 - 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。索引文件损坏或丢失时，从 Host 的封印（`seals/`）重建活链索引，损坏的文件另存为 `index.json.corrupt-<时间戳>`。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。
@@ -115,9 +116,9 @@
 ## DSH 原生适配补充（对齐 Claude 版 0.2.128–0.2.132）
 
 - 写盘失败在面板、飞书和通知里显示为可清除的「写盘失败」待办（`writeFaults` / `dismissWriteFault`），审计、收尾缓存、费用、评审状态、失败输出文件写入失败都会登记。
-- 收尾复验先跑上一轮失败命令，再失败即停（`finishStopEarly`）；失败输出存 `.relay/<链>/verify-output/`；偶发失败单独重跑记 `verify.flaky` 并在验收卡片提示；跨轮只复用文件改动不涉及的命令（`carriedPasses`）；收尾前检查磁盘余量（`finishMinFreeGiB`）；工作树组验证可独立排队并行（`verifyLanePerWorktree`）。
+- 收尾复验先跑上一轮失败命令，再失败即停（`finishStopEarly`）；失败输出存 `.relay/<链>/verify-output/`；偶发失败单独重跑记 `verify.flaky` 并在验收卡片提示；跨轮只在设了 `verifyFull`、工作区自上次终验通过的提交起没有任何文件变化时，沿用上次终验的通过（`carriedPasses`；`remoteGate` 和 `noCode` 功能的命令不沿用，终验不取 checkpoint 缓存的通过）；收尾前检查磁盘余量（`finishMinFreeGiB`）；工作树组验证可独立排队并行（`verifyLanePerWorktree`）。
 - 集群组 worktree 清理：结束链、链头空闲、插件启动和每小时检查已合并组；占用的 worktree 不再派给链头，委派排队等待；`.worktreeinclude` 把被忽略文件复制进新组 worktree；`worktreeSymlinkDirectories` / `worktreeSparsePaths` 控制主检出目录链接（Windows junction）与稀疏检出，删除前安全解除链接。
-- 链头可用 `relay_control action=approve|deny` 回答本链工作会话的 DSH `approval/request`（`headApprovesWorkers`，默认关）；与人工的飞书卡片、DSH 原生审批界面同时等待，先回答者生效。
+- 链头可用 `relay_control action=approve|deny` 回答本链工作会话的 DSH `approval/request`（`headApprovesWorkers`，默认关）；与人工的飞书卡片、DSH 原生审批界面同时等待，先回答者生效，其余的卡被收回（`lib/head-approval.js::handleApprovalRequest`）；链头 15 分钟没答退出，都答不了时按「不可用」结束、不授权。宿主问过审批却被拒或不可用的调用记 `session.permission-denied`（`lib/engine.js::noteDenied`），会话同一回合里提的阻塞改成只能在会话里回话。
 - 费用/Token 上限到顶时除暂停与阻塞外，用 DSH 原生 `agent.cancel({ kind: 'hook' })` 取消该链活跃会话；DSH 没有 SDK 的 `maxBudgetUsd` 和 Claude 订阅额度窗口，这部分以 DSH 原生取消等价实现。
 - 面板新增验证命令编辑（根命令与每个功能）、清空远端门禁、工作会话「继续」按钮、命令提示、验收汇总（CI 漏检与已接受部分覆盖去向）；统计用 `scripts/relay-metrics.mjs` 从 Host 审计日志读取。
 
@@ -161,5 +162,16 @@
 - 功能评审的 `setup`：`relay_review` 工具 schema 增加 `setup: { data: 'real'|'seeded', peer: 'real'|'mocked', note }`；`lib/engine-review.js::submitFeatureReview` 对 `setupAsked` 的新评审员校验必答、替身必须写 `note`、旅程本身不得靠替身；`feature-review.passed` 审计带 `setup`。`renderReviewPrompt` 把只有替身证明且没有旅程经过的功能交给最终评审核对，最终评审还跨功能核对写入方与读取方；`renderFeatureReviewPrompt` 把旅程经过功能中只靠替身证明的项列给旅程评审。`featureReviewLanes` 仍是 DSH 自己的并行实现；一组功能最后一次功能评审结束时调用 `mergeForDependents`。
 - DSH 原生评审员不经过 SDK 回合，而是 `turn/end` + `subagent.startActivation`：`index.js` 把 `turn/end` 交给 `lib/engine-review.js::reviewerTurnEnded`，正常回合结束但未交结论时走 `lookAfterReviewer` 催一次（记 `review.nudged`、`verdictAskedAt`），第二次或成本上限已用完时 `failSplitReview` 暂停为 `review-failed`；中止/出错/释放仍走原有 `reviewerStopped`。`lib/engine.js::evaluate` 对 `role === 'reviewer'` 的空闲会话也调用 `lookAfterReviewer`，重启后重新安排打开的评审员。
 - 交接后的费用记账（#122）：DSH 没有 Claude SDK 的 `maxBudgetUsd` 查询参数，`lib/engine.js::openingHeads` 记录提示已发出但尚未写进链记录的交接新链头，`membershipForSession` 据此把首轮用量和费用上限归属到链；登记完成或失败后清掉 `openingHeads`。
-- 收尾与 worktree（#124）：`finishVerified` 拒绝 `commands_changed`/`relayd_stopping`，整体验证已豁免时不再误判被重写的文件，未提交时通过的缓存提交后归到新提交；子模块内容计入 `lib/verify.js` 的 `contentMap`/`codeFingerprint`/`scopedFingerprint`/`filesChangedSince`/`workspacePaths`，`touchesPrefixes` 识别指向子模块内文件的 `files`；`lib/worktree.js::trackedChanges` 在按功能范围检查时计入未 `git add` 的新文件（验证产物不算），`cleanupGroupWorktree` 通过 `bringSubmoduleCommits` 把远端没有的子模块提交搬到工作区 `refs/relay/`。`lib/engine-cluster.js::mergeGroup` 在验证队列里合并并复查状态，`reopenMergedGroup` 处理合并后被重开的功能，`mergeForDependents` 在依赖都通过且功能评审结束后提前合并，清理时保留仍有原会话负责未通过功能的 worktree。
-- 面板、飞书与指标：`lib/inbox.js::waitingItems`、`client.js` 的 `rpBuildItems`/`rpChainStatus`/`rpAcceptCard`/`rp-review` 卡片按「评审结束」「到轮数上限未评审」「没有独立评审」区分验收说明；`modelsOwn` 把规划中链的链头阻塞放进待办；阻塞动作带 `blockerSeen`（`lib/remote.js::assertSeen`、`lib/engine.js::sayToSession`），看过后变了的阻塞拒绝执行；暂停评审中的链按钮为「取消评审并暂停」；链被手动/上限暂停时验收页说明不能直接结束。`scripts/relay-metrics.mjs::humanWaits` 按实际抵达验收的时间计等人，同一链的链头阻塞跨交接合并，`chainMetrics` 跳过 `reused` 的验证结果。`lib/notify.js::createNotifier` 超时时在 Windows 结束进程树。`relayd/server`、`sdk-host` 等 Claude 专用进程修复没有 DSH 对应物，不移植。
+- 收尾与 worktree（#124）：`finishVerified` 拒绝 `commands_changed`/`host_stopping`，整体验证已豁免时不再误判被重写的文件，未提交时通过的缓存提交后归到新提交；子模块内容计入 `lib/verify.js` 的 `contentMap`/`codeFingerprint`/`scopedFingerprint`/`filesChangedSince`/`workspacePaths`，`touchesPrefixes` 识别指向子模块内文件的 `files`；`lib/worktree.js::trackedChanges` 在按功能范围检查时计入未 `git add` 的新文件（验证产物不算），`cleanupGroupWorktree` 通过 `bringSubmoduleCommits` 把远端没有的子模块提交搬到工作区 `refs/relay/`。`lib/engine-cluster.js::mergeGroup` 在验证队列里合并并复查状态，`reopenMergedGroup` 处理合并后被重开的功能，`mergeForDependents` 在依赖都通过且功能评审结束后提前合并，清理时保留仍有原会话负责未通过功能的 worktree。
+- 面板、飞书与指标：`lib/inbox.js::waitingItems`、`client.js` 的 `rpBuildItems`/`rpChainStatus`/`rpAcceptCard`/`rp-review` 卡片按「评审结束」「到轮数上限未评审」「没有独立评审」区分验收说明；`modelsOwn` 把规划中链的链头阻塞放进待办；阻塞动作带 `blockerSeen`（`lib/remote.js::assertSeen`、`lib/engine.js::sayToSession`），看过后变了的阻塞拒绝执行；暂停评审中的链按钮为「取消评审并暂停」；链被手动/上限暂停时验收页说明不能直接结束。`scripts/relay-metrics.mjs::humanWaits` 按实际抵达验收的时间计等人，同一链的链头阻塞跨交接合并，`chainMetrics` 跳过 `reused` 的验证结果。`lib/notify.js::createNotifier` 超时时在 Windows 结束进程树。Claude 版常驻服务进程与 `sdk-host` 等专用进程的修复没有 DSH 对应物，不移植。
+
+## 测试
+
+- `npm test`：`test/run-smoke.mjs` 把 `test/smoke.mjs` 按 `RELAY_SMOKE_SHARD=k/n` 分片并行跑（片数 `RELAY_SMOKE_SHARDS`，默认 4），核对各片声明数一致、执行数加起来等于声明数，任一片失败或中途退出就非 0；之后跑 `test/client-boot.mjs`、`test/hooks-render.mjs`。
+- `npm run test:unit`（即 `node --test "test/unit/*.test.mjs"`）：`test/host.mjs` 是照 DSH 0.3.0-rc.4 源码约束写的假宿主（事件回调里同步投递或改 goal 抛重入错误、消息缺 `source.kind` 抛错、`restrictable` 是 `Set`、计划模式只在预设里、只给宿主真有的方法），方法白名单在 `test/host-surface.mjs`，设了 `DSH_LIVE_HOST` 时对照宿主源码核对。标 `todo` 的用例是 1.15.0 的已知问题，修好对应功能时去掉 `todo`。
+- 真宿主场景（`test/live`）：真的 DSH、真的插件、宿主进程里的假模型服务，不花钱，不碰 `~/.dsh`。
+  - 装宿主：`node test/live/install.mjs [目录]`，目录默认 `DSH_LIVE_HOST`，再默认 `test/live/.host`（不进 git）。装 `@deepseek-ai/dsh@0.3.0-rc.4`，本机 Node 不满足宿主的 engines 时下载对应版本放进 `<目录>/node`。
+  - 跑场景：`DSH_LIVE_HOST=<目录> node test/live/run.mjs <场景…>`，或 `--all`、`--list`。全部断言成立退出 0；有不成立的退出 1，打印 `live.log` 和宿主日志尾部，保留运行目录并打印路径；没装宿主退出 75 并说明原因。`LIVE_PLUGIN=<目录>` 换成别的插件源码（比如旧版本）跑同一场景，`LIVE_KEEP=1` 通过时也保留运行目录，`DSH_LIVE_NODE` 指定别的 Node。
+  - 每个场景一个临时目录，里面是独立的 `DSH_HOME` 和一个 git 工作区；宿主进程留下的子进程在结束时清掉。
+  - 写场景：`test/live/scenarios/<名字>.mjs` 导出 `default(kit)` 或 `phases: [...]`（每一段是同一个 `DSH_HOME` 上新起的宿主进程，即重启），可选 `hosts`（同时开几个宿主）、`config`（插件配置）、`timeout`（每段秒数）、`sources`（覆盖的审查编号）。`kit` 见 `test/live/driver/index.js`：`model.play` 给假模型排答案（含 `{ error }` 报错、`{ maxTokens: true }` 到输出上限），`requestsOf(sessionId)` 数每个会话的请求，`panel(method, …)` 调面板用的 `relay` 远程服务，`check`/`equal` 记断言，`save`/`load` 跨重启带数据，`signal`/`waitSignal` 让两个宿主互相等。共用的开链、按链记录扮演各角色的假模型在 `test/live/lib.mjs`。
+- CI：`.github/workflows/test.yml` 在 Windows 上装宿主后跑 `npm test`、全部单元测试和全部场景，另有一个 job 用 actionlint 检查工作流。
