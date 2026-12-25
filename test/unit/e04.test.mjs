@@ -236,9 +236,9 @@ test('H07: a worker\'s model error: its goal goes on after the backoff; a creden
   assert.equal(goalOf(world, worker).phase, 'paused', 'its goal stops with its blocker')
   assert.ok(todos(world).some(item => item.kind === 'blocker' && item.text.includes('AUTH')), 'the panel and Feishu list it')
   world.engine.clearBlocker({ chainId: world.chainId })
+  assert.equal(goalOf(world, worker).phase, 'active', 'cleared, its goal is on again at once, not at the next look')
   await settle(3)
   await look(world, worker)
-  assert.equal(goalOf(world, worker).phase, 'active')
   assert.equal(goalOf(world, worker).activation, 'armed', 'cleared, the worker goes on')
 })
 
