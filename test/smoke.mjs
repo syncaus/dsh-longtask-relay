@@ -3984,6 +3984,8 @@ check('cluster prompts: planning, launched notice and the delegation subagent ru
   }
   // 3700: the code-map step, weak-acceptance rules and the DSH plan-review wording add to the list schema.
   // 4050: #120 4.1 added the size of a feature (9+ acceptance items split, keepWhole) to the schema.
+  // 5200 (was 4900; rulings R122, R128): R03's line on fixing features.json after a refused freeze, M28's shell line and
+  // H07's added line are each needed guidance and together pass 4900; P24 already cut step 3 to one line.
   assert.ok(planning.length < 5200, `planning prompt is ${planning.length} chars`)
   // M28: a chain started on Windows plans under the host's PowerShell, whose shell line is the longest.
   const pwshPlanning = renderClusterPlanningPrompt({ truthDir, objective: 'build it', maxSessions: 3, verifyShell: 'pwsh' })
