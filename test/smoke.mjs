@@ -265,6 +265,8 @@ function fakeWorld({ goalService = true, ...overrides } = {}, engineOptions = {}
     wrapupRatio: 0.5,
     handoffRatio: 0.6,
     compactedRatioFloor: 0.4,
+    // The workspace sits on the temporary disk: the finish's free-space floor would judge this machine, not the plugin.
+    finishMinFreeGiB: 0,
     ...overrides,
   })
   const workspaceDir = mkdtempSync(join(tmpdir(), 'relay-engine-'))
