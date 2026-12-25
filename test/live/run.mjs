@@ -91,6 +91,9 @@ function setup(run, config, { workspaceAsDefault = false } = {}) {
   const documents = join(run, 'documents')
   mkdirSync(documents, { recursive: true })
   const rows = [`- id: workspace-controller\n  name: '@deepseek-ai/dsh-api-workspace-controller'\n  config: ${JSON.stringify({ documentsDirectory: documents })}\n`]
+  // The run directory sits on the temporary disk: the finish's free-space floor would judge this machine, not the plugin
+  // (as in test/smoke.mjs). A scenario that sets finishMinFreeGiB keeps its own.
+  config = { finishMinFreeGiB: 0, ...config }
   if (Object.keys(config).length > 0) rows.unshift(`- id: longtask-relay\n  name: 'dsh-longtask-relay'\n  config: ${JSON.stringify(config)}\n`)
   writeFileSync(join(profile, 'cordis.patch.yml'), rows.join(''))
   const ws = join(run, 'ws')

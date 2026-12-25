@@ -29,6 +29,9 @@ export default async (kit) => {
   git('add', 'slow.js')
   git('commit', '-q', '-m', 'slow verify, quick for now')
   const { agent, chainId, dir } = await frozenChain(kit, [feature('F001', { verify: 'node slow.js' })], { tag: 'STOP-VERIFY' })
+  // The freeze tries each approved command once in the background: that trial must end on the quick slow.js, or it is the
+  // run that starts the slow one below, and the stop of the checkpoint has nothing to kill.
+  check(await waitFor(() => auditLines(kit, chainId, 400).some(line => line.startsWith('verify.baseline') && line.includes('node slow.js')), 'the freeze\'s trial run of node slow.js', 30000), 'the freeze\'s trial run ended before the command turns slow')
   // Slow from here on: 40 s, with a child process of its own that waits as long.
   writeFileSync(join(kit.ws, 'slow.js'), [
     "const { spawn } = require('child_process')",
