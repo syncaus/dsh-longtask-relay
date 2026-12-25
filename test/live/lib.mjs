@@ -112,6 +112,8 @@ export async function launchCluster(kit, { features, groups, answer, before }) {
     return answer('head', body) ?? { text: 'waiting for the workers' }
   }
   await before?.(started.chainId)
+  // The person approved the plan: plan mode ends (G3 R02a reads it per session), so relay_propose is taken.
+  kit.ctx.get('agentPresets')?.serviceFor?.(started.agent, 'planMode')?.set(started.agent, false)
   model.play(started.isHead, [{ tool: 'relay_propose', input: { groups, workerMcp: 'relay' } }, { text: 'proposed' }])
   await kit.say(started.agent.id, 'the plan is fine, propose the groups')
   await waitFor(() => chainOf(kit, started.chainId)?.status === 'active' && chainOf(kit, started.chainId)?.launchPlan?.results?.length === groups.length, 'the automatic launch', 40000)

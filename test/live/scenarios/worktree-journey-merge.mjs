@@ -23,6 +23,7 @@ export default async (kit) => {
   let headRounds = 0
   let toldMerged = null
   let journeyAsked = false
+  let ownAsked = false
   let finishAsked = false
   const answer = (role, body) => {
     if (role === 'worker') {
@@ -47,6 +48,11 @@ export default async (kit) => {
         journeyAsked = true
         return { tool: 'relay_checkpoint', input: { features: [{ id: 'J001', passes: true, evidence: 'walked F001 then F002 in the workspace', coverage: 'full' }] } }
       }
+      // The head's own feature, worked on all along (so it is busy under its goal, not a head that only waits: H02).
+      if (journeyAsked && !ownAsked && chain?.status === 'active') {
+        ownAsked = true
+        return { tool: 'relay_checkpoint', input: { features: [{ id: 'H001', passes: true, evidence: 'node check.js exits 0', coverage: 'full' }] } }
+      }
       if (chain?.status === 'active' && doc?.features.every(item => item.passes === true) && !finishAsked) {
         finishAsked = true
         return { tool: 'relay_finish', input: { evidence: 'every feature passes; the journey walks both groups in the workspace' } }
@@ -57,7 +63,7 @@ export default async (kit) => {
     return undefined
   }
   const started = await launchCluster(kit, {
-    features: [...IDS.map(id => feature(id)), feature('J001', { title: 'a new user walks F001 then F002', journey: 'a new user', dependsOn: IDS, files: ['src/J001.js'], verify: JOURNEY_VERIFY })],
+    features: [...IDS.map(id => feature(id)), feature('H001'), feature('J001', { title: 'a new user walks F001 then F002', journey: 'a new user', dependsOn: IDS, files: ['src/J001.js'], verify: JOURNEY_VERIFY })],
     groups: IDS.map((id, at) => ({ title: `group ${at + 1}`, features: [id], isolation: 'worktree', reason: 'own file' })),
     answer,
     before: async (id) => {
