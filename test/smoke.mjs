@@ -156,7 +156,8 @@ check('truth keys are absolute paths under the chain directory', () => {
   const text = prompt.replaceAll(store.paths(chainId).dir, '<truth>').replaceAll(workspace, '<workspace>')
   // 2100: the panel-wait rule (PANEL_ACTION_RULE) keeps its full sentence here so a head does not hold a question popup.
   // +130 (H07, E04b): the line telling the head not to mark its goal complete, which stops the chain's goal rounds.
-  assert.ok(text.length < 2230, `handoff prompt is ${text.length} chars without its paths`)
+  // +30 (M28): the line naming the shell the verify commands run in, beside the goal line above (merge of G2 and main).
+  assert.ok(text.length < 2260, `handoff prompt is ${text.length} chars without its paths`)
 })
 
 check('wrapup prompt names the progress and forbids new features', () => {
@@ -11146,7 +11147,7 @@ await checkAsync('GitHub #117: cleanupGroupWorktree unlinks session-made links p
     writeFileSync(join(outside, 'precious.txt'), 'keep me\n')
     const tree = await createGroupWorktree({ cwd: repo, chainId: 'chain-117test', groupId: 'G1', worktreeRoot: wtRoot })
     symlinkSync(outside, join(tree.path, 'linked-out'), process.platform === 'win32' ? 'junction' : 'dir')
-    const walked = unlinkOutsideLinks(tree.path)
+    const walked = await unlinkOutsideLinks(tree.path)
     assert.equal(walked.clear, true)
     assert.equal(walked.links.includes('linked-out'), true)
     assert.equal(existsSync(join(tree.path, 'linked-out')), false)
