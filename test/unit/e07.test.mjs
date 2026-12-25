@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { chainWorld, feature, settle } from './relay-world.mjs'
 import { loadClient } from './client-kit.mjs'
+import { createRelayToolRegistry } from '../../lib/tools.js'
 
 const BIG = Array.from({ length: 600 }, (_, at) => `line ${String(at + 1).padStart(3, '0')} ${'x'.repeat(36)}`).join('\n')
 
@@ -228,6 +229,25 @@ test('N09: a session event whose model did not change is not located on disk aga
   await settle(5)
   assert.ok(first <= 1, `the first event of the session may locate it (${first})`)
   assert.equal(fromNoteModel, first, 'the same model on later events is answered from memory')
+})
+
+test('N09: the relay tool set of a session is read from its chain once per chain write, not on every lookup', async (t) => {
+  const world = await chainWorld({ idle: false })
+  t.after(() => world.host.dispose())
+  const engine = world.engine
+  const registry = createRelayToolRegistry(engine)
+  for (const name of ['relay_checkpoint', 'relay_review', 'relay_status']) registry.register({ name, parameters: { type: 'object' }, execute: () => ({ ok: true }) })
+  const locate = engine.locate.bind(engine)
+  let located = 0
+  engine.locate = (session) => { located += 1; return locate(session) }
+  const scope = { session: world.drive.agent.session }
+  for (let at = 0; at < 5; at += 1) registry.getAll(scope)
+  assert.deepEqual(registry.getAll(scope).map(tool => tool.name), ['relay_checkpoint', 'relay_status'])
+  assert.equal(located, 1, 'repeated lookups are answered from memory')
+  const { chain, store } = locate(scope.session)
+  store.update(chain.chainId, (record) => { record.sessions.find(entry => entry.sessionId === scope.session.id).role = 'reviewer' })
+  assert.deepEqual(registry.getAll(scope).map(tool => tool.name), ['relay_review', 'relay_status'], 'a chain write is seen at once')
+  assert.equal(located, 2)
 })
 
 test('N09: a step boundary of the head does not sync the workers\' goals; the head going idle does', async (t) => {
