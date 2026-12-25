@@ -17,7 +17,7 @@ import { waitingItems } from '../../../lib/inbox.js'
 
 export const config = {}
 export const timeout = 420
-export const sources = ['J02']
+export const sources = []
 
 const GROUP_IDS = ['F001', 'F002']
 const IDS = [...GROUP_IDS, 'H001']
