@@ -3,6 +3,8 @@
 // whose session commits while the plugin looks is not taken for merged.
 import { git, gitWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { existsSync, mkdirSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -10,7 +12,7 @@ import { chainWorld, settle, texts } from './relay-world.mjs'
 import { loadClient } from './client-kit.mjs'
 
 const { gitCounts } = await import(new URL('../../lib/git.js', import.meta.url).href)
-const { unlinkOutsideLinks } = await import(new URL('../../lib/worktree.js', import.meta.url).href)
+const { cleanupGroupWorktree, createGroupWorktree, removeFolder, unlinkOutsideLinks } = await import(new URL('../../lib/worktree.js', import.meta.url).href)
 
 const GROUP = { title: 'group one', features: ['F1'], isolation: 'worktree', reason: 'own files' }
 
@@ -367,4 +369,38 @@ test('X09: a group waiting for a session place or a commit says so in the panel\
   const verify = card({ id: 'G1', launched: false, waiting: true, waitsFor: [], waitsForClean: true, duringVerify: true, files: ['src/a.js'], reason: 'waits for a verify run of the plugin to finish, which changed src/a.js' })
   assert.match(verify, /验证命令跑完/)
   assert.match(card({ id: 'G1', launched: false, waiting: true, waitsFor: ['F0'], reason: 'waits for F0 to pass' }), /等 F0/)
+})
+
+test('Y04: a merged worktree whose folder a process still holds counts as removed, its folder left to delete later', { skip: process.platform !== 'win32' && 'only Windows keeps a folder a process stands in' }, async () => {
+  const cwd = tmp('relay-c02-held-')
+  git(cwd, 'init', '-q', '-b', 'main')
+  write(cwd, 'src/a.js', '1\n')
+  git(cwd, 'add', '-A')
+  git(cwd, 'commit', '-q', '-m', 'init')
+  const tree = await createGroupWorktree({ cwd, chainId: 'chain-y04', groupId: 'G1', ignore: join(cwd, '.relay') })
+  const holder = spawn(process.execPath, ['-e', 'console.log(1); setInterval(() => {}, 1000)'], { cwd: tree.path, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+  await once(holder.stdout, 'data')
+  try {
+    const cleaned = await cleanupGroupWorktree({ cwd, path: tree.path, branch: tree.branch })
+    assert.equal(cleaned.leftover, tree.path, 'the held folder is what is left to delete')
+    assert.equal(existsSync(join(tree.path, 'src')), false, 'git emptied it')
+    assert.equal(git(cwd, 'branch', '--list', tree.branch), '', 'the merged branch is gone at once')
+  } finally {
+    holder.kill()
+    await once(holder, 'exit')
+  }
+  assert.equal(await removeFolder(tree.path), true, 'and once the process is gone the folder goes')
+})
+
+test('Y04: a worktree git refuses to remove (locked) is kept whole', async () => {
+  const cwd = tmp('relay-c02-locked-')
+  git(cwd, 'init', '-q', '-b', 'main')
+  write(cwd, 'src/a.js', '1\n')
+  git(cwd, 'add', '-A')
+  git(cwd, 'commit', '-q', '-m', 'init')
+  const tree = await createGroupWorktree({ cwd, chainId: 'chain-y04b', groupId: 'G1', ignore: join(cwd, '.relay') })
+  git(cwd, 'worktree', 'lock', tree.path)
+  await assert.rejects(cleanupGroupWorktree({ cwd, path: tree.path, branch: tree.branch, rename: () => { throw new Error('held') } }), /git worktree remove failed/)
+  assert.equal(existsSync(join(tree.path, 'src/a.js')), true)
+  git(cwd, 'worktree', 'unlock', tree.path)
 })

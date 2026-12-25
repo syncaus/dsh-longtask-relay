@@ -377,3 +377,28 @@ test('P64 设置页先用缓存画表单、取回配置前用户改过的值不�
   assert.equal(nodesOf(tree).find(node => node.props?.id === 'rp-set-field-wrapupRatio')?.props.value, 0.65, 'a value not edited takes what came back')
   assert.equal(buttons(tree, '保存')[0]?.props.disabled, false, 'still savable')
 })
+
+test('Y01 验收弹窗和功能详情写明哪些功能沿用上次结果、没有真跑', async () => {
+  const run = extra => ({ command: 'npm test', exitCode: 0, durationMs: 1200, at: '2026-12-24T00:00:00.000Z', head: 'a'.repeat(40), ...extra })
+  const a = chain('a', { status: 'awaiting_acceptance', featuresDone: 2, review: { round: 1, outcome: 'passed', submittedAt: '2026-12-24T00:00:00.000Z' } })
+  const features = [
+    { id: 'F1', title: 'one', passes: true, coverage: 'full', verify: 'npm test', acceptance: ['works'], verification: run({ reusedFrom: 'b'.repeat(40) }) },
+    { id: 'F2', title: 'two', passes: true, coverage: 'full', verify: 'npm test', acceptance: ['works'], verification: run({}) },
+  ]
+  const app = await bootPage({ chains: [a], details: { a: detailOf(a, { features }) } })
+  const page = await openChainPage(app, 'a')
+  const open = buttons(page, '确认完成').find(node => textOf(node).trim() === '确认完成')
+  assert.ok(open, 'the chain page has an accept button')
+  open.props.onClick()
+  const modal = textOf(await app.tree())
+  assert.match(modal, /其中 1 个功能的代码没有变化，沿用上次通过的结果，这次没有真跑：F1/)
+  buttons(await app.tree(), '取消')[0].props.onClick()
+  const detailText = async (id) => {
+    byClass(await openTab(app, '功能'), 'rp-frow').find(node => textOf(node).includes(id)).props.onClick()
+    const text = byClass(await app.tree(), 'rp-drawer').map(textOf).join(' ')
+    byClass(await app.tree(), 'rp-drawer-close')[0].props.onClick()
+    return text
+  }
+  assert.match(await detailText('F1'), /沿用上次通过的结果，这次没有真跑/)
+  assert.doesNotMatch(await detailText('F2'), /沿用/)
+})

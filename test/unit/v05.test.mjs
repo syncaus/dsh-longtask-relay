@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createGroupWorktree, mergeGroupBranch, trackedChanges } from '../../lib/worktree.js'
+import { createGroupWorktree, diffSince, mergeGroupBranch, trackedChanges } from '../../lib/worktree.js'
 import { deliverCandidate } from '../../lib/delivery.js'
 import { codeFingerprint, contentMap, scopedFingerprint, scopedFingerprintAsync } from '../../lib/verify.js'
 
@@ -115,4 +115,54 @@ test('M29: every git the plugin starts goes through lib/git.js', () => {
   const guard = readFileSync(new URL('lib/git.js', root), 'utf8')
   assert.match(guard, /core\.hooksPath=\/dev\/null/)
   assert.match(guard, /core\.fsmonitor=false/)
+})
+
+test('Y06: relay_diff runs no external diff and no textconv the repository names', async () => {
+  const marker = join(tmp('relay-marker-'), 'ran.txt')
+  const cwd = tmp('relay-diff-')
+  git(cwd, 'init', '-q', '-b', 'main')
+  git(cwd, 'config', 'core.autocrlf', 'false')
+  write(cwd, '.gitattributes', '*.txt diff=probe\n')
+  write(cwd, 'a.js', 'one\n')
+  write(cwd, 'b.txt', 'one\n')
+  git(cwd, 'add', '-A')
+  git(cwd, 'commit', '-q', '-m', 'init')
+  const base = git(cwd, 'rev-parse', 'HEAD').trim()
+  write(cwd, 'a.js', 'two\n')
+  write(cwd, 'b.txt', 'two\n')
+  git(cwd, 'config', 'diff.probe.textconv', `sh "${tool(marker, 'textconv')}"`)
+  git(cwd, 'diff', base, '--', 'b.txt')
+  git(cwd, 'config', 'diff.external', `sh "${tool(marker, 'external')}"`)
+  git(cwd, 'diff', base, '--', 'a.js')
+  assert.deepEqual([...new Set(ran(marker))].sort(), ['external', 'textconv'], 'the recipe holds: a plain git diff runs both')
+  rmSync(marker, { force: true })
+  assert.match((await diffSince({ cwd, base, path: 'a.js' })).text, /^\+two$/m)
+  assert.match((await diffSince({ cwd, base, path: 'b.txt' })).text, /^\+two$/m)
+  assert.match((await diffSince({ cwd, base })).text, /a\.js/)
+  assert.deepEqual(ran(marker), [])
+})
+
+test('Y07: the delivery candidate carries changes and deletions of tracked build output; new build output and secrets stay out', async () => {
+  const cwd = tmp('relay-candidate-')
+  git(cwd, 'init', '-q', '-b', 'main')
+  git(cwd, 'config', 'core.autocrlf', 'false')
+  git(cwd, 'config', 'user.name', 't')
+  git(cwd, 'config', 'user.email', 't@t')
+  write(cwd, 'src/a.js', '1\n')
+  write(cwd, 'dist/app.js', 'built 1\n')
+  write(cwd, 'coverage/old.txt', 'old\n')
+  git(cwd, 'add', '-A')
+  git(cwd, 'commit', '-q', '-m', 'init')
+  const tree = await createGroupWorktree({ cwd, chainId: 'chain-y07', groupId: 'G1', ignore: join(cwd, '.relay') })
+  write(tree.path, 'src/a.js', '2\n')
+  write(tree.path, 'dist/app.js', 'built 2\n')
+  rmSync(join(tree.path, 'coverage/old.txt'))
+  write(tree.path, 'dist/new.js', 'fresh\n')
+  write(tree.path, '.env', 'SECRET=1\n')
+  const args = { chainId: 'chain-y07', groupId: 'G1', cwd, tree, files: ['src', 'dist', 'coverage'], checkIdle: () => {} }
+  const preview = await deliverCandidate(args)
+  assert.deepEqual(preview.files, ['coverage/old.txt', 'dist/app.js', 'src/a.js'])
+  const done = await deliverCandidate({ ...args, expected: preview.digest })
+  assert.equal(git(tree.path, 'show', `${done.commit}:dist/app.js`), 'built 2\n')
+  assert.equal(git(tree.path, 'ls-tree', '--name-only', done.commit, 'coverage/'), '')
 })

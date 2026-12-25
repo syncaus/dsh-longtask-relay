@@ -230,3 +230,18 @@ test('H03 (P9): a group re-verified after its merge on a cached pass: the finish
   assert.ok(world.ran.includes(f1), `F1 ran for real after its checkpoint pass: ${JSON.stringify(world.ran)}`)
   noFakeRuns(world)
 })
+
+test('Y01: a pass the final run carried over is marked so on the feature the acceptance page reads', async () => {
+  const f1 = checkFile('src/f1/a.js')
+  const two = flagged('two')
+  const world = gitWorld({ files: { 'src/f1/a.js': 'one\n' }, document: { features: [{ id: 'F1', title: 'one', verify: f1, files: ['src/f1'] }, { id: 'F2', title: 'two', verify: two.command, files: ['src/f2'] }] } })
+  world.approveAll()
+  await pass(world, 'F1', 'F2')
+  await refusedOnce(world, two.flag)
+  const finished = await finish(world)
+  assert.equal(finished.ok, true, JSON.stringify(finished))
+  assert.ok(!world.ran.includes(f1), 'F1 was carried over')
+  const shown = id => world.engine.detail(world.chainId).features.find(feature => feature.id === id).verification
+  assert.equal(shown('F1').reused, true, 'F1 says it did not run this time')
+  assert.equal(shown('F2').reused, undefined, 'F2 really ran')
+})

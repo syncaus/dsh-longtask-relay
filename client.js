@@ -1873,6 +1873,10 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRunAfterApproval": "批准后，会话下一次标记通过时插件会执行这条命令。",
           "rpRunAfterPass": "会话实现后标记通过时，插件会在宿主中执行验证命令。",
           "rpNoRunRecord": "已通过，但没有插件运行记录（旧规则或宿主未提供）。",
+          "rpRunReusedShort": "沿用结果",
+          "rpRunReused": "代码没有变化，沿用上次通过的结果，这次没有真跑。",
+          "rpRunPartsReused": "这条命令有 {n} 段在同一轮验证里已经跑过，没有重复跑。",
+          "rpAcceptModalReused": "其中 {n} 个功能的代码没有变化，沿用上次通过的结果，这次没有真跑：{ids}",
           "rpAcceptanceItems": "验收条目",
           "rpNoAcceptanceItems": "这条功能没有登记验收条目。",
           "rpCoverageScope": "覆盖率与验证范围",
@@ -2528,6 +2532,10 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpRunAfterApproval": "The plugin runs it when the session next marks the feature passed.",
           "rpRunAfterPass": "The plugin runs it in the Host when the session marks the feature passed.",
           "rpNoRunRecord": "Passed, but no plugin run is recorded (legacy rule or older Host).",
+          "rpRunReusedShort": "Earlier result",
+          "rpRunReused": "The code did not change: this is the result of the earlier passing run, nothing ran this time.",
+          "rpRunPartsReused": "{n} part(s) of this command had already run in the same verification round and were not run twice.",
+          "rpAcceptModalReused": "{n} of the features kept their earlier passing result because the code did not change; nothing ran for them this time: {ids}",
           "rpAcceptanceItems": "Acceptance items",
           "rpNoAcceptanceItems": "No acceptance items are recorded for this feature.",
           "rpCoverageScope": "Coverage and scope",
@@ -4565,7 +4573,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                     : h('span', {
                       className: `relay-chip ${run.exitCode === 0 ? 'is-success' : 'is-error'}`,
                       title: `${run.command}\n${run.at ?? ''}${run.head ? ` @ ${run.head.slice(0, 8)}` : ''}`,
-                    }, `${run.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed')} · exit ${run.exitCode ?? '-'}`),
+                    }, `${run.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed')} · exit ${run.exitCode ?? '-'}${rpRunReused(run) ? ` · ${t('rpRunReusedShort')}` : ''}`),
                   humanAccepted
                     ? h('span', { className: 'relay-chip is-human' }, t('acceptedByHuman'))
                     : reviewAccepted ? h('span', { className: 'relay-chip is-success' }, t('acceptedByReview')) : null,
@@ -6205,6 +6213,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const rpPartialPending = feature => feature.passes === true
           && typeof feature.coverage === 'string' && feature.coverage !== 'full'
           && !coverageAccepted(feature)
+
+        /** Y01: whether a recorded run is an earlier pass taken over, not a run of its own. */
+        const rpRunReused = run => run?.reused === true || typeof run?.reusedFrom === 'string'
 
         /** GitHub #124 5.1: what brought a delivery to the person: a review that let it through, or no review of the code as it is now. */
         function rpReviewEndText(review) {
@@ -8441,7 +8452,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   run.durationMs !== undefined ? h('span', { className: 'rp-meta' }, `${Math.round(Number(run.durationMs) / 100) / 10}s`) : null,
                   run.at !== undefined ? h('span', { className: 'rp-meta' }, stamp(run.at)) : null,
                   typeof run.head === 'string' && run.head.length > 0 ? h('span', { className: 'rp-head-sha' }, `HEAD ${run.head.slice(0, 8)}`) : null,
+                  rpRunReused(run) ? rpPill(t('rpRunReusedShort'), 'amber') : null,
                 ),
+                rpRunReused(run) ? h('div', { className: 'rp-hint' }, t('rpRunReused'))
+                  : Array.isArray(run.reusedParts) && run.reusedParts.length > 0 ? h('div', { className: 'rp-hint' }, t('rpRunPartsReused').replace('{n}', String(run.reusedParts.length))) : null,
                 typeof run.command === 'string' && run.command.length > 0 ? h('div', { className: 'rp-evidence-note' }, run.command) : null,
                 (() => {
                   const out = [run.output, run.outputTail, run.tail, run.stdout, run.stderr].find(value => typeof value === 'string' && value.length > 0)
@@ -8998,11 +9012,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             subtitle = t('rpAcceptModalSub')
             const features = detail?.features ?? []
             const partial = features.filter(feature => feature.passes === true && typeof feature.coverage === 'string' && feature.coverage !== 'full')
+            const reused = features.filter(feature => rpRunReused(feature.verification)).map(feature => feature.id)
             body = h(React.Fragment, null,
               h('ul', { className: 'rp-modal-list' },
                 h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalFeatures').replace('{done}', String(chain?.featuresDone ?? 0)).replace('{total}', String(chain?.featuresTotal ?? features.length)), partial.length > 0 ? `（${t('rpPartialCount').replace('{n}', String(partial.length))}）` : '')),
                 h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalReview'), ' ', review === null || review.skipped !== undefined || review.limitReached === true ? rpReviewEndText(review) : t('rpStatReview').replace('{n}', String(review.round ?? '?')))),
                 h('li', {}, rpIcon('check', 'xs'), h('span', {}, t('rpAcceptModalFinal'))),
+                reused.length > 0 ? h('li', {}, rpIcon('alert', 'xs'), h('span', {}, t('rpAcceptModalReused').replace('{n}', String(reused.length)).replace('{ids}', `${reused.slice(0, 20).join('、')}${reused.length > 20 ? '…' : ''}`))) : null,
               ),
               h('div', { className: 'rp-modal-warn' }, rpIcon('alert', 'sm'), h('span', {}, t('rpAcceptModalWarn'))),
               fieldError,

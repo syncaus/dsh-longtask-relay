@@ -1,11 +1,13 @@
 // V04 (review of 1.15.0): approvals, seals and script reads hold up (L05, L07, L10, L11, M30, M31).
 import { gitWorld, tmp } from './verify-world.mjs'
 import assert from 'node:assert/strict'
-import fs, { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import fs, { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { ChainStore } from '../../lib/chain-store.js'
 import { SealStore } from '../../lib/seals.js'
 import { ChainFingerprints } from '../../lib/fingerprints.js'
 import { dshHome } from '../../lib/home.js'
@@ -221,4 +223,21 @@ test('P61: an inline read-only check whose text holds a URL is still text-only; 
   assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('a.txt','utf8');require('https').get('https://x')"`), false, 'require https')
   assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('a.txt','utf8');http.get(t)"`), false, 'http.get')
   assert.equal(textOnlyCommand(`node -e "const t=require('fs').readFileSync('a.txt','utf8');net.connect(80)"`), false, 'net.connect')
+})
+
+test('Y02: temporary files a killed write left are removed by the next process, one a live process may be writing stays', () => {
+  const root = tmp('relay-y02-')
+  const store = new ChainStore(join(root, '.relay'))
+  const id = 'chain-00000000-0000-4000-8000-000000000002'
+  const dir = store.paths(id).dir
+  mkdirSync(dir, { recursive: true })
+  const gone = spawnSync(process.execPath, ['-e', '']).pid
+  const now = Date.now()
+  const dead = `relay.json.tmp-${gone}-${now}`
+  const old = `features.json.tmp-${process.pid}-${now - 3600_000}`
+  const live = `relay.json.tmp-${process.pid}-${now}`
+  for (const name of [dead, old, live, 'notes.tmp-1']) writeFileSync(join(dir, name), 'x')
+  store.ensureGitignore(id)
+  assert.deepEqual(readdirSync(dir).sort(), ['.gitignore', live, 'notes.tmp-1'].sort())
+  assert.ok(readFileSync(join(dir, '.gitignore'), 'utf8').split('\n').includes('*.tmp-*'))
 })

@@ -73,7 +73,7 @@ test('no machine\'s own paths are written into the harness or the workflows', ()
     const hit = readFileSync(file, 'utf8').split('\n').find(line => local.test(line))
     assert.equal(hit, undefined, `${file}: ${hit}`)
   }
-  assert.ok(local.test('const host = \'D:/dsh-live/host-rc4\''), 'the check itself catches a drive path')
+  assert.ok(local.test('const host = \'X:/somewhere/host\''), 'the check itself catches a drive path')
 })
 
 test('the CI workflow runs npm test, the unit tests and every live scenario on Windows', () => {

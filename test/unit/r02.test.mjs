@@ -428,3 +428,25 @@ test('L02: once the head approves or refuses, the Host card the worker waits on 
   assert.ok(card, 'the Host card was raised')
   assert.equal(card.aborted, true, 'the Host card is taken back')
 })
+
+test('Y05: a reviewer opened as a separate session has the head\'s tightened sandbox and approval before its first request', async (t) => {
+  const { services, knobs } = permissionServices()
+  const { host, drive, chainId, store, cwd } = await servicedChain(services)
+  t.after(() => host.dispose())
+  drive.agent.session.append('sandbox/mode', { mode: 'read-only' })
+  drive.agent.session.append('approval/policy', { policy: 'never' })
+  let before
+  const opened = await host.engine.startReviewerSession({
+    chain: store.readChain(chainId), store, head: drive.agent, cwd, prompt: '<relay_review>review it</relay_review>', requestId: 'y05', label: 'review',
+    register: (sessionId) => {
+      store.update(chainId, (record) => { record.sessions.push({ sessionId, role: 'reviewer', index: record.sessions.length, joinedAt: new Date().toISOString(), parentSessionId: null, featureReview: 'F001' }) })
+      host.engine.members.set(sessionId, { chainId, truthDir: store.truthDir })
+      host.engine.statusCache = null
+    },
+    unregister: () => {},
+    // Asked just before the prompt goes out.
+    shouldPrompt: () => { before = knobs(host.ctx.agents.get([...host.stored.keys()].at(-1)).session); return false },
+  })
+  assert.ok(opened.sessionId)
+  assert.deepEqual(before, { sandbox: 'read-only', approval: 'never' })
+})
