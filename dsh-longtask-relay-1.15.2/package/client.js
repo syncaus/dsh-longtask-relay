@@ -9852,7 +9852,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @container rp (max-width: 980px) { .rp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .rp-ws-objective { margin: 6px 0 0; color: var(--text-2); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rp-facts-card { padding: 14px 18px; }
-.rp-facts-card .relay-facts { margin: 0; }
+.rp-facts-card .relay-facts { margin: 0; padding-top: 0; border-top: none; }
 .rp-facts-card .relay-mono { max-width: min(520px, 60vw); }
 .rp-continuity .relay-card-title { margin-bottom: 8px; }
 .rp-cmd-item + .rp-cmd-item { border-top: 1px solid var(--border); }
