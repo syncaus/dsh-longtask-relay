@@ -140,6 +140,13 @@ async function bootPage({ chains, details, hold = [], globals = {}, hostInbox = 
   return { react, page: RelayPage, requests, release: () => { for (const go of held.splice(0)) go() }, tree }
 }
 
+/** The panel opens on its overview; the to-dos are one press away in the rail. */
+const openInbox = async (app) => {
+  const [nav] = byClass(await app.tree(), 'rp-nav-item').filter(node => textOf(node).includes('待办'))
+  assert.ok(nav, 'the rail has the to-dos')
+  nav.props.onClick()
+  return app.tree()
+}
 const openChainPage = async (app, chainId) => {
   const row = byClass(await app.tree(), 'rp-chain-item').find(node => textOf(node).includes(`chain ${chainId}`))
   assert.ok(row, `the rail lists chain ${chainId}`)
@@ -221,7 +228,7 @@ test('X11 合并或结束链进行中，只置灰这条链的按钮', async () =
   const a = chain('a')
   const b = chain('b')
   const app = await bootPage({ chains: [a, b], details: { a: detailOf(a), b: detailOf(b) }, hold: ['relay/continueWorker'] })
-  let inbox = await app.tree()
+  let inbox = await openInbox(app)
   const cardOf = (tree, id) => byClass(tree, 'rp-card').find(node => textOf(node).includes(`pick for ${id}`))
   assert.ok(cardOf(inbox, 'a') && cardOf(inbox, 'b'), 'both chains have a worker card in the inbox')
   const wakeA = buttons(cardOf(inbox, 'a'), '继续')
@@ -247,7 +254,7 @@ test('X11 P39 收件箱通用卡片的按钮只置灰所属的链', async () => 
   // RpInboxCard is a component (it owns a hook): render each one with the page's ctx of that moment.
   const cards = async (tree) => Promise.all(nodesOf(tree).filter(node => typeof node.type === 'function' && node.type.name === 'RpInboxCard').map(node => app.react.settle(node.type, node.props)))
   const cardOf = (list, id) => list.find(node => textOf(node).includes(`budget reached on ${id}`))
-  let inbox = await cards(await app.tree())
+  let inbox = await cards(await openInbox(app))
   assert.ok(cardOf(inbox, 'a') && cardOf(inbox, 'b'), 'both chains have a generic inbox card')
   const raiseA = buttons(cardOf(inbox, 'a'), '调高预算')
   assert.equal(raiseA.length, 1)
@@ -286,7 +293,7 @@ test('X11 阻塞卡不直接印 human / model', async () => {
   for (const [who, kind, want] of [['human', 'decision', '需要你：会话要等人处理'], ['model', 'external', '由会话自己去处理']]) {
     const a = chain('a', { mode: 'single', blocker: { kind, who, action: 'which queue' } })
     const app = await bootPage({ chains: [a], details: { a: detailOf(a, { sessions: detailOf(a).sessions.slice(0, 1) }) } })
-    const card = byClass(await app.tree(), 'rp-card').find(node => textOf(node).includes('which queue'))
+    const card = byClass(await openInbox(app), 'rp-card').find(node => textOf(node).includes('which queue'))
     assert.ok(card, `the blocker card is in the inbox (${who})`)
     const text = textOf(card)
     assert.ok(!new RegExp(`：\\s*${who}\\b`).test(text), `the card does not print the record value "${who}": ${text}`)

@@ -403,9 +403,10 @@ test('H18 M39 held（同一条刚发过）不算失败，不再重试', async (t
 // ---- U01c: the panel's cards and its badge come from the host's inbox ---------------------------------------------
 
 const { loadClient } = await import('./client-kit.mjs')
-const client = loadClient(['rpBuildItems', 'attentionCountOf', 'rpReviewEndText', 'rpAcceptCard'])
+const client = loadClient(['rpBuildItems', 'attentionStateOf', 'rpReviewEndText', 'rpAcceptCard'])
 const panelChain = extra => ({ chainId: 'chain-p', title: 'p', status: 'active', cwd: 'D:/w', sessionsDetail: [], waitingOn: [], ...extra })
 const hostItem = (kind, action, extra = {}) => ({ key: `${kind}:chain-p:${action?.sessionId ?? ''}`, kind, chainId: 'chain-p', text: `${kind} text\nmore`, action, buttons: [{ act: action?.type ?? 'x', label: 'go' }], ...extra })
+const badge = (chains, decisions, inbox) => client.attentionStateOf(chains, decisions, inbox).total
 const cards = (chains, inbox, decisions = []) => client.rpBuildItems(chains, {}, decisions, inbox)
 
 test('H18 面板待办由 host 的 inbox 得出：认得的用富卡片，其余用通用卡带按钮；角标数同一份', () => {
@@ -421,22 +422,22 @@ test('H18 面板待办由 host 的 inbox 得出：认得的用富卡片，其余
   assert.equal(items.map(item => item.kind).sort().join(','), 'blocker,inbox,inbox,inbox,inbox')
   const generic = items.filter(item => item.kind === 'inbox')
   assert.ok(generic.every(item => item.hostItems.length === 1 && item.hostItems[0].buttons.length > 0), 'each generic card carries its buttons')
-  assert.equal(client.attentionCountOf(chains, [], inbox), items.length)
-  assert.equal(client.attentionCountOf(chains, [], []), 0, 'no host item, no badge (the chain\'s own fields count for nothing)')
+  assert.equal(badge(chains, [], inbox), items.length)
+  assert.equal(badge(chains, [], []), 0, 'no host item, no badge (the chain\'s own fields count for nothing)')
 })
 
 test('H18 M38 面板：模型自己处理的阻塞、仍在评审的部分覆盖，host 不报就不出卡、不计角标', () => {
   const chains = [panelChain({ blocker: { kind: 'code', who: 'model', action: 'retry' }, waitingOn: ['coverage'], sessionsDetail: [{ sessionId: 'w1', blocker: { kind: 'code', who: 'model', action: 'mine' } }] })]
   assert.equal(cards(chains, []).length, 0)
-  assert.equal(client.attentionCountOf(chains, [], []), 0)
+  assert.equal(badge(chains, [], []), 0)
 })
 
 test('M36 完成的链里没确认的裁定：面板有卡、角标计数；确认后（host 不再报）都消失', () => {
   const chains = [panelChain({ status: 'done', rulingsPending: 1, rulingsPendingUserVisible: 1 })]
   const inbox = [hostItem('rulings', { type: 'rulings', ids: ['R1'], pending: ['R1'], confirmOnly: true })]
   assert.equal(cards(chains, inbox).length, 1)
-  assert.equal(client.attentionCountOf(chains, [], inbox), 1)
-  assert.equal(client.attentionCountOf(chains, [], []), 0)
+  assert.equal(badge(chains, [], inbox), 1)
+  assert.equal(badge(chains, [], []), 0)
 })
 
 test('H18 评审连续不通过到上限：面板待办卡写最后一次没通过，不写「评审已通过」', () => {

@@ -287,18 +287,17 @@ test('P37: the panel colours a session at 30 % of a 128k/8k window by its own wr
   assert.ok(snapshot.wrapupRatio > 0.26 && snapshot.wrapupRatio < 0.28, `wrap-up line about 27 %: ${snapshot.wrapupRatio}`)
   assert.equal(snapshot.pressureRatio, 0.3)
 
-  // The session tab's meter, booted from client.js; relay/getConfig answers the configured 0.5 / 0.7.
+  // The session tab's card, booted from client.js; relay/getConfig answers the configured 0.5 / 0.7.
   const rpc = endpoint => Promise.resolve({ ok: true, value: endpoint === 'relay/getConfig' ? { config: { wrapupRatio: 0.5, handoffRatio: 0.7 } } : { chains: [] } })
-  const { GaugeRow } = loadClient(['GaugeRow'], { rpc })
-  const toneOf = (session) => {
-    const row = GaugeRow({ session })
-    const gauge = row.children.find(child => typeof child?.type === 'function' && child.type.name === 'Gauge')
-    assert.ok(gauge, 'the row draws a gauge')
-    return gauge.type(gauge.props).props.className
+  const { sessionChildCard } = loadClient(['sessionChildCard'], { rpc })
+  const barOf = (node) => {
+    if (Array.isArray(node)) return node.map(barOf).find(Boolean)
+    if (node === null || typeof node !== 'object') return undefined
+    return /\brp-ws-bar\b/.test(node.props?.className ?? '') ? node.props.className : barOf(node.children)
   }
   const shown = { ...snapshot, loaded: true, running: true, retiredAt: null }
-  assert.match(toneOf(shown), /is-tone-warn/, 'at 30 % the session is past its own wrap-up line: wrap-up colour')
+  assert.match(barOf(sessionChildCard(shown)), /\brp-warn\b/, 'at 30 % the session is past its own wrap-up line: wrap-up colour')
   // Without the session's lines the configured ones still hold.
   const { wrapupRatio, handoffRatio, ...plain } = shown
-  assert.match(toneOf(plain), /is-tone-success/, 'no lines of its own: the configured 50 % line, green')
+  assert.doesNotMatch(barOf(sessionChildCard(plain)), /\brp-(warn|fail|muted)\b/, 'no lines of its own: the configured 50 % line, plain')
 })

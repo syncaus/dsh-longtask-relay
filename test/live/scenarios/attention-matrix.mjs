@@ -1,5 +1,5 @@
 // H18: the to-dos that wait for a person, on the real host. The rows of the review's 2.18 table are made on several chains;
-// the panel's interface (relay/listChains inbox), its badge (client.js attentionCountOf over that answer), Feishu (the
+// the panel's interface (relay/listChains inbox), its badge (client.js attentionStateOf over that answer), Feishu (the
 // plugin's own SDK, its HTTP calls sent to a fake Feishu server here) and the webhook (a local HTTP server) must list
 // the same items; pressing an item's button (in the panel, or on its Feishu card) takes it out of all of them.
 //
@@ -116,7 +116,7 @@ async function fourPlaces(kit, fake, client, attentionItems, known) {
   return {
     listed,
     keys: listed.inbox.map(item => item.key).sort(),
-    badge: client.attentionCountOf(listed.chains, [], listed.inbox),
+    badge: client.attentionStateOf(listed.chains, [], listed.inbox).total,
     acting: listed.inbox.filter(item => item.kind !== 'write-fault').length,
     cardChains: new Set(cards.map(card => card.chainId)),
     webhook: told,
@@ -190,7 +190,7 @@ export const phases = [
   async (kit) => {
     const { log, check, equal, waitFor } = kit
     const fake = await fakeServices(kit)
-    const client = loadClient(['rpBuildItems', 'attentionCountOf'])
+    const client = loadClient(['rpBuildItems', 'attentionStateOf'])
     const { attentionItems } = await import(new URL('../../../lib/notify-watch.js', import.meta.url).href)
     const known = new Map()
     const chainIds = {}
@@ -329,7 +329,7 @@ export const phases = [
     const saved = kit.load()
     const { chainIds, known: before } = saved
     const fake = await fakeServices(kit, saved)
-    const client = loadClient(['rpBuildItems', 'attentionCountOf'])
+    const client = loadClient(['rpBuildItems', 'attentionStateOf'])
     const { attentionItems } = await import(new URL('../../../lib/notify-watch.js', import.meta.url).href)
     const known = new Map(before.map(item => [item.key, item]))
     await kit.panel('listChains')

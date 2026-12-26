@@ -1768,7 +1768,8 @@ const openRecordsTab = async (app, panel) => {
   const children = [
     {
       sessionId: 'session-idle', role: 'worker', index: 1, parentSessionId: 'session-1', loaded: true, running: false,
-      pressureRatio: 0.1, peakRatio: 0.2, compactions: 0, planMode: false, goal: null,
+      // P37: its own lines, under the configured 0.5 / 0.7.
+      pressureRatio: 0.3, peakRatio: 0.3, wrapupRatio: 0.2, handoffRatio: 0.25, compactions: 0, planMode: false, goal: null,
       features: [], featuresPassed: 0, featureList: [],
     },
     {
@@ -1803,6 +1804,7 @@ const openRecordsTab = async (app, panel) => {
   const cards = nodesOf(tree).filter(node => node.type === 'article' && hasClass(node, 'rp-session-child'))
   assert.equal(cards.length, 2, 'both live children render')
   assert.ok(visibleText(cards[0]).includes('state_idle') && visibleText(cards[1]).includes('state_unloaded'))
+  assert.ok(nodesOf(cards[0]).some(node => hasClass(node, 'rp-ws-bar') && hasClass(node, 'rp-fail')), 'P37: the context bar is judged by the session\'s own lines')
 }
 
 console.log('render check passed: the launch dock still works; the merged task session tab shows the chain header, this session\'s position/context/goal, read-only owned features and sorted downstream children (waiting/running/idle/unloaded/retired) with loading/error/empty/deleted states and session or panel jumps; the new panel shows inbox cards, overview default landing, update placement, the 「做到哪了」 progress grid, feature attention filter and inline acceptance, feature drawer, acceptance gates and confirmation, recycle bin, settings (grouped config, inline validation, credentials, save and discard) and the records directory with separate markdown, rulings, audit and session pages; the animated overview shows overall progress, KPI tiles, the shared background-session pool, live chain cards with session legs, the finished list, an empty state and a missing-capacity fallback; the conversation reminder shows native approvals and plugin-level waits, jumps to the requesting session or inbox, hides on later or non-conversation panels and returns on new work; badge, reminder, overview and inbox share one attention model; goal phases and acceptance stamps render correctly; actions reach the Host with the right arguments')
