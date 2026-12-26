@@ -44,8 +44,8 @@ const goalOf = (world, id) => world.host.services.goals.get(world.host.drive(id)
 const audit = (world, kind) => world.store.readAudit(world.chainId, 1000).filter(record => record.kind === kind)
 const todos = world => waitingItems(world.engine.status(), { detail: chainId => world.engine.detail(chainId), headGone: () => false, resumeOf: () => null, canSay: () => true })
 
-async function withWorker(world) {
-  const spawned = await world.host.callTool('s1', 'relay_spawn', { features: ['F001'] })
+async function withWorker(world, more = {}) {
+  const spawned = await world.host.callTool('s1', 'relay_spawn', { features: ['F001'], ...more })
   assert.notEqual(spawned.ok, false, JSON.stringify(spawned))
   await settle(3)
   const worker = world.chain().sessions.find(entry => entry.parentSessionId === 's1')?.sessionId
@@ -118,6 +118,7 @@ test('H05: a worker that cannot be loaded gets its own to-do with the reason', a
   t.after(() => before.host.dispose())
   await ready(before)
   const worker = await withWorker(before)
+  before.store.update(before.chainId, (record) => { record.tokenMarks = { ...record.tokenMarks, [worker]: { tokens: 1000 } } }) // it was at work
   before.host.stored.delete(worker)
   const world = restart(before)
   t.after(() => world.host.dispose())
@@ -127,6 +128,26 @@ test('H05: a worker that cannot be loaded gets its own to-do with the reason', a
   assert.match(own.action, /没能恢复工作会话/)
   assert.match(own.action, /session\/not-found/)
   assert.ok(todos(world).some(item => item.kind === 'blocker' && item.text.includes(worker.slice(0, 8))), 'listed as a to-do')
+})
+
+test('#3: a worker DSH stopped before it saved, and that never asked the model, is replaced by a new one without a to-do', async (t) => {
+  const before = await chainWorld()
+  t.after(() => before.host.dispose())
+  await ready(before)
+  const worker = await withWorker(before, { agentPreset: 'ptc', note: 'mind the edge' })
+  assert.equal(before.chain().tokenMarks?.[worker], undefined, 'it never asked the model')
+  before.host.stored.delete(worker)
+  const world = restart(before)
+  t.after(() => world.host.dispose())
+  const owner = () => world.store.readFeatures(world.chainId).features.find(item => item.id === 'F001').assignedSessionId
+  await until(() => typeof owner() === 'string' && owner() !== worker, 'F001 to go to a new worker', 30000)
+  const workers = world.chain().sessions.filter(entry => entry.role === 'worker')
+  assert.deepEqual(workers.map(entry => [entry.sessionId, entry.blocker ?? null]), [[owner(), null]], 'the lost one is no worker of the chain')
+  assert.deepEqual(audit(world, 'delegation.created').at(-1).detail.childSessionId, owner(), 'it got the brief')
+  assert.deepEqual(audit(world, 'delegation.created').map(({ detail }) => [detail.agentPreset, detail.note]), [['ptc', 'mind the edge'], ['ptc', 'mind the edge']])
+  assert.deepEqual(audit(world, 'worker.lost').map(record => record.detail), [{ sessionId: worker, features: ['F001'] }])
+  assert.equal(audit(world, 'blocker.set').length, 0)
+  assert.equal(world.chain().delegationQueue, undefined)
 })
 
 // ---- E05b: reviews, the final run and a rejection across a restart -------------------------------------------------

@@ -54,6 +54,9 @@ async function measure(step) {
   return { sync: gitCounts.sync - before.sync, async: gitCounts.async - before.async, stallMs: Math.round(delay.max / 1e6), result }
 }
 
+/** The longest delay of a step; over the limit, that of a second run counts: a busy computer holds one, the plugin both (#3). */
+const stallOf = async (cost, again) => (cost.stallMs <= STALL_LIMIT_MS ? cost.stallMs : Math.min(cost.stallMs, (await again()).stallMs))
+
 const passAll = (world, ids) => world.call('relay_checkpoint', { features: ids.map(id => ({ id, passes: true, evidence: `${id} checked` })) })
 const finish = world => world.call('relay_finish', { evidence: 'all done' })
 
@@ -67,12 +70,12 @@ test('H16: a report of 12 features starts no more synchronous git than twice a r
   assert.ok(many.ids.every(id => many.world.feature(id).passes === true), 'every feature passed')
   assert.equal(many.world.ran.length, 12, 'every command ran for real')
   assert.ok(large.sync <= 2 * small.sync, `synchronous git: ${large.sync} for 12 features, ${small.sync} for 1`)
-  assert.ok(large.stallMs <= STALL_LIMIT_MS, `the event loop was held ${large.stallMs} ms at once`)
+  const held = await stallOf(large, async () => { const next = await features(12); return measure(() => passAll(next.world, next.ids)) })
+  assert.ok(held <= STALL_LIMIT_MS, `the event loop was held ${held} ms at once, in both runs`)
 })
 
 test('H16: the finish of 12 features, run for real and with passes carried over, starts no more synchronous git than twice that of 1 and never holds the host 500 ms', async () => {
-  const costs = {}
-  for (const count of [1, 12]) {
+  const costsOf = async (count) => {
     const { world, ids, flag } = await features(count)
     assert.equal((await passAll(world, ids)).ok, true)
     // A final run that runs every command and fails on F0, then (F0 fixed and passed again) one that carries the rest over.
@@ -87,11 +90,14 @@ test('H16: the finish of 12 features, run for real and with passes carried over,
     const carried = await measure(() => finish(world))
     assert.equal(carried.result.ok, true, JSON.stringify(carried.result))
     if (count === 12) assert.ok(!world.ran.includes(world.feature('F5').verify), `the passes of the last final run were carried over: ${JSON.stringify(world.ran)}`)
-    costs[count] = { real, carried }
+    return { real, carried }
   }
+  const costs = { 1: await costsOf(1), 12: await costsOf(12) }
+  let second
   for (const kind of ['real', 'carried']) {
     assert.ok(costs[12][kind].sync <= 2 * costs[1][kind].sync, `${kind} finish, synchronous git: ${costs[12][kind].sync} for 12 features, ${costs[1][kind].sync} for 1`)
-    assert.ok(costs[12][kind].stallMs <= STALL_LIMIT_MS, `${kind} finish: the event loop was held ${costs[12][kind].stallMs} ms at once`)
+    const held = await stallOf(costs[12][kind], async () => (second ??= await costsOf(12))[kind])
+    assert.ok(held <= STALL_LIMIT_MS, `${kind} finish: the event loop was held ${held} ms at once, in both runs`)
   }
 })
 

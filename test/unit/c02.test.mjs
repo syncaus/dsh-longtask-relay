@@ -77,7 +77,7 @@ function clusterGit({ status = 'active', config = {} } = {}) {
     }
     assert.fail(`timed out waiting for ${what}`)
   }
-  return { world, trees, hold, calls, chain, result, worktrees, workers, restart, waitFor }
+  return { world, agents, trees, hold, calls, chain, result, worktrees, workers, restart, waitFor }
 }
 
 /** A launched group waiting for F0, which passes now. */
@@ -152,6 +152,88 @@ test('M23: a launch cut off after the worker got its brief keeps that worker whe
   assert.deepEqual(c.workers(), ['session-w1'])
   assert.equal(c.world.audit('cluster.group-resumed').at(-1).detail.took, 'session')
   assert.equal(c.chain().lastError, null)
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+for (const status of ['planning', 'active']) {
+  test(`#3: a launch cut off right after the brief (chain ${status}), whose session DSH never saved, opens a new session in the same worktree`, async () => {
+    const c = clusterGit({ status })
+    if (status === 'active') releasable(c)
+    else c.world.local.patchFeatures(c.world.chainId, [{ id: 'F0', passes: true }])
+    const launch = () => status === 'active' ? c.world.engine.launchWaitingGroups(c.world.chainId) : c.world.engine.launchCluster({ chainId: c.world.chainId })
+    const real = Object.getPrototypeOf(c.world.engine).spawnWorker
+    c.world.engine.spawnWorker = async function (...args) {
+      await real.apply(this, args)
+      return new Promise(() => {})
+    }
+    void launch().catch(() => {})
+    await c.waitFor(() => c.world.audit('delegation.created').length > 0, 'the brief')
+    const { path } = c.world.audit('cluster.worktree-created').at(-1).detail
+    loseWorker(c)
+    // The restart's own look at the chain's sessions leaves it to the launch.
+    assert.equal((await c.world.engine.reviveSession(c.world.chainId, 'session-w1')).lost, true)
+    await launch()
+    const opened = c.result()
+    assert.equal(opened.launched, true, JSON.stringify(opened))
+    assert.deepEqual([opened.sessionId, opened.worktree.path], ['session-w2', path])
+    assert.equal(c.world.feature('F1').assignedSessionId, 'session-w2')
+    assert.deepEqual(c.workers(), ['session-w2'], 'the lost session is no worker of the chain')
+    assert.equal(c.calls.filter(call => call.kind === 'archive').length, 0, 'there is nothing to close')
+    assert.equal(c.world.audit('blocker.set').length, 0)
+    assert.deepEqual([c.chain().delegationQueue, c.world.audit('worker.lost').length], [undefined, 0], 'the launch alone takes it over')
+    assert.equal(c.worktrees(), 2)
+    c.world.engine.clearChainTimers(c.chain())
+  })
+}
+
+/** DSH restarted and never saved the worker's session. */
+function loseWorker(c, id = 'session-w1') {
+  c.restart()
+  c.agents.delete(id)
+  c.world.services.sessionController.resolveAgent = async wanted => (c.agents.has(wanted) ? { agent: c.agents.get(wanted) } : { error: Object.assign(new Error(`session "${wanted}" not found`), { code: 'session/not-found' }) })
+}
+
+test('#3: a cut-off launch that goes again looks for the workers it had opened; the group of a lost one gets a new one', async () => {
+  const c = clusterGit({ status: 'planning' })
+  const document = c.world.local.readFeatures(c.world.chainId)
+  c.world.local.writeFeatures(c.world.chainId, { ...document, features: document.features.map(feature => ({ ...feature, dependsOn: [] })) })
+  await c.world.engine.launchCluster({ chainId: c.world.chainId })
+  const { path } = c.result().worktree
+  // The launch was cut off after this group's result was written.
+  c.world.local.update(c.world.chainId, (record) => {
+    record.status = 'planning'
+    record.launchPlan = { groups: record.launchPlan.groups, partial: record.launchPlan.results }
+  })
+  loseWorker(c)
+  // As a start takes it, while it is planning; a chain nobody holds would be resumed, workers and all, a second later.
+  assert.equal(c.world.engine.claims.claim(c.world.chainId), true)
+  await c.world.engine.launchCluster({ chainId: c.world.chainId })
+  await c.waitFor(() => c.world.feature('F1').assignedSessionId === 'session-w2', 'a new worker')
+  await c.waitFor(() => c.result().sessionId === 'session-w2', 'the group to name it')
+  assert.equal(c.result().worktree.path, path)
+  assert.deepEqual(c.workers(), ['session-w2'])
+  assert.equal(c.world.audit('blocker.set').length, 0)
+  c.world.engine.clearChainTimers(c.chain())
+})
+
+test('#3: the lost worker of a shared group whose release was cut off gives its features to the group alone', async () => {
+  const c = clusterGit()
+  releasable(c)
+  c.world.local.update(c.world.chainId, (record) => { record.launchPlan.groups[0].isolation = 'shared' })
+  const real = Object.getPrototypeOf(c.world.engine).spawnWorker
+  c.world.engine.spawnWorker = async function (...args) {
+    await real.apply(this, args)
+    return new Promise(() => {})
+  }
+  void c.world.engine.launchWaitingGroups(c.world.chainId)
+  await c.waitFor(() => c.world.audit('delegation.created').length > 0, 'the brief')
+  loseWorker(c)
+  assert.equal((await c.world.engine.reviveSession(c.world.chainId, 'session-w1')).lost, true)
+  assert.equal(c.chain().delegationQueue, undefined, 'not in line beside the group')
+  await c.world.engine.launchWaitingGroups(c.world.chainId)
+  assert.deepEqual([c.result().launched, c.result().sessionId], [true, 'session-w2'], JSON.stringify(c.result()))
+  assert.equal(c.world.feature('F1').assignedSessionId, 'session-w2')
+  assert.deepEqual(c.workers(), ['session-w2'])
   c.world.engine.clearChainTimers(c.chain())
 })
 

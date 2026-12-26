@@ -7295,15 +7295,18 @@ await checkAsync('K11: stopping the verify runs (relayd stopping) kills a runnin
   writeFileSync(join(dir, 'tree.cjs'), "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'ignore' })\nrequire('fs').writeFileSync('grandchild.pid', String(c.pid))\nsetTimeout(() => {}, 60000)\n")
   const began = Date.now()
   const pending = runVerifyCommand('node tree.cjs', { cwd: dir, timeoutMs: 120000 })
-  for (let end = Date.now() + 15000; Date.now() < end && !existsSync(join(dir, 'grandchild.pid'));) await new Promise(resolve => setTimeout(resolve, 100))
-  const grandchild = Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8'))
+  // The file is there before its content is (#3): pid 0 would always read as alive on Windows.
+  const written = () => { try { return Number(readFileSync(join(dir, 'grandchild.pid'), 'utf8')) } catch { return 0 } }
+  for (let end = Date.now() + 15000; Date.now() < end && !(written() > 0);) await new Promise(resolve => setTimeout(resolve, 100))
+  const grandchild = written()
+  assert.ok(grandchild > 0, 'the command started its child')
   stopVerifyRuns()
   const run = await pending
   assert.notEqual(run.exitCode, 0)
   assert.ok(Date.now() - began < 30000, 'it did not wait for the command')
   const alive = () => { try { process.kill(grandchild, 0); return true } catch { return false } }
   for (let end = Date.now() + 5000; Date.now() < end && alive();) await new Promise(resolve => setTimeout(resolve, 100))
-  assert.equal(alive(), false, 'what the command started is gone too')
+  assert.equal(alive(), false, `what the command started is gone too (pid ${grandchild})`)
 })
 
 await checkAsync('K9: relayd\'s start sweeps verify and session temporary directories a day old, and leaves newer ones and others alone', async () => {

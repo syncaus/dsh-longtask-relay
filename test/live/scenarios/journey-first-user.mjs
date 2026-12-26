@@ -162,7 +162,7 @@ export default async function scenario(kit) {
     check(saveReady === true, 'the save button is enabled after the change')
     await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存并生效').click()`)
     const savedNote = await page.waitFor(`document.querySelector('.rp-set-bar [role=status]')?.innerText || null`, 15000)
-    check(typeof savedNote === 'string' && savedNote.includes('已保存'), 'the page says the setting was saved', savedNote)
+    check(typeof savedNote === 'string' && savedNote.includes('已保存'), 'the page says the setting was saved', savedNote ?? await page.evaluate(`(document.querySelector('.rp-set-bar') ?? document.querySelector('.rp-page'))?.innerText.slice(0, 600)`))
     check(kit.engine === engineBefore && kit.engine.config.stallMinutes === 20, 'the new value applies without a plugin restart', { stallMinutes: kit.engine.config.stallMinutes })
     const cfg = await kit.panel('getConfig')
     check(cfg.config.stallMinutes === 20, 'the panel reads the saved value back', cfg.config.stallMinutes)

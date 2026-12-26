@@ -112,7 +112,7 @@
 - 链结构由插件记录，DSH 本身不维护顶层会话之间的关系。
 - 新会话要重新付一遍 system prompt 和工具 schema 的成本。
 - 未加载的会话没有实时上下文数字。
-- DSH 重启后链自己接着走：`lib/engine.js::resumeChain` 对每条链重新安排评审、最终运行、映射评审，`reviveSessions` / `reviveSession` 经 `sessionController.resolveAgent` 加载链头和没退役的工作会话，失败记 `session.revive-failed` 和带原因的阻塞（面板解除后再加载）；原生评审员不随重启复活，`engine-review.js::reopenLostReview` 重开评审。同一台电脑上多个 DSH 时一条链只由认领它的那个写（`lib/owner.js` 的认领、`assertChainHere` / `assertChainWritable`，其余 DSH 的操作被拒为 `chain_elsewhere`），认领者退出后 `adoptOrphanedChains` 每 15 秒巡检接手。
+- DSH 重启后链自己接着走：`lib/engine.js::resumeChain` 对每条链重新安排评审、最终运行、映射评审，`reviveSessions` / `reviveSession` 经 `sessionController.resolveAgent` 加载链头和没退役的工作会话，失败记 `session.revive-failed` 和带原因的阻塞（面板解除后再加载）；宿主不认识、又没记过模型用量的工作会话（刚开好还没存盘，宿主就退出了）由 `replaceLostWorker` 把功能退回排队、换新会话，记 `worker.lost`，还在开组的归 `engine-cluster.js::resumeOpening`；原生评审员不随重启复活，`engine-review.js::reopenLostReview` 重开评审。同一台电脑上多个 DSH 时一条链只由认领它的那个写（`lib/owner.js` 的认领、`assertChainHere` / `assertChainWritable`，其余 DSH 的操作被拒为 `chain_elsewhere`），认领者退出后 `adoptOrphanedChains` 每 15 秒巡检接手。
 - 插件重启后按 Host 级索引列链（`~/.dsh/longtask-relay/index.json`）；链文件已被删掉的索引条目会被跳过。索引文件损坏或丢失时，从 Host 的封印（`seals/`）重建活链索引，损坏的文件另存为 `index.json.corrupt-<时间戳>`。
 - 一个 Host 进程内不同步到其他进程。
 - 委派的 subagent 不能操作链。

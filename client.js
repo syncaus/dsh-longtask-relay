@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.2'
+const PLUGIN_VERSION = '1.17.3'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -2383,6 +2383,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_verify_waited": "等待验证",
           "rpAudit_worker_answered": "已回复子会话阻塞",
           "rpAudit_worker_retired": "子会话退役",
+          "rpAudit_worker_lost": "宿主没存下的子会话，换新会话",
           "rpAudit_worker_returned": "子会话交还功能",
           "rpSessionRunning": "运行中",
           "rpSessionIdle": "空闲",
@@ -3126,6 +3127,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_verify_waited": "Waited for verification",
           "rpAudit_worker_answered": "Worker blocker answered",
           "rpAudit_worker_retired": "Worker retired",
+          "rpAudit_worker_lost": "Worker the host never saved; a new one takes over",
           "rpAudit_worker_returned": "Worker returned features",
           "rpSessionRunning": "running",
           "rpSessionIdle": "idle",
@@ -5091,6 +5093,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'cluster.candidate-checked': return joined([detail.id, text(detail.sha ?? detail.head ?? '', 40)])
             case 'worker.retired': return joined([shortId(detail.sessionId), label('reason', detail.reason)])
             case 'worker.answered': return joined([shortId(detail.sessionId), detail.choice !== undefined ? String(detail.choice) : ''])
+            case 'worker.lost':
             case 'worker.returned': return joined([shortId(detail.sessionId), (detail.features ?? []).join(', ')])
             case 'truth.tampered': return count(detail.files, 'files')
             case 'truth.sealed': return detail.features !== undefined ? `${detail.features} ${t('rpFeatures')}` : ''

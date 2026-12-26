@@ -2,8 +2,10 @@
 // its brief, but the launch never wrote the group's result. After the restart the launch goes again and takes the
 // worker and the worktree over: one worker, one worktree, the features its; no session or folder is left with nobody.
 // The worker then passes its feature. In 1.15.0 the second launch is refused (the feature "is already delegated").
+// DSH writes a new session down up to 200 ms after it opened, so the stop waits for that here (#3); a session it never
+// wrote down is group-open-lost.
 import { execFileSync } from 'node:child_process'
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { auditLines, chainOf, feature, featuresOf, isReviewBody, isWorkerBody, lastText, reviewAnswer, startChain } from '../lib.mjs'
 
@@ -14,7 +16,11 @@ export const sources = ['M23']
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const worktreeCount = ws => git(ws, 'worktree', 'list', '--porcelain').split(/\r?\n/).filter(line => line.startsWith('worktree ')).length
 
-export const phases = [
+/** What DSH keeps of one session on disk. */
+const savedFiles = sessionId => readdirSync(process.env.DSH_HOME, { recursive: true }).filter(name => name.includes(sessionId)).map(name => join(process.env.DSH_HOME, name))
+
+/** @param {boolean} lost - the host stops before it wrote the worker's session down: a new one takes the group. */
+export const openCrash = lost => [
   async (kit) => {
     const { model, waitFor, check, log, engine } = kit
     const started = await startChain(kit, [feature('F001')], { cluster: true, tag: 'CLUSTER-HEAD' })
@@ -37,10 +43,14 @@ export const phases = [
     check(chain.status === 'planning', 'the launch did not finish before the host stopped', chain.status)
     log('before the stop', { results: chain.launchPlan?.results, partial: chain.launchPlan?.partial, worktrees: worktreeCount(kit.ws) })
     kit.save({ chainId: started.chainId, headId: started.agent.id, workerId: stopped })
+    // At the exit, after the last write the host could still make.
+    if (lost) process.on('exit', () => { for (const path of savedFiles(stopped)) rmSync(path, { recursive: true, force: true }) })
+    else check(await waitFor(() => savedFiles(stopped).length > 0, 'the worker\'s session on disk', 10000), 'DSH wrote the worker\'s session down before it stopped')
   },
   async (kit) => {
     const { model, waitFor, check, equal, log, ctx, ws } = kit
-    const { chainId, headId, workerId } = kit.load()
+    const { chainId, headId, workerId: first } = kit.load()
+    let workerId = first
     let wrote = false
     let cwd
     // The worker is told apart by its session: after the restart its first messages are not what the brief made them.
@@ -61,7 +71,11 @@ export const phases = [
     const chain = chainOf(kit, chainId)
     check(chain?.launchPlan?.auto?.status === 'launched', 'launched by the plugin, not from the panel', chain?.launchPlan?.auto)
     const result = chain?.launchPlan?.results?.find(item => item.id === 'G1')
-    check(result?.launched === true && result.sessionId === workerId, 'the worker that got its brief keeps the group', result)
+    if (lost) {
+      workerId = result?.sessionId
+      check(result?.launched === true && typeof workerId === 'string' && workerId !== first, 'a new worker takes the group of the one DSH never saved', result)
+      check(chain?.sessions.every(session => session.blocker == null) && !auditLines(kit, chainId, 300).some(line => line.startsWith('blocker.set')), 'nothing is left for a person to do')
+    } else check(result?.launched === true && result.sessionId === workerId, 'the worker that got its brief keeps the group', result)
     check(result?.worktree !== undefined && existsSync(result.worktree.path), 'the group keeps its worktree', result?.worktree)
     cwd = result?.worktree?.sessionCwd
     equal(worktreeCount(ws), 2, 'the workspace and the one group worktree: no folder left with nobody')
@@ -76,3 +90,5 @@ export const phases = [
     log('audit', auditLines(kit, chainId, 300).filter(line => /^cluster\.|^delegation\.|^feature\.assigned|^session\.reviv/.test(line)))
   },
 ]
+
+export const phases = openCrash(false)
