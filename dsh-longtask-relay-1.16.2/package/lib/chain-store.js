@@ -767,7 +767,7 @@ export class ChainStore {
    */
   readChain(chainId) {
     if (!isChainId(chainId)) return undefined
-    // Log review (12-16): within RelayEngine.withChainReads each chain is read from disk once. The record is shared
+    // Log review (12-16): within RelayEngine.withSharedChainReads each chain is read from disk once. The record is shared
     // among the readers there, so update() (which changes what it reads) reads past this, and a write drops it.
     const reads = this.reads?.()
     if (reads == null) return this.readChainFromDisk(chainId)

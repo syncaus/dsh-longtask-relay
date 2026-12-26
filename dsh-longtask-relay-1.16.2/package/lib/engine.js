@@ -877,7 +877,7 @@ export class RelayEngine {
     this.notedModels = new Map()
     /** @type {Map<string, ChainStore>} */
     this.stores = new Map()
-    /** Chain records read during withChainReads, by truth directory and chain id; null outside it. */
+    /** Chain records read during withSharedChainReads, by truth directory and chain id; null outside it. */
     this.chainReads = null
     /** @type {Map<string, { chainId: string, truthDir: string }>} */
     this.members = new Map()
@@ -1115,7 +1115,7 @@ export class RelayEngine {
    * @param {() => T} work - synchronous work.
    * @returns {T} what it returns.
    */
-  withChainReads(work) {
+  withSharedChainReads(work) {
     if (this.chainReads != null) return work()
     this.chainReads = new Map()
     try {
