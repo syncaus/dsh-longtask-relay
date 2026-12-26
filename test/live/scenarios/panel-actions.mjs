@@ -75,7 +75,7 @@ export default async function scenario(kit) {
 
     // ---- X02 ---------------------------------------------------------------------------------------------------
     await openChain(page, 'chain A')
-    await clickPause(page)
+    log('pressed', await clickPause(page))
     const paused = await waitFor(() => chainOf(kit, a.chainId)?.status === 'paused', 'A paused', 15000)
     check(paused === true && chainOf(kit, a.chainId)?.pausedBy === 'manual', 'the pause button paused chain A (pausedBy manual)', chainOf(kit, a.chainId)?.pausedBy)
     const yours = await page.waitFor(`document.querySelector('.rp-page')?.innerText.includes('你暂停了自动推进') || null`, 10000)
@@ -200,12 +200,12 @@ async function openChain(page, title) {
   await page.waitFor(`[...document.querySelectorAll('.rp-page h1, .rp-page h2')].some(node => node.innerText.includes(${JSON.stringify(title)})) || null`, 15000)
 }
 
-/** Press the chain page's pause / resume button. */
+/** Press the chain page's pause / resume button, once it can be: it is off while an earlier press on the chain is still being answered. */
 async function clickPause(page) {
-  return page.evaluate(`(() => {
+  return page.waitFor(`(() => {
     const button = [...document.querySelectorAll('.rp-page button.rp-btn-secondary')].find(node => /^(暂停|恢复|取消评审并暂停)$/.test(node.innerText.trim()))
-    if (!button) return 'no button'
+    if (!button || button.disabled) return null
     button.click()
     return button.innerText.trim()
-  })()`)
+  })()`, 15000)
 }
