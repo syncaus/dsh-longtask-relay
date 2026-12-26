@@ -17,6 +17,8 @@ import { cardWith, openInbox, openRelay, openSettings, roleOf, rpText, sendChat 
 export const sources = []
 export const browser = true
 export const workspaceAsDefault = true
+// The model answers at once: on a slow machine the goal's 16 rounds ran out before section 5 (as in compact-command).
+export const config = { goalRoundsPerHandoff: 1000 }
 export const timeout = 600
 
 const APPROVER = 'ou_live_owner'
@@ -254,6 +256,7 @@ export default async function scenario(kit) {
     const commandsCard = await waitFor(() => feishu.find('', '批准这些命令'), 'the approve-commands card', 45000)
     check(commandsCard !== undefined, 'Feishu got the card to approve the verify commands')
     await openRelay(kit, page)
+    await openInbox(page)
     check(await page.waitFor(`${cardWith('批准验证命令')} ? true : null`, 20000) === true, 'the web panel lists the same to-do', await rpText(page))
     if (commandsCard === undefined) return
     log('press approve-commands', await feishu.press(commandsCard, '批准这些命令'))
