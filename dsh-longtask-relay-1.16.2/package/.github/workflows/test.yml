@@ -1,0 +1,42 @@
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    name: actionlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the workflow files
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+
+  test:
+    name: npm test, unit, live scenarios (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # test/live/install.mjs puts the host here; test/unit/host.test.mjs reads the host's sources from it too.
+      DSH_LIVE_HOST: ${{ github.workspace }}/test/live/.host
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Install the real host (DSH 0.3.0-rc.4) and its Node
+        run: node test/live/install.mjs
+      - name: npm test (smoke in shards, client boot, panel render)
+        run: npm test
+      - name: Unit tests
+        run: node --test "test/unit/*.test.mjs"
+      - name: Live scenarios (real host, real plugin, fake model)
+        run: node test/live/run.mjs --all
