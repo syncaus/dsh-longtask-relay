@@ -4678,13 +4678,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** One light listChains poll shared by the sidebar badge and the conversation reminder. */
-        const attentionWatch = { chains: [], timer: null, listeners: new Set() }
+        const attentionWatch = { chains: [], inbox: [], stopPoll: null, listeners: new Set() }
 
-        function publishAttentionChains(chains) {
-          attentionWatch.chains = chains
+        function publishAttentionWatch() {
           for (const listener of [...attentionWatch.listeners]) {
             try {
-              listener(chains)
+              listener(attentionWatch.chains, attentionWatch.inbox)
             } catch {
               /* one listener must not break the watch */
             }
@@ -4693,8 +4692,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         async function refreshAttentionChains() {
           try {
-            const listed = await call('relay/listChains')
-            if (Array.isArray(listed?.chains)) publishAttentionChains(listed.chains)
+            const listed = await rpRead('relay/listChains')
+            if (Array.isArray(listed?.chains)) {
+              attentionWatch.chains = listed.chains
+              attentionWatch.inbox = Array.isArray(listed?.inbox) ? listed.inbox : []
+              publishAttentionWatch()
+            }
           } catch {
             /* keep the last known count; the panel shows read errors itself */
           }
@@ -4702,16 +4705,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         function subscribeAttentionChains(listener) {
           attentionWatch.listeners.add(listener)
-          listener(attentionWatch.chains)
-          if (attentionWatch.timer === null) {
-            attentionWatch.timer = setInterval(() => { void refreshAttentionChains() }, POLL_MS)
-            void refreshAttentionChains()
-          }
+          listener(attentionWatch.chains, attentionWatch.inbox)
+          if (attentionWatch.stopPoll === null) attentionWatch.stopPoll = rpSubscribe(() => { void refreshAttentionChains() })
           return () => {
             attentionWatch.listeners.delete(listener)
-            if (attentionWatch.listeners.size === 0 && attentionWatch.timer !== null) {
-              clearInterval(attentionWatch.timer)
-              attentionWatch.timer = null
+            if (attentionWatch.listeners.size === 0 && attentionWatch.stopPoll !== null) {
+              attentionWatch.stopPoll()
+              attentionWatch.stopPoll = null
             }
           }
         }
@@ -6075,6 +6075,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (phase === 'complete') return 'rp-green'
           if (phase === 'blocked') return 'rp-red'
           return 'rp-gray'
+        }
+
+        /** Context reading of one live session, as a labelled meter. */
+        function GaugeRow({ session }) {
+          const state = stateOf(session)
+          if (state === 'unloaded') return h('div', { className: 'relay-gauge-row' }, t('unloadedNote'))
+          const retired = state === 'retired'
+          const reading = retired ? (session.peakRatio ?? 0) : (session.pressureRatio ?? 0)
+          return h('div', { className: 'relay-gauge-row' },
+            h('span', {}, retired ? t('peak') : t('pressure')),
+            h(Gauge, { ratio: reading, peak: session.peakRatio ?? 0, muted: retired, lines: linesOf(session) }),
+            h('span', {}, `${pct(reading)}%`),
+          )
         }
 
         /** Goal phase, activation and round budget, shared by this session and its children. */
