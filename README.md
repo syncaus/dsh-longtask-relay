@@ -194,7 +194,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `compactTokenLimit` | `0` | 0 用模型上下文窗口；填更小的 token 数可提前触发收尾，不改模型适配器自身的压缩配置 |
 | `maxHandoffs` | `32` | 单链交接上限 |
 | `cooldownMs` | `5000` | 同一会话两次判定之间的最小间隔 |
-| `wrapupTimeoutMinutes` | `10` | 收尾后空闲多久仍然强制交接 |
+| `wrapupTimeoutMinutes` | `10` | 收尾后空闲多久仍然强制交接（被人打断的时间不算） |
 | `staleHandoffMinutes` | `5` | 收尾后多久内必须写出新鲜的 HANDOFF；到期仍陈旧就带着警告交接 |
 | `stallMinutes` | `15` | 链头一直在跑，却这么久既没写真理源、也没有任何会话动作（消息、工具调用、后台作业事件）时，面板和 `relay_status` 标出「N 分钟无进展」（多半卡在一条长命令或后台作业里）；只做提示，不暂停、不交接 |
 | `commitTruth` | `true` | 收尾/初始化提示里是否要求提交真理源；关掉只记录 sha256 |
