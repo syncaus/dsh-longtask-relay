@@ -114,11 +114,11 @@ function boot(options = {}) {
 const strict = boot()
 assert.deepEqual(
   strict.injected.sort(),
-  ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'sidebar.panellist', 'sidebar.panellist.trailing'],
+  ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'shell.overlay', 'sidebar.panellist', 'sidebar.panellist.trailing'],
 )
 assert.equal(strict.registrations.length, 9, 'expected nine slot registrations')
 const names = strict.registrations.map(entry => entry.options.name).sort()
-assert.deepEqual(names, ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'sidebar.panellist', 'sidebar.panellist.trailing'])
+assert.deepEqual(names, ['conversation.input.dock', 'conversation.input.dock', 'conversation.view', 'main', 'plugins.bundle.config', 'plugins.detail.actions', 'shell.overlay', 'sidebar.panellist', 'sidebar.panellist.trailing'])
 assert.equal(strict.registrations.find(entry => entry.options.name === 'sidebar.panellist.trailing').options.id, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'main').options.key, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'sidebar.panellist').options.id, 'relay')
@@ -133,11 +133,15 @@ assert.ok(statusRegistration.options.order < 10, 'relay-status must sit above th
 assert.equal(strict.registrations.find(entry => entry.options.name === 'plugins.bundle.config').options.key, 'dsh-longtask-relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'plugins.detail.actions').options.locale, 'relay')
 assert.equal(strict.registrations.find(entry => entry.options.name === 'plugins.detail.actions').options.id, 'relay-update')
+const overlayRegistration = strict.registrations.find(entry => entry.options.name === 'shell.overlay')
+assert.ok(overlayRegistration, 'relay-attention bubble must register in shell.overlay')
+assert.equal(overlayRegistration.options.id, 'relay-attention')
+assert.equal(overlayRegistration.options.locale, 'relay')
 const viewIds = strict.registrations
   .filter(entry => entry.options.name === 'conversation.view')
   .map(entry => entry.options.id)
   .sort()
-assert.deepEqual(viewIds, ['relay-children', 'relay-tasks'])
+assert.deepEqual(viewIds, ['relay-session'], 'the two old session tabs are merged into one task tab')
 for (const entry of strict.registrations.filter(item => item.options.name === 'conversation.view')) {
   assert.equal(typeof entry.options.label, 'function', 'a view tab needs a label function')
 }
@@ -161,4 +165,4 @@ const withSession = boot({
 assert.equal(withSession.registrations.length, 9, 'a live uiSession must not change the registrations')
 assert.equal(watched.length, 1, 'the panel subscribes to uiSession.pendingInteractions once')
 
-console.log('client boot check passed: 9 slots registered (2 session tabs, 2 composer docks, 1 detail action, 1 sidebar count), locale namespace registered, pending interactions watched')
+console.log('client boot check passed: 9 slots registered (1 session tab, 2 composer docks, 1 detail action, 1 sidebar count, 1 shell overlay reminder), locale namespace registered, pending interactions watched')

@@ -9142,19 +9142,105 @@ check('DSH port: maxConcurrentSessions counts live relay-opened sessions and exc
   const world = fakeWorld({ maxConcurrentSessions: 1 })
   const chainId = world.chain.chainId
   assert.equal(world.engine.capacityRefusal(), null, 'the initializer is the user session and does not count')
+  assert.deepEqual(world.engine.capacityUsage(), { max: 1, used: 0 }, 'the overview reads the same gate count')
   world.local.update(chainId, (record) => {
     record.sessions.push({ sessionId: 'session-new', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
   })
   world.newAgent.status = 'running'
   assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/)
+  assert.deepEqual(world.engine.capacityUsage(), { max: 1, used: 1 })
   world.newAgent.status = 'idle'
   world.engine.freshSessions.add('session-new')
   assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/, 'a freshly created session holds its place until its first event')
+  assert.equal(world.engine.capacityUsage().used, 1, 'a fresh session is shown as occupying its place')
   world.engine.noteActivity('session-new')
   assert.equal(world.engine.capacityRefusal(), null, 'an idle session that already ran releases its place, even after a reload')
+  assert.deepEqual(world.engine.capacityUsage(), { max: 1, used: 0 })
   world.engine.freshSessions.add('session-unlisted')
   assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/, 'a just-created session not yet written into chain.sessions still holds its place')
+  assert.equal(world.engine.capacityUsage().used, 1)
   world.engine.freshSessions.delete('session-unlisted')
+})
+
+check('DSH port: background session places are shared across every chain of the Host, not per chain', () => {
+  const world = fakeWorld({ maxConcurrentSessions: 2 })
+  world.local.update(world.chain.chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-new', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-old' })
+  })
+  world.newAgent.status = 'running'
+  assert.deepEqual(world.engine.capacityUsage(), { max: 2, used: 1 }, 'one chain with one running worker leaves the other place free')
+  assert.equal(world.engine.capacityRefusal(), null)
+  const second = world.local.create({ objective: 'second chain', cwd: world.chain.cwd, maxHandoffs: 4 })
+  world.local.update(second.chainId, (record) => {
+    record.sessions.push({ sessionId: 'session-old', role: 'worker', index: 1, joinedAt: new Date().toISOString(), parentSessionId: 'session-x' })
+  })
+  world.oldAgent.status = 'running'
+  world.engine.chainIndex.remember(world.local.readChain(second.chainId))
+  assert.deepEqual(world.engine.capacityUsage(), { max: 2, used: 2 }, 'another chain\'s running worker takes from the same pool')
+  assert.match(world.engine.capacityRefusal(), /后台会话已有 2 个在运行.*上限 2（maxConcurrentSessions）/, 'the next background session is refused once the shared pool is full')
+  assert.deepEqual(new RelayRemote(world.engine).listChains().capacity, { max: 2, used: 2 }, 'the panel receives the same figure the creation gate uses')
+})
+
+check('sessionView feature briefs carry acceptedAt so the session tab uses the same acceptance gate as the engine', () => {
+  const world = fakeWorld()
+  const chainId = world.chain.chainId
+  const document = world.local.readFeatures(chainId)
+  document.features[0].passes = true
+  document.features[0].coverage = 'partial'
+  document.features[0].acceptedBy = 'human'
+  world.local.writeFeatures(chainId, document)
+  let listed = world.engine.sessionView('session-old').mainlineFeatures.find(feature => feature.id === 'F001')
+  assert.equal(listed.acceptedBy, 'human')
+  assert.equal(listed.acceptedAt, null, 'the brief must expose the missing stamp instead of leaving the tab to assume acceptance')
+  const at = '2026-12-25T00:00:00.000Z'
+  document.features[0].acceptedAt = at
+  world.local.writeFeatures(chainId, document)
+  listed = world.engine.sessionView('session-old').mainlineFeatures.find(feature => feature.id === 'F001')
+  assert.equal(listed.acceptedAt, at, 'a stamped acceptance reaches the session tab')
+})
+
+check('status counts one pending merge per finished worktree group so the light poll lists the same cards as the inbox', () => {
+  const world = fakeWorld({ maxConcurrentSessions: 2 })
+  const chainId = world.chain.chainId
+  const document = world.local.readFeatures(chainId)
+  document.features = [
+    { id: 'F001', title: 'a', passes: true, verify: 'npm test', coverage: 'full' },
+    { id: 'F002', title: 'b', passes: true, verify: 'npm test', coverage: 'full' },
+  ]
+  world.local.writeFeatures(chainId, document)
+  world.local.update(chainId, (record) => {
+    record.launchPlan = {
+      groups: [
+        { id: 'G1', title: 'one', features: ['F001'] },
+        { id: 'G2', title: 'two', features: ['F002'] },
+        { id: 'G3', title: 'three', features: ['F009'] },
+      ],
+      results: [
+        { id: 'G1', launched: true, worktree: 'D:/w1' },
+        { id: 'G2', launched: true, worktree: 'D:/w2' },
+        { id: 'G3', launched: true, worktree: 'D:/w3' },
+      ],
+    }
+  })
+  const listed = new RelayRemote(world.engine).listChains().chains.find(chain => chain.chainId === chainId)
+  assert.ok(listed.waitingOn.includes('merge'))
+  assert.equal(listed.mergesPending, 2, 'two finished groups are two actionable merge cards')
+  assert.equal(world.engine.mergeGroupsPending(world.local.readChain(chainId), world.local.readFeatures(chainId)).length, 2)
+})
+
+check('listChains shares one chain-record read per chain between status and the capacity figure', () => {
+  const world = fakeWorld({ maxConcurrentSessions: 2 })
+  world.engine.statusCache = null
+  let reads = 0
+  const original = world.local.readChainFromDisk.bind(world.local)
+  world.local.readChainFromDisk = (id) => {
+    if (id === world.chain.chainId) reads += 1
+    return original(id)
+  }
+  const listed = new RelayRemote(world.engine).listChains()
+  assert.ok(listed.chains.some(chain => chain.chainId === world.chain.chainId))
+  assert.deepEqual(listed.capacity, { max: 2, used: 0 })
+  assert.equal(reads, 1, 'status and capacityUsage must share the poll\'s chain record read instead of reading the record twice')
 })
 
 check('DSH port: origin gap overflow stays pending for the human after the first batch is decided', () => {
