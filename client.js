@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.16.0'
+const PLUGIN_VERSION = '1.16.1'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -315,6 +315,8 @@ const PLUGIN_VERSION = '1.16.0'
       problemFeature: '本链功能',
       problemElsewhere: '范围外',
       openProblemsTitle: '还有没核实的问题：',
+      uncommittedTitle: '有 {n} 个交付文件没提交',
+      uncommittedReason: '链头的说明：{reason}',
       attemptsLabel: '失败计数',
       attemptsReviews: '评审退回 {n} 次',
       attemptsVerifies: '验证连败 {n} 次',
@@ -803,6 +805,8 @@ const PLUGIN_VERSION = '1.16.0'
       problemFeature: 'feature of this chain',
       problemElsewhere: 'elsewhere',
       openProblemsTitle: 'Problems not verified yet:',
+      uncommittedTitle: '{n} file(s) of the delivery are not committed',
+      uncommittedReason: 'The chain head says: {reason}',
       attemptsLabel: 'Failures',
       attemptsReviews: '{n} review send-back(s)',
       attemptsVerifies: '{n} failed verify run(s) in a row',
@@ -2197,6 +2201,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_chain_finish_requested": "发起收尾",
           "rpAudit_chain_head_stopped": "链头会话停止",
           "rpAudit_chain_rejected": "验收驳回",
+          "rpAudit_chain_uncommitted_delivery": "带着没提交的文件收尾",
           "rpAudit_chain_restored": "恢复链",
           "rpAudit_cluster_auto_launch": "自动启动并行组",
           "rpAudit_cluster_auto_launch_failed": "自动启动失败",
@@ -2891,6 +2896,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_chain_finish_requested": "Finish requested",
           "rpAudit_chain_head_stopped": "Head session stopped",
           "rpAudit_chain_rejected": "Acceptance rejected",
+          "rpAudit_chain_uncommitted_delivery": "Finishing with uncommitted files",
           "rpAudit_chain_restored": "Chain restored",
           "rpAudit_cluster_auto_launch": "Auto-launched groups",
           "rpAudit_cluster_auto_launch_failed": "Auto-launch failed",
@@ -4764,6 +4770,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           switch (record.kind) {
             case 'chain.started': return joined([`${t('auditMaxHandoffs')} ${detail.maxHandoffs ?? '?'}`, detail.mode === 'cluster' ? 'cluster' : ''])
             case 'chain.finished': return text(detail.evidence)
+            case 'chain.uncommitted-delivery': return `${detail.count ?? 0} · ${text(ids(detail.files))} · ${text(detail.reason)}`
             case 'chain.finish-requested': return joined([detail.featuresTotal !== undefined ? `${detail.featuresTotal} ${t('rpFeatures')}` : '', text(detail.evidence)])
             case 'chain.finish-nudged': return text(detail.why ?? detail.reason)
             case 'chain.paused':
@@ -9223,6 +9230,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (ciGaps.length > 0) riskItems.push(h('div', { key: 'ci', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('ciGapsTitle')), `：${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`)))
           const textOnly = features.filter(feature => feature.passes === true && feature.verifyTextOnly === true)
           if (textOnly.length > 0) riskItems.push(h('div', { key: 'textonly', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('textOnlyVerifyTitle')), `：${textOnly.map(feature => feature.id).join(t('sep'))}`)))
+          const loose = detail.uncommittedDelivery ?? null
+          if (awaiting && loose !== null) riskItems.push(h('div', { key: 'uncommitted', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('uncommittedTitle').replace('{n}', String(loose.count ?? loose.files.length))), `：${loose.files.slice(0, 10).join(t('sep'))}${(loose.count ?? 0) > 10 ? '…' : ''}。${t('uncommittedReason').replace('{reason}', () => String(loose.reason ?? ''))}`)))
           if (awaiting && openProblems.length > 0) riskItems.push(h('div', { key: 'problems', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('openProblemsTitle')), `：${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)))
           const defects = Array.isArray(detail.defects) ? detail.defects : []
           if (defects.length > 0) riskItems.push(h('div', { key: 'defects', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('defectsTitle')), `：${defects.slice(-12).map(defect => `${defect.id}${defect.feature ? ` · ${defect.feature}` : ''} · ${String(defect.what ?? '').slice(0, 200)}`).join('；')}`)))
