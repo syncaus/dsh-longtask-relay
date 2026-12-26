@@ -206,6 +206,16 @@ test('L23 来源文档改过的提醒在概览与基线确认卡上都显示', a
   assert.ok(textOf(card).includes('docs/prd.md'), 'and it names the changed source document')
 })
 
+test('链头有目标时任务链页照常打开，写出目标的状态和轮数（1.16.2 少了一个组件，整个面板崩掉）', async () => {
+  const a = chain('a')
+  const goal = { phase: 'active', activation: 'armed', roundsStarted: 3, maxGoalRounds: 16 }
+  const app = await bootPage({ chains: [a], details: { a: detailOf(a, { head: { goal, planMode: false, goalHeld: false, goalPausedByRelay: false } }) } })
+  const overview = await openChainPage(app, 'a')
+  const pills = nodesOf(overview).find(node => typeof node.type === 'function' && node.type.name === 'GoalPills')
+  assert.ok(pills, 'the chain page shows the goal of its head')
+  assert.match(textOf(pills.type(pills.props)), /3\/16/)
+})
+
 test('L23 空闲且没有阻塞的工作会话，面板能让它继续', async () => {
   const a = chain('a')
   const app = await bootPage({ chains: [a], details: { a: detailOf(a) } })

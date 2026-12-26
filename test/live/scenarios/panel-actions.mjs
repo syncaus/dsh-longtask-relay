@@ -45,6 +45,8 @@ export default async function scenario(kit) {
   try {
     await page.goto(url)
     await openRelay(kit, page)
+    // The panel opens on its overview; the to-dos are one press away in the rail.
+    await page.evaluate(`[...document.querySelectorAll('.rp-nav-item')].find(node => node.innerText.includes('待办'))?.click()`)
 
     // ---- M43 / M42 ----------------------------------------------------------------------------------------------
     const cards = await page.waitFor(cardsExpr('rpTagApproveCommands'), 30000)

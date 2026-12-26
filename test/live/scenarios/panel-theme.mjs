@@ -51,8 +51,10 @@ export default async function scenario(kit) {
       const switched = await page.waitFor(`document.body.hasAttribute('data-ds-dark-theme') === ${scheme === 'dark'} || null`, 15000)
       check(switched === true, `the host switched to its ${scheme} theme`)
       const views = []
-      // The inbox.
-      await clickWhere(page, `.rp-nav-item`, '')
+      // The overview the panel opens on, then the inbox.
+      await clickWhere(page, `.rp-nav-item`, '总览')
+      views.push(['overview', await audit(page)])
+      await clickWhere(page, `.rp-nav-item`, '待办')
       views.push(['inbox', await audit(page)])
       // The chain page, then each of its tabs.
       await clickWhere(page, `.rp-chain-item`, 'theme chain')
@@ -83,7 +85,9 @@ export default async function scenario(kit) {
       await page.send('Emulation.setDeviceMetricsOverride', { width, height: 860, deviceScaleFactor: 1, mobile: false })
       await new Promise(done => setTimeout(done, 800))
       const views = []
-      await clickWhere(page, `.rp-nav-item`, '')
+      await clickWhere(page, `.rp-nav-item`, '总览')
+      views.push(['overview', await overflow(page)])
+      await clickWhere(page, `.rp-nav-item`, '待办')
       views.push(['inbox', await overflow(page)])
       await clickWhere(page, `.rp-chain-item`, 'theme chain')
       views.push(['chain', await overflow(page)])

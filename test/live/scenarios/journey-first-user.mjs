@@ -127,6 +127,7 @@ export default async function scenario(kit) {
 
     // ---- 2. approve the commands, answer the question, save a setting ---------------------------------------------
     await openRelay(kit, page)
+    await openInbox(page)
     const approveCard = await page.waitFor(`(() => { const card = ${cardWith('批准验证命令')}; return card ? true : null })()`, 30000)
     check(approveCard === true, 'the inbox shows the verify-command approval', await rpText(page))
     await page.evaluate(`${cardWith('批准验证命令')}.querySelector('.rp-btn-primary').click()`)

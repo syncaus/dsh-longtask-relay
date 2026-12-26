@@ -1050,6 +1050,14 @@ const PLUGIN_VERSION = '1.17.0'
       statusDockOpen: 'Open relay panel',
     }
 
+    /** Status classes reused by the goal pill. */
+    const GOAL_TONES = {
+      active: 'active',
+      paused: 'paused',
+      blocked: 'failed',
+      complete: 'done',
+    }
+
     /** Unit labels for numeric settings, shared by both editors. */
     const CONFIG_UNITS = {
       minutes: { zh: '分钟', en: 'min' },
@@ -8822,6 +8830,33 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                         )
                       }))))
                 : null),
+          )
+        }
+
+        /** Thin progress bar in the hue of its surrounding status. */
+        function Bar({ done, total }) {
+          const width = total > 0 ? Math.round((done / total) * 100) : 0
+          return h('div', { className: 'relay-bar', 'aria-hidden': true },
+            h('div', { className: 'relay-bar-fill', style: { width: `${width}%` } }))
+        }
+
+        /**
+         * Pill and chip for a session's goal, with the round budget as a bar;
+         * nothing when it has none. `held` and `pausedByRelay` explain why a
+         * disarmed goal is not continuing: the plugin did it on purpose.
+         */
+        function GoalPills({ goal, held = false, pausedByRelay = false }) {
+          if (goal === null || goal === undefined) return null
+          const activation = pausedByRelay && goal.phase === 'paused'
+            ? t('goalPausedWithChain')
+            : held ? t('goalHeld') : (goal.activation === 'armed' ? t('goalArmed') : t('goalDisarmed'))
+          return h('div', { className: 'relay-goal' },
+            h('div', { className: 'relay-pills' },
+              h('span', { className: `relay-status is-${GOAL_TONES[goal.phase] ?? 'paused'}` }, label('goal', goal.phase)),
+              h('span', { className: `relay-chip${goal.activation === 'armed' ? '' : ' is-warn'}` }, activation),
+              h('span', { className: 'relay-tag' }, `${t('goalRounds')} ${goal.roundsStarted ?? 0}/${goal.maxGoalRounds ?? 0}`),
+            ),
+            h('div', { className: 'relay-goal-bar' }, h(Bar, { done: goal.roundsStarted ?? 0, total: goal.maxGoalRounds ?? 0 })),
           )
         }
 
