@@ -94,7 +94,12 @@ export default async (kit) => {
     }
     if (finishes >= 2) return done
     finishes += 1
-    if (finishes === 1) writeFileSync(flag, 'x')
+    if (finishes === 1) {
+      writeFileSync(flag, 'x')
+      // A finish names the files of the delivery that are not committed and stops.
+      git('add', 'src')
+      git('commit', '-q', '-m', 'the twelve features')
+    }
     begin(finishes === 1 ? 'finish-real' : 'finish-carried')
     return { tool: 'relay_finish', input: { evidence: 'every feature passes; each command exits 0' } }
   }
