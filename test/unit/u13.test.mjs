@@ -82,6 +82,8 @@ test('9: a session in line for a lock is not nudged; the head hears of a worker 
   const w = await two()
   const [one, other] = w.results().map(result => result.sessionId)
   const lock = (id, action = 'acquire') => w.engine.lock({ agent: w.agentOf(id), action })
+  // No memory to spare: "heavy" has one holder here.
+  w.engine.gate.freeGb = () => 0
   assert.equal((await lock(one)).held, true)
   assert.equal((await lock(other)).held, false)
   w.idle(other)

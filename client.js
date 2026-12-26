@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.16.2'
+const PLUGIN_VERSION = '1.17.0'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -1142,8 +1142,8 @@ const PLUGIN_VERSION = '1.16.2'
               { value: 'never', label: { zh: '从不询问', en: 'Never ask' } },
             ],
             hint: { zh: '在继承权限之后再覆盖审批策略：跟随预设不覆盖；每次询问在无人值守时会一直等；从不询问时越权操作直接失败并记为阻塞。开了「链头可批准」时工作会话、配了飞书审批人时插件开的所有会话改用 ask（每次询问），否则链头和飞书都收不到审批请求。', en: 'Overrides the approval policy after inheriting the preset: follow does not override; ask waits forever unattended; never fails elevated actions as a blocker. With "Head may approve" on (workers) or Feishu approvers set (every session the plugin opens) it becomes ask, or neither would get a request.' } },
-          { key: 'maxConcurrentSessions', label: { zh: '后台会话并发上限', en: 'Background session limit' }, kind: 'int', min: 1, max: 16, primary: true,
-            hint: { zh: '插件自行开的接力、工作、评审会话最多同时几个（1–16）；你自己的会话不计入，满了自动排队重试。', en: 'Most relay, worker and review sessions the plugin runs at once (1–16); your own sessions do not count, and extra work queues and retries.' } },
+          { key: 'maxConcurrentSessions', label: { zh: '后台会话并发上限', en: 'Background session limit' }, kind: 'int', min: 0, max: 16, primary: true,
+            hint: { zh: '插件自行开的接力、工作、评审会话最多同时几个（1–16，0 = 按本机核数和内存自动定，2 到 8）；你自己的会话不计入，满了自动排队重试。', en: 'Most relay, worker and review sessions the plugin runs at once (1–16; 0 = set from this computer\'s cores and memory, 2 to 8); your own sessions do not count, and extra work queues and retries.' } },
           { key: 'maxClusterSessions', label: { zh: '集群最多分几组', en: 'Cluster group limit' }, kind: 'int', min: 1, max: 12, primary: true,
             hint: { zh: '集群模式一次最多开几个并行会话组（1–12）。', en: 'Most parallel groups one cluster launch may open (1–12).' } },
           { key: 'worktreeConcurrency', label: { zh: '工作树并发上限', en: 'Worktree concurrency' }, kind: 'int', min: 1, max: 12, primary: true,
@@ -1205,7 +1205,9 @@ const PLUGIN_VERSION = '1.16.2'
           { key: 'verifyPassEnv', label: { zh: '放行给验证命令的环境变量', en: 'Environment variables passed to verify commands' }, kind: 'list',
             hint: { zh: '变量名，逗号或空格分隔（如 NPM_TOKEN GH_TOKEN）；插件按名字从宿主环境取值传给验证命令，不记录值。', en: 'Variable names, separated by commas or spaces (such as NPM_TOKEN GH_TOKEN); the plugin takes their values from the host\'s environment by name and never records them.' } },
           { key: 'verifyLanePerWorktree', label: { zh: '工作树分组的验证并行跑', en: 'Parallel verify per worktree' }, kind: 'boolean',
-            hint: { zh: '开启后 worktree 分组的验证不再排在整条链的验证队列后面；项目测试共用端口或数据库时会互相打架，默认关。', en: 'Worktree groups verify beside the rest of the chain instead of queuing behind it; tests sharing a port or database may collide, so off by default.' } },
+            hint: { zh: 'worktree 分组的验证不排在整条链的验证队列后面，同时跑几条按本机 CPU 和内存余量定；和别的命令同时跑时失败的，单独再跑一次才算数。', en: 'Worktree groups verify beside the rest of the chain instead of queuing behind it, as many at once as this computer has CPU and memory for; one that fails beside others runs again alone before it counts.' } },
+          { key: 'finishCopies', label: { zh: '收尾复验同时用几份工作副本', en: 'Working copies for the final run' }, kind: 'int', min: 0, max: 8,
+            hint: { zh: '结束链复验时，工作区和它的几份副本同时跑验证命令；0 = 按本机核数、内存、磁盘和预计时长自动定（8 核以下不开副本），1 = 只在工作区跑。命令要先批准时，副本里要装依赖的项目自动时不开副本；填 2 以上就是同意插件在副本里装依赖。副本里失败的会回工作区再跑一次，以工作区为准。', en: 'At finish, verify commands run in the workspace and in copies of it at once; 0 = set from this computer\'s cores, memory and disk and the expected time (no copies below 8 cores), 1 = the workspace alone. While commands need approval, a project whose copies need their dependencies installed gets none at 0; 2 or more allows the plugin to install them in the copies. What fails in a copy runs again in the workspace, which decides.' } },
           { key: 'requireAcceptance', label: { zh: '要求验收条目', en: 'Require acceptance items' }, kind: 'boolean',
             hint: { zh: '冻结或追加功能时，每个功能至少要有一条可观察的 acceptance 验收条目。', en: 'Every feature needs at least one observable acceptance item when the list is frozen or appended.' } },
           { key: 'requireStrongEvidence', label: { zh: '要求命令输出作证据', en: 'Require command-like evidence' }, kind: 'boolean',
@@ -1717,6 +1719,14 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpEnded": "已结束",
           "rpSettings": "设置",
           "rpTrash": "回收站",
+          "machineLine": "本机 {cores} 核 · {memory} GB 内存 · 后台会话上限 {limit}{auto} · 验证命令在跑 {running} 条、在等 {waiting} 条",
+          "machineAuto": "（自动）",
+          "machineWait": "整机在跑 {running} 条验证命令，{waiting} 条在等：{why}",
+          "machineWaits_cpu": "CPU 有余量",
+          "machineWaits_memory": "空闲内存",
+          "machineWaits_alone": "轮到它单独跑",
+          "machineWaits_turn": "轮到它",
+          "finishDirectories": "{n} 个目录同时跑",
           "rpSettingsSub": "长任务接力的全局配置。改动会写入 profile 并记录审计，插件按新配置重载；进行中的链继续运行，新配置作用于后续判定。",
           "rpSaveApply": "保存并生效",
           "rpSaving": "保存中…",
@@ -2353,6 +2363,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_truth_tampered": "真理源被篡改",
           "rpAudit_upkeep_ran": "例行维护",
           "rpAudit_verify_baseline": "验证基线试跑",
+          "rpAudit_verify_copies": "分目录同时复验",
           "rpAudit_verify_baseline_skipped": "跳过基线试跑",
           "rpAudit_verify_final": "最终复验",
           "rpAudit_verify_final_moved": "最终复验顺延",
@@ -2451,6 +2462,14 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpEnded": "Finished",
           "rpSettings": "Settings",
           "rpTrash": "Trash",
+          "machineLine": "This computer: {cores} cores · {memory} GB memory · up to {limit} background sessions{auto} · verify commands: {running} running, {waiting} waiting",
+          "machineAuto": " (automatic)",
+          "machineWait": "Verify commands on this computer: {running} running, {waiting} waiting for {why}",
+          "machineWaits_cpu": "free CPU",
+          "machineWaits_memory": "free memory",
+          "machineWaits_alone": "a turn alone",
+          "machineWaits_turn": "their turn",
+          "finishDirectories": "{n} directories at once",
           "rpSettingsSub": "Global settings for Longtask Relay. Changes are written to the profile and audited, then the plugin reloads; running chains keep going and the new values apply to later decisions.",
           "rpSaveApply": "Save and apply",
           "rpSaving": "Saving…",
@@ -3087,6 +3106,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_truth_tampered": "Truth source tampered",
           "rpAudit_upkeep_ran": "Upkeep ran",
           "rpAudit_verify_baseline": "Baseline verification trial",
+          "rpAudit_verify_copies": "Final run in several directories",
           "rpAudit_verify_baseline_skipped": "Baseline trial skipped",
           "rpAudit_verify_final": "Final verification",
           "rpAudit_verify_final_moved": "Final verification deferred",
@@ -6966,7 +6986,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * Last panel payload, so reopening the panel renders before the poll.
          * `chains === null` means nothing has loaded yet.
          */
-        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, capacity: null, inbox: null }
+        const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, capacity: null, inbox: null, machine: null }
 
         /** L21: why a plugin inside another project's git tree does not update, and how to update it instead. */
         const rpForeignNote = root => t('updateForeign').replace('{root}', () => root ?? '?')
@@ -8847,6 +8867,26 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           )
         }
 
+        /** GitHub #129: this computer, the session limit it leads to, and the verify commands on it; null from a host that does not say. */
+        function rpMachineText(machine) {
+          if (machine === null || machine === undefined) return null
+          return t('machineLine').replace('{cores}', String(machine.cores)).replace('{memory}', String(machine.memoryGb)).replace('{limit}', String(machine.sessionLimit))
+            .replace('{auto}', machine.sessionLimitAuto === true ? t('machineAuto') : '').replace('{running}', String(machine.running?.length ?? 0)).replace('{waiting}', String(machine.waiting?.length ?? 0))
+        }
+
+        /** GitHub #129: what the verify commands that wait for room on this computer wait for; null when none does. */
+        function rpMachineWaitText(machine) {
+          const waiting = machine?.waiting ?? []
+          if (waiting.length === 0) return null
+          const why = ['cpu', 'memory', 'alone'].includes(waiting[0].waitsFor) ? waiting[0].waitsFor : 'turn'
+          return t('machineWait').replace('{running}', String(machine.running?.length ?? 0)).replace('{waiting}', String(waiting.length)).replace('{why}', t(`machineWaits_${why}`))
+        }
+
+        /** GitHub #129: that a final run goes on in several directories at once. */
+        function rpDirectories(progress) {
+          return progress?.directories > 1 ? ` · ${t('finishDirectories').replace('{n}', String(progress.directories))}` : ''
+        }
+
         function rpBanners(ctx) {
           const out = []
           if (ctx.error !== null && ctx.error !== undefined) {
@@ -9091,6 +9131,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             : current.verification && typeof current.verification === 'object'
               ? rpPill(current.verification.exitCode === 0 ? t('verifiedByPlugin') : t('verifyFailed'), current.verification.exitCode === 0 ? 'green' : 'red')
             : current.passes === true ? rpPill(t('rpPassedShort'), 'green') : rpPill(t('rpNotVerified'), 'gray')
+          const machineWait = chain.status === 'done' || chain.status === 'failed' ? null : rpMachineWaitText(ctx.machine)
           const nowRunning = overlineKey === 'rpDoing' || overlineKey === 'rpReviewState'
           const nowCard = h('div', { className: `rp-card rp-now-card${nowRunning ? ' rp-running' : ''}` },
             h('div', { className: 'rp-now-grid' },
@@ -9102,8 +9143,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                   : null,
                 report !== '' ? h('div', { className: 'rp-now-report' }, report) : null,
                 finishProgress !== null && (chain.status === 'reviewing' || chain.finishing === true)
-                  ? h('div', { className: 'rp-now-report' }, `${finishProgress.done ?? '?'} / ${finishProgress.total ?? '?'}${finishProgress.command ? ` · ${finishProgress.command}` : ''}`)
+                  ? h('div', { className: 'rp-now-report' }, `${finishProgress.done ?? '?'} / ${finishProgress.total ?? '?'}${rpDirectories(finishProgress)}${finishProgress.command ? ` · ${finishProgress.command}` : ''}`)
                   : null,
+                machineWait !== null ? h('div', { className: 'rp-now-report' }, machineWait) : null,
               ),
               h('div', { className: 'rp-now-side' },
                 h('div', { className: 'rp-overline' }, t('rpNext')),
@@ -10316,7 +10358,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const gate3Desc = []
           if (doneStatus || awaiting) gate3Desc.push(t(reviewPassed ? 'rpFinalPassedDesc' : 'rpFinalRerunDesc'))
           else if (reviewing && afterReview) {
-            gate3Desc.push(t('finishVerifying') + (finishProgress ? ` ${finishProgress.done}/${finishProgress.total}${finishProgress.command ? ` · ${finishProgress.command}` : ''}` : ''))
+            gate3Desc.push(t('finishVerifying') + (finishProgress ? ` ${finishProgress.done}/${finishProgress.total}${rpDirectories(finishProgress)}${finishProgress.command ? ` · ${finishProgress.command}` : ''}` : ''))
             if (failedNames.length > 0) gate3Desc.push(h('div', { key: 'failed', className: 'rp-amber-text' }, t('finishFailed').replace('{n}', String(failedNames.length)).replace('{names}', failedNames.slice(0, 10).join('、'))))
           } else if (reviewing) gate3Desc.push(t('rpFinalAfterReview'))
           else if (status === 'active' && review !== null && review.outcome === 'passed') gate3Desc.push(t('rpFinalNotSettledDesc'))
@@ -10774,7 +10816,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             h('div', { className: 'rp-page-head rp-settings-head' },
               h('div', { className: 'rp-settings-intro' },
                 h('h1', { className: 'rp-page-title' }, t('rpSettings')),
-                h('p', { className: 'rp-page-sub' }, t('rpSettingsSub'))),
+                h('p', { className: 'rp-page-sub' }, t('rpSettingsSub')),
+                rpMachineText(ctx.machine) !== null ? h('p', { className: 'rp-page-sub' }, rpMachineText(ctx.machine)) : null),
               h('div', { className: 'rp-settings-actions' },
                 h('span', { className: 'rp-settings-version' }, `v${update?.currentVersion ?? PLUGIN_VERSION}`))),
             update !== null && update.available === true
@@ -10860,6 +10903,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const initialFocus = focus.chainId ?? null
           const [chains, setChains] = useState(() => panelCache.chains ?? [])
           const [hostInbox, setHostInbox] = useState(() => panelCache.inbox ?? [])
+          const [machine, setMachine] = useState(() => panelCache.machine)
           const [deleted, setDeleted] = useState(() => panelCache.deleted ?? [])
           const [details, setDetails] = useState(() => panelCache.details ?? {})
           const [capacity, setCapacity] = useState(() => panelCache.capacity ?? null)
@@ -10958,6 +11002,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               setChains(next)
               setHostInbox(nextInbox)
               setCapacity(nextCapacity)
+              panelCache.machine = listed?.machine ?? null
+              setMachine(panelCache.machine)
               setDeleted(nextDeleted)
               setDetails(details)
               setError(null)
@@ -11111,7 +11157,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const ctx = {
             chains, details, deleted, capacity, attention, inbox, decisions, chainsById, busy, busyFor, error, actionError, flash, loading,
             featureFilter, featureSearch, chainSearch, trust, finishEvidence, recordsSub, endedOpen, refreshing,
-            balance, update, updateBusy, updateNote,
+            balance, update, updateBusy, updateNote, machine,
             view, selectedId, selectedChain, selectedDetail, tab, drawer, modal,
             act,
             actRaw: (endpoint, args) => act(endpoint, args),

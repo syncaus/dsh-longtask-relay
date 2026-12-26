@@ -52,7 +52,7 @@ Rules that follow from this:
 | You need something from earlier legs | `relay_recall` with the words to find |
 | Where does the chain stand | `relay_status` or `relay_audit` |
 | Pause, resume, hand off an idle head, take back or wake a worker | `relay_control` (`pause` needs `reason`). The head itself never hands off: it ends its wrap-up with `ready=true` |
-| Heavy work that parallel sessions should not run at once | `relay_lock` `action=acquire` first, `release` as soon as you are done |
+| Heavy work (a full test run, a build, a browser e2e) | `relay_lock` `action=acquire` first, `release` as soon as you are done. The default lock `heavy` is held by as many sessions as this computer has room for; when the work needs something only one may use (a fixed port, a shared database), name a lock after that thing: it has one holder |
 | Every feature passes | `relay_finish` (see "Finishing") |
 | Cluster planning is ready | `relay_propose` (see "Cluster chains") |
 | Delegate features to a child session | `relay_spawn` (only the chain's current session). It waits in line (`queued: true`) while every session place is taken, a feature it depends on does not pass, or its group has a worker at work, and opens by itself after that. `relay_status` `delegationQueue` says what each waits for; `relay_control` `unqueue` (with `features`) takes one back to split it, `queue-first` moves it to the front |

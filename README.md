@@ -100,7 +100,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `relay_audit` | 读链的审计日志；默认 20 条、detail 字符串截到 300 字符，`full=true` 取原文 |
 | `relay_recall` | 按关键词检索链内记忆（PLAN / HANDOFF / history / PROGRESS / decisions / traps / features / audit） |
 | `relay_diff` | 只读：链开始以来改了什么（不带 path 给改动文件、提交、未跟踪文件；带 path 给该文件的完整 diff） |
-| `relay_lock` | 重活（全量测试、部署等）前加互斥锁，轮到时通知、到期或释放后让路；锁和排队记在宿主侧，重启不丢 |
+| `relay_lock` | 重活（全量测试、构建等）前先占位，轮到时通知、到期或释放后让路；默认的 `heavy` 按本机余量同时给几个会话（同一台电脑上的几个 DSH 合在一起算），按端口、数据库等另起名字的锁只有一个持有者；锁和排队记在宿主侧，重启不丢 |
 | `relay_finish` | 申请结束链：功能没全部通过时被拒并列出剩余项；交付的文件还没提交时先点名退回一次，提交后再来，或用 `uncommitted` 写明为什么不提交（验收页和飞书卡会列出来）；通过后插件重跑全部 verify 命令，再开独立评审会话核对设计，最后等人在面板确认 |
 | `relay_review` | 只有插件开的评审会话能调：逐条给出 match / mismatch / missing、未覆盖的需求、来源文档里的遗漏需求（`originGaps`）、排除项判定和总结；match 需附读过的文件位置（`evidence`）和读取范围证据（`readScope` / `reran` / `unchecked`）；功能评审的 match 还要回答测试的前置数据和对端是不是替身（`setup: { data, peer, note }`） |
 | `relay_spawn` | 把一部分功能交给新的子会话并行执行（仅链头会话可调用） |
@@ -225,7 +225,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `baselineTrialTimeoutSeconds` | `120` | 命令刚批准、功能开工前插件先试跑一次 verify 命令（看它在开工前是不是已经能过、能不能跑起来），这是试跑的时限；测试文件还没写好的命令直接跳过试跑。`verifyFull` 计时仍用 `verifyTimeoutSeconds` |
 | `finishMinFreeGiB` | `5` | 结束链前工作区所在盘至少要剩这么多 GiB，不够就不跑复验、直接说明原因；`0` 不检查 |
 | `finishStopEarly` | `true` | 结束链复验时先跑上一轮失败的命令；仍失败就停在那里，其余命令这轮不跑、对应功能不重开（反正要先修） |
-| `verifyLanePerWorktree` | `false` | worktree 组的验证在该组自己的目录里并行跑，不再排在整条链的验证队列后面；项目测试占固定端口或共用数据库时可能互相干扰，所以默认关 |
+| `verifyLanePerWorktree` | `true` | worktree 组的验证在该组自己的目录里并行跑，不再排在整条链的验证队列后面。同时跑几条由本机余量决定：前两条直接跑（4 核以下的电脑一条），再多要整机 CPU 占用低于 75%；空闲内存不够就等。和别的命令同时跑时失败的（抢端口、抢数据库、太慢超时），单独再跑一次才算数，单独能过的 7 天内都单独跑 |
+| `finishCopies` | `0` | 结束链复验时，验证命令在工作区和它的几份副本（临时 git worktree，跑完删掉，放在 `worktreeRoot` 或仓库旁边）里同时跑。`0` = 自动：按核数、内存、磁盘定，最多 4 份，8 核以下或预计不到 10 分钟时不开副本；`1` = 只在工作区跑。命令要先批准时（默认），副本里还得装依赖的项目自动时不开副本；填 2 以上就是同意插件在副本里按锁文件装依赖（如 `npm ci`）。开了 `verifySandbox` 不用副本。有子模块，或缺被 git 忽略的本机配置（`.env*`、`*.local.*`，没写进 `.worktreeinclude`）时也不开副本。副本里失败的回工作区再跑一次，以工作区为准；有 2 条命令是工作区能过、副本不过，这条链此后不再用副本 |
 | `verifySandbox` | `false` | 验证命令改由宿主自己的壳（Windows 上是 PowerShell）按链头会话的沙箱策略执行：沙箱模式和工作区取链头会话的，本次运行的目录和它的临时目录另加为可写。限制见下文「验证命令的执行环境」 |
 | `verifyPassEnv` | `[]` | 验证命令默认拿不到的环境变量里，要放行给它的变量名列表（如 `["NPM_TOKEN"]`），见下文「验证命令的执行环境」 |
 | `independentReview` | `true` | finish 后开一个只读评审会话，对照 SPEC / PLAN 核验交付 |
@@ -234,7 +235,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `autoMergeOnFinish` | `true` | 功能全部通过、只差合并时由结束流程合并 worktree 组；关掉则在面板逐组合并 |
 | `maxReviewRounds` | `3` | 评审连续不通过几轮后不再开新评审，交给人决定 |
 | `requireHumanFinish` | `true` | 评审通过后等人在面板确认完成；关掉后评审通过即完成 |
-| `maxConcurrentSessions` | `4` | 插件自建的后台/接力/评审会话并发上限；**所有任务链共用一个池**（按 Host 进程），不含用户自己打开的初始会话，满了自动排队重试 |
+| `maxConcurrentSessions` | `0` | 插件自建的后台/接力/评审会话并发上限；**所有任务链共用一个池**（按 Host 进程），不含用户自己打开的初始会话，满了自动排队重试。`0` = 按本机自动定：核数与「(总内存 − 4 GB) / 2 GB」取小的，夹在 2 到 8；也可填 1 到 16 |
 | `workerMcp` | `all` | `relay` 时工作会话通过 DSH 工具限制隐藏 `mcp__*` MCP 工具，保留内置工具 |
 | `maxChainTokens` | `0` | 单链累计 token 上限（来自 DSH `tokenUsage` 投影），0 不限 |
 | `maxChainCostCny` | `0` | 单链估算费用上限（人民币元）；按 DSH 原生 token 用量、下面配置的高峰单价与 DeepSeek 官方渠道闲时半价估算，不是账单金额 |
@@ -364,5 +365,12 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - **合并后没过的功能还在原会话名下时**，宿主先把它的分支快进到合并后的工作区再交还给它改；沙箱里的会话不用自己 `git merge`。两个组的冲突由链头在工作区解决。
 - **验证命令和插件自己的 git 不再继承 `GIT_DIR` 这类变量**，结束一条验证命令时连它启动的子进程一起结束。
 - 没有移植「对话转到后台、换了会话号后仍可留话」：DSH 的会话不换号。
+
+**0.2.150–0.2.151 移植补充**（claude-longtask-relay #129）：按电脑配置用满资源，不用自己调参数。
+
+- **验证命令按余量同时跑。** 每个 DSH 进程各自看整机的 CPU 和空闲内存决定下一条开不开；别的 DSH 和别的程序占掉的都算在内。命令仍由宿主的 `subprocess` 服务（或沙箱、PowerShell）执行，停止按钮在等余量时也有效。`remoteGate` 不占名额。
+- **`relay_lock` 的 `heavy` 按余量给多个会话**，几个 DSH 进程看同一个锁文件，合在一起算。
+- **后台会话上限默认按本机定**，验证命令和 worktree 组默认同时跑，收尾可分几个目录同时复验（见设置表）。
+- 没有移植「checkpoint 通过的结果直接用于收尾」：这一版收尾每条命令真跑（H03）。
 
 **给自定义 relay skill/链头会话的提示**：DSH 包自带 `skills/relay-chain/SKILL.md`，插件启动时把它注册为运行时技能（`index.js` 的 `skills` 注入），提示词让会话读的就是它。如项目自己给链头另配了 relay skill，应包含：发现范围外问题时用 `relay_checkpoint`/`relay_review` 的 `problems: [{what, where, evidence}]` 上报，链头用 `problemDecisions` 三选一（`not_real` 写 reason、`feature` 指向未通过功能、`elsewhere` 写 ref）；单个功能评审退回或 verify 连续失败达 3 次需用 `replan: [{id, cause, change}]` 或 `addFeatures` 的 `splitFrom` 重新规划，重新规划 2 次后再到上限由插件挂问人阻塞；功能评审退回计入 `reviews`、checkpoint 报通过但 verify 不过计入 `verifies`，超时/#96 暂挂/缺依赖/收尾复验失败不计。工具 schema（`tools.js`）与内置 prompts 已含这些字段说明。

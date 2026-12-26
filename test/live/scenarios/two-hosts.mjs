@@ -157,9 +157,9 @@ async function hostOne(kit) {
   equal(answer, 'allowed-once', 'the press on host 2 answered host 1\'s approval')
   check(auditLines(kit, two.chainId).some(line => line.startsWith('approval.remote') && line.includes('feishu:ou_owner')), 'the grant is in chain 2\'s audit, written by host 1')
 
-  // relay_lock: one machine lock across both hosts.
-  const lock = { sessionId: one.agent.id, chainId, name: 'heavy', scope: 'machine' }
-  equal((await kit.engine.locks.acquire(lock)).held, true, 'host 1 holds the heavy lock')
+  // relay_lock: one machine lock across both hosts (not `heavy`: that one has a holder per free place, 1.17.0).
+  const lock = { sessionId: one.agent.id, chainId, name: 'e2e', scope: 'machine' }
+  equal((await kit.engine.locks.acquire(lock)).held, true, 'host 1 holds the lock')
   kit.signal('a-locked')
   check(await kit.waitSignal('b-queued', 30000), 'host 2 queued for the lock')
   equal((await kit.engine.locks.release(lock)).released, true, 'host 1 releases it')
@@ -209,11 +209,11 @@ async function hostTwo(kit) {
   // relay_lock.
   check(await kit.waitSignal('a-locked', 60000), 'host 1 holds the lock')
   const mine = await kit.open()
-  const lock = { sessionId: mine.id, chainId: chain1, name: 'heavy', scope: 'machine' }
+  const lock = { sessionId: mine.id, chainId: chain1, name: 'e2e', scope: 'machine' }
   const queued = await kit.engine.locks.acquire(lock)
   check(queued.held === false && queued.position === 1, 'host 2 waits in line for host 1\'s lock', queued)
   kit.signal('b-queued')
-  const got = await waitFor(() => kit.engine.locks.status(chain1).find(entry => entry.name === 'heavy')?.holder === mine.id, 'the lock passed on', 20000)
+  const got = await waitFor(() => kit.engine.locks.status(chain1).find(entry => entry.name === 'e2e')?.holder === mine.id, 'the lock passed on', 20000)
   check(got !== undefined, 'host 1\'s release passed the lock to host 2', kit.engine.locks.status(chain1))
   await kit.engine.locks.release(lock)
   kit.signal('lock-done')

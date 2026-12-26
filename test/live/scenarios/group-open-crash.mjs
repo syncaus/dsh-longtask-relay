@@ -73,6 +73,6 @@ export const phases = [
     check(await waitFor(() => featuresOf(kit, chainId)?.features[0]?.passes === true, 'F001 to pass', 60000), 'the worker passed its feature in the group worktree by its goal', featuresOf(kit, chainId)?.features[0])
     const noGoal = kit.warnings?.filter?.(line => /has no goal/.test(line)) ?? []
     check(noGoal.length <= 2, 'the "has no goal" warning is not repeated every second', noGoal.length)
-    log('audit', auditLines(kit, chainId, 300).filter(line => /^cluster\.|^delegation\.|^feature\.assigned/.test(line)))
+    log('audit', auditLines(kit, chainId, 300).filter(line => /^cluster\.|^delegation\.|^feature\.assigned|^session\.reviv/.test(line)))
   },
 ]

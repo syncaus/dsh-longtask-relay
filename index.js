@@ -43,7 +43,7 @@ export function apply(ctx, config) {
     const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
     if (typeof version === 'string' && version.length > 0) pluginVersion = version
   } catch { /* an installation without a readable manifest notes no version */ }
-  const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
+  const engine = new RelayEngine(ctx, resolved, { locksPath: join(relayHome(), 'locks.json'), alonePath: join(relayHome(), 'alone-commands.json'), copiesPath: join(relayHome(), 'check-copies.json'), ...(pluginVersion === undefined ? {} : { runsAs: { plugin: pluginVersion } }) })
   engine.applyToolPolicy = agent => applyNativeToolPolicy(ctx, engine, agent)
   ctx.effect(() => installTruthGuard(ctx, engine), 'longtask-relay truth guard')
   // M09: a profile edited by hand can still carry an unpriced CNY cap; say so in the log the host keeps.

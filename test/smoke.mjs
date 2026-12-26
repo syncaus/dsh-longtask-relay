@@ -1563,7 +1563,7 @@ check('relay_status sends a compact summary instead of the panel payload', () =>
     ],
     head: { goal: null, planMode: false, goalHeld: false, goalPausedByRelay: false },
   }
-  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => [chain] })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => [chain], machineView: () => ({}) })
   const result = registered.get('relay_status').execute({}, { agent: { session: { header: {} } } })
   assert.equal(result.ok, true)
   const compact = result.chains[0]
@@ -7606,6 +7606,8 @@ await checkAsync('P8: relay_lock through the tool: the second session waits, and
     const registered = new Map()
     registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, world.engine)
     const lock = registered.get('relay_lock')
+    // No memory to spare: "heavy" has one holder here.
+    world.engine.gate.freeGb = () => 0
     const first = await lock.execute({ action: 'acquire' }, asHead)
     assert.equal(first.held, true, JSON.stringify(first))
     const second = await lock.execute({ action: 'acquire' }, { agent: other })
@@ -11916,7 +11918,7 @@ await check('#120 5.3: relay_status gives finished chains one line after the ope
   const registered = new Map()
   const chain = (chainId, status) => ({ chainId, title: chainId, objective: 'o', cwd: '/w', status, mode: 'relay', featuresTotal: 3, featuresDone: 3, currentSessionId: 's', currentRole: 'worker', sessions: 1, handoffCount: 0, maxHandoffs: 32, blocker: null, updatedAt: 'now', sessionsDetail: [], head: { goal: null } })
   const chains = [...Array.from({ length: 9 }, (_, index) => chain(`done-${index}`, 'done')), chain('open', 'active')]
-  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => chains })
+  registerTools({ tools: { include: source => { for (const definition of source.getAll()) registered.set(definition.name, definition); return () => {} } } }, { status: () => chains, machineView: () => ({}) })
   const read = args => registered.get('relay_status').execute(args, { agent: { session: { header: {} } } })
   const all = read({})
   assert.deepEqual(all.chains.map(item => item.chainId), ['open'], 'finished chains do not crowd out an open one')
