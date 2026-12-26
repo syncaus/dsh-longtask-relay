@@ -5,7 +5,9 @@
 import { frozenChain, turn } from '../chain-kit.mjs'
 
 export const sources = ['M01']
-export const config = { requireCommandApproval: false, featureReview: false }
+// The goal goes on by itself between the exchanges, and this model answers at once: on a fast machine its 16 rounds were
+// used up just as the compaction ran, and the handoff that follows cancelled it.
+export const config = { requireCommandApproval: false, featureReview: false, goalRoundsPerHandoff: 1000 }
 export const timeout = 150
 
 export default async (kit) => {
