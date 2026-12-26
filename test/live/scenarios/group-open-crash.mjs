@@ -19,6 +19,9 @@ const worktreeCount = ws => git(ws, 'worktree', 'list', '--porcelain').split(/\r
 /** What DSH keeps of one session on disk. */
 const savedFiles = sessionId => readdirSync(process.env.DSH_HOME, { recursive: true }).filter(name => name.includes(sessionId)).map(name => join(process.env.DSH_HOME, name))
 
+/** The session's log is published: DSH makes its folder first, with nothing in it a restart could load. */
+const isSaved = sessionId => savedFiles(sessionId).some(path => /\.jsonl(\.zstd)?$/.test(path))
+
 /** @param {boolean} lost - the host stops before it wrote the worker's session down: a new one takes the group. */
 export const openCrash = lost => [
   async (kit) => {
@@ -45,7 +48,7 @@ export const openCrash = lost => [
     kit.save({ chainId: started.chainId, headId: started.agent.id, workerId: stopped })
     // At the exit, after the last write the host could still make.
     if (lost) process.on('exit', () => { for (const path of savedFiles(stopped)) rmSync(path, { recursive: true, force: true }) })
-    else check(await waitFor(() => savedFiles(stopped).length > 0, 'the worker\'s session on disk', 10000), 'DSH wrote the worker\'s session down before it stopped')
+    else check(await waitFor(() => isSaved(stopped), 'the worker\'s session on disk', 10000), 'DSH wrote the worker\'s session down before it stopped')
   },
   async (kit) => {
     const { model, waitFor, check, equal, log, ctx, ws } = kit
