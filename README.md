@@ -101,7 +101,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `relay_recall` | 按关键词检索链内记忆（PLAN / HANDOFF / history / PROGRESS / decisions / traps / features / audit） |
 | `relay_diff` | 只读：链开始以来改了什么（不带 path 给改动文件、提交、未跟踪文件；带 path 给该文件的完整 diff） |
 | `relay_lock` | 重活（全量测试、构建等）前先占位，轮到时通知、到期或释放后让路；默认的 `heavy` 按本机余量同时给几个会话（同一台电脑上的几个 DSH 合在一起算），按端口、数据库等另起名字的锁只有一个持有者；锁和排队记在宿主侧，重启不丢 |
-| `relay_finish` | 申请结束链：功能没全部通过时被拒并列出剩余项；交付的文件还没提交时先点名退回一次，提交后再来，或用 `uncommitted` 写明为什么不提交（验收页和飞书卡会列出来）；通过后插件重跑全部 verify 命令，再开独立评审会话核对设计，最后等人在面板确认 |
+| `relay_finish` | 申请结束链：功能没全部通过时被拒并列出剩余项；交付的文件（含功能 `files` 点到的文档）还没提交时先点名退回一次，提交后再来，或用 `uncommitted` 写明为什么不提交（验收页和飞书卡会列出来）；通过后插件重跑全部 verify 命令，再开独立评审会话核对设计，最后等人在面板确认 |
 | `relay_review` | 只有插件开的评审会话能调：逐条给出 match / mismatch / missing、未覆盖的需求、来源文档里的遗漏需求（`originGaps`）、排除项判定和总结；match 需附读过的文件位置（`evidence`）和读取范围证据（`readScope` / `reran` / `unchecked`）；功能评审的 match 还要回答测试的前置数据和对端是不是替身（`setup: { data, peer, note }`） |
 | `relay_spawn` | 把一部分功能交给新的子会话并行执行（仅链头会话可调用） |
 | `relay_control` | 暂停 / 恢复自动接力、立即交接，或收回某个 worker 的未完成功能（`reclaim`）；删除链只保留在面板 |
