@@ -2806,6 +2806,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOvCapBadge": "全局共享",
           "rpOvCapBusy": "占用 {used} · 空闲 {free}",
           "rpOvCapFull": "已满 · 新的工作会自动排队",
+          "rpOvCapIdleTitle": "席位已就绪，等待任务出发",
+          "rpOvCapIdleSub": "当前没有后台会话在跑；启动接力后，这里会自动点亮对应的席位。",
           "rpOvCapNote": "所有任务链共用这一组名额；你自己打开的对话不计入，满了会排队，有空位时自动继续。",
           "rpOvActiveTitle": "进行中的任务链",
           "rpOvDoneTitle": "已结束的任务链",
@@ -3511,6 +3513,8 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOvCapBadge": "Shared across chains",
           "rpOvCapBusy": "{used} in use · {free} free",
           "rpOvCapFull": "Full · new work queues automatically",
+          "rpOvCapIdleTitle": "All slots are ready for the first task",
+          "rpOvCapIdleSub": "No background sessions are running yet. Starting a relay lights up its slot here automatically.",
           "rpOvCapNote": "Every chain draws from this one pool. Conversations you open yourself are not counted; work that finds it full queues and resumes when a slot frees.",
           "rpOvActiveTitle": "Active chains",
           "rpOvDoneTitle": "Finished chains",
@@ -8744,6 +8748,26 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }, shapes.map(([tagName, attrs], index) => h(tagName, { key: String(index), ...attrs })))
         }
 
+        /** Empty-capacity illustration: a small orbital dock at rest, in the same accent language as the overview hero. */
+        function rpCapIdleArt() {
+          return h('svg', { className: 'rp-ov-idle-art', viewBox: '0 0 132 56', 'aria-hidden': true, focusable: 'false' },
+            h('defs', null, h('linearGradient', { id: 'rp-ov-idle-core-grad', x1: '0', y1: '0', x2: '1', y2: '1' },
+              h('stop', { offset: '0%', stopColor: '#7aaaff' }),
+              h('stop', { offset: '55%', stopColor: '#8f7cf8' }),
+              h('stop', { offset: '100%', stopColor: '#a78bfa' }))),
+            h('ellipse', { className: 'rp-ov-idle-orbit', cx: 66, cy: 28, rx: 58, ry: 17 }),
+            h('ellipse', { className: 'rp-ov-idle-orbit rp-ov-idle-orbit-2', cx: 66, cy: 28, rx: 41, ry: 10.5 }),
+            h('circle', { className: 'rp-ov-idle-glow', cx: 66, cy: 28, r: 17 }),
+            h('rect', { className: 'rp-ov-idle-core', x: 52, y: 14, width: 28, height: 28, rx: 9, fill: 'url(#rp-ov-idle-core-grad)' }),
+            h('path', { className: 'rp-ov-idle-bolt', d: 'M69.6 19.2 59.4 30h6.4l-1.1 6.8L74.9 26h-6.5z' }),
+            h('circle', { className: 'rp-ov-idle-sat', cx: 8, cy: 28, r: 2.5, fill: '#7aaaff' }),
+            h('circle', { className: 'rp-ov-idle-sat rp-ov-idle-sat-b', cx: 124, cy: 28, r: 2.2, fill: '#a78bfa' }),
+            h('circle', { className: 'rp-ov-idle-sat rp-ov-idle-sat-c', cx: 90, cy: 12.6, r: 1.8, fill: '#22c55e' }),
+            h('path', { className: 'rp-ov-idle-spark', d: 'M34 10l.8 2.2L37 13l-2.2.8L34 16l-.8-2.2L31 13l2.2-.8z' }),
+            h('circle', { className: 'rp-ov-idle-spark', cx: 112, cy: 43, r: 1.1 }),
+            h('circle', { className: 'rp-ov-idle-spark', cx: 23, cy: 39, r: 0.9, opacity: '.6' }))
+        }
+
         const rpTag = (text, tone) => h('span', { className: `rp-tag${tone ? ` rp-${tone}` : ''}` }, text)
         const rpPill = (text, tone) => h('span', { className: `rp-pill${tone ? ` rp-${tone}` : ''}` }, text)
         const rpBtn = (label, onClick, cls = 'rp-btn-secondary', extra = {}) => h('button', { type: 'button', className: `rp-btn ${cls}`, onClick, ...extra }, label)
@@ -9932,7 +9956,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-ov-leg-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
 @keyframes rp-ov-sweep { 0% { transform: translateX(-120%); } 55% { opacity: .8; } 100% { transform: translateX(260%); } }
 @keyframes rp-ov-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes rp-ov-idle-flow { to { stroke-dashoffset: -42; } }
+@keyframes rp-ov-idle-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
 .rp-rail-nav { display: flex; flex-direction: column; gap: 2px; }
+/* One surface system for every overview block: hero is the focal 18px card; KPI, capacity, chain, quiet and empty share the 16px card recipe; finished rows use the compact 14px step; nested banners use 12px. */
+.rp-ov-page { --rp-ov-card-bg: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 58%, var(--surface)) 0%, var(--surface) 64%); --rp-ov-card-border: color-mix(in srgb, var(--border-2) 36%, var(--border)); --rp-ov-card-radius: 16px; --rp-ov-card-shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 16px 30px -26px rgba(0, 0, 0, .8); --rp-ov-card-hover-border: color-mix(in srgb, var(--accent) 40%, var(--border)); --rp-ov-card-hover-shadow: 0 16px 32px -20px rgba(0, 0, 0, .85), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); --rp-ov-soft-panel: linear-gradient(120deg, color-mix(in srgb, var(--surface-2) 52%, var(--surface)), color-mix(in srgb, var(--violet) 6%, var(--surface))); }
 
 /* hero */
 .rp-ov-hero { position: relative; overflow: hidden; display: flex; align-items: center; gap: 26px; padding: 26px 28px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border)); background: radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 56%), radial-gradient(110% 130% at 100% 100%, color-mix(in srgb, var(--violet) 15%, transparent), transparent 60%), linear-gradient(135deg, color-mix(in srgb, var(--accent) 7%, var(--surface)) 0%, var(--surface) 54%, color-mix(in srgb, var(--violet) 6%, var(--surface)) 100%); box-shadow: 0 20px 44px -28px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .06); }
@@ -9977,22 +10005,23 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 
 /* KPI tiles */
 .rp-ov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
-.rp-ov-kpi { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 3px; padding: 14px 15px 13px; border-radius: 14px; border: 1px solid var(--border); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 66%, transparent), var(--surface)); box-shadow: var(--shadow-sm); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 70ms + 110ms); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
+.rp-ov-kpi { position: relative; overflow: hidden; display: flex; flex-direction: column; gap: 3px; padding: 14px 16px 13px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 70ms + 110ms); transition: transform .2s ease, border-color .2s ease, box-shadow .2s ease; }
 .rp-ov-kpi::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, transparent, var(--rp-ov-tone, var(--accent)), transparent); opacity: .75; }
-.rp-ov-kpi:hover { transform: translateY(-2px); border-color: var(--border-2); box-shadow: 0 12px 26px -16px rgba(0, 0, 0, .85); }
+.rp-ov-kpi:hover { transform: translateY(-2px); border-color: var(--rp-ov-card-hover-border); box-shadow: var(--rp-ov-card-hover-shadow); }
 .rp-ov-tone-blue { --rp-ov-tone: var(--accent); }
 .rp-ov-tone-green { --rp-ov-tone: var(--green); }
 .rp-ov-tone-violet { --rp-ov-tone: var(--violet); }
 .rp-ov-tone-amber { --rp-ov-tone: var(--amber); }
 .rp-ov-tone-gray { --rp-ov-tone: var(--text-3); }
 .rp-ov-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; font-weight: 600; color: var(--text-3); }
-.rp-ov-kpi-ico { width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--rp-ov-tone, var(--accent)) 14%, transparent); color: var(--rp-ov-tone, var(--accent)); flex: none; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
+.rp-ov-kpi-ico { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 9px; background: color-mix(in srgb, var(--rp-ov-tone, var(--accent)) 14%, transparent); color: var(--rp-ov-tone, var(--accent)); flex: none; transition: transform .22s cubic-bezier(.34, 1.56, .64, 1); }
 .rp-ov-kpi:hover .rp-ov-kpi-ico { transform: scale(1.1) rotate(-4deg); }
 .rp-ov-kpi-value { margin-top: 2px; font-size: 26px; font-weight: 720; line-height: 1.2; letter-spacing: -.02em; color: var(--text); font-variant-numeric: tabular-nums; }
 .rp-ov-kpi-sub { font-size: 11.5px; line-height: 1.5; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* shared background-session capacity */
-.rp-ov-cap { margin-top: 14px; padding: 16px 18px 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow-sm); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 380ms; }
+.rp-ov-cap { position: relative; overflow: hidden; margin-top: 14px; padding: 16px 18px 14px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 380ms; }
+.rp-ov-cap::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; pointer-events: none; background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); opacity: .5; }
 .rp-ov-cap-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .rp-ov-cap-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
 .rp-ov-cap-title { font-size: 13.5px; font-weight: 650; color: var(--text); }
@@ -10003,17 +10032,35 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-cap-figure.rp-ov-cap-full b { color: var(--amber); }
 .rp-ov-slots { display: flex; gap: 6px; margin-top: 12px; }
 .rp-ov-slot { position: relative; flex: 1 1 0; min-width: 0; height: 26px; border-radius: 8px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 62%, transparent); overflow: hidden; }
-.rp-ov-slot i { position: absolute; inset: 0; display: block; opacity: 0; transform: scaleY(.35); background: linear-gradient(90deg, #5b8cf5, #8f7cf8 50%, #5b8cf5); background-size: 200% 100%; }
+.rp-ov-slot i { position: absolute; inset: 0; display: block; opacity: 0; transform: scaleY(.35); background: linear-gradient(90deg, var(--accent), var(--violet) 50%, var(--accent)); background-size: 200% 100%; }
 .rp-ov-slot.rp-ov-slot-on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); animation: rp-ov-card-in .45s cubic-bezier(.34, 1.56, .64, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 480ms); }
 .rp-ov-slot.rp-ov-slot-on i { opacity: 1; transform: none; animation: rp-ov-slot-flow 2.4s linear infinite; }
 .rp-ov-slot.rp-ov-slot-hot { border-color: var(--amber-border); }
-.rp-ov-slot.rp-ov-slot-hot i { background-image: linear-gradient(90deg, #f59e0b, #fcd34d 50%, #f59e0b); box-shadow: 0 0 12px rgba(245, 158, 11, .4); }
+.rp-ov-slot.rp-ov-slot-hot i { background-image: linear-gradient(90deg, var(--amber), #fcd34d 50%, var(--amber)); box-shadow: 0 0 12px rgba(245, 158, 11, .4); }
 .rp-ov-cap-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
 .rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .rp-ov-cap-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }
 .rp-ov-cap-status.rp-ov-cap-full { color: var(--amber); }
 .rp-ov-cap-status.rp-ov-cap-full i { background: var(--amber); animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
 .rp-ov-cap-note { flex: 1 1 260px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); text-align: right; }
+/* Empty pool: instead of a row of dead boxes, an orbital dock at rest with a short invitation. */
+.rp-ov-cap-idle-body { position: relative; display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 10px 16px 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--rp-ov-card-border)); background: radial-gradient(90% 160% at 6% 50%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%), var(--rp-ov-soft-panel); overflow: hidden; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 440ms; }
+.rp-ov-cap-idle-body::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .16) 1px, transparent 1.4px); background-size: 16px 16px; opacity: .22; -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); }
+.rp-ov-cap-idle-body::after { content: ""; position: absolute; right: -22px; top: -64px; width: 184px; height: 184px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 20%, transparent) 0%, transparent 68%); opacity: .7; }
+.rp-ov-cap-idle-art { position: relative; z-index: 1; flex: none; width: 132px; height: 56px; display: block; }
+.rp-ov-idle-art { display: block; width: 100%; height: 100%; overflow: visible; }
+.rp-ov-idle-orbit { fill: none; stroke: color-mix(in srgb, var(--accent) 38%, transparent); stroke-width: 1; stroke-dasharray: 2 5; animation: rp-ov-idle-flow 9s linear infinite; }
+.rp-ov-idle-orbit-2 { stroke: color-mix(in srgb, var(--violet) 42%, transparent); stroke-dasharray: 1 6; animation-duration: 12s; animation-direction: reverse; }
+.rp-ov-idle-glow { fill: color-mix(in srgb, var(--accent) 24%, transparent); transform-box: fill-box; transform-origin: center; animation: rp-ov-orbit-breathe 4s ease-in-out infinite; }
+.rp-ov-idle-core { filter: drop-shadow(0 2px 8px rgba(122, 170, 255, .38)); transform-box: fill-box; transform-origin: center; animation: rp-ov-idle-float 4s ease-in-out infinite; }
+.rp-ov-idle-bolt { fill: #0f1115; opacity: .92; }
+.rp-ov-idle-sat { animation: rp-ov-dot-pulse 2.8s ease-in-out infinite; }
+.rp-ov-idle-sat-b { animation-delay: -1.1s; }
+.rp-ov-idle-sat-c { animation-delay: -2s; }
+.rp-ov-idle-spark { fill: var(--text); opacity: .55; }
+.rp-ov-cap-idle-copy { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.rp-ov-cap-idle-copy b { font-size: 13px; font-weight: 650; letter-spacing: .005em; line-height: 1.45; color: var(--text); }
+.rp-ov-cap-idle-copy span { font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
 
 /* sections, active chain cards and the finished list */
 .rp-ov-sec-head { display: flex; align-items: center; gap: 8px; margin: 26px 2px 12px; }
@@ -10023,8 +10070,12 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-sec-count { padding: 0 7px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 11px; font-weight: 650; line-height: 1.7; font-variant-numeric: tabular-nums; }
 .rp-ov-sec-aside { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
 .rp-ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
-.rp-ov-chain { position: relative; display: flex; flex-direction: column; align-items: stretch; width: 100%; overflow: hidden; padding: 16px 18px 14px; border-radius: 16px; border: 1px solid var(--border); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 42%, var(--surface)) 0%, var(--surface) 58%); color: var(--text); text-align: left; box-shadow: var(--shadow-sm); animation: rp-ov-card-in .52s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 65ms + 180ms); transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; }
-.rp-ov-chain:hover { transform: translateY(-3px); border-color: color-mix(in srgb, var(--accent) 42%, var(--border)); box-shadow: 0 16px 32px -20px rgba(0, 0, 0, .85), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); }
+.rp-ov-chain { position: relative; display: flex; flex-direction: column; align-items: stretch; width: 100%; overflow: hidden; padding: 16px 18px 14px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); color: var(--text); text-align: left; box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .52s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 65ms + 180ms); transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; }
+.rp-ov-chain::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rp-ov-accent, var(--accent)) 82%, transparent), transparent); opacity: .55; }
+.rp-ov-chain-act { --rp-ov-accent: var(--amber); }
+.rp-ov-chain-pause { --rp-ov-accent: var(--text-3); }
+.rp-ov-chain-act::before, .rp-ov-chain-pause::before { opacity: .72; }
+.rp-ov-chain:hover { transform: translateY(-2px); border-color: var(--rp-ov-card-hover-border); box-shadow: var(--rp-ov-card-hover-shadow); }
 .rp-ov-chain:active { transform: translateY(-1px) scale(.995); }
 .rp-ov-chain:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rp-ov-chain-live::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); background-size: 200% 100%; animation: rp-ov-border-flow 3.2s linear infinite; opacity: .9; pointer-events: none; }
@@ -10063,17 +10114,18 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-chain:hover .rp-ov-chain-go { color: var(--accent); transform: translateX(3px); }
 .rp-ov-queue { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-weight: 600; }
 .rp-ov-done-list { display: flex; flex-direction: column; gap: 8px; }
-.rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 82%, transparent); color: var(--text); text-align: left; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 160ms); transition: transform .18s ease, border-color .18s ease, background-color .18s ease; }
-.rp-ov-done-row:hover { transform: translateX(3px); border-color: var(--border-2); background: var(--surface-2); }
+.rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; border-radius: 14px; border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); color: var(--text); text-align: left; box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 160ms); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.rp-ov-done-row:hover { transform: translateY(-1px); border-color: var(--rp-ov-card-hover-border); box-shadow: var(--rp-ov-card-hover-shadow); }
 .rp-ov-done-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rp-ov-done-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ov-done-meta { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rp-ov-done-row .rp-ico { color: var(--text-3); flex: none; }
-.rp-ov-quiet { display: flex; align-items: center; gap: 12px; margin-top: 16px; padding: 18px 20px; border-radius: 14px; border: 1px dashed var(--border-2); background: color-mix(in srgb, var(--surface) 70%, transparent); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
-.rp-ov-quiet-ico { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
-.rp-ov-quiet b { display: block; margin-bottom: 3px; font-size: 13.5px; font-weight: 650; color: var(--text); }
-.rp-ov-quiet > div > span { display: block; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
-.rp-ov-empty { margin-top: 16px; padding: 22px; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+.rp-ov-done-row .rp-ico { color: var(--text-3); flex: none; transition: color .18s ease, transform .18s ease; }
+.rp-ov-done-row:hover .rp-ico { color: var(--accent); transform: translateX(2px); }
+.rp-ov-quiet { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 16px 18px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-soft-panel); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
+.rp-ov-quiet-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
+.rp-ov-quiet b { display: block; margin-bottom: 3px; font-size: 13px; font-weight: 650; color: var(--text); }
+.rp-ov-quiet > div > span { display: block; font-size: 12px; line-height: 1.65; color: var(--text-2); }
+.rp-ov-empty { margin-top: 14px; padding: 24px 26px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-soft-panel); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
 .rp-ov-empty h2 { margin: 0 0 6px; font-size: 15px; font-weight: 650; color: var(--text); }
 .rp-ov-empty .rp-card-why { margin-bottom: 10px; }
 
@@ -10093,6 +10145,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
   .rp-ov-grid { grid-template-columns: minmax(0, 1fr); }
   .rp-ov-kpi { padding: 12px 13px 11px; }
   .rp-ov-kpi-value { font-size: 23px; }
+  .rp-ov-cap-idle-body { gap: 10px; padding: 10px 12px 10px 8px; }
+  .rp-ov-cap-idle-art { width: 104px; height: 46px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
@@ -10189,19 +10243,26 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const used = Math.max(0, Math.round(cap.used))
             const free = Math.max(0, max - used)
             const full = used >= max
-            capCard = h('section', { className: 'rp-ov-cap', 'aria-label': t('rpOvCapTitle') },
+            const idle = used === 0
+            capCard = h('section', { className: `rp-ov-cap${idle ? ' rp-ov-cap-idle' : ''}`, 'aria-label': t('rpOvCapTitle') },
               h('div', { className: 'rp-ov-cap-head' },
                 h('span', { className: 'rp-ov-cap-ico' }, rpIcon('bolt')),
                 h('span', { className: 'rp-ov-cap-title' }, t('rpOvCapTitle')),
                 h('span', { className: 'rp-ov-cap-badge' }, t('rpOvCapBadge')),
                 h('span', { className: `rp-ov-cap-figure${full ? ' rp-ov-cap-full' : ''}` }, h('b', null, String(used)), h('span', null, `/ ${max}`)),
               ),
-              h('div', { className: 'rp-ov-slots', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)) },
-                ...Array.from({ length: max }, (_, index) => h('span', {
-                  key: String(index),
-                  className: `rp-ov-slot${index < used ? ' rp-ov-slot-on' : ''}${index < used && full ? ' rp-ov-slot-hot' : ''}`,
-                  style: { '--rp-ov-i': String(index) },
-                }, h('i', null)))),
+              idle
+                ? h('div', { className: 'rp-ov-cap-idle-body' },
+                  h('span', { className: 'rp-ov-cap-idle-art', 'aria-hidden': true }, rpCapIdleArt()),
+                  h('div', { className: 'rp-ov-cap-idle-copy' },
+                    h('b', null, t('rpOvCapIdleTitle')),
+                    h('span', null, t('rpOvCapIdleSub'))))
+                : h('div', { className: 'rp-ov-slots', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)) },
+                  ...Array.from({ length: max }, (_, index) => h('span', {
+                    key: String(index),
+                    className: `rp-ov-slot${index < used ? ' rp-ov-slot-on' : ''}${index < used && full ? ' rp-ov-slot-hot' : ''}`,
+                    style: { '--rp-ov-i': String(index) },
+                  }, h('i', null)))),
               h('div', { className: 'rp-ov-cap-foot' },
                 h('span', { className: `rp-ov-cap-status${full ? ' rp-ov-cap-full' : ''}` }, h('i', { 'aria-hidden': true }), full ? t('rpOvCapFull') : t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free))),
                 h('span', { className: 'rp-ov-cap-note' }, t('rpOvCapNote')),
@@ -10236,7 +10297,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             if (extra > 0) legs.push(h('span', { key: 'more', className: 'rp-ov-leg rp-ov-leg-more' }, `+${extra}`))
             return h('button', {
               key: chain.chainId, type: 'button',
-              className: `rp-ov-chain${runningNow ? ' rp-ov-chain-live' : ''}`,
+              className: `rp-ov-chain rp-ov-chain-${status.pill}${runningNow ? ' rp-ov-chain-live' : ''}`,
               style: { '--rp-ov-i': String(index) },
               onClick: () => ctx.openChain(chain.chainId),
               'aria-label': `${t('rpOpenChain')}: ${title}`,

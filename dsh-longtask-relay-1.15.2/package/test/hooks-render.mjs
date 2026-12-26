@@ -1310,6 +1310,7 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot')).length, 4, 'one slot per place of the global limit')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot-on')).length, 3, 'three places are shown in use')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot-hot')).length, 0, 'slots are calm while a place is free')
+  assert.ok(!nodesOf(tree).some(node => hasClass(node, 'rp-ov-cap-idle-body')), 'an occupied pool keeps the slot row instead of the standby banner')
   const capFigure = nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-figure'))
   assert.equal(ownText(capFigure), '3/ 4', 'the capacity figure reads used and limit')
   assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-cap-badge')), 'the capacity card is marked shared')
@@ -1382,8 +1383,12 @@ const openRecordsTab = async (app, panel) => {
   assert.ok(text.includes('rpNoChains') && text.includes('relay_start'), 'the getting-started card explains how to begin')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-chain')).length, 0, 'no chain cards on an empty overview')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-done-row')).length, 0, 'no finished rows on an empty overview')
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot')).length, 4, 'the shared pool is still shown with every place free')
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot-on')).length, 0)
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot')).length, 0, 'an idle pool does not render a row of empty boxes')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-cap-idle-body')).length, 1, 'an idle pool shows its illustrated standby banner instead')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-idle-art')), 'the standby banner includes the orbital dock illustration')
+  const idleCapText = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-idle-body')))
+  assert.ok(idleCapText.includes('rpOvCapIdleTitle') && idleCapText.includes('rpOvCapIdleSub'), 'the standby banner invites the first task and explains the automatic lighting')
+  assert.equal(visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-figure'))), '0/ 4', 'the idle pool still shows its zero usage and limit')
   assert.equal(collectText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-orbit-value'))).filter(part => !part.startsWith('rp-ov-')).join(''), '0%', 'an empty overview reads zero progress')
 }
 
