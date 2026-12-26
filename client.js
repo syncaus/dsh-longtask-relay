@@ -8622,7 +8622,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             : null
 
           return h('div', { className: 'rp-page rp-ov-page' },
-            ...rpBanners(ctx),
+            rpBanners(ctx),
             hero,
             kpiRow,
             capCard,
@@ -8653,6 +8653,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           return progress?.directories > 1 ? ` · ${t('finishDirectories').replace('{n}', String(progress.directories))}` : ''
         }
 
+        /** #3: one child of its page, never spread: a banner that comes or goes would move what follows and mount it anew, with what was typed there lost. */
         function rpBanners(ctx) {
           const out = []
           if (ctx.error !== null && ctx.error !== undefined) {
@@ -8796,7 +8797,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             )
           }
           return h('div', { className: 'rp-page' },
-            ...rpBanners(ctx),
+            rpBanners(ctx),
             h('div', { className: 'rp-page-head' },
               h('div', {},
                 h('h1', { className: 'rp-page-title' }, t('rpInbox')),
@@ -10605,7 +10606,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         function rpSettingsPage(ctx) {
           const update = ctx.update ?? null
           return h('div', { className: 'rp-page' },
-            ...rpBanners(ctx),
+            rpBanners(ctx),
             h('div', { className: 'rp-page-head rp-settings-head' },
               h('div', { className: 'rp-settings-intro' },
                 h('h1', { className: 'rp-page-title' }, t('rpSettings')),
@@ -10628,7 +10629,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 
         function rpTrashPage(ctx) {
           return h('div', { className: 'rp-page' },
-            ...rpBanners(ctx),
+            rpBanners(ctx),
             h('div', { className: 'rp-page-head' },
               h('div', {}, h('h1', { className: 'rp-page-title' }, t('rpTrash')), h('p', { className: 'rp-page-sub' }, t('rpTrashSub'))),
               h('span', { className: 'rp-updated' }, t('rpTrashCount').replace('{n}', String(ctx.deleted.length))),
@@ -10659,7 +10660,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         function rpChainLoading(ctx, chain, detail) {
           if (chain !== null && chain !== undefined && chain.truthMissing === true) {
             return h('div', { className: 'rp-page' },
-              ...rpBanners(ctx),
+              rpBanners(ctx),
               h('div', { className: 'rp-ws-head' },
                 h('div', { className: 'rp-ws-title-row' },
                   h('h1', { className: 'rp-ws-title', title: chain.title || chain.chainId }, chain.title || chain.chainId),
@@ -10683,7 +10684,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             )
           }
           return h('div', { className: 'rp-page' },
-            ...rpBanners(ctx),
+            rpBanners(ctx),
             h('div', { className: 'rp-ws-head' },
               h('div', { className: 'rp-ws-title-row' }, h('h1', { className: 'rp-ws-title' }, chain?.title || t('rpChain')), h('div', { className: 'rp-ws-controls' }, h('button', { type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => { void ctx.refreshNow() } }, t('refresh')))),
             ),
@@ -10985,7 +10986,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           else if (view === 'chain') {
             if (selectedChain !== null && selectedDetail !== null) {
               main = h('div', { className: 'rp-page' },
-                ...rpBanners(ctx),
+                rpBanners(ctx),
                 rpChainPage(ctx, selectedChain, selectedDetail),
               )
             } else main = rpChainLoading(ctx, selectedChain, selectedDetail)

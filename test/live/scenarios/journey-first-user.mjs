@@ -141,9 +141,8 @@ export default async function scenario(kit) {
     await page.evaluate(`[...[...document.querySelectorAll('article.rp-card')].find(node => node.innerText.includes(${JSON.stringify(QUESTION)})).querySelectorAll('button')].find(node => node.innerText.includes('JSON')).click()`)
     const picked = await waitFor(() => chain()?.blocker == null && audit().some(line => line.startsWith('blocker.answered') || line.includes('"choice"')), 'the answer', 15000)
     check(picked === true, 'the pick answered the question and cleared it', { blocker: chain()?.blocker, audit: audit().slice(-6) })
-    const told = await waitFor(() => model.requests.some(item => item.session === state.head && JSON.stringify(item.body.messages.slice(-3)).includes('relay_blocker_answer')), 'the head told', 30000)
-    check(told === true, 'the head got the answer as <relay_blocker_answer>')
 
+    // At once, while the receipt of that press still shows: it goes 3 s later, and once took the form's state with it (#3).
     const engineBefore = kit.engine
     await openSettings(page)
     const field = await page.waitFor(`document.querySelector('#rp-set-field-stallMinutes') ? true : null`, 15000)
@@ -163,6 +162,11 @@ export default async function scenario(kit) {
     await page.evaluate(`[...document.querySelectorAll('.rp-set-bar button')].find(node => node.innerText.trim() === '保存并生效').click()`)
     const savedNote = await page.waitFor(`document.querySelector('.rp-set-bar [role=status]')?.innerText || null`, 15000)
     check(typeof savedNote === 'string' && savedNote.includes('已保存'), 'the page says the setting was saved', savedNote ?? await page.evaluate(`(document.querySelector('.rp-set-bar') ?? document.querySelector('.rp-page'))?.innerText.slice(0, 600)`))
+    const receipt = await page.evaluate(`document.querySelector('.rp-receipt')?.innerText ?? null`)
+    const noted = await page.waitFor(`document.querySelector('.rp-receipt') ? null : { status: document.querySelector('.rp-set-bar [role=status]')?.innerText ?? null }`, 10000)
+    check(noted?.status?.includes('已保存') === true, 'it still says so once the receipt of the press before is gone', { receipt, noted })
+    const told = await waitFor(() => model.requests.some(item => item.session === state.head && JSON.stringify(item.body.messages.slice(-3)).includes('relay_blocker_answer')), 'the head told', 30000)
+    check(told === true, 'the head got the answer as <relay_blocker_answer>')
     check(kit.engine === engineBefore && kit.engine.config.stallMinutes === 20, 'the new value applies without a plugin restart', { stallMinutes: kit.engine.config.stallMinutes })
     const cfg = await kit.panel('getConfig')
     check(cfg.config.stallMinutes === 20, 'the panel reads the saved value back', cfg.config.stallMinutes)
