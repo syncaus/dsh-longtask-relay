@@ -15,6 +15,17 @@ const here = dirname(fileURLToPath(import.meta.url))
  *   stand-in that keeps hook state (u08 renders the whole page with one), instead of the stateless default.
  * @returns {Record<string, Function>} them, from one boot of the bundle.
  */
+function dshIcons(react) {
+  return new Proxy({}, {
+    get: (_target, name) => {
+      if (typeof name !== 'string' || !name.startsWith('Icon')) return undefined
+      return function DshIcon({ size = 16, className } = {}) {
+        return react.createElement('svg', { width: size, height: size, className, 'data-icon': name, 'aria-hidden': true })
+      }
+    },
+  })
+}
+
 export function loadClient(names, { rpc, lookup = key => key, globals = {}, react: fakeReact } = {}) {
   const source = readFileSync(join(here, '..', '..', 'client.js'), 'utf8')
   const anchor = '        function RelayNavCount('
@@ -41,8 +52,10 @@ export function loadClient(names, { rpc, lookup = key => key, globals = {}, reac
     window: {
       __ModuleLoader__: {
         load: ({ factory }) => {
+          const icons = dshIcons(react)
           const plugin = factory((name) => {
             if (name === 'react') return react
+            if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return icons
             throw new Error(`unexpected require(${name})`)
           })
           plugin.apply(context)
@@ -84,8 +97,10 @@ ${anchor}`)
     window: {
       __ModuleLoader__: {
         load: ({ factory }) => {
+          const icons = dshIcons(react)
           plugin = factory((name) => {
             if (name === 'react') return react
+            if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return icons
             throw new Error(`unexpected require(${name})`)
           })
         },

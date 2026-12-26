@@ -22,6 +22,41 @@ window.__ModuleLoader__.load({
   id: 'dsh-longtask-relay',
   factory(require) {
     const React = require('react')
+    const DSH_ICONS = require('@deepseek-ai/dsh-client-ui-primitives/client')
+    /** The plugin's own relay logo (kept hand-drawn; all other glyphs come from the official library). */
+    const RP_LOGO_SHAPES = [['rect', { x: 2.67, y: 9.33, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['rect', { x: 8.89, y: 2.22, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['path', { d: 'M4.89 9.33V7.65C4.89 5.87 5.95 4.45 7.73 4.45H8.33', strokeWidth: 1.2 }], ['path', { d: 'M8.2 3.07 9.73 4.45 8.2 5.82', strokeWidth: 1.05 }]]
+    /** Relay panel glyph names mapped to the official DSH icon components. */
+    const RP_ICON_NAMES = Object.freeze({
+      overview: 'IconGaugeOutlineRegular',
+      bolt: 'IconPlayOutlineRegular',
+      layers: 'IconLayersOutlineRegular',
+      inbox: 'IconMailUnreadOutlineRegular',
+      sliders: 'IconSettingsOutlineRegular',
+      trash: 'IconTrashOutlineRegular',
+      chevD: 'IconChevronDownOutlineRegular',
+      chevR: 'IconChevronRightOutlineRegular',
+      check: 'IconCheckOutlineRegular',
+      x: 'IconCloseOutlineRegular',
+      alert: 'IconWarningTriangleOutlineRegular',
+      info: 'IconInfoOutlineRegular',
+      search: 'IconSearchOutlineRegular',
+      pause: 'IconPauseOutlineRegular',
+      play: 'IconPlayOutlineRegular',
+      more: 'IconEllipsisOutlineRegular',
+      chat: 'IconNewChatOutlineRegular',
+      clock: 'IconClockOutlineRegular',
+      doc: 'IconCopyOutlineRegular',
+      chart: 'IconChecklistOutlineRegular',
+      history: 'IconClockOutlineRegular',
+      clipboard: 'IconPlanOutlineRegular',
+      fileText: 'IconDeliverDocRegular',
+      flag: 'IconPinOutlineRegular',
+      shield: 'IconShieldOutlineRegular',
+      log: 'IconFlatListOutlineRegular',
+      handoff: 'IconBranchOutlineRegular',
+      limit: 'IconRightUpOutlineRegular',
+      refresh: 'IconRefreshOutlineRegular',
+    })
     const h = React.createElement
     const { useCallback, useEffect, useRef, useState } = React
 
@@ -3350,7 +3385,8 @@ body:not([data-ds-dark-theme]) .rp-app * {
 .rp-updated { flex: none; padding-top: 7px; font-size: 12px; color: var(--text-3); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
 .rp-updated .rp-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
 
-.rp-ico { width: 16px; height: 16px; flex: none; stroke-width: 1.7; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+.rp-ico { width: 16px; height: 16px; flex: none; }
+.rp-ico.rp-status-ring { box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 50%; }
 .rp-ico.rp-sm { width: 14px; height: 14px; }
 .rp-ico.rp-xs { width: 12px; height: 12px; }
 
@@ -3604,7 +3640,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-fi.rp-todo { background: var(--surface); border: 1.5px solid var(--border-2); color: transparent; }
 .rp-fi.rp-wait { background: var(--amber-soft); color: var(--amber); }
 .rp-fi.rp-attn { background: var(--red-soft); color: var(--red); }
-.rp-fi .rp-ico { width: 11px; height: 11px; stroke-width: 2.2; }
+.rp-fi .rp-ico { width: 11px; height: 11px; }
 .rp-fi.rp-todo .rp-ico { display: none; }
 .rp-fid-cell { flex: none; width: 34px; font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
 .rp-ftitle { flex: 1; min-width: 0; font-size: 13px; font-weight: 550; line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3656,7 +3692,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-gate-ico.rp-todo { background: var(--surface-3); color: var(--text-3); }
 .rp-gate-ico.rp-doing { background: var(--accent-soft); color: var(--accent); }
 .rp-gate-ico.rp-fail { background: var(--red-soft); color: var(--red); }
-.rp-gate-ico .rp-ico { width: 13px; height: 13px; stroke-width: 2.1; }
+.rp-gate-ico .rp-ico { width: 13px; height: 13px; }
 .rp-gate-body { flex: 1; min-width: 0; }
 .rp-gate-top { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .rp-gate-name { font-size: 13.5px; font-weight: 650; color: var(--text); min-width: 0; }
@@ -3859,7 +3895,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-d-text { font-size: 13px; line-height: 1.7; color: var(--text-2); margin: 0; }
 .rp-accept-list { display: flex; flex-direction: column; gap: 6px; }
 .rp-accept-item { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.6; color: var(--text); }
-.rp-accept-item .rp-ico { width: 14px; height: 14px; margin-top: 3px; color: var(--green); stroke-width: 2; }
+.rp-accept-item .rp-ico { width: 14px; height: 14px; margin-top: 3px; color: var(--green); }
 .rp-accept-item .rp-ico.rp-pending { color: var(--text-3); }
 .rp-code-block { display: flex; align-items: flex-start; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; font-family: var(--mono); font-size: 12px; line-height: 1.6; color: var(--text); overflow-wrap: anywhere; }
 .rp-code-block + .rp-hint { margin-top: 6px; }
@@ -3937,7 +3973,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-modal-list { margin: 0 0 14px; padding: 0; list-style: none; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
 .rp-modal-list li { display: flex; align-items: flex-start; gap: 8px; padding: 9px 12px; font-size: 12.5px; line-height: 1.6; color: var(--text); }
 .rp-modal-list li + li { border-top: 1px solid var(--border); }
-.rp-modal-list li .rp-ico { width: 14px; height: 14px; margin-top: 2px; color: var(--green); stroke-width: 2; }
+.rp-modal-list li .rp-ico { width: 14px; height: 14px; margin-top: 2px; color: var(--green); }
 .rp-modal-list li .rp-ico.rp-amber { color: var(--amber); }
 .rp-modal-warn { display: flex; align-items: flex-start; gap: 7px; padding: 9px 11px; margin-bottom: 14px; border-radius: 8px; background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--amber); font-size: 12px; line-height: 1.6; }
 .rp-modal-warn .rp-ico { margin-top: 1px; }
@@ -4018,7 +4054,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-ws-bar.rp-fail i { background: var(--red); }
 .rp-ico-slot { display: inline-flex; width: 14px; height: 14px; flex: none; margin-top: 3px; color: var(--green); }
 .rp-ico-slot.rp-pending { color: var(--text-3); }
-.rp-ico-slot .rp-ico { width: 14px; height: 14px; stroke-width: 2; }
+.rp-ico-slot .rp-ico { width: 14px; height: 14px; }
 .rp-inline-code { font-family: var(--mono); font-size: 11.5px; line-height: 1.5; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
 .rp-small { font-size: 11.5px; }
 .rp-amber-text { color: var(--amber); }
@@ -4745,7 +4781,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .relay-attn-bubble { position: fixed; top: calc(var(--dsh-frame-overlay-top, 20px) + 8px); left: 50%; z-index: 1100; display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; width: max-content; max-width: min(680px, calc(100vw - 28px)); padding: 10px 12px 10px 14px; border-radius: var(--dsw-radius-lg, 14px); border: 1px solid var(--dsw-alias-border-l3, rgba(255, 255, 255, .18)); background: var(--dsw-alias-toast-bg, #202632); color: var(--dsw-alias-toast-label, #f3f5f9); box-shadow: var(--dsw-shadow-lv3, 0 16px 44px rgba(0, 0, 0, .45)); font-family: var(--dsw-font-family, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif); font-size: 13px; line-height: 1.5; transform: translateX(-50%); animation: relay-attn-in .32s cubic-bezier(.2, .8, .2, 1) backwards; }
 .relay-attn-bubble, .relay-attn-bubble * { box-sizing: border-box; }
 .relay-attn-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; color: var(--dsw-alias-state-warn-primary, #f59e0b); background: color-mix(in srgb, currentColor 18%, transparent); box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 40%, transparent); animation: relay-attn-breathe 2.4s ease-in-out infinite; }
-.relay-attn-icon .rp-ico { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.relay-attn-icon .rp-ico { width: 17px; height: 17px; flex: none; }
 .relay-attn-body { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .relay-attn-title { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; line-height: 1.4; letter-spacing: .005em; }
 .relay-attn-count { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 19px; height: 19px; padding: 0 6px; border-radius: 999px; background: var(--dsw-alias-state-warn-primary, #f59e0b); color: #1b1405; font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
@@ -5903,7 +5939,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .relay-session-root .rp-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* Icons: fixed boxes, centred in their own line box so they never ride high. */
-.relay-session-root .rp-ico { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.relay-session-root .rp-ico { width: 16px; height: 16px; flex: none; }
 .relay-session-root .rp-ico.rp-sm { width: 14px; height: 14px; }
 
 /* Status tags: DSH Tag geometry (11/17, 1px 8px, pill radius) with state tints. */
@@ -7080,53 +7116,27 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * complex action cards are embedded inside `.rp-compat` containers.
          * ───────────────────────────────────────────────────────────────── */
 
-        const RP_ICONS = {
-          logo: [['rect', { x: 2.67, y: 9.33, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['rect', { x: 8.89, y: 2.22, width: 4.45, height: 4.45, rx: 1.33, strokeWidth: 1.05 }], ['path', { d: 'M4.89 9.33V7.65C4.89 5.87 5.95 4.45 7.73 4.45H8.33', strokeWidth: 1.2 }], ['path', { d: 'M8.2 3.07 9.73 4.45 8.2 5.82', strokeWidth: 1.05 }]],
-          overview: [['rect', { x: 2.2, y: 2.2, width: 4.9, height: 4.9, rx: 1.3 }], ['rect', { x: 8.9, y: 2.2, width: 4.9, height: 4.9, rx: 1.3 }], ['rect', { x: 2.2, y: 8.9, width: 4.9, height: 4.9, rx: 1.3 }], ['rect', { x: 8.9, y: 8.9, width: 4.9, height: 4.9, rx: 1.3 }]],
-          bolt: [['path', { d: 'M9.1 1.9 3.6 9h4.1l-.7 5.1L12.4 7H8.4z' }]],
-          layers: [['path', { d: 'M8 2.2 13.5 5 8 7.8 2.5 5z' }], ['path', { d: 'M2.5 8 8 10.8 13.5 8' }], ['path', { d: 'M2.5 11 8 13.8 13.5 11' }]],
-          inbox: [['path', { d: 'M2.2 9.2l1.9-4.9h7.8l1.9 4.9v3.1a1 1 0 0 1-1 1H3.2a1 1 0 0 1-1-1z' }], ['path', { d: 'M2.2 9.2h3.2l1 1.5h3.2l1-1.5h3.2' }]],
-          sliders: [['path', { d: 'M2.5 5h11M2.5 11h11' }], ['circle', { cx: 6, cy: 5, r: 1.6, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 10.4, cy: 11, r: 1.6, fill: 'currentColor', stroke: 'none' }]],
-          trash: [['path', { d: 'M2.8 4.7h10.4M6 4.7V3.2h4v1.5M4.3 4.7l.6 8.5h6.2l.6-8.5' }], ['path', { d: 'M6.6 7v3.7M9.4 7v3.7' }]],
-          chevD: [['path', { d: 'M4 6.2l4 4 4-4' }]],
-          chevR: [['path', { d: 'M6 3.6l4.4 4.4L6 12.4' }]],
-          check: [['path', { d: 'M3.2 8.4l3.1 3.1 6.5-7.2' }]],
-          x: [['path', { d: 'M4 4l8 8M12 4l-8 8' }]],
-          alert: [['path', { d: 'M8 2.4l6 10.6H2z' }], ['path', { d: 'M8 6.2v3.3M8 11.6v.3' }]],
-          info: [['circle', { cx: 8, cy: 8, r: 6 }], ['path', { d: 'M8 7.2v4M8 4.8v.3' }]],
-          search: [['circle', { cx: 7, cy: 7, r: 4.4 }], ['path', { d: 'M10.3 10.3L14 14' }]],
-          pause: [['path', { d: 'M5.6 3.6v8.8M10.4 3.6v8.8', 'stroke-width': 2 }]],
-          play: [['path', { d: 'M5 3.4l7 4.6-7 4.6z', fill: 'currentColor', stroke: 'none' }]],
-          more: [['circle', { cx: 3.2, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 8, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 12.8, cy: 8, r: 1.2, fill: 'currentColor', stroke: 'none' }]],
-          chat: [['path', { d: 'M2.5 3.5h11v7h-6l-3 2.6v-2.6h-2z' }]],
-          clock: [['circle', { cx: 8, cy: 8, r: 5.8 }], ['path', { d: 'M8 4.8V8l2.2 1.4' }]],
-          doc: [['path', { d: 'M4 2.5h5.2L12 5.3v8.2H4z' }], ['path', { d: 'M9 2.5v3h3' }]],
-          chart: [['path', { d: 'M3.2 13V9.4M8 13V6.4M12.8 13V3.4' }]],
-          history: [['path', { d: 'M2.8 8.2a5.3 5.3 0 1 0 1.6-3.8L2.8 5.9' }], ['path', { d: 'M2.8 2.7v3.2h3.2' }], ['path', { d: 'M8 5.2v2.9l1.9 1.1' }]],
-          clipboard: [['path', { d: 'M5.4 3.2H4.2a1 1 0 0 0-1 1v8.6a1 1 0 0 0 1 1h7.6a1 1 0 0 0 1-1V4.2a1 1 0 0 0-1-1h-1.2' }], ['rect', { x: 5.4, y: 1.9, width: 5.2, height: 2.6, rx: 1 }], ['path', { d: 'M5.6 7.4h5.6M5.6 10.2h3.8' }]],
-          fileText: [['path', { d: 'M4 2.5h5.2L12 5.3v8.2H4z' }], ['path', { d: 'M9 2.5v3h3' }], ['path', { d: 'M6 8.4h4M6 10.8h2.8' }]],
-          flag: [['path', { d: 'M4 13.4V2.6' }], ['path', { d: 'M4 3.4l7.8 2.5L4 8.4z' }]],
-          shield: [['path', { d: 'M8 2.2l4.6 1.7v3.5c0 3-1.8 5.2-4.6 6.4-2.8-1.2-4.6-3.4-4.6-6.4V3.9z' }], ['path', { d: 'M5.8 7.9l1.5 1.5 3-3' }]],
-          log: [['path', { d: 'M6 4.1h7M6 8h7M6 11.9h7' }], ['circle', { cx: 3.1, cy: 4.1, r: 1, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 3.1, cy: 8, r: 1, fill: 'currentColor', stroke: 'none' }], ['circle', { cx: 3.1, cy: 11.9, r: 1, fill: 'currentColor', stroke: 'none' }]],
-          circle: [['circle', { cx: 8, cy: 8, r: 5.4 }]],
-          handoff: [['path', { d: 'M2.5 5.5h9l-2.3-2.3M13.5 10.5h-9l2.3 2.3' }]],
-          limit: [['path', { d: 'M3.2 10.8l4.8-5.8 4.8 5.8' }], ['path', { d: 'M3 13h10' }]],
-          refresh: [['path', { d: 'M13 8a5 5 0 1 1-1.5-3.5' }], ['path', { d: 'M13 2.8v2.8h-2.8' }]],
-        }
-
-        /** One inline SVG icon (16px box; the logo uses the same box). */
+        /**
+         * One official DSH icon (16px box; small variants shrink it through CSS).
+         * The glyphs come from the host's shared ui-theme sprite, so they follow its
+         * stroke weights, aspect ratios and currentColor behaviour.
+         */
         function rpIcon(name, extra = '') {
-          const shapes = RP_ICONS[name] ?? RP_ICONS.info
-          return h('svg', {
-            className: `rp-ico${extra ? ` rp-${extra}` : ''}`,
-            viewBox: '0 0 16 16',
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: 1.7,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': true,
-          }, shapes.map(([tagName, attrs], index) => h(tagName, { key: String(index), ...attrs })))
+          if (name === 'circle') return h('span', { className: `rp-ico rp-status-ring${extra ? ` rp-${extra}` : ''}`, 'aria-hidden': true })
+          if (name === 'logo') {
+            return h('svg', {
+              className: `rp-ico${extra ? ` rp-${extra}` : ''}`,
+              viewBox: '0 0 16 16',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.7,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+              'aria-hidden': true,
+            }, RP_LOGO_SHAPES.map(([tagName, attrs], index) => h(tagName, { key: String(index), ...attrs })))
+          }
+          const Icon = DSH_ICONS[RP_ICON_NAMES[name] ?? RP_ICON_NAMES.info]
+          return h(Icon, { size: extra === 'sm' ? 14 : extra === 'xs' ? 12 : 16, className: `rp-ico${extra ? ` rp-${extra}` : ''}` })
         }
 
         /** Empty-capacity illustration: a small orbital dock at rest, in the same accent language as the overview hero. */
@@ -8293,8 +8303,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
 /* restored legacy capabilities: balance/cost readouts, chain filter, KPI strip, facts, track and settings link */
 @keyframes rp-rotate { to { transform: rotate(360deg); } }
-.rp-rail-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
-.rp-rail-refresh { width: 24px; height: 24px; border: 1px solid transparent; }
+.rp-rail-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; }
+.rp-rail-refresh { width: 22px; height: 22px; border-radius: 6px; border: 1px solid transparent; }
 .rp-rail-refresh:hover:not(:disabled) { background: var(--surface-3); border-color: var(--border); }
 .rp-rail-refresh:disabled { opacity: .65; cursor: default; }
 .rp-spinning .rp-ico { animation: rp-rotate 1s linear infinite; }
@@ -8917,7 +8927,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 h('button', {
                   type: 'button', className: `rp-icon-btn rp-rail-refresh${ctx.refreshing ? ' rp-spinning' : ''}`,
                   title: t('refresh'), 'aria-label': t('refresh'), disabled: ctx.refreshing, onClick: () => { void ctx.refreshNow() },
-                }, rpIcon('refresh')),
+                }, rpIcon('refresh', 'xs')),
               ),
             ),
             h('div', { className: 'rp-rail-nav' },

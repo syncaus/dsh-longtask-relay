@@ -168,6 +168,17 @@ function visibleText(node) {
 const findButtons = (tree, text) => nodesOf(tree).filter(node => node.type === 'button' && collectText(node).some(part => part.includes(text)))
 const hasClass = (node, cls) => typeof node.props?.className === 'string' && node.props.className.split(/\s+/).includes(cls)
 
+function dshIcons(react) {
+  return new Proxy({}, {
+    get: (_target, name) => {
+      if (typeof name !== 'string' || !name.startsWith('Icon')) return undefined
+      return function DshIcon({ size = 16, className } = {}) {
+        return react.createElement('svg', { width: size, height: size, className, 'data-icon': name, 'aria-hidden': true })
+      }
+    },
+  })
+}
+
 function boot(options = {}) {
   const react = createFakeReact()
   currentReact = react
@@ -329,7 +340,7 @@ function boot(options = {}) {
     inject: (_deps, callback) => { callback(context) },
   }
   const sandbox = {
-    window: { __ModuleLoader__: { load: ({ factory }) => { const plugin = factory(name => { if (name === 'react') return react; throw new Error(`unexpected require(${name})`) }); plugin.apply(context) } }, confirm: () => false },
+    window: { __ModuleLoader__: { load: ({ factory }) => { const icons = dshIcons(react); const plugin = factory(name => { if (name === 'react') return react; if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return icons; throw new Error(`unexpected require(${name})`) }); plugin.apply(context) } }, confirm: () => false },
     console, setInterval: () => 1, clearInterval: () => undefined, setTimeout, clearTimeout, navigator: { clipboard: { writeText: () => Promise.resolve() } },
   }
   vm.createContext(sandbox)

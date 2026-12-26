@@ -25,6 +25,17 @@ const source = readFileSync(join(here, '..', 'client.js'), 'utf8')
 const manifest = JSON.parse(readFileSync(join(here, '..', 'package.json'), 'utf8'))
 assert.ok(source.includes(`const PLUGIN_VERSION = '${manifest.version}'`), 'the client fallback version must match package.json')
 
+function dshIcons(react) {
+  return new Proxy({}, {
+    get: (_target, name) => {
+      if (typeof name !== 'string' || !name.startsWith('Icon')) return undefined
+      return function DshIcon({ size = 16, className } = {}) {
+        return react.createElement('svg', { width: size, height: size, className, 'data-icon': name, 'aria-hidden': true })
+      }
+    },
+  })
+}
+
 /**
  * Run the bundle once against a stub context.
  * @param {{ remote?: object }} options - services `ctx.get` should answer.
@@ -84,8 +95,10 @@ function boot(options = {}) {
     window: {
       __ModuleLoader__: {
         load: ({ id, factory }) => {
+          const icons = dshIcons(react)
           const plugin = factory(name => {
             if (name === 'react') return react
+            if (name === '@deepseek-ai/dsh-client-ui-primitives/client') return icons
             throw new Error(`unexpected require(${name})`)
           })
           assert.equal(typeof plugin.apply, 'function', 'plugin exports no apply')
