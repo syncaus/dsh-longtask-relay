@@ -109,7 +109,7 @@
           "source": {
             "type": "git",
             "url": "https://github.com/syncaus/dsh-longtask-relay",
-            "commit": "1605d1278d6f1d23daf0f87fc1a98fbaa54f8ef4"
+            "commit": "3a6c8bac1f0b59fc1fcbd6679cf89d416adc50a9"
           },
           "engines": {
             "dsh": "^0.3.0-rc.4"
