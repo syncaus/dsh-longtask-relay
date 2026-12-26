@@ -236,6 +236,11 @@ async function runScenario(name) {
     const tail = readFileSync(join(run, file), 'utf8').split('\n').slice(-15).map(line => line.slice(0, 400)).join('\n')
     console.log(`--- ${name}: ${file} (last lines)\n${tail}`)
   }
+  // What the plugin recorded: a CI run keeps nothing else of the chains.
+  for (const file of readdirSync(run, { recursive: true }).filter(item => /[\\/]\.relay[\\/]chain-[^\\/]+[\\/]audit\.jsonl$/.test(item))) {
+    const tail = readFileSync(join(run, file), 'utf8').trimEnd().split('\n').slice(-25).map(line => line.slice(0, 400)).join('\n')
+    console.log(`--- ${name}: ${file} (last records)\n${tail}`)
+  }
   console.log(`--- ${name}: run directory kept at ${run}`)
   // Again at the end: a caller that keeps only the tail of the output (a relay verify) still sees what failed.
   console.log(`--- ${name}: failed\n${problems.map(problem => `     ${problem}`).join('\n')}`)
