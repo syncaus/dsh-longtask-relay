@@ -4193,7 +4193,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * the jobs that are due, and only while the page is visible: a hidden tab stops it, and showing the tab again runs
          * every job at once.
          */
-        const rpPoll = { jobs: new Set(), timer: null, watching: false }
+        const rpPoll = { jobs: new Set(), timer: null, watching: false, onVisibility: null }
         const rpVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
         const rpRunJob = (entry) => {
           entry.ticks = 0
@@ -4215,18 +4215,38 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             rpPoll.timer = null
           }
         }
+        /** F16: the visibilitychange listener lives only while a job is subscribed; the last unsubscribe or a plugin unload removes it. */
+        function rpPollAttach() {
+          if (rpPoll.watching || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+          rpPoll.watching = true
+          rpPoll.onVisibility = () => {
+            rpPollSync()
+            if (rpVisible()) for (const entry of rpPoll.jobs) rpRunJob(entry)
+          }
+          document.addEventListener('visibilitychange', rpPoll.onVisibility)
+        }
+        function rpPollDetach(force = false) {
+          if (!force && rpPoll.jobs.size > 0) return
+          if (rpPoll.timer !== null) {
+            clearInterval(rpPoll.timer)
+            rpPoll.timer = null
+          }
+          if (rpPoll.watching) {
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', rpPoll.onVisibility)
+            rpPoll.watching = false
+            rpPoll.onVisibility = null
+          }
+          if (force) rpPoll.jobs.clear()
+        }
+        if (typeof ctx.effect === 'function') {
+          try { ctx.effect(() => () => { rpPollDetach(true) }, 'relay: panel poller listener') } catch { /* no effect scope */ }
+        }
         /**
          * Run `job` now and then every `periodMs` while the page is visible.
          * @returns {() => void} unsubscribe.
          */
         function rpSubscribe(job, periodMs = POLL_MS) {
-          if (!rpPoll.watching && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-            rpPoll.watching = true
-            document.addEventListener('visibilitychange', () => {
-              rpPollSync()
-              if (rpVisible()) for (const entry of rpPoll.jobs) rpRunJob(entry)
-            })
-          }
+          rpPollAttach()
           const entry = { job, every: Math.max(1, Math.round(periodMs / POLL_MS)), ticks: 0 }
           rpPoll.jobs.add(entry)
           if (rpVisible()) rpRunJob(entry)
@@ -4234,6 +4254,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return () => {
             rpPoll.jobs.delete(entry)
             rpPollSync()
+            rpPollDetach()
           }
         }
 
@@ -4243,22 +4264,63 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * nothing changed the Host answers `{ unchanged: true }` without the content, and the caller gets the very
          * object it had (React keeps the page as it is).
          */
-        const rpReads = { inflight: new Map(), revisions: new Map() }
+        const rpReads = { inflight: new Map(), revisions: new Map(), written: new Map(), seq: 0 }
         const RP_REVISIONED = new Set(['relay/listChains', 'relay/chainDetail', 'relay/sessionView'])
-        function rpRead(endpoint, args = {}, { share = true } = {}) {
+        function rpReadAborted() {
+          const error = new Error('relay read cancelled')
+          error.name = 'AbortError'
+          return error
+        }
+        function rpRead(endpoint, args = {}, { share = true, signal } = {}) {
+          if (signal?.aborted) return Promise.reject(rpReadAborted())
           const key = `${endpoint} ${JSON.stringify(args)}`
           // A read after an action (share false) must not take an answer asked for before the action.
           const running = share ? rpReads.inflight.get(key) : undefined
           if (running !== undefined) return running
-          const kept = RP_REVISIONED.has(endpoint) ? rpReads.revisions.get(key) : undefined
-          const read = call(endpoint, kept === undefined ? args : { ...args, since: kept.revision })
-            .then((answer) => {
-              if (kept !== undefined && answer?.unchanged === true && answer.revision === kept.revision) return kept.value
-              if (RP_REVISIONED.has(endpoint) && typeof answer?.revision === 'string') rpReads.revisions.set(key, { revision: answer.revision, value: answer })
-              return answer
+          // F16: a read takes a ticket; a response that comes back after a newer read already wrote the revision cache
+          // never overwrites it, and its caller gets the newer cached answer instead.
+          const ticket = ++rpReads.seq
+          const revisioned = RP_REVISIONED.has(endpoint)
+          const kept = revisioned ? rpReads.revisions.get(key) : undefined
+          const request = call(endpoint, kept === undefined ? args : { ...args, since: kept.revision })
+          let read
+          read = new Promise((resolve, reject) => {
+            let settled = false
+            const onAbort = () => {
+              if (settled) return
+              settled = true
+              if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              reject(rpReadAborted())
+            }
+            if (signal !== undefined && typeof signal.addEventListener === 'function') signal.addEventListener('abort', onAbort, { once: true })
+            request.then((answer) => {
+              if (settled) return
+              settled = true
+              if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              const unchanged = kept !== undefined && answer?.unchanged === true && answer.revision === kept.revision
+              const hasRevision = answer !== null && typeof answer === 'object' && typeof answer.revision === 'string'
+              const prior = rpReads.written.get(key) ?? 0
+              if (revisioned) {
+                if (unchanged) {
+                  if (ticket > prior) rpReads.written.set(key, ticket)
+                } else if (hasRevision && ticket >= prior) {
+                  rpReads.written.set(key, ticket)
+                  rpReads.revisions.set(key, { revision: answer.revision, value: answer })
+                }
+              }
+              if (unchanged) resolve(prior > ticket && rpReads.revisions.has(key) ? rpReads.revisions.get(key).value : kept.value)
+              else if (revisioned && prior > ticket && rpReads.revisions.has(key)) resolve(rpReads.revisions.get(key).value)
+              else resolve(answer)
+            }, (failure) => {
+              if (settled) return
+              settled = true
+              if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              reject(failure)
             })
-            .finally(() => { rpReads.inflight.delete(key) })
+          })
           rpReads.inflight.set(key, read)
+          const forget = () => { if (rpReads.inflight.get(key) === read) rpReads.inflight.delete(key) }
+          read.then(forget, forget)
           return read
         }
 
@@ -4651,7 +4713,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** One light listChains poll shared by the sidebar badge and the conversation reminder. */
-        const attentionWatch = { chains: [], inbox: [], stopPoll: null, listeners: new Set() }
+        const attentionWatch = { chains: [], inbox: [], loaded: false, stopPoll: null, listeners: new Set() }
+
+        /** F16: same list, element by element (an unchanged revisioned answer hands back the very same array). */
+        function rpSameShallow(left, right) {
+          if (left === right) return true
+          if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+          for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false
+          return true
+        }
+
+        /** F16: the same deleted-chain rows (fresh objects with the same fields count as the same list). */
+        function rpSameDeleted(left, right) {
+          if (left === right) return true
+          if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+          try { return JSON.stringify(left) === JSON.stringify(right) } catch { return false }
+        }
 
         function publishAttentionWatch() {
           for (const listener of [...attentionWatch.listeners]) {
@@ -4667,8 +4744,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           try {
             const listed = await rpRead('relay/listChains')
             if (Array.isArray(listed?.chains)) {
-              attentionWatch.chains = listed.chains
-              attentionWatch.inbox = Array.isArray(listed?.inbox) ? listed.inbox : []
+              const nextChains = listed.chains
+              const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
+              // F16: after the first answer, an unchanged poll keeps the references and wakes nobody: the badge and the bubble are not drawn again.
+              if (attentionWatch.loaded && rpSameShallow(attentionWatch.chains, nextChains) && rpSameShallow(attentionWatch.inbox, nextInbox)) return
+              attentionWatch.loaded = true
+              attentionWatch.chains = nextChains
+              attentionWatch.inbox = nextInbox
               publishAttentionWatch()
             }
           } catch {
@@ -4685,6 +4767,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (attentionWatch.listeners.size === 0 && attentionWatch.stopPoll !== null) {
               attentionWatch.stopPoll()
               attentionWatch.stopPoll = null
+              // F16: the poll stopped; the next subscriber's first answer is published once even if it matches the stale arrays.
+              attentionWatch.loaded = false
             }
           }
         }
@@ -4692,7 +4776,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Subscribe a component to the shared poll: the chains and the host's to-dos. */
         function useAttentionWatch() {
           const [watched, setWatched] = useState(() => ({ chains: attentionWatch.chains, inbox: attentionWatch.inbox }))
-          useEffect(() => subscribeAttentionChains((chains, inbox) => setWatched({ chains, inbox })), [])
+          useEffect(() => subscribeAttentionChains((chains, inbox) => setWatched(current => (current.chains === chains && current.inbox === inbox ? current : { chains, inbox }))), [])
           return watched
         }
 
@@ -4915,12 +4999,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Button that copies a text and confirms it for a moment. */
         function CopyButton({ text, children, small = true }) {
           const [copied, setCopied] = useState(false)
+          const timerRef = useRef(null)
+          // F16: the reset timer goes with the component (or with the next copy), not on after it is gone.
+          useEffect(() => () => {
+            if (timerRef.current !== null) clearTimeout(timerRef.current)
+            timerRef.current = null
+          }, [timerRef])
           const copy = () => {
             try {
               void Promise.resolve(navigator.clipboard?.writeText(text))
                 .then(() => {
                   setCopied(true)
-                  setTimeout(() => setCopied(false), 1600)
+                  if (timerRef.current !== null) clearTimeout(timerRef.current)
+                  timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false) }, 1600)
                 })
                 .catch(() => undefined)
             } catch {
@@ -6601,7 +6692,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }, [])
 
           // Mount once: callers trigger a reload explicitly through `load`.
-          useEffect(() => { void load(true) }, [])
+          useEffect(() => { void load(true) }, [load])
 
           const setField = useCallback((key, value) => {
             setStatus(null)
@@ -6669,7 +6760,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const dirty = config !== null && config !== undefined && JSON.stringify(config) !== JSON.stringify(baseline)
           const issues = configIssuesOf(config)
           return {
-            config, baseline, drafts, editable, error, status, loading, busy, dirty, issues,
+            config, baseline, drafts: drafts ?? {}, editable, error, status, loading, busy, dirty, issues,
             valid: Object.keys(issues).length === 0,
             setField, setNumberField, discard, save, load, setStatus,
           }
@@ -6816,6 +6907,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          */
         const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, capacity: null, inbox: null, machine: null }
 
+        /**
+         * F16: refreshes carry a ticket; only the newest one writes the page or the panel cache. A non-shared refresh
+         * holds an AbortController that the next non-shared refresh (or leaving the panel) aborts.
+         */
+        const rpRefreshState = { seq: 0, controller: null, view: 'overview' }
+        function rpRefreshAbort() {
+          rpRefreshState.seq += 1
+          if (rpRefreshState.controller !== null) {
+            rpRefreshState.controller.abort()
+            rpRefreshState.controller = null
+          }
+        }
+
         /** L21: why a plugin inside another project's git tree does not update, and how to update it instead. */
         const rpForeignNote = root => t('updateForeign').replace('{root}', () => root ?? '?')
 
@@ -6854,7 +6958,30 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Shared plugin self-update state: checks once per mount, then applies a
+         * F16: one session-level answer for relay/checkUpdate. Mounting the panel, the settings card or the detail
+         * action again reuses it for UPDATE_CHECK_TTL_MS instead of running `git fetch` each time; a failed check is
+         * not cached, so the next mount tries again.
+         */
+        const UPDATE_CHECK_TTL_MS = 15 * 60 * 1000
+        const updateCheck = { value: null, at: 0, pending: null }
+        function rpCheckUpdate({ force = false } = {}) {
+          if (!force && updateCheck.value !== null && Date.now() - updateCheck.at < UPDATE_CHECK_TTL_MS) return Promise.resolve(updateCheck.value)
+          if (!force && updateCheck.pending !== null) return updateCheck.pending
+          const pending = call('relay/checkUpdate').then((value) => {
+            if (updateCheck.pending === pending) {
+              updateCheck.value = value
+              updateCheck.at = Date.now()
+            }
+            return value
+          })
+          const clear = () => { if (updateCheck.pending === pending) updateCheck.pending = null }
+          pending.then(clear, clear)
+          updateCheck.pending = pending
+          return pending
+        }
+
+        /**
+         * Shared plugin self-update state: checks through the session cache, then applies a
          * fast-forward and reloads the plugin (rpApplyUpdate).
          * @param {boolean} [enabled] - false skips the git check entirely, so a
          *   detail action mounted on other plugins' pages does not fetch.
@@ -6866,7 +6993,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           useEffect(() => {
             if (!enabled) return undefined
             let live = true
-            call('relay/checkUpdate')
+            rpCheckUpdate()
               .then((value) => {
                 if (!live) return
                 setUpdate(value)
@@ -7139,6 +7266,31 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return { ...base, label: t('rpDoing'), pill: 'run', sentence: t('rpDoingGeneric'), railSub: t('rpDoingGeneric'), canPause: true }
         }
 
+        /** F16: statusOf is asked for every chain several times per render; remember the last answer per chain until its inputs change. */
+        const rpStatusMemo = new Map()
+        function rpCachedStatus(chain, detail, chainItems) {
+          const entry = rpStatusMemo.get(chain.chainId)
+          if (entry !== undefined && entry.chain === chain && entry.detail === detail && entry.items === chainItems) return entry.status
+          const status = rpChainStatus(chain, detail, chainItems)
+          rpStatusMemo.set(chain.chainId, { chain, detail, items: chainItems, status })
+          return status
+        }
+
+        /** F16: the inbox items of one chain, filtered once per inbox array. */
+        const rpItemsOfChainMemo = { inbox: null, byChain: new Map() }
+        function rpItemsOfChain(inbox, chainId) {
+          if (rpItemsOfChainMemo.inbox !== inbox) {
+            rpItemsOfChainMemo.inbox = inbox
+            rpItemsOfChainMemo.byChain = new Map()
+          }
+          let items = rpItemsOfChainMemo.byChain.get(chainId)
+          if (items === undefined) {
+            items = inbox.filter(item => item.chainId === chainId)
+            rpItemsOfChainMemo.byChain.set(chainId, items)
+          }
+          return items
+        }
+
         /** M42: only the details of chains still needed are kept; a stale one would keep a handled to-do on the page. */
         function rpKeepDetails(previous, needed) {
           return Object.fromEntries([...needed].filter(chainId => previous[chainId] !== undefined).map(chainId => [chainId, previous[chainId]]))
@@ -7151,7 +7303,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * `inbox`, lib/inbox.js inboxScan) plus the pending approvals and questions. A kind the panel knows gets its rich
          * card; any other comes as a generic card with the item's text and buttons.
          */
+        /** F16: rpBuildItems is pure over its four inputs; the page, the sidebar badge and the bubble share one result until an input changes. */
+        const rpItemsMemo = { chains: null, details: null, decisions: null, inbox: null, items: null }
         function rpBuildItems(chains, details, decisions, inbox) {
+          if (rpItemsMemo.items !== null && rpItemsMemo.chains === chains && rpItemsMemo.details === details && rpItemsMemo.decisions === decisions && rpItemsMemo.inbox === inbox) return rpItemsMemo.items
           const items = []
           for (const decision of decisions) {
             if (decision === null || decision === undefined) continue
@@ -7284,7 +7439,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
           }
           const order = { act: 0, accept: 1, info: 2 }
-          return items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+          items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+          rpItemsMemo.chains = chains
+          rpItemsMemo.details = details
+          rpItemsMemo.decisions = decisions
+          rpItemsMemo.inbox = inbox
+          rpItemsMemo.items = items
+          return items
         }
 
         /** H18: a to-do the host tells that has no card of its own here: its text, and its buttons (pressed through relay/inboxAct). */
@@ -9298,10 +9459,20 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         /** Copy the truth-source directory without leaving the records page. */
         function RpCopyPath({ text, labelKey = 'rpCopyPath' }) {
           const [copied, setCopied] = useState(false)
+          const timerRef = useRef(null)
+          // F16: the reset timer goes with the component (or with the next copy), not on after it is gone.
+          useEffect(() => () => {
+            if (timerRef.current !== null) clearTimeout(timerRef.current)
+            timerRef.current = null
+          }, [timerRef])
           const copy = () => {
             try {
               void Promise.resolve(navigator.clipboard?.writeText(text))
-                .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600) })
+                .then(() => {
+                  setCopied(true)
+                  if (timerRef.current !== null) clearTimeout(timerRef.current)
+                  timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false) }, 1600)
+                })
                 .catch(() => undefined)
             } catch { /* clipboard unavailable */ }
           }
@@ -10506,6 +10677,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const editor = useConfigEditor()
           const [expanded, setExpanded] = useState({})
           const [editingSecret, setEditingSecret] = useState(null)
+          const expandedMap = expanded !== null && typeof expanded === 'object' ? expanded : {}
 
           if (editor.loading && editor.config === null) {
             return h('div', { className: 'rp-card', style: { marginTop: '14px', padding: '18px' } }, h('div', { className: 'rp-hint' }, t('loading')))
@@ -10581,7 +10753,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const groupChanged = group.fields.filter(field => changedSet.has(field.key)).length
             const hiddenChanged = extra.filter(field => changedSet.has(field.key)).length
             const extraInvalid = extra.some(field => issues[field.key] !== undefined)
-            const open = expanded[group.id] === true || extraInvalid
+            const open = expandedMap[group.id] === true || extraInvalid
             return h('section', { key: group.id, className: 'rp-sg' },
               h('div', { className: 'rp-sg-head' },
                 h('div', { className: 'rp-sg-head-main' },
@@ -10591,7 +10763,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               common.map(rowFor),
               extra.length === 0 ? null : h('div', { className: 'rp-sg-more-wrap' },
                 open ? extra.map(rowFor) : null,
-                h('button', { type: 'button', className: `rp-sg-more${open ? ' rp-open' : ''}`, 'aria-expanded': open ? 'true' : 'false', onClick: () => setExpanded(previous => ({ ...previous, [group.id]: !(previous[group.id] === true || extraInvalid) })) },
+                h('button', { type: 'button', className: `rp-sg-more${open ? ' rp-open' : ''}`, 'aria-expanded': open ? 'true' : 'false', onClick: () => setExpanded(previous => ({ ...(previous !== null && typeof previous === 'object' ? previous : {}), [group.id]: !((previous !== null && typeof previous === 'object' && previous[group.id] === true) || extraInvalid) })) },
                   rpIcon('chevR', 'sm'),
                   h('span', {}, open ? t('rpHideOptions') : t('rpMoreOptions')),
                   h('span', { className: 'rp-sg-more-count' }, String(extra.length)),
@@ -10744,6 +10916,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const [finishEvidenceOf, setFinishEvidenceOf] = useState({})
           const [refreshing, setRefreshing] = useState(false)
           const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
+          rpRefreshState.view = view
           const chainsRef = useRef(chains)
           chainsRef.current = chains
           const detailsRef = useRef(details)
@@ -10760,27 +10933,52 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             flashRef.current = setTimeout(() => { setFlash(current => (current === text ? null : current)) }, 3200)
           }, [])
 
-          const refresh = useCallback(async (polled) => {
+          const refresh = useCallback(async (polled, options = {}) => {
             // M47: the poller's reads share a running request; a refresh after an action asks anew.
             const share = polled === true
+            // F16: only the newest refresh may write state or panelCache; a slow older poll answer is dropped.
+            const seq = ++rpRefreshState.seq
+            const live = () => seq === rpRefreshState.seq
+            let controller = null
+            if (!share) {
+              if (typeof AbortController === 'function') {
+                controller = new AbortController()
+                if (rpRefreshState.controller !== null && rpRefreshState.controller !== controller) rpRefreshState.controller.abort()
+                rpRefreshState.controller = controller
+              } else if (rpRefreshState.controller !== null) {
+                rpRefreshState.controller.abort()
+                rpRefreshState.controller = null
+              }
+            }
+            const signal = controller === null ? undefined : controller.signal
+            const readOptions = signal === undefined ? { share } : { share, signal }
             try {
-              const listed = await rpRead('relay/listChains', {}, { share })
+              const listed = await rpRead('relay/listChains', {}, readOptions)
+              if (!live()) return false
               const next = Array.isArray(listed?.chains) ? listed.chains : []
               const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
               const nextCapacity = listed?.capacity ?? null
               let wanted = selectedRef.current
+              let selectionChanged = false
               if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
-                selectedRef.current = wanted
-                panelCache.selectedId = wanted
-                setSelectedId(wanted)
+                selectionChanged = true
               }
-              let nextDeleted = panelCache.deleted ?? []
-              try {
-                const listedTrash = await call('relay/listDeleted')
-                nextDeleted = Array.isArray(listedTrash?.chains) ? listedTrash.chains : []
-              } catch {
-                /* keep the last known deleted list */
+              const previousDeleted = panelCache.deleted
+              let nextDeleted = previousDeleted ?? []
+              // F16: the trash list is read on demand (first load, after a trash action, on a manual refresh, or while
+              // the trash is open), not on every poll; an unchanged list keeps the array the page already has.
+              const wantDeleted = options.deleted === true || previousDeleted === null || rpRefreshState.view === 'trash'
+              if (wantDeleted) {
+                try {
+                  const listedTrash = await rpRead('relay/listDeleted', {}, readOptions)
+                  if (!live()) return false
+                  const trashChains = Array.isArray(listedTrash?.chains) ? listedTrash.chains : []
+                  nextDeleted = previousDeleted !== null && previousDeleted !== undefined && rpSameDeleted(previousDeleted, trashChains) ? previousDeleted : trashChains
+                } catch (failure) {
+                  if (!live()) return false
+                  /* keep the last known deleted list */
+                }
               }
               const needed = new Set()
               if (wanted !== null && wanted !== undefined) needed.add(wanted)
@@ -10791,39 +10989,48 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               const merged = rpKeepDetails(previous, needed)
               await Promise.all([...needed].map(async (chainId) => {
                 try {
-                  const answer = await rpRead('relay/chainDetail', { chainId }, { share })
+                  const answer = await rpRead('relay/chainDetail', { chainId }, readOptions)
                   if (answer !== null && typeof answer === 'object') merged[chainId] = answer
                 } catch {
                   /* keep the previous detail for this chain */
                 }
               }))
+              if (!live()) return false
               // M47: details that did not change keep the very object, so the page is not drawn again for them.
               const details = Object.keys(merged).length === Object.keys(previous).length && Object.keys(merged).every(chainId => merged[chainId] === previous[chainId]) ? previous : merged
+              if (selectionChanged) {
+                selectedRef.current = wanted
+                panelCache.selectedId = wanted
+                setSelectedId(wanted)
+              }
               panelCache.chains = next
               panelCache.inbox = nextInbox
               panelCache.capacity = nextCapacity
               panelCache.deleted = nextDeleted
               panelCache.details = details
               panelCache.detail = wanted !== null && wanted !== undefined ? (details[wanted] ?? null) : null
+              panelCache.machine = listed?.machine ?? null
               setChains(next)
               setHostInbox(nextInbox)
               setCapacity(nextCapacity)
-              panelCache.machine = listed?.machine ?? null
-              setMachine(panelCache.machine)
-              setDeleted(nextDeleted)
+              if (nextDeleted !== previousDeleted) setDeleted(nextDeleted)
               setDetails(details)
+              setMachine(panelCache.machine)
               setError(null)
               setLoading(false)
+              return true
             } catch (failure) {
+              if (!live()) return false
               setError(messageOf(failure))
               setLoading(false)
+              return false
             }
           }, [])
 
           const refreshNow = useCallback(async () => {
             setRefreshing(true)
             try {
-              await Promise.all([refresh(), new Promise(resolve => setTimeout(resolve, 250))])
+              await Promise.all([refresh(false, { deleted: true }), new Promise(resolve => setTimeout(resolve, 250))])
             } finally {
               setRefreshing(false)
             }
@@ -10864,6 +11071,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               focus.listeners.delete(openChain)
               focus.inboxListeners.delete(openInbox)
               stop()
+              rpRefreshAbort()
               if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
           }, [openChain, refresh])
@@ -10944,7 +11152,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               else if (endpoint === 'relay/rejectChain') say(t('rpRejectedChain'))
               else say(t('rpActionDone'))
             }
-            await refresh()
+            await refresh(false, { deleted: endpoint === 'relay/deleteChain' || endpoint === 'relay/restoreChain' || endpoint === 'relay/purgeChain' })
             return { ok: failure === null, value, failure }
           }, [refresh, say])
 
@@ -10971,7 +11179,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             openSession,
             openTab: (next) => { setTab(next); setDrawer(null) },
             openRecords: (sub) => { setRecordsSub(sub); setTab('records') },
-            setView: (next) => { setView(next); setDrawer(null); setModal(null) },
+            setView: (next) => { setView(next); setDrawer(null); setModal(null); if (next === 'trash') void refresh(false, { deleted: true }) },
             setRecordsSub,
             setEndedOpen,
             setDrawer,
@@ -10985,8 +11193,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             runUpdate,
             setChainSearch,
             say,
-            itemsOfChain: (chainId) => inbox.filter(item => item.chainId === chainId),
-            statusOf: (chain) => rpChainStatus(chain, details[chain.chainId] ?? null, inbox.filter(item => item.chainId === chain.chainId)),
+            itemsOfChain: (chainId) => rpItemsOfChain(inbox, chainId),
+            statusOf: (chain) => rpCachedStatus(chain, details[chain.chainId] ?? null, rpItemsOfChain(inbox, chain.chainId)),
             afterDelete: () => { setView('inbox'); setDrawer(null) },
             afterRestore: (chainId) => { setView('inbox') },
           }
