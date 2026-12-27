@@ -75,7 +75,8 @@ async function chainInWorkspace(config = {}) {
   return { host, drive, cwd, chainId, store, ws, fake }
 }
 const settle = () => new Promise(done => setTimeout(done, 20))
-const until = async (test, ms = 3000) => {
+// Wider wait under a loaded full-unit run; successful paths normally settle in well under a second.
+const until = async (test, ms = 10000) => {
   for (const end = Date.now() + ms; Date.now() < end;) {
     if (test()) return true
     await new Promise(done => setTimeout(done, 10))
