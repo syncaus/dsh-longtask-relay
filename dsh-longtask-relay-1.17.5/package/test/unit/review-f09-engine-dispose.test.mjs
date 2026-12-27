@@ -19,7 +19,7 @@ async function until(predicate, what, ms = 6000) {
   assert.fail(`timed out waiting for ${what}`)
 }
 
-test('F09 real engine.dispose keeps the aftercare duty for an in-flight create; the next relayd continues the same session', async () => {
+test('F09 real engine.dispose keeps the aftercare duty for an in-flight create; the next relayd sends the full prompt to the same session', async () => {
   const home = mkdtempSync(join(tmpdir(), 'relay-f09-dispose-'))
   const promptFile = join(home, 'prompt.md')
   const marker = 'F09_ENGINE_DISPOSE_FULL_PROMPT_MARKER'
@@ -82,8 +82,8 @@ test('F09 real engine.dispose keeps the aftercare duty for an in-flight create; 
     await until(() => secondPrompts.length === 1 && JSON.parse(readFileSync(join(home, 'trigger.json'), 'utf8')).active !== null, 'the next relayd continues the recorded session')
     assert.equal(secondCreates.length, 0, 'no second session is created on the reload path')
     assert.equal(secondPrompts[0].sessionId, 'aftercare-first')
-    assert.match(secondPrompts[0].content[0].text, /继续/)
-    assert.equal(secondPrompts[0].content[0].text.includes(marker), false, 'the full prompt is not resent')
+    assert.equal(secondPrompts[0].content[0].text.includes(marker), true, 'a session that never received the prompt gets the full task text')
+    assert.ok(secondPrompts[0].content[0].text.includes('reload evidence'), 'the full prompt carries the completion evidence')
     const after = JSON.parse(readFileSync(join(home, 'trigger.json'), 'utf8'))
     assert.equal(after.active.sessionId, 'aftercare-first')
     assert.deepEqual(after.pending, [])
