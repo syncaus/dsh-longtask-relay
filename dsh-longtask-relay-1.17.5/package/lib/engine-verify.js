@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
-import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, contentMapAsync, fingerprintOf, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprintAsync, trackedUnder, uncommittedFiles, uncommittedFilesAsync, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
+import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprintAsync, trackedUnder, uncommittedFiles, uncommittedFilesAsync, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
 import { renderHeldPassNotice, renderUpkeepNotice, rulingLines, renderGreenBeforeWorkNotice, renderTrialTimedOutNotice, upkeepExit } from './prompts.js'
 
 /** #121 M1: how long the trial run of a verify command before the work may take: it only tells whether the command passes already. */
@@ -966,7 +966,8 @@ export const verifyMethods = {
       }
       // Review of #99: a part shared by many commands (a typecheck before each test) runs once while the code stays;
       // verifyFull runs whole, as its run times it. Before the work a failure is what is expected: none runs again alone.
-      if (!reuses.has(at)) reuses.set(at, { fingerprint: async () => fingerprintOf(await contentMapAsync(at, store.truthDir)) })
+    // P42: shared parts hold to the same complete fingerprint (tracked, untracked and ignored inputs) as F01.
+    if (!reuses.has(at)) reuses.set(at, { fingerprint: () => completeContentFingerprintAsync(at, store.truthDir) })
       const fingerprintBefore = isFull ? await this.verifyCommandFingerprint(chain, store, at, command) : null
       // #121 M1: not the full time limit: a command that hung cost it twice, here and at the feature's pass (2.5 hours each).
       // verifyFull is exempt, as this run times it. DSH keeps its configurable baselineTrialTimeoutSeconds as the trial limit.
@@ -1656,7 +1657,7 @@ export const verifyMethods = {
       const byCwd = new Map()
       for (const [key, entry] of plan) byCwd.set(entry.cwd, [...(byCwd.get(entry.cwd) ?? []), [key, entry.command]])
       for (const [cwd, entries] of byCwd) {
-        const reuse = { fingerprint: async () => fingerprintOf(await contentMapAsync(cwd, store.truthDir)) }
+        const reuse = { fingerprint: () => completeContentFingerprintAsync(cwd, store.truthDir) }
         const ran = await this.runCommands(chain, entries.map(([, command]) => command), cwd, undefined, reuse, { signal })
         for (const [key, command] of entries) done.set(key, ran.get(command))
       }

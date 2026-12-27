@@ -1292,7 +1292,7 @@ export const clusterMethods = {
   async openClusterGroup(chain, store, head, group, results = [], { prior, mark } = {}) {
     // Review of 1.15.0 (M23): an opening a stopped host left half done is taken over, not refused.
     let resumed = {}
-    if (prior?.path !== undefined) {
+    if (prior !== undefined) {
       resumed = await this.resumeOpening(chain, store, group, prior)
       if (resumed.result !== undefined) return resumed.result
     }
@@ -1367,7 +1367,7 @@ export const clusterMethods = {
         later: rest.map(batch => batch.map(feature => feature.id)),
         goal: { ...group, features: first.map(feature => feature.id), more: rest.length > 0 },
         ...(tree === undefined ? {} : { cwd: tree.sessionCwd, worktree: tree }),
-        ...(tree === undefined || mark === undefined ? {} : { created: sessionId => mark({ ...prior, sessionId }) }),
+        ...(mark === undefined ? {} : { created: sessionId => mark({ ...prior, sessionId }) }),
       })
     } catch (error) {
       if (tree !== undefined) {
@@ -1415,8 +1415,9 @@ export const clusterMethods = {
    * @returns {Promise<{ result?: object, tree?: object }>} what is taken over.
    */
   async resumeOpening(chain, store, group, prior) {
-    const { path, branch } = prior
-    const checkedOut = existsSync(join(path, '.git')) && await worktreeBranch(path).catch(() => null) === branch
+    const { path, branch } = prior ?? {}
+    const hasWorktree = typeof path === 'string' && typeof branch === 'string'
+    const checkedOut = hasWorktree && existsSync(join(path, '.git')) && await worktreeBranch(path).catch(() => null) === branch
     const tree = checkedOut && prior.tree?.path === path ? prior.tree : undefined
     const sessionId = typeof prior.sessionId === 'string' ? prior.sessionId : undefined
     if (sessionId !== undefined) {
@@ -1431,7 +1432,7 @@ export const clusterMethods = {
       const owns = delivered.every(id => store.readFeatures(chain.chainId)?.features.find(feature => feature.id === id)?.assignedSessionId === sessionId)
       // #3: DSH may have stopped before it wrote the new session down; it is loaded first to know.
       const loaded = () => this.ctx.get('agents')?.get(sessionId) !== undefined
-      const held = tree !== undefined && entry !== undefined && owns && briefed
+      const held = entry !== undefined && owns && briefed && (tree !== undefined || !hasWorktree)
       const lost = held && !loaded() && (await this.reviveSession(chain.chainId, sessionId)).lost === true
       if (held && !lost) {
         this.record(store, chain.chainId, { kind: 'cluster.group-resumed', actor: 'host', detail: { id: group.id, sessionId, path, took: 'session' } })
@@ -1451,7 +1452,7 @@ export const clusterMethods = {
         }
         // P53: nobody opens it after a restart; it is loaded, and its seeded goal goes on.
         if (!loaded()) void this.reviveSession(chain.chainId, sessionId)
-        return { result: { id: group.id, launched: true, sessionId, ...(batches.length === 0 ? {} : { batches: 1 + batches.length }), worktree: tree } }
+        return { result: { id: group.id, launched: true, sessionId, ...(batches.length === 0 ? {} : { batches: 1 + batches.length }), ...(tree === undefined ? {} : { worktree: tree }) } }
       }
       // Never briefed: closed and released as spawnWorker's own failure does.
       if (!lost) await this.closeOpenedSession(sessionId)
@@ -1465,7 +1466,7 @@ export const clusterMethods = {
       return { tree }
     }
     // git worktree add may not have finished: the folder and the branch were made for this opening and hold nothing else.
-    if (existsSync(path) || await branchTip(chain.cwd, branch) !== null) {
+    if (hasWorktree && (existsSync(path) || await branchTip(chain.cwd, branch) !== null)) {
       const own = typeof prior.base === 'string' && await branchTip(chain.cwd, branch) !== null ? await branchCommitCount({ cwd: chain.cwd, base: prior.base, branch }) : 0
       if (own > 0) throw new Error(`the branch ${branch} of group ${group.id}'s interrupted opening has commits of its own; merge or delete it, then reopen the group`)
       await removeGroupWorktree({ cwd: chain.cwd, path, branch })
@@ -2665,7 +2666,8 @@ export const clusterMethods = {
               delete entry.goalClaiming
             }
           })
-          this.statsFor(sessionId).rearmChecked = true
+        // P40: a goal claimed after a reload may have been disarmed by the Host; leave rearmChecked false so
+        // syncWorkerGoal's one re-arm attempt for this load can still run. (A freshly created goal still sets it below.)
         }
         return
       }

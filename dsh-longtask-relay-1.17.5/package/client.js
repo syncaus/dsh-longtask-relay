@@ -6409,6 +6409,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [armed, setArmed] = useState(false)
           const [busy, setBusy] = useState(false)
           const [actionError, setActionError] = useState(null)
+          // P41: previewCluster is not revisioned; a ticket makes an older poll answer unable to overwrite a newer one.
+          const previewSeq = useRef(0)
           // What the last launch did. Kept until the session view stops calling
           // the chain planning, so the bar reports the outcome instead of
           // offering the launch again.
@@ -6439,9 +6441,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               rpRead('relay/chainDetail', { chainId: chain.chainId })
                 .then((next) => { if (live) setDetail(next ?? null) })
                 .catch(() => { /* the next poll retries */ })
+              const previewTicket = ++previewSeq.current
               rpRead('relay/previewCluster', { chainId: chain.chainId })
-                .then((preview) => { if (live) setChecked(preview ?? {}) })
-                .catch(() => { if (live) setChecked({ failed: true }) })
+                .then((preview) => { if (live && previewTicket === previewSeq.current) setChecked(preview ?? {}) })
+                .catch(() => { if (live && previewTicket === previewSeq.current) setChecked({ failed: true }) })
             }
             const stop = rpSubscribe(load)
             return () => { live = false; stop() }
@@ -6487,9 +6490,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                   rpRead('relay/chainDetail', { chainId: chain.chainId }, { share: false })
                     .then((next) => { setDetail(next ?? null) })
                     .catch(() => { /* the poll retries */ })
+                  const previewTicket = ++previewSeq.current
                   rpRead('relay/previewCluster', { chainId: chain.chainId }, { share: false })
-                    .then((preview) => { setChecked(preview ?? {}) })
-                    .catch(() => { setChecked({ failed: true }) })
+                    .then((preview) => { if (previewTicket === previewSeq.current) setChecked(preview ?? {}) })
+                    .catch(() => { if (previewTicket === previewSeq.current) setChecked({ failed: true }) })
                   return
                 }
                 setActionError(why)
