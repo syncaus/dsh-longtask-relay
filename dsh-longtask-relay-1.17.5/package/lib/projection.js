@@ -98,7 +98,7 @@ export function relayUsageProjection() {
       const data = event.data ?? {}
       if (event.type === 'step/start') {
         if (!Number.isSafeInteger(data.turn) || !Number.isSafeInteger(data.step)) return state
-        return { ...state, step: { turn: data.turn, step: data.step, at: eventTimeMs(event), provider: undefined } }
+        return { ...state, step: { turn: data.turn, step: data.step, at: eventTimeMs(event) } }
       }
       if (event.type === 'llm/retry') {
         if (state.step === null || state.step.turn !== data.turn || state.step.step !== data.step) return state
@@ -109,7 +109,7 @@ export function relayUsageProjection() {
         const sameStep = state.step !== null && state.step.turn === data.turn && state.step.step === data.step
         const step = sameStep
           ? { ...state.step, at: eventTimeMs(event) }
-          : { turn: data.turn, step: data.step, at: eventTimeMs(event), provider: undefined }
+          : { turn: data.turn, step: data.step, at: eventTimeMs(event) }
         const last = state.last !== null && state.last.turn === data.turn && state.last.step === data.step ? null : state.last
         return { ...state, step, last }
       }
