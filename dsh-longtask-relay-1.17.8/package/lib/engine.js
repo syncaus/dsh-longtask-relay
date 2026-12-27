@@ -327,7 +327,7 @@ export function displayRole(session) {
   return session.parentSessionId !== null && session.parentSessionId !== undefined ? 'worker' : 'head'
 }
 
-export function chainSummary(chain, { progress, underReview = 0, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], mergesPending = 0, estimatedCnyNano, queue } = {}) {
+export function chainSummary(chain, { progress, underReview = 0, stall = null, conflicts = [], jobs = null, tamper = null, waitingOn = [], mergesPending = 0, estimatedCnyNano, queue, finishedAt, estimateFinishAt = null } = {}) {
   const current = chain.sessions.find(session => session.sessionId === chain.currentSessionId)
   return {
     chainId: chain.chainId,
@@ -351,6 +351,8 @@ export function chainSummary(chain, { progress, underReview = 0, stall = null, c
     mergesPending,
     sessions: chain.sessions.length,
     createdAt: chain.createdAt ?? null,
+    finishedAt: finishedAt ?? chain.finishedAt ?? null,
+    estimateFinishAt: estimateFinishAt ?? null,
     updatedAt: chain.updatedAt,
     // Where the current session stands between "working" and "handed off".
     wrapupAt: chain.wrapupAt ?? null,
@@ -6388,8 +6390,10 @@ export class RelayEngine {
    */
   completeChain(chain, store, actor, evidence) {
     const progress = featureProgress(store.readFeatures(chain.chainId) ?? { features: [] })
+    const finishedAt = new Date().toISOString()
     store.update(chain.chainId, record => {
       record.status = 'done'
+      record.finishedAt = finishedAt
       record.pausedBy = null
       record.lastError = null
       record.goalPausedByRelay = null
@@ -6576,9 +6580,10 @@ export class RelayEngine {
    * for the asynchronous create so two callers cannot both take the last place.
    * @param {object} controller - DSH sessionController.
    * @param {object} request - create request.
+   * @param {{ ownerSessionId?: string, homeCwd?: string }} [project] - the project the new session should join (see placeSession).
    * @returns {Promise<object>} controller result.
    */
-  async createSession(controller, request) {
+  async createSession(controller, request, project = {}) {
     this.assertSessionCapacity()
     this.sessionReservations = (this.sessionReservations ?? 0) + 1
     try {
@@ -6586,7 +6591,7 @@ export class RelayEngine {
       if (typeof created?.sessionId === 'string') {
         if (this.freshSessions === undefined) this.freshSessions = new Set()
         this.freshSessions.add(created.sessionId)
-        void this.placeSession(created.sessionId, request.cwd)
+        void this.placeSession(created.sessionId, request.cwd, project)
       }
       return created
     } finally {
@@ -8284,7 +8289,7 @@ export class RelayEngine {
           cwd: chain.cwd,
           fromSessionId: oldAgent.session.id,
           ...(preset === undefined ? {} : { agentPreset: preset }),
-        })
+        }, { ownerSessionId: oldAgent.session.id, homeCwd: chain.cwd })
         createdSessionId = created.sessionId
         this.endSlotWait(slotKey)
       }
@@ -8607,21 +8612,38 @@ export class RelayEngine {
   }
 
   /**
-   * L01 (native-17): put a session the plugin opened into the workspace of its directory, as the Host's own
-   * new-session action does, instead of leaving it under "Ungrouped". The Host only attaches a session whose cwd is
-   * the workspace path itself, so a directory no workspace owns yet (a worktree group's copy) gets one of its own.
+   * L01 (native-17): put a session the plugin opened into the project of the chain it works for, instead of leaving it
+   * under "Ungrouped". DSH 0.4 lets a project own a session in any working directory, so even a worktree group's
+   * worker joins the chain head's project. Only when that project cannot be found does the chain's own workspace
+   * become the project to create; a group's worktree directory never becomes a top-level project of its own.
    * Advisory: a failure is a warning.
    * @param {string} sessionId - the session just created.
    * @param {string|undefined} cwd - the directory it was created in.
+   * @param {{ ownerSessionId?: string, homeCwd?: string }} [project] - a session whose project to join, and the chain's
+   *   main workspace for resolving or creating that project.
    * @returns {Promise<boolean>} whether the session joined (a host without a workspace registry counts as done).
    */
-  placeSession(sessionId, cwd) {
+  placeSession(sessionId, cwd, project = {}) {
     const registry = this.ctx.get('workspaceRegistry')
     if (registry === undefined || typeof sessionId !== 'string' || typeof cwd !== 'string' || cwd.length === 0) return Promise.resolve(true)
     return Promise.resolve()
       .then(async () => {
-        const workspace = (await registry.resolveByPath(cwd)) ?? (await registry.create(cwd))
-        await workspace?.attachSession(sessionId)
+        const ownerId = typeof project?.ownerSessionId === 'string' && project.ownerSessionId.length > 0 ? project.ownerSessionId : undefined
+        const homeCwd = typeof project?.homeCwd === 'string' && project.homeCwd.length > 0 ? project.homeCwd : undefined
+        if (typeof registry.resolveBySession === 'function' && registry.resolveBySession(sessionId) !== undefined) return
+        let workspace = ownerId !== undefined && typeof registry.resolveBySession === 'function' ? registry.resolveBySession(ownerId) : undefined
+        if (workspace === undefined && homeCwd !== undefined) {
+          try { workspace = await registry.resolveByPath(homeCwd) } catch { workspace = undefined }
+        }
+        if (workspace === undefined && homeCwd !== undefined) workspace = await registry.create(homeCwd)
+        if (workspace === undefined) workspace = (await registry.resolveByPath(cwd)) ?? (await registry.create(cwd))
+        try {
+          await workspace?.attachSession(sessionId)
+        } catch (error) {
+          // The host may have attached the new session while this lookup was in flight: one project is enough.
+          if (typeof registry.resolveBySession === 'function' && registry.resolveBySession(sessionId) !== undefined) return
+          throw error
+        }
       })
       .then(() => true)
       .catch(error => {
@@ -8642,6 +8664,94 @@ export class RelayEngine {
     return Promise.resolve()
       .then(() => registry.archiveSession(sessionId, { stopActivity: true }))
       .catch(error => this.warn(`could not archive the retired session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`))
+  }
+
+  /**
+   * Move the sessions relay placed in temporary worktree workspaces into the project of their chain, and remove those
+   * temporary workspace registrations once empty. Earlier versions created a top-level workspace for every group
+   * worktree; this adopts them on load. Only sessions recorded by the chain are moved, so a user session in such a
+   * workspace keeps it. The directories and session logs are never deleted.
+   * @returns {Promise<number>} how many workspace registrations were removed.
+   */
+  async adoptRelayWorktreeWorkspaces() {
+    const registry = this.ctx.get('workspaceRegistry')
+    if (this.unloaded || registry === undefined || typeof registry.list !== 'function' || typeof registry.delete !== 'function') return 0
+    const mainDirectory = (workspace) => {
+      try {
+        if (typeof registry.environments?.mainDirectory === 'function' && typeof workspace?.defaultEnvironmentId === 'string') {
+          return registry.environments.mainDirectory(workspace.defaultEnvironmentId)
+        }
+      } catch { /* fall back to the v0.3 path field below */ }
+      return typeof workspace?.path === 'string' ? workspace.path : undefined
+    }
+    const keyOf = path => typeof path === 'string' && path.length > 0 ? resolve(path).replace(/\\/g, '/').replace(/\/+$/u, '').toLowerCase() : undefined
+    this.ensureStores()
+    const worktreeChains = new Map()
+    for (const [, store] of this.stores) {
+      let ids = []
+      try { ids = store.listChainIds() } catch { continue }
+      for (const id of ids) {
+        let chain
+        try { chain = store.readChain(id) } catch { continue }
+        if (chain === undefined) continue
+        for (const result of chain.launchPlan?.results ?? []) {
+          // A chain workspace below the repository root works in `sessionCwd`, a subfolder of the worktree; older
+          // versions created the temporary project for that directory too.
+          for (const path of [result?.worktree?.path, result?.worktree?.sessionCwd]) {
+            const key = keyOf(path)
+            if (key !== undefined) worktreeChains.set(key, chain)
+          }
+        }
+      }
+    }
+    if (worktreeChains.size === 0) return 0
+    let removed = 0
+    for (const workspace of registry.list()) {
+      if (this.unloaded) break
+      const key = keyOf(mainDirectory(workspace))
+      const chain = key === undefined ? undefined : worktreeChains.get(key)
+      if (chain === undefined) continue
+      let target
+      try {
+        target = typeof registry.resolveBySession === 'function' && typeof chain.currentSessionId === 'string'
+          ? registry.resolveBySession(chain.currentSessionId)
+          : undefined
+        if (target === undefined) target = await registry.resolveByPath(chain.cwd)
+      } catch { target = undefined }
+      if (target === undefined || target.id === workspace.id) continue
+      // Never move sessions into another temporary worktree workspace.
+      const targetKey = keyOf(mainDirectory(target))
+      if (targetKey !== undefined && worktreeChains.has(targetKey)) continue
+      const known = new Set((chain.sessions ?? []).map(session => session.sessionId))
+      if (typeof chain.aftercare?.sessionId === 'string') known.add(chain.aftercare.sessionId)
+      const members = [...workspace.sessionIds].filter(id => known.has(id))
+      for (const sessionId of members) {
+        try {
+          if (target.sessionIds.includes(sessionId)) {
+            await workspace.detachSession(sessionId)
+            continue
+          }
+          await workspace.detachSession(sessionId)
+          try {
+            await target.attachSession(sessionId)
+          } catch (error) {
+            await workspace.attachSession(sessionId).catch(() => {})
+            throw error
+          }
+        } catch (error) {
+          this.warn(`could not move session ${sessionId} from workspace ${workspace.id} to its chain's project: ${error instanceof Error ? error.message : String(error)}`)
+          break
+        }
+      }
+      if (workspace.sessionIds.length === 0) {
+        try {
+          if (await registry.delete(workspace.id)) removed += 1
+        } catch (error) {
+          this.warn(`could not remove relay worktree workspace ${workspace.id}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+    return removed
   }
 
   /**

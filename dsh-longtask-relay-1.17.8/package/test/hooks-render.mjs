@@ -370,13 +370,17 @@ function boot(options = {}) {
   const taskText = collectText(taskTree).join('')
   const taskRoot = nodesOf(taskTree).find(node => hasClass(node, 'rp-session-app'))
   assert.ok(taskRoot && hasClass(taskRoot, 'relay-session-root'), 'the session tab renders inside the native conversation-view root')
-  assert.equal(taskRoot.props['data-conversation-composer-overlay'], '', 'the root opts into the composer overlay contract')
+  assert.equal(taskRoot.props['data-conversation-composer-overlay'], undefined, 'DSH 0.4 removed the composer overlay marker')
   assert.ok(nodesOf(taskRoot).some(node => hasClass(node, 'relay-session-scroll')) && nodesOf(taskRoot).some(node => hasClass(node, 'relay-session-content')), 'the root owns a scroll region around the content stack')
   const taskStyle = nodesOf(taskTree).find(node => node.type === 'style')
   const taskCssText = taskStyle ? collectText(taskStyle).join('') : ''
   for (const token of ['--dsw-alias-bg-layer-2', '--dsw-alias-label-primary', '--dsw-font-xxs-12', '--dsh-composer-height', 'container: relay-session', 'background: transparent']) {
     assert.ok(taskCssText.includes(token), `the session tab stylesheet uses the native token / layout contract: ${token}`)
   }
+  assert.ok(taskCssText.includes('margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px))'), 'the root extends under the composer per the DSH 0.4 conversation-view contract')
+  const rootRuleStart = taskCssText.indexOf('.relay-session-root {')
+  const rootRule = taskCssText.slice(rootRuleStart, taskCssText.indexOf('}', rootRuleStart) + 1)
+  assert.ok(rootRuleStart >= 0 && !rootRule.includes('height: 100%'), 'the conversation view root no longer forces height: 100%')
   assert.ok(!taskCssText.includes('#151517') && !taskCssText.includes('#232324'), 'the session tab no longer hardcodes the panel palette')
   assert.ok(taskText.includes('planModeChip'), 'the session tab shows the plan mode chip')
   assert.ok(taskText.includes('sessionPositionTitle') && taskText.includes('assignedTitle'), 'the session tab shows this session and its assigned features')
@@ -769,6 +773,164 @@ function boot(options = {}) {
   const drawerText = collectText(tree)
   assert.ok(drawerText.includes('rpAcceptanceItems') && drawerText.includes('rpVerifyWay') && drawerText.includes('rpCoverageScope'), 'the drawer shows acceptance items, verification and coverage')
   assert.ok(drawerText.includes('rpLastRun'), 'the drawer shows the plugin run section')
+}
+
+/* ───────── timing readouts: finished chain and feature end times, durations, live/open states ───────── */
+{
+  const doneChain = {
+    chainId: 'chain-done', status: 'done', title: 'timed chain', objective: 'know when it ended', cwd: 'D:/demo',
+    featuresTotal: 2, featuresDone: 1, handoffCount: 1, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1,
+    currentSessionId: 'session-1', createdAt: '2026-12-27T06:00:00.000Z', finishedAt: '2026-12-27T07:30:00.000Z',
+    updatedAt: '2026-12-27T08:00:00.000Z',
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 }],
+  }
+  const features = [
+    { id: 'F001', title: 'finished task', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['works'], completedAt: '2026-12-27T06:15:00.000Z' },
+    { id: 'F002', title: 'open task', passes: false, evidence: null, verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['still open'], completedAt: null },
+  ]
+  const detail = {
+    chain: doneChain, features, commands: [],
+    sessions: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 }],
+    handoff: null, problems: [], defects: [],
+  }
+  const app = boot({ chains: { chains: [doneChain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  const doneRow = nodesOf(tree).find(node => hasClass(node, 'rp-ov-done-row'))
+  assert.ok(doneRow, 'the overview lists the finished chain')
+  const doneMeta = visibleText(nodesOf(doneRow).find(node => hasClass(node, 'rp-ov-done-meta')))
+  assert.ok(doneMeta.includes('rpFinishedShort') && doneMeta.includes('rpElapsed') && doneMeta.includes('1 durHour 30 durMin'), 'the finished row shows the end time and total duration')
+  doneRow.props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const headerMeta = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ws-meta')))
+  assert.ok(headerMeta.includes('rpChainEndedAt') && headerMeta.includes('rpElapsed') && headerMeta.includes('1 durHour 30 durMin'), 'the chain header shows the end time and duration')
+  findButtons(tree, 'rpOverview')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const facts = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-facts-card')))
+  assert.ok(facts.includes('createdAt') && facts.includes('rpChainEndedAt') && facts.includes('rpElapsed'), 'the facts card shows start, end and duration')
+  findButtons(tree, 'rpFeatures')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const timed = nodesOf(tree).filter(node => hasClass(node, 'rp-ftime'))
+  assert.equal(timed.length, 2, 'every feature row has the time column')
+  assert.ok(visibleText(timed[0]).includes('rpFinishedShort'), 'a finished feature shows when it completed')
+  assert.ok(String(timed[0].props.title).includes('rpFinishedAt'), 'the feature row keeps the full completion time in its title')
+  assert.equal(visibleText(timed[1]), '', 'an open feature has no completion time')
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-frow') && visibleText(node).includes('F001')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  let drawer = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-drawer')))
+  assert.ok(drawer.includes('rpTaskTime') && drawer.includes('rpFinishedAt') && drawer.includes('rpSinceChainStart'), 'the feature drawer shows its timing section')
+  assert.ok(drawer.includes('15 durMin') && drawer.includes('durSec'), 'the drawer shows how long after the chain start the feature finished')
+  nodesOf(tree).find(node => hasClass(node, 'rp-drawer-close')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-frow') && visibleText(node).includes('F002')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  drawer = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-drawer')))
+  assert.ok(drawer.includes('rpTaskTime') && drawer.includes('rpTaskNotFinished'), 'an open feature says it has not finished yet')
+}
+
+/* ───────── estimated finish: lists, chain header/facts, feature row and drawer show the projection ───────── */
+{
+  const now = Date.now()
+  const finishAt = new Date(now + 2 * 3600 * 1000 + 15 * 60 * 1000).toISOString()
+  const overdueAt = new Date(now - 5 * 60 * 1000).toISOString()
+  const chain = {
+    chainId: 'chain-eta', status: 'active', title: 'eta chain', objective: 'know the finish', cwd: 'D:/demo',
+    featuresTotal: 2, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1,
+    currentSessionId: 'session-1', createdAt: new Date(now - 3600 * 1000).toISOString(), estimateFinishAt: finishAt,
+    updatedAt: new Date(now - 60 * 1000).toISOString(),
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: true, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+  }
+  const features = [
+    { id: 'F001', title: 'passed task', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['ok'], completedAt: new Date(now - 10 * 60 * 1000).toISOString() },
+    { id: 'F002', title: 'open task', passes: false, evidence: null, verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['ok'], completedAt: null },
+  ]
+  const detail = {
+    chain, features, commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [],
+    estimate: {
+      samples: 3, featureMs: 60000, finishAt, remaining: 1,
+      features: {
+        F001: { finishAt: new Date(now - 10 * 60 * 1000).toISOString() },
+        F002: { startedAt: new Date(now - 70 * 60 * 1000).toISOString(), finishAt: overdueAt, overdue: true },
+      },
+      lanes: [],
+    },
+  }
+  const app = boot({ chains: { chains: [chain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  const railItem = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
+  assert.ok(railItem && visibleText(railItem).includes('rpEstimateShort'), 'the rail chain row shows the estimated finish')
+  const card = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-ov-chain'))
+  assert.ok(card && visibleText(card).includes('rpEstimateFinish'), 'the overview chain card shows the estimated finish')
+  card.props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const headerSub = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ws-sub')))
+  assert.ok(headerSub.includes('rpEstimateFinish') && headerSub.includes('rpEstimateIn'), 'the chain header shows the estimated finish and time left')
+  findButtons(tree, 'rpOverview')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const facts = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-facts-card')))
+  assert.ok(facts.includes('rpEstimateFinish') && facts.includes('rpEstimateIn'), 'the facts card shows the estimated finish and time left')
+  findButtons(tree, 'rpFeatures')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const cols = nodesOf(tree).filter(node => hasClass(node, 'rp-ftime'))
+  assert.equal(cols.length, 2, 'every feature row has the time column')
+  assert.ok(visibleText(cols[0]).includes('rpFinishedShort'), 'a passed feature still shows its completion time')
+  assert.ok(visibleText(cols[1]).includes('rpEstimateOverdue'), 'an open feature whose estimate has passed shows that instead of a past time')
+  assert.ok(String(cols[1].props.title).includes('rpFeatureEstimate'), 'the feature row names the estimate in its title')
+  const openRow = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-frow') && visibleText(node).includes('F002'))
+  openRow.props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const drawer = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-drawer')))
+  assert.ok(drawer.includes('rpTaskNotFinished') && drawer.includes('rpFeatureEstimate') && drawer.includes('rpEstimateOverdue'), 'the open feature drawer shows its projected end and that the estimate has passed')
+
+  for (const status of ['paused', 'awaiting_acceptance']) {
+    // Keep the real backend shape: the detail still computes the raw estimate, only the working-state gate hides it.
+    const stoppedChain = { ...chain, chainId: `chain-${status}`, status, pausedBy: status === 'paused' ? 'human' : null, estimateFinishAt: finishAt }
+    const stoppedDetail = { ...detail, chain: stoppedChain }
+    const stopped = boot({ chains: { chains: [stoppedChain] }, detail: stoppedDetail })
+    const stoppedPanel = stopped.registrations.find(entry => entry.options.name === 'main')
+    let stoppedTree = await stopped.react.settle(stoppedPanel.component, {})
+    const stoppedText = collectText(stoppedTree)
+    assert.ok(!stoppedText.includes('rpEstimateFinish') && !stoppedText.includes('rpEstimateShort') && !stoppedText.includes('rpEstimateOverdue'), `a ${status} chain shows no finish estimate in the lists`)
+    nodesOf(stoppedTree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+    stoppedTree = await stopped.react.settle(stoppedPanel.component, {})
+    assert.ok(!visibleText(nodesOf(stoppedTree).find(node => hasClass(node, 'rp-ws-head'))).includes('rpEstimateFinish'), `a ${status} chain header hides the estimate`)
+    findButtons(stoppedTree, 'rpOverview')[0].props.onClick()
+    stoppedTree = await stopped.react.settle(stoppedPanel.component, {})
+    const stoppedFacts = nodesOf(stoppedTree).find(node => hasClass(node, 'rp-facts-card'))
+    if (stoppedFacts) assert.ok(!visibleText(stoppedFacts).includes('rpEstimateFinish'), `a ${status} chain facts card hides the estimate`)
+    findButtons(stoppedTree, 'rpFeatures')[0].props.onClick()
+    stoppedTree = await stopped.react.settle(stoppedPanel.component, {})
+    const stoppedCols = nodesOf(stoppedTree).filter(node => hasClass(node, 'rp-ftime'))
+    assert.equal(visibleText(stoppedCols[1]), '', `a ${status} chain does not project its open feature`)
+  }
+}
+
+/* ───────── timing: a passed feature whose completion time cannot be recovered is not called unfinished ───────── */
+{
+  const chain = {
+    chainId: 'chain-legacy-time', status: 'done', title: 'legacy chain', objective: 'old chain', cwd: 'D:/demo',
+    featuresTotal: 1, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1,
+    currentSessionId: 'session-1', createdAt: '2026-12-20T06:00:00.000Z', finishedAt: '2026-12-20T07:00:00.000Z',
+    updatedAt: '2026-12-20T07:00:00.000Z',
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 }],
+  }
+  const detail = {
+    chain,
+    features: [{ id: 'F001', title: 'old passed feature', passes: true, evidence: 'ran', verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['ok'], completedAt: null }],
+    commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [],
+  }
+  const app = boot({ chains: { chains: [chain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-ov-done-row')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpFeatures')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-frow')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const drawer = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-drawer')))
+  assert.ok(drawer.includes('rpTaskTimeUnknown') && !drawer.includes('rpTaskNotFinished'), 'a passed feature without its completion instant says the time is unknown, never that it is unfinished')
 }
 
 /* ───────── new panel: partial coverage inbox card sends only pending ids ───────── */

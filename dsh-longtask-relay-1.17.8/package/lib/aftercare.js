@@ -458,7 +458,7 @@ export class AftercareTrigger {
       if (needsPlacement) {
         let placed = false
         try {
-          placed = (await this.engine.placeSession?.(sessionId, placementCwd)) !== false
+          placed = (await this.engine.placeSession?.(sessionId, placementCwd, { homeCwd: first.cwd || placementCwd })) !== false
         } catch {
           placed = false
         }

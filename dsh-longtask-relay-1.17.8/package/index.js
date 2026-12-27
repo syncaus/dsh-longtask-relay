@@ -363,6 +363,11 @@ export function apply(ctx, config) {
   // `/relay` is the human entry point from the composer; the command itself
   // never reaches the model, and stays optional so a composition without the
   // command registry still runs.
+  // Adopt the temporary top-level workspaces earlier versions opened for worktree groups: their sessions join the
+  // project of the chain, and the temporary registrations leave the sidebar. Runs when the optional service is there.
+  ctx.inject(['workspaceRegistry'], () => {
+    void engine.adoptRelayWorktreeWorkspaces().catch(error => engine.warn(`could not adopt relay worktree workspaces: ${error instanceof Error ? error.message : String(error)}`))
+  })
   ctx.inject(['commands'], (scope) => {
     scope.effect(() => {
       const dispose = scope.commands.register({

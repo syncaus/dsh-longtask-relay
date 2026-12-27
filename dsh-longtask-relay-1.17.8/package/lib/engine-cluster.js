@@ -494,7 +494,7 @@ export const clusterMethods = {
         cwd: cwd ?? chain.cwd,
         parentSessionId: parentAgent?.session?.id,
         ...(preset === undefined ? {} : { agentPreset: preset }),
-      })
+      }, { ownerSessionId: chain.currentSessionId ?? parentAgent?.session?.id, homeCwd: chain.cwd })
       createdSessionId = created.sessionId
       // M23: a group's opening records its session before the features are its.
       onCreated?.(createdSessionId)

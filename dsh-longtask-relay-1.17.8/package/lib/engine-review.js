@@ -422,7 +422,7 @@ export const reviewMethods = {
     const sessionId = `session-${randomUUID()}`
     await register(sessionId)
     try {
-      await this.createSession(controller, { sessionId, cwd, agentPreset: REVIEWER_PRESET })
+      await this.createSession(controller, { sessionId, cwd, agentPreset: REVIEWER_PRESET }, { ownerSessionId: chain.currentSessionId ?? head?.session?.id, homeCwd: chain.cwd })
       // M15: the reviewer's first request runs on the head's model.
       const reviewer = this.ctx.get('agents')?.get(sessionId)
       this.inheritModel(chain, store, head, reviewer)

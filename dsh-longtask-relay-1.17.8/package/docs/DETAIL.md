@@ -42,6 +42,8 @@
 
 既有条目的 `id`、`title` 不可改，会话只能通过 `relay_checkpoint` 改 `passes`、`evidence`、`coverage`、`notes`（以及补一条空着的 `verify`）——否则「完成」的定义会被会话自己改写。`acceptedBy` 只有面板能写。
 
+时间字段：功能由插件记录通过时，`lib/chain-store.js::patchFeatures` 在该条目写入 `completedAt`；重开清除，再次通过时写新的完成时间，之后的备注等编辑不会改它。链真正进入 `done` 时，`lib/engine.js::completeChain` 在链记录写入 `finishedAt`。面板的功能列表、详情、链详情、总览和已结束列表展示这些结束时间与用时；旧链缺少字段时，`lib/engine-views.js::finishedAtOf` 与 `detail` 从宿主审计的 `chain.finished` / `feature.passed` 回读。进行中的任务链还会显示预计结束时间：`lib/estimate.js::estimateChain` 按最近几个已通过功能的耗时中位数估算整链、每条并行轨道和每个未完成功能的完成时间；`lib/engine-views.js::liveEstimateFinishAt` 把整链预计时间写进 `status()` 的 `estimateFinishAt` 供左侧链列表和总览卡片使用，详情在 `estimate` 字段返回完整估算；`client.js` 只在 `active / initializing / reviewing` 状态的链上显示，暂停、规划中、待验收、已完成或失败的链不显示，剩余时间已过时显示「已超出估算」。等待、审批和交接的时间不计入，样本不足或没有未完成功能时不显示。
+
 **门禁**：清单冻结后，`features.json`、`PLAN.md`、`SPEC.md` 和 `relay.json` 都在宿主侧封存，直接改文件会被记为篡改，链停住直到你在面板恢复或采纳。标通过时插件亲自执行 verify 命令，退出码 0 才算（命令首次执行前要你在面板批准）。`relay_finish` 在门禁全过后重跑全部命令，再开一个只读的评审会话对照 SPEC / PLAN 核验，评审通过后等你在面板「确认完成」。细节见 README 的「门禁」一节。
 
 **发现新工作时**用 `relay_checkpoint` 的 `addFeatures`（追加，附 `reason`）。初始清单再用心也一定会漏：子系统、依赖、环境限制往往做到一半才浮出来。追加会写进 `PROGRESS.md`，让「当初没想到」这件事留下痕迹，同时不允许借机删条目或改标题。
@@ -70,7 +72,7 @@
 1. 会话空闲且上下文比例越过 `handoffRatio`（或压缩次数达到 `handoffAfterCompactions`）。
 2. 插件注入一条收尾指令：做完当前功能、重写 `PROGRESS.md`、跑一次验证、重写 `HANDOFF.md`，不要开始新功能。
 3. 收尾轮结束、会话再次空闲（或模型调用 `relay_checkpoint(ready=true)`；`ready` 要求 `HANDOFF.md` 里已经有 `relay:state` 块，并且内容不再是本会话接手时的那一份，否则被拒绝，避免空交接或把上一棒的说明原样交下去）。
-4. 插件创建新会话：同一工作目录、同一 preset，命名成「任务 · 接力 N」，加入同一工作区。
+4. 插件创建新会话：同一工作目录、同一 preset，命名成「任务 · 接力 N」，加入任务链所在的项目分组。worktree 组、单独的评审会话与结束后的跟进会话也一样；宿主会按会话 id 把它们记入链头所在项目，不按临时工作树目录建新的顶层工作区。旧版本留下的这类临时工作区注册由 `lib/engine.js::adoptRelayWorktreeWorkspaces` 在加载时把链内会话并入对应项目，空分组移除，目录与会话日志不动。
 5. 投递交接说明：目标、链 id、交接序号、真理源绝对路径、当前进度、下一件事、热身步骤（读三份文件、跑验证）、以及「一次只做一个功能」的规则。有原生 goals 服务时，插件总会按链目标和当前进度给新会话建一个 goal，交给原生 goal-round-driver 继续（旧的 `seedGoalOnHandoff` 开关只被兼容接受，不再起作用）。
 6. 旧会话收到退役说明，其 goal 被暂停，不再参与判定。插件同时把旧会话写的 `HANDOFF.md` 全文追加到 `history.md`（带会话 id、交接原因、时间），所以更早的交接不会因为 `HANDOFF.md` 被覆盖而丢失；新会话用 `relay_recall` 按关键词检索这些历史，而不是全量读。
 
@@ -105,7 +107,7 @@
 
 对话页顶部的提醒气泡（`shell.overlay` 的 `relay-attention`）：插件只在对话页（`panelInfo.activePanelId === null`）显示常驻气泡，在接力面板和其他全局面板不显示。待处理事项只有一份判定：`watchDecisions` 实时观察 `approval/request` 与 `user-questions/request`，`attentionWatch` 每 5 秒轮询一次 `relay/listChains`；`attentionStateOf` 把原生请求与验证命令待批准、提案、验收、阻塞、worker 阻塞、待合并组等链级等待归一成同一份条目，模型自己处理的阻塞和已结束链的旧待办不计入；侧栏计数、对话提醒气泡、总览「待你处理」KPI、左栏待办计数和面板待办卡都从这一份结果派生（面板只按条目补充卡片数据，不再另判一次）。气泡显示总数、分类（等待授权 / 等待回答 / 其他待办）与首条原生请求摘要：「去处理」优先打开正在等待原生授权的会话，没有可跳转的原生请求时打开面板待办（等待授权/回答若会话不可解析仍会列在待办页，只是不提供跳转按钮）；有原生请求且总数大于 1 时提供「查看全部」进面板待办；「稍后」按当前待办集合的签名收起，待办清空或出现新事项后恢复。原生审批/回答仍由 DSH 原生输入区在发起请求的会话里渲染，气泡只负责提醒和跳转；动效遵循 `prefers-reduced-motion`。
 
-会话里的「任务」页签（原「下游」与「我的任务」合并）按 DSH 会话视图规范展示三部分：全高根节点带 `data-conversation-composer-overlay`，为浮动输入区预留 `--dsh-composer-height` + 8px，根节点只负责布局、内部滚动区负责滚动；滚动区用 20px 左右内边距，卡片之间 12px、卡片内边距 12/16px；颜色、字体、圆角和边框全部用 DSH 主题 token（`--dsw-alias-*` / `--dsw-font-*` / `--dsw-radius-*`），浅色和深色主题都跟随宿主；标签按 DSH Tag 的 11/17 尺寸，按钮为 28px 高的小按钮，状态点与图标放在固定行盒中居中。内容为：紧凑的链上下文条（标题、模式、状态、规划 / 停滞 / 作业 / 冲突 / 阻塞等标签、功能 / 交接进度与「在面板中查看」）；「本会话」卡片（主线 / 子会话、角色、当前 / 已退役、计划模式、上级或交接后的后继会话、上下文 / 峰值 / 压缩次数、goal 阶段 / 激活说明 / 轮次与阻塞说明；goal 阶段取值 `active / paused / blocked / complete`，完成态用绿色）；「我负责的功能」只读列表（id、标题、通过状态、部分验证与人工 / 评审接受标签——接受状态复用插件的 `coverageAccepted` 判定，必须同时有 `acceptedBy` 与 `acceptedAt` 才算已接受，`relay/sessionView` 的 feature brief 会带上 `acceptedAt`；一行证据或验证命令）和链头的「下游会话」区块（子会话状态、等待授权 / 等待回答、上下文、功能、goal；按等待你 → 运行中 → 空闲 → 未加载排序，汇总标签分别计数空闲与未加载，已退役折叠）。等待授权 / 等待回答由 `usePendingDecisions` 实时驱动；数据来自 `relay/sessionView`，不新增 Host 接口。页签不提供收回、继续、接受部分验证、修改验证命令或审批 / 验收等写入操作，这些都留在面板；空 / 加载 / 失败可重试 / 原链已删除 / 不在链里都有对应状态。会话页签只注册一个 `conversation.view`（`relay-session`，标签「任务」），不在任务链里的会话只显示一张轻量引导卡。
+会话里的「任务」页签（原「下游」与「我的任务」合并）按 DSH 0.4 会话视图规范展示三部分：根节点不再使用已移除的 `data-conversation-composer-overlay`，改为按新约定延伸到浮动输入区下方（`margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px))`），内部滚动区末尾预留 `--dsh-composer-height` + 16px，根节点只负责布局、内部滚动区负责滚动；滚动区用 20px 左右内边距，卡片之间 12px、卡片内边距 12/16px；颜色、字体、圆角和边框全部用 DSH 主题 token（`--dsw-alias-*` / `--dsw-font-*` / `--dsw-radius-*`），浅色和深色主题都跟随宿主；标签按 DSH Tag 的 11/17 尺寸，按钮为 28px 高的小按钮，状态点与图标放在固定行盒中居中。内容为：紧凑的链上下文条（标题、模式、状态、规划 / 停滞 / 作业 / 冲突 / 阻塞等标签、功能 / 交接进度与「在面板中查看」）；「本会话」卡片（主线 / 子会话、角色、当前 / 已退役、计划模式、上级或交接后的后继会话、上下文 / 峰值 / 压缩次数、goal 阶段 / 激活说明 / 轮次与阻塞说明；goal 阶段取值 `active / paused / blocked / complete`，完成态用绿色）；「我负责的功能」只读列表（id、标题、通过状态、部分验证与人工 / 评审接受标签——接受状态复用插件的 `coverageAccepted` 判定，必须同时有 `acceptedBy` 与 `acceptedAt` 才算已接受，`relay/sessionView` 的 feature brief 会带上 `acceptedAt`；一行证据或验证命令）和链头的「下游会话」区块（子会话状态、等待授权 / 等待回答、上下文、功能、goal；按等待你 → 运行中 → 空闲 → 未加载排序，汇总标签分别计数空闲与未加载，已退役折叠）。等待授权 / 等待回答由 `usePendingDecisions` 实时驱动；数据来自 `relay/sessionView`，不新增 Host 接口。页签不提供收回、继续、接受部分验证、修改验证命令或审批 / 验收等写入操作，这些都留在面板；空 / 加载 / 失败可重试 / 原链已删除 / 不在链里都有对应状态。会话页签只注册一个 `conversation.view`（`relay-session`，标签「任务」），不在任务链里的会话只显示一张轻量引导卡。
 
 面板数据每 5 秒从 Host 重新读取；会话的压缩次数来自一个每会话的投影，所以即使会话没被打开也能看到。
 
@@ -174,9 +176,9 @@
 ## 测试
 
 - `npm test`：`test/run-smoke.mjs` 把 `test/smoke.mjs` 按 `RELAY_SMOKE_SHARD=k/n` 分片并行跑（片数 `RELAY_SMOKE_SHARDS`，默认 4），核对各片声明数一致、执行数加起来等于声明数，任一片失败或中途退出就非 0；之后跑 `test/client-boot.mjs`、`test/hooks-render.mjs`。
-- `npm run test:unit`（即 `node --test "test/unit/*.test.mjs"`）：`test/host.mjs` 是照 DSH 0.3.0-rc.4 源码约束写的假宿主（事件回调里同步投递或改 goal 抛重入错误、消息缺 `source.kind` 抛错、`restrictable` 是 `Set`、计划模式只在预设里、只给宿主真有的方法），方法白名单在 `test/host-surface.mjs`，设了 `DSH_LIVE_HOST` 时对照宿主源码核对。标 `todo` 的用例是 1.15.0 的已知问题，修好对应功能时去掉 `todo`。
+- `npm run test:unit`（即 `node --test "test/unit/*.test.mjs"`）：`test/host.mjs` 是照 DSH 0.3.0-rc.4 源码约束写的假宿主（事件回调里同步投递或改 goal 抛重入错误、消息缺 `source.kind` 抛错、`restrictable` 是 `Set`、计划模式只在预设里、只给宿主真有的方法），方法白名单在 `test/host-surface.mjs`，设了 `DSH_LIVE_HOST` 时对照宿主源码核对；插件当前声明兼容 DSH 0.4.0-rc.1，并在真实 0.4 宿主上做过加载与界面走查。标 `todo` 的用例是 1.15.0 的已知问题，修好对应功能时去掉 `todo`。
 - 真宿主场景（`test/live`）：真的 DSH、真的插件、宿主进程里的假模型服务，不花钱，不碰 `~/.dsh`。
-  - 装宿主：`node test/live/install.mjs [目录]`，目录默认 `DSH_LIVE_HOST`，再默认 `test/live/.host`（不进 git）。装 `@deepseek-ai/dsh@0.3.0-rc.4`，本机 Node 不满足宿主的 engines 时下载对应版本放进 `<目录>/node`。
+  - 装宿主：`node test/live/install.mjs [目录]`，目录默认 `DSH_LIVE_HOST`，再默认 `test/live/.host`（不进 git）。装 `@deepseek-ai/dsh@0.4.0-rc.1`，本机 Node 不满足宿主的 engines 时下载对应版本放进 `<目录>/node`。
   - 跑场景：`DSH_LIVE_HOST=<目录> node test/live/run.mjs <场景…>`，或 `--all`、`--list`。全部断言成立退出 0；有不成立的退出 1，打印 `live.log` 和宿主日志尾部，保留运行目录并打印路径；没装宿主退出 75 并说明原因。`LIVE_PLUGIN=<目录>` 换成别的插件源码（比如旧版本）跑同一场景，`LIVE_KEEP=1` 通过时也保留运行目录，`DSH_LIVE_NODE` 指定别的 Node。
   - 每个场景一个临时目录，里面是独立的 `DSH_HOME` 和一个 git 工作区；宿主进程留下的子进程在结束时清掉。
   - 写场景：`test/live/scenarios/<名字>.mjs` 导出 `default(kit)` 或 `phases: [...]`（每一段是同一个 `DSH_HOME` 上新起的宿主进程，即重启），可选 `hosts`（同时开几个宿主）、`config`（插件配置）、`timeout`（每段秒数）、`sources`（覆盖的审查编号）。`kit` 见 `test/live/driver/index.js`：`model.play` 给假模型排答案（含 `{ error }` 报错、`{ maxTokens: true }` 到输出上限），`requestsOf(sessionId)` 数每个会话的请求，`panel(method, …)` 调面板用的 `relay` 远程服务，`check`/`equal` 记断言，`save`/`load` 跨重启带数据，`signal`/`waitSignal` 让两个宿主互相等。共用的开链、按链记录扮演各角色的假模型在 `test/live/lib.mjs`。
