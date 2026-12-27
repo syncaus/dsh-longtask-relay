@@ -1,7 +1,8 @@
 /**
- * L16: the Feishu app secret and the webhook address (it carries a token, GitHub #36) live in the Host's credential
- * service (`ctx.credentials`), under fixed references, never in the profile patch. The engine keeps the value in memory
- * (engine.config) for the code that sends; the panel reads it back masked (lib/remote.js SECRET_SET).
+ * L16: the Feishu app secret, the webhook address (it carries a token, GitHub #36) and the notification command (it
+ * often carries a token too) live in the Host's credential service (`ctx.credentials`), under fixed references, never
+ * in the profile patch. The engine keeps the value in memory (engine.config) for the code that sends; the panel reads
+ * it back masked (lib/remote.js SECRET_SET) and a masked value sent back keeps the stored value.
  * A Host that mounts no credential service keeps the old behaviour: the value stays in the plugin's config.
  */
 import { changedConfig, resolveConfig } from './config.js'
@@ -10,6 +11,7 @@ import { changedConfig, resolveConfig } from './config.js'
 export const CREDENTIAL_REFS = Object.freeze({
   feishuAppSecret: 'LONGTASK_RELAY_FEISHU_APP_SECRET',
   notifyWebhook: 'LONGTASK_RELAY_NOTIFY_WEBHOOK',
+  notifyCommand: 'LONGTASK_RELAY_NOTIFY_COMMAND',
 })
 export const CREDENTIAL_KEYS = Object.freeze(Object.keys(CREDENTIAL_REFS))
 

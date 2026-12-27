@@ -3,12 +3,11 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { tmpdir } from '../tmp.mjs'
-import { ChainClaims } from '../../lib/owner.js'
+import { CLAIM_LOCK, ChainClaims } from '../../lib/owner.js'
 import { RelayLocks } from '../../lib/locks.js'
 import { AloneCommands, MachineGate, freeMemorySampler } from '../../lib/machine.js'
 import { sharedFilesSettled } from '../../lib/shared-file.js'
@@ -23,10 +22,11 @@ const until = async (condition, ms = 2500) => {
 }
 const libUrl = name => pathToFileURL(join(import.meta.dirname, '..', '..', 'lib', name)).href
 
-test('F13 ChainClaims 陈旧认领用原子 rename 接管：交错时新发布的认领不被删除，不会两个持有', (t) => {
+test('F13 ChainClaims 在跨进程同步锁内读-校验-接管-发布：陈旧认领不会搬走活记录，并发只出一个持有者', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-f13-owners-'))
   const chainId = 'chain-x'
   const path = join(dir, `${chainId}.json`)
+  const lockPath = `${path}.lock`
   const dead = new ChainClaims(dir)
   assert.equal(dead.claim(chainId), true)
   dead.crash()
@@ -35,31 +35,62 @@ test('F13 ChainClaims 陈旧认领用原子 rename 接管：交错时新发布�
   const b = new ChainClaims(dir)
   t.after(() => { a.releaseAll(); b.releaseAll() })
 
-  const originalRename = fs.renameSync
-  let injected = false
-  fs.renameSync = function patchedRename(from, to, ...rest) {
-    if (!injected && from === path && String(to).includes('.stale')) {
-      injected = true
-      // Another relayd publishes its own fresh claim in the gap between a's read and a's atomic move.
-      const staged = `${path}.injected.tmp`
-      writeFileSync(staged, b.record)
-      originalRename(staged, path)
-    }
-    return originalRename(from, to, ...rest)
-  }
-  syncBuiltinESMExports()
+  // A live holder of the claim lock keeps the stale record untouched; when a fresh record is published under that
+  // lock, the waiting instance yields without moving or deleting it.
+  const savedWait = CLAIM_LOCK.waitMs
+  CLAIM_LOCK.waitMs = 40
   try {
-    assert.equal(a.claim(chainId), false, 'a must yield to the fresh claim it almost moved aside')
+    writeFileSync(lockPath, `${process.pid}\n`)
+    assert.equal(a.claim(chainId), false, 'cannot touch the claim while another relayd holds the claim lock')
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).instance, dead.instance, 'the stale record is untouched')
+    writeFileSync(path, b.record)
+    fs.unlinkSync(lockPath)
+    assert.equal(a.claim(chainId), false, 'a fresh live record stays')
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).instance, b.instance)
+    assert.equal(a.holds(chainId), false)
+    assert.equal(b.holds(chainId), true)
+    assert.equal(b.claim(chainId), true)
+
+    // A claim lock left behind by a process that exited is taken over, serialized by a takeover claim.
+    b.release(chainId)
+    const gone = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore', windowsHide: true })
+    const deadPid = gone.pid
+    await new Promise(resolve => gone.on('exit', resolve))
+    writeFileSync(lockPath, `${deadPid}\n`)
+    assert.equal(a.claim(chainId), true, 'a dead lock holder is taken over safely')
+    assert.equal(JSON.parse(readFileSync(path, 'utf8')).instance, a.instance)
+    assert.equal(fs.existsSync(lockPath), false, 'the claim lock is released')
+    assert.equal(readdirSync(dir).some(name => name.includes('.takeover-') || name.endsWith('.lock')), false, 'no lock or takeover file is left behind')
+
+    // Real processes race to take over the same stale record: exactly one wins every round.
+    const RACER = `
+import { ChainClaims } from '${libUrl('owner.js')}'
+const [dir, chainId, startAt] = process.argv.slice(1)
+const claims = new ChainClaims(dir)
+while (Date.now() < Number(startAt)) {}
+const held = claims.claim(chainId)
+process.stdout.write(JSON.stringify({ held, instance: claims.instance }) + '\\n')
+if (held) await new Promise(resolve => setTimeout(resolve, 500))
+if (held) claims.release(chainId)
+claims.releaseAll()
+`
+    for (let round = 0; round < 4; round += 1) {
+      const id = `chain-race-${round}`
+      const racePath = join(dir, `${id}.json`)
+      CLAIM_LOCK.waitMs = 2000
+      writeFileSync(racePath, JSON.stringify({ pid: deadPid, instance: 'dead-relayd', since: new Date().toISOString() }))
+      const startAt = String(Date.now() + 500)
+      const outputs = await Promise.all(Array.from({ length: 5 }, () => runNode(RACER, [dir, id, startAt])))
+      const answers = outputs.map(text => JSON.parse(text.trim().split(/\r?\n/).at(-1)))
+      const winners = answers.filter(answer => answer.held === true)
+      assert.equal(winners.length, 1, `round ${round}: ${JSON.stringify(answers)}`)
+      assert.equal(fs.existsSync(racePath), false, 'the winner released its claim')
+      assert.equal(fs.existsSync(`${racePath}.lock`), false, 'no claim lock is left behind')
+      assert.equal(readdirSync(dir).filter(name => name.startsWith(`${id}.json`) && name !== `${id}.json`).length, 0)
+    }
   } finally {
-    fs.renameSync = originalRename
-    syncBuiltinESMExports()
+    CLAIM_LOCK.waitMs = savedWait
   }
-  assert.equal(injected, true, 'the interleaving was exercised')
-  assert.equal(JSON.parse(readFileSync(path, 'utf8')).instance, b.instance, 'the fresh claim is still in place')
-  assert.equal(a.holds(chainId), false)
-  assert.equal(b.holds(chainId), true)
-  assert.equal(b.claim(chainId), true)
-  assert.equal(readdirSync(dir).filter(name => name.includes('.stale')).length, 0, 'no takeover temporary is left behind')
 
   // A plain stale takeover still works.
   const dead2 = new ChainClaims(dir)
@@ -238,10 +269,12 @@ await sharedFilesSettled()
 function runNode(code, args) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', code, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let out = ''
     let err = ''
+    child.stdout.on('data', chunk => { out += chunk })
     child.stderr.on('data', chunk => { err += chunk })
     child.on('error', reject)
-    child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`child exited ${code}: ${err}`))))
+    child.on('exit', code => (code === 0 ? resolve(out) : reject(new Error(`child exited ${code}: ${err}`))))
   })
 }
 

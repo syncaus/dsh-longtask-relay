@@ -29,7 +29,8 @@ const CMD_EXPANSION = /%[^%\r\n]*?RELAY_NOTICE_[^%\r\n]*?%/i
 export function noticeCommandWarning(command) {
   const found = CMD_EXPANSION.exec(String(command ?? ''))
   if (found === null) return null
-  return `通知命令在命令行里直接引用了 ${found[0]}：Windows 的 cmd 会先把变量展开进命令行再解析，子串、替换写法（%RELAY_NOTICE_TEXT:~0,120%、%RELAY_NOTICE_TEXT:a=b%）也一样，正文里的 & 后面会被当命令执行，所以 Windows 上插件不执行这条命令。改成调用一个脚本，在脚本里读环境变量（PowerShell 用 $env:RELAY_NOTICE_TEXT，node 用 process.env.RELAY_NOTICE_TEXT）`
+  // The command itself is a credential: name the rule and its examples, never echo what was configured.
+  return '通知命令在命令行里直接引用了通知变量（%RELAY_NOTICE_TEXT%），子串、替换写法（%RELAY_NOTICE_TEXT:~0,120%、%RELAY_NOTICE_TEXT:a=b%）也一样：Windows 的 cmd 会先把变量展开进命令行再解析，正文里的 & 后面会被当命令执行，所以 Windows 上插件不执行这条命令。改成调用一个脚本，在脚本里读环境变量（PowerShell 用 $env:RELAY_NOTICE_TEXT，node 用 process.env.RELAY_NOTICE_TEXT）'
 }
 
 /**

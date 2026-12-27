@@ -41,7 +41,7 @@ function appendHostAudit(event, home = relayHome()) {
 const REMOTE_METHOD_DESCRIPTOR = '@deepseek-ai/dsh-typert-protocol/remote-methods'
 
 /** Methods served through `/api/rpc` (`relay/<method>`); the panel calls them. */
-/** GitHub #75: settings that are or may carry credentials (GitHub #36: a webhook URL carries a token; a notify command often does too): read back as SECRET_SET, never as their value. */
+/** GitHub #75: settings that are or may carry credentials (GitHub #36: a webhook URL carries a token; a notify command often does too): read back as SECRET_SET, never as their value. They match lib/secrets.js CREDENTIAL_KEYS, so they are kept in the credential service when the Host has one. */
 export const SECRET_KEYS = ['feishuAppSecret', 'notifyWebhook', 'notifyCommand']
 export const SECRET_SET = '(set)'
 const masked = config => Object.fromEntries(Object.entries(config).map(([key, value]) => [key, SECRET_KEYS.includes(key) && typeof value === 'string' && value !== '' ? SECRET_SET : value]))
