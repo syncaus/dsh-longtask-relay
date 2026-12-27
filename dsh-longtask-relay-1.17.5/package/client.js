@@ -6411,6 +6411,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const [actionError, setActionError] = useState(null)
           // P41: previewCluster is not revisioned; a ticket makes an older poll answer unable to overwrite a newer one.
           const previewSeq = useRef(0)
+          // P46: a response from an earlier session/chain must not write into the reused dock instance.
+          const liveRef = useRef({ mounted: true, sessionId: id, chainId: null })
+          liveRef.current.sessionId = id
+          liveRef.current.chainId = chain?.chainId ?? null
           // What the last launch did. Kept until the session view stops calling
           // the chain planning, so the bar reports the outcome instead of
           // offering the launch again.
@@ -6422,6 +6426,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               setDetail(null)
               setChecked(null)
               setArmed(false)
+              setBusy(false)
               setActionError(null)
               if (outcome !== null) setOutcome(null)
               return undefined
@@ -6430,10 +6435,12 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             // re-reading it would draw the bar again before the session view
             // catches up.
             if (outcome !== null) return undefined
+            liveRef.current.mounted = true
             let live = true
             setDetail(null)
             setChecked(null)
             setArmed(false)
+            setBusy(false)
             setActionError(null)
             // Two independent reads: a failed check must not hide the bar, it only
             // disables the start button until the next poll.
@@ -6447,7 +6454,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 .catch(() => { if (live && previewTicket === previewSeq.current) setChecked({ failed: true }) })
             }
             const stop = rpSubscribe(load)
-            return () => { live = false; stop() }
+            return () => { live = false; liveRef.current.mounted = false; stop() }
           }, [pending, chain?.chainId, outcome])
           useEffect(() => {
             if (!armed) return undefined
@@ -6472,6 +6479,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const waiting = results.filter(result => result.waiting === true)
           const launchLabel = busy ? t('launchStarting') : (shared > 0 ? `${t('launchGo')} ${shared} ${t('launchSessions')}` : t('launchGo'))
           const start = () => {
+            const started = { sessionId: id, chainId: chain.chainId }
+            const isCurrent = () => liveRef.current.mounted && liveRef.current.sessionId === started.sessionId && liveRef.current.chainId === started.chainId
             setArmed(false)
             setBusy(true)
             setActionError(null)
@@ -6479,26 +6488,27 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             const seen = JSON.stringify(groups.map(group => group.features ?? []))
             call('relay/launchCluster', { chainId: chain.chainId, seen })
               .then((result) => {
-                setOutcome({ chainId: chain.chainId, results: Array.isArray(result?.results) ? result.results : [] })
+                if (isCurrent()) setOutcome({ chainId: started.chainId, results: Array.isArray(result?.results) ? result.results : [] })
               })
               .catch((failure) => {
+                if (!isCurrent()) return
                 const why = messageOf(failure)
                 // The stored plan moved after the bar drew its groups: read detail and preview again and say so.
                 if (/launch plan\b.*changed since it was shown/.test(why)) {
                   setActionError(t('launchPlanChanged'))
                   setChecked(null)
                   rpRead('relay/chainDetail', { chainId: chain.chainId }, { share: false })
-                    .then((next) => { setDetail(next ?? null) })
+                    .then((next) => { if (isCurrent()) setDetail(next ?? null) })
                     .catch(() => { /* the poll retries */ })
                   const previewTicket = ++previewSeq.current
                   rpRead('relay/previewCluster', { chainId: chain.chainId }, { share: false })
-                    .then((preview) => { if (previewTicket === previewSeq.current) setChecked(preview ?? {}) })
-                    .catch(() => { if (previewTicket === previewSeq.current) setChecked({ failed: true }) })
+                    .then((preview) => { if (isCurrent() && previewTicket === previewSeq.current) setChecked(preview ?? {}) })
+                    .catch(() => { if (isCurrent() && previewTicket === previewSeq.current) setChecked({ failed: true }) })
                   return
                 }
                 setActionError(why)
               })
-              .finally(() => setBusy(false))
+              .finally(() => { if (isCurrent()) setBusy(false) })
           }
           return h('section', {
             className: 'relay-launch-dock',
@@ -10208,7 +10218,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const closeMenu = (event) => { const menu = event?.currentTarget?.closest?.('details'); if (menu) menu.open = false }
 
           const controls = []
-          if (status.canPause || paused) {
+          // F17: whether pause/resume is allowed comes from Host projection/rpCaps only (never rpChainStatus.canPause).
+          // A status where pause applies still shows the control disabled with its reason (tamper/finishing/busy/projected).
+          if (caps.canPause || ['active', 'initializing', 'paused', 'reviewing'].includes(chain.status)) {
             controls.push(h('button', {
               key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
               title: pauseTitle,

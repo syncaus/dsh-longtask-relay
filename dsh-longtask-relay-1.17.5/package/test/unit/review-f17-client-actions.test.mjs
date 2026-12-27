@@ -322,6 +322,29 @@ test('F17 chain page: pause/delete states follow the same capabilities for ordin
   assert.equal(pause.props.disabled, true, 'the panel disables pause because the Host projection says so')
 })
 
+test('F17 chain page: an initializing chain with Host canPause=true renders the pause control (same rpCaps source as Host)', () => {
+  const client = loadClient(['rpCaps', 'rpGroupBlockedReason', 'rpChainStatus', 'rpChainPage'])
+  const detail = { features: [], sessions: [] }
+  const base = { chainId: 'A', status: 'initializing', title: 'init', tamper: null, currentSessionId: null, sessionsDetail: [], canDelete: false, coverageEditable: true, verifyEditable: true }
+  const withProjection = { ...base, canPause: true, canMergeGroups: {}, canRelaunchGroups: {} }
+  let page = pageCtx(client, withProjection, detail)
+  let tree = client.rpChainPage(page.ctx, withProjection, detail)
+  let pause = buttonsOf(tree).find(node => node.key === 'pause' || node.props.key === 'pause')
+  assert.ok(pause, 'the initializing chain offers pause when the Host projection allows it')
+  assert.equal(pause.props.disabled, false)
+  const fallback = { ...base, canMergeGroups: {}, canRelaunchGroups: {} }
+  page = pageCtx(client, fallback, detail)
+  tree = client.rpChainPage(page.ctx, fallback, detail)
+  pause = buttonsOf(tree).find(node => node.key === 'pause' || node.props.key === 'pause')
+  assert.ok(pause, 'the client fallback agrees with Host chainCapabilities for initializing')
+  assert.equal(pause.props.disabled, false)
+  const blocked = { ...withProjection, canPause: false }
+  page = pageCtx(client, blocked, detail)
+  tree = client.rpChainPage(page.ctx, blocked, detail)
+  pause = buttonsOf(tree).find(node => node.key === 'pause' || node.props.key === 'pause')
+  assert.equal(pause.props.disabled, true, 'a Host projection saying no still disables it')
+})
+
 /* ───────── panel: group merge/reopen buttons follow the Host preconditions ───────── */
 
 test('F17 WaitingGroupsCard: merge/reopen buttons only enable when the Host preconditions hold', () => {

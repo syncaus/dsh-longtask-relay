@@ -70,6 +70,15 @@ function hookReact() {
     current = null
     return tree
   }
+  react.settle = async (component, props) => {
+    let tree = react.render(component, props)
+    const store = storeFor(component)
+    for (let idle = 0, round = 0; idle < 4 && round < 80; round += 1) {
+      await new Promise(resolve => setImmediate(resolve))
+      if (store.dirty) { tree = react.render(component, props); idle = 0 } else idle += 1
+    }
+    return tree
+  }
   return react
 }
 function nodesOf(tree, out = []) {
@@ -82,8 +91,9 @@ function nodesOf(tree, out = []) {
   return out
 }
 const textOf = node => (typeof node === 'string' || typeof node === 'number' ? String(node)
-  : Array.isArray(node) ? node.map(textOf).join('')
-    : node && typeof node === 'object' ? textOf(node.children ?? node.props?.children) : '')
+    : Array.isArray(node) ? node.map(textOf).join('')
+      : node && typeof node === 'object' ? textOf(node.children ?? node.props?.children) : '')
+const buttonWith = (tree, text) => nodesOf(tree).find(node => node.type === 'button' && textOf(node).includes(text))
 
 test('F43 an inline verify row already editing becomes non-editable when the chain locks, and returns to viewing', async () => {
   const react = hookReact()
@@ -120,4 +130,57 @@ test('F43 the launch-plan-changed refusal refreshes chainDetail and previewClust
   assert.match(block, detail)
   assert.match(block, preview)
   assert.equal((block.match(/share: false/g) ?? []).length, 2)
+})
+
+test('F48 ClusterLaunchDock ignores a previous session launch refusal after sessionId switches on the same instance', async () => {
+  const react = hookReact()
+  const pause = () => new Promise(resolve => setImmediate(resolve))
+  const flush = async (rounds = 12) => { for (let index = 0; index < rounds; index += 1) await pause() }
+  const chainA = { chainId: 'A', status: 'planning', title: 'task A', launchPending: true, currentSessionId: 's1', mode: 'cluster', featuresTotal: 1, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, blocker: null, sessions: 1 }
+  const chainB = { chainId: 'B', status: 'planning', title: 'task B', launchPending: true, currentSessionId: 's2', mode: 'cluster', featuresTotal: 1, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, blocker: null, sessions: 1 }
+  const groupsA = [{ id: 'G1', title: 'group A', features: ['FA'], isolation: 'shared' }]
+  const groupsB = [{ id: 'G1', title: 'group B', features: ['FB'], isolation: 'shared' }]
+  let resolveLaunch
+  const launchPromise = new Promise(resolve => { resolveLaunch = resolve })
+  const calls = []
+  const rpc = (endpoint, args = {}) => {
+    calls.push({ endpoint, args: JSON.parse(JSON.stringify(args ?? {})) })
+    if (endpoint === 'relay/sessionView') {
+      const chain = args?.sessionId === 's2' || args?.sessionId === 's2' ? chainB : chainA
+      return Promise.resolve({ ok: true, value: { chain, head: { goal: null, planMode: false, goalHeld: false, goalPausedByRelay: false }, self: null, parent: null, children: [], assignedFeatures: [] } })
+    }
+    if (endpoint === 'relay/chainDetail') {
+      const chain = args?.chainId === 'B' ? chainB : chainA
+      const groups = args?.chainId === 'B' ? groupsB : groupsA
+      return Promise.resolve({ ok: true, value: { chain: { ...chain, launchPlan: { groups } }, launchPlan: { groups }, features: [], sessions: [], commands: [], handoff: null } })
+    }
+    if (endpoint === 'relay/previewCluster') return Promise.resolve({ ok: true, value: { issues: [], conflicts: [], waiting: [] } })
+    if (endpoint === 'relay/launchCluster') return launchPromise
+    return Promise.resolve({ ok: true, value: {} })
+  }
+  const { ClusterLaunchDock } = loadClient(['ClusterLaunchDock'], { rpc, react, lookup: key => key, globals: { setInterval: () => 1, clearInterval: () => undefined, setTimeout, clearTimeout } })
+  const propsA = { sessionId: 's1', session: { sessionId: 's1' } }
+  const propsB = { sessionId: 's2', session: { sessionId: 's2' } }
+  let tree = await react.settle(ClusterLaunchDock, propsA)
+  assert.ok(textOf(tree).includes('group A'), `the first session dock shows its groups: ${textOf(tree)}`)
+  buttonWith(tree, 'launchGo').props.onClick()
+  tree = await react.settle(ClusterLaunchDock, propsA)
+  buttonWith(tree, 'launchConfirm').props.onClick()
+  await flush(4)
+  assert.equal(calls.filter(call => call.endpoint === 'relay/launchCluster').length, 1, 'the first session launch request is in flight')
+  // The same component instance is reused for another session while the first launch is still pending.
+  tree = await react.settle(ClusterLaunchDock, propsB)
+  assert.ok(textOf(tree).includes('group B'), `the second session dock shows its own groups: ${textOf(tree)}`)
+  assert.equal(textOf(tree).includes('group A'), false)
+  const callsAtSwitch = calls.length
+  resolveLaunch({ ok: false, error: { code: 'invalid', message: 'the launch plan of A changed since it was shown; look again before deciding', details: { source: 'longtask-relay' } } })
+  await flush(20)
+  tree = await react.settle(ClusterLaunchDock, propsB)
+  const after = textOf(tree)
+  assert.ok(after.includes('group B'), `the new session dock still shows its own plan: ${after}`)
+  assert.equal(after.includes('group A'), false, 'the old session refusal did not overwrite the new detail')
+  assert.equal(after.includes('launchPlanChanged'), false, 'the old refusal error is not shown on the new session')
+  const lateCalls = calls.slice(callsAtSwitch)
+  assert.equal(lateCalls.some(call => call.endpoint === 'relay/chainDetail' && call.args?.chainId === 'A'), false, 'no old-session detail refresh was requested')
+  assert.equal(lateCalls.some(call => call.endpoint === 'relay/previewCluster' && call.args?.chainId === 'A'), false, 'no old-session preview refresh was requested')
 })
