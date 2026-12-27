@@ -11,33 +11,69 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 /** How long an answer is used before git is asked again. */
 const KEEP_MS = 60_000
 
-const run = (cwd, args) => new Promise((done) => {
-  gitFile(args, { cwd, encoding: 'utf8', timeout: 15_000 }, (error, stdout) => done(error ? null : stdout.trim()))
+const run = (cwd, args, timeoutMs, start) => new Promise((done) => {
+  let settled = false
+  let timer
+  const finish = (result) => {
+    if (settled) return
+    settled = true
+    clearTimeout(timer)
+    done(result)
+  }
+  const child = start(args, { cwd, encoding: 'utf8', timeout: timeoutMs }, (error, stdout, stderr) => finish({
+    ok: error === null || error === undefined,
+    stdout: String(stdout ?? '').trim(),
+    error,
+    stderr: String(stderr ?? ''),
+  }))
+  // A query that has not answered in time is unknown; kill it and answer the caller instead of hanging on it.
+  timer = setTimeout(() => {
+    try { child?.kill?.() } catch { /* already gone */ }
+    finish({ ok: false, stdout: '', error: Object.assign(new Error('git query timed out'), { code: 'ETIMEDOUT' }), stderr: '', timedOut: true })
+  }, timeoutMs)
 })
+
+/** The push state when git could not answer (failure or timeout): unknown, not "nothing to push" or "no upstream". */
+const unknownState = () => ({ branch: null, upstream: null, ahead: null, behind: null, unknown: true })
+
+/** Whether a failed git query merely means the folder is outside any repository. */
+const outsideRepository = result => Number(result.error?.code) === 128 && /not a git repository/i.test(result.stderr)
+
+/** Whether git's failure answering `@{upstream}` means the branch genuinely has no upstream configured. */
+const noUpstream = result => Number(result.error?.code) === 128
+  && /no upstream configured|no such remote|not stored as a remote-tracking branch|does not point to a branch/i.test(result.stderr)
 
 /**
  * Ask git where a workspace's branch stands.
  * @param {string} cwd - workspace.
- * @returns {Promise<{ branch: string|null, upstream: string|null, ahead: number, behind: number }|null>} null outside a repository.
+ * @param {{ timeoutMs?: number, start?: typeof gitFile }} [seams] - how long one git query may take and what starts it.
+ * @returns {Promise<{ branch: string|null, upstream: string|null, ahead: number, behind: number, unknown?: boolean }|null>} null outside a repository; `unknown: true` when git failed or timed out.
  */
-export async function askPush(cwd) {
-  const branch = await run(cwd, ['rev-parse', '--abbrev-ref', 'HEAD'])
-  if (branch === null) return null
-  if (branch === 'HEAD') return { branch: null, upstream: null, ahead: 0, behind: 0 }
-  const upstream = await run(cwd, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
-  if (upstream === null || upstream === '') return { branch, upstream: null, ahead: 0, behind: 0 }
-  const counts = await run(cwd, ['rev-list', '--left-right', '--count', '@{upstream}...HEAD'])
-  const [behind, ahead] = (counts ?? '').split(/\s+/).map(Number)
-  return { branch, upstream, ahead: Number.isFinite(ahead) ? ahead : 0, behind: Number.isFinite(behind) ? behind : 0 }
+export async function askPush(cwd, { timeoutMs = 15_000, start = gitFile } = {}) {
+  const query = args => run(cwd, args, timeoutMs, start)
+  const branch = await query(['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (!branch.ok) return outsideRepository(branch) ? null : unknownState()
+  if (branch.stdout === '') return unknownState()
+  if (branch.stdout === 'HEAD') return { branch: null, upstream: null, ahead: 0, behind: 0 }
+  const name = branch.stdout
+  const upstream = await query(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{upstream}'])
+  if (!upstream.ok) return noUpstream(upstream) ? { branch: name, upstream: null, ahead: 0, behind: 0 } : unknownState()
+  if (upstream.stdout === '') return { branch: name, upstream: null, ahead: 0, behind: 0 }
+  const counts = await query(['rev-list', '--left-right', '--count', '@{upstream}...HEAD'])
+  if (!counts.ok) return unknownState()
+  const parts = counts.stdout.split(/\s+/)
+  if (parts.length !== 2 || !parts.every(part => /^\d+$/.test(part))) return unknownState()
+  const [behind, ahead] = parts.map(Number)
+  return { branch: name, upstream: upstream.stdout, ahead, behind }
 }
 
 /**
  * The push state as one line, for relay_status and the wrap-up.
- * @param {{ branch: string|null, upstream: string|null, ahead: number, behind: number }|null} push - the state.
+ * @param {{ branch: string|null, upstream: string|null, ahead: number, behind: number, unknown?: boolean }|null} push - the state.
  * @returns {string|null} the line, null when it is not known.
  */
 export function pushLine(push) {
-  if (push == null) return null
+  if (push == null || push.unknown === true) return null
   if (push.branch === null) return 'detached HEAD: these commits are on no branch and cannot be pushed as they are'
   if (push.upstream === null) return `branch ${push.branch} has no upstream: none of its commits are pushed`
   const behind = push.behind > 0 ? `, ${push.behind} behind` : ''
@@ -61,10 +97,15 @@ export function createPushStates({ ask = askPush, now = Date.now } = {}) {
     of(cwd) {
       if (typeof cwd !== 'string' || cwd.length === 0) return null
       const entry = known.get(cwd)
-      if (entry === undefined || (entry.pending !== true && now() - entry.at > KEEP_MS)) {
-        const next = { state: entry?.state ?? null, at: entry?.at ?? 0, pending: true }
+      // A failed query is not kept for the minute a good answer is: the next look asks git again.
+      if (entry === undefined || (entry.pending !== true && (entry.ok === false || now() - entry.at > KEEP_MS))) {
+        const next = { state: entry?.state ?? null, at: entry?.at ?? 0, pending: true, ok: entry?.ok ?? true }
         known.set(cwd, next)
-        ask(cwd).then(state => { known.set(cwd, { state, at: now(), pending: false }) }, () => { known.set(cwd, { state: next.state, at: now(), pending: false }) })
+        const failed = () => { known.set(cwd, { state: null, at: now(), pending: false, ok: false }) }
+        ask(cwd).then((state) => {
+          if (state?.unknown === true) failed()
+          else known.set(cwd, { state: state ?? null, at: now(), pending: false, ok: true })
+        }, failed)
       }
       return known.get(cwd).state
     },

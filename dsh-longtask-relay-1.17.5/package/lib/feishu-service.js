@@ -98,10 +98,10 @@ function approvalItem(membership, request) {
  * @param {import('./engine.js').RelayEngine} engine - relay engine.
  * @param {import('./remote.js').RelayRemote} remote - relay Remote operations.
  * @param {string} home - relay host home.
- * @param {{ loadSdk?: Function }} [deps] - optional SDK loader for tests.
+ * @param {{ loadSdk?: Function, claimRetryFirstMs?: number, claimRetryMaxMs?: number }} [deps] - optional SDK loader and duty retry pace for tests.
  * @returns {{ authorize: (request: object) => Promise<string|undefined>, sync: () => Promise<void>, ready: () => boolean, dispose: () => void }}
  */
-export function startFeishuWatch(ctx, engine, remote, home, { loadSdk } = {}) {
+export function startFeishuWatch(ctx, engine, remote, home, { loadSdk, claimRetryFirstMs = 5_000, claimRetryMaxMs = 5 * 60_000 } = {}) {
   const oldNotice = engine.onNotice
   const host = createHash('sha256').update(resolve(home)).digest('hex').slice(0, 12)
   const stateDir = join(home, 'feishu')
@@ -120,14 +120,63 @@ export function startFeishuWatch(ctx, engine, remote, home, { loadSdk } = {}) {
   const claims = engine.claims
   const duty = `feishu-${host}`
   let onDuty = false
+  /** Whether this relayd believes the duty claim file names it (release may still be owed after a failed write). */
+  let claimed = false
+  let dutyRetry
+  let dutyFailures = 0
+  let lastDutyWarning
+  const dutyFailed = (error) => {
+    dutyFailures += 1
+    const reason = `feishu: could not update the Feishu duty claim: ${error instanceof Error ? error.message : String(error)}`
+    const delay = Math.min(claimRetryFirstMs * 2 ** (dutyFailures - 1), claimRetryMaxMs)
+    // The same failure scanned again and again is warned once; a new one is said again.
+    if (reason !== lastDutyWarning) {
+      lastDutyWarning = reason
+      engine.warn(`${reason} (attempt ${dutyFailures}; trying again in ${Math.round(delay / 1000 * 10) / 10} s)`)
+    }
+    if (dutyRetry !== undefined) clearTimeout(dutyRetry)
+    dutyRetry = setTimeout(() => { dutyRetry = undefined; tick() }, delay)
+    dutyRetry.unref?.()
+  }
+  const dutySettled = () => {
+    if (dutyRetry !== undefined) {
+      clearTimeout(dutyRetry)
+      dutyRetry = undefined
+    }
+    dutyFailures = 0
+    lastDutyWarning = undefined
+  }
   // P35: only a DSH whose Feishu app is set takes the duty, and one whose Feishu is turned off gives it up.
   const takeDuty = () => {
-    if (disposed || !connectionConfigured(engine.config)) {
-      if (onDuty) claims.release(duty)
+    if (disposed) return false
+    if (!connectionConfigured(engine.config)) {
+      if (claimed) {
+        try {
+          claims.release(duty)
+          claimed = false
+        } catch (error) {
+          // The connection still goes off at once; releasing the claim is tried again with backoff.
+          onDuty = false
+          dutyFailed(error)
+          return false
+        }
+      }
+      dutySettled()
       onDuty = false
-      return
+      return false
     }
-    onDuty = claims.claim(duty)
+    let held
+    try {
+      held = claims.claim(duty)
+    } catch (error) {
+      // A write failure (read-only home, full disk) is a warning and a later retry, never an exception out of the timer.
+      dutyFailed(error)
+      return onDuty
+    }
+    dutySettled()
+    claimed = held
+    onDuty = held
+    return onDuty
   }
   const mail = createPeerMail({ dir: join(home, 'mail'), instance: claims.instance, handle: body => answerPeer(body), warn: message => engine.warn(message) })
   let inbox = null
@@ -361,10 +410,14 @@ export function startFeishuWatch(ctx, engine, remote, home, { loadSdk } = {}) {
   takeDuty()
   const tick = () => {
     if (disposed) return
-    takeDuty()
-    void Promise.resolve(feishu.sync()).catch(error => engine.warn(`feishu sync failed: ${error instanceof Error ? error.message : String(error)}`))
-    if (!onDuty) return
-    try { theInbox().run() } catch (error) { engine.warn(`feishu inbox failed: ${error instanceof Error ? error.message : String(error)}`) }
+    try {
+      takeDuty()
+      void Promise.resolve(feishu.sync()).catch(error => engine.warn(`feishu sync failed: ${error instanceof Error ? error.message : String(error)}`))
+      if (!onDuty) return
+      theInbox().run()
+    } catch (error) {
+      engine.warn(`feishu tick failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
   const interval = setInterval(tick, SCAN_MS)
   interval.unref?.()
@@ -387,10 +440,15 @@ export function startFeishuWatch(ctx, engine, remote, home, { loadSdk } = {}) {
       clearInterval(interval)
       clearTimeout(first)
       if (timer !== undefined) clearTimeout(timer)
+      if (dutyRetry !== undefined) clearTimeout(dutyRetry)
       engine.onNotice = oldNotice
       feishu.close()
       mail.close()
-      claims.release(duty)
+      try {
+        claims.release(duty)
+      } catch (error) {
+        engine.warn(`feishu: could not release the Feishu duty claim: ${error instanceof Error ? error.message : String(error)}`)
+      }
     },
   }
 }

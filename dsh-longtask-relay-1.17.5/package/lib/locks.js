@@ -15,7 +15,7 @@
  * this computer has room for (machine.js, `gate`), each on a record of its own in the file; whichever relayd sees room
  * gives the next place, under the file lock. Every other lock has one holder.
  */
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { freemem } from 'node:os'
 import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -59,34 +59,59 @@ export class RelayLocks {
     this.outbox = []
     this.timers = new Map()
     this.queue = Promise.resolve()
-    this.load()
+    try {
+      this.load()
+    } catch (error) {
+      // The file is there but cannot be read or parsed: keep it as it is (another DSH's locks/queue/mail live in it);
+      // every change re-reads under the lock and fails with a warning instead of writing an empty table over it.
+      this.warn(`the relay locks could not be read; they start empty and are not written over: ${error instanceof Error ? error.message : String(error)}`)
+    }
     if (this.path !== undefined || this.gate !== undefined) {
       this.watch = setInterval(() => this.look(), LOCK_WATCH.ms)
       this.watch.unref?.()
     }
   }
 
-  /** @private GitHub #82 E-F11: the locks as the file has them; a lease that ran out meanwhile passes on at the first look. */
-  load() {
-    if (this.path === undefined) return
+  /** @private Replace the in-memory view with a parsed document and re-arm the lease timers. */
+  adopt(saved) {
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
     this.locks = new Map()
     this.mail = []
     if (this.gate !== undefined) this.gate.heavySessions = 0
-    if (!existsSync(this.path)) return
-    try {
-      const saved = JSON.parse(readFileSync(this.path, 'utf8'))
-      for (const lock of Array.isArray(saved?.locks) ? saved.locks : []) {
-        if (typeof lock?.key !== 'string' || typeof lock.name !== 'string') continue
-        this.locks.set(lock.key, { ...lock, waiters: Array.isArray(lock.waiters) ? lock.waiters.filter(waiter => typeof waiter?.sessionId === 'string').map(waiter => ({ since: this.now(), ...waiter })) : [] })
-        if (typeof lock.holder === 'string') this.arm(this.locks.get(lock.key))
-      }
-      this.mail = Array.isArray(saved?.mail) ? saved.mail.filter(item => typeof item?.to === 'string' && typeof item.sessionId === 'string') : []
-      this.splitShared()
-    } catch (error) {
-      this.warn(`the relay locks could not be read; they start empty: ${error instanceof Error ? error.message : String(error)}`)
+    for (const lock of Array.isArray(saved?.locks) ? saved.locks : []) {
+      if (typeof lock?.key !== 'string' || typeof lock.name !== 'string') continue
+      this.locks.set(lock.key, { ...lock, waiters: Array.isArray(lock.waiters) ? lock.waiters.filter(waiter => typeof waiter?.sessionId === 'string').map(waiter => ({ since: this.now(), ...waiter })) : [] })
+      if (typeof lock.holder === 'string') this.arm(this.locks.get(lock.key))
     }
+    this.mail = Array.isArray(saved?.mail) ? saved.mail.filter(item => typeof item?.to === 'string' && typeof item.sessionId === 'string') : []
+    this.splitShared()
+  }
+
+  /**
+   * @private GitHub #82 E-F11: the locks as the file has them; a lease that ran out meanwhile passes on at the first look.
+   * A missing file is an empty table. A file that cannot be read or parsed throws instead of being taken as empty.
+   */
+  load() {
+    if (this.path === undefined) return
+    let text
+    try {
+      text = readFileSync(this.path, 'utf8')
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        this.adopt({ locks: [], mail: [] })
+        return
+      }
+      throw error
+    }
+    let saved
+    try {
+      saved = JSON.parse(text)
+    } catch (error) {
+      throw new Error(`the relay locks file is not valid JSON: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    }
+    if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) throw new Error('the relay locks file is not a JSON object')
+    this.adopt(saved)
   }
 
   /** @private #129: the shared lock as a version kept it in which it had one holder; and how many hold it, for the gate. */
@@ -155,9 +180,9 @@ export class RelayLocks {
       }
       mkdirSync(dirname(this.path), { recursive: true })
       return withFileLock(this.path, async () => {
-        this.load()
         let result
         try {
+          this.load()
           result = change()
           this.outbox.push(...this.takeMail())
           await writeFileAtomic(this.path, `${JSON.stringify({ version: 1, locks: [...this.locks.values()], mail: this.mail })}\n`, { mode: 0o600 })
@@ -287,7 +312,13 @@ export class RelayLocks {
    * @returns {{ name: string, holder: string|null, since: number }|undefined}
    */
   waitOf(sessionId) {
-    if (this.path !== undefined) this.load()
+    if (this.path !== undefined) {
+      try {
+        this.load()
+      } catch (error) {
+        this.warn(`the relay locks could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     return [...this.locks.values()]
       .flatMap(lock => lock.waiters.filter(waiter => waiter.sessionId === sessionId && this.there(sessionId, waiter.owner)).map(waiter => ({ name: lock.name, holder: lock.holder ?? (lock.key === SHARED_KEY ? this.shares()[0]?.holder : undefined) ?? null, since: waiter.since })))
       .sort((a, b) => a.since - b.since)[0]
@@ -306,7 +337,14 @@ export class RelayLocks {
       this.deliver()
       return views
     }
-    this.load()
+    try {
+      this.load()
+    } catch (error) {
+      this.warn(`the relay locks could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      return [...this.locks.values()]
+        .filter(lock => lock.scope === 'machine' || lock.chainId === chainId)
+        .map(lock => this.view(lock))
+    }
     const stale = [...this.locks.values()].filter(lock => this.due(lock))
     if (stale.length > 0) void this.transact(() => this.settleAll()).catch(error => this.warn(`could not pass on the relay locks: ${error instanceof Error ? error.message : String(error)}`))
     return [...this.locks.values()]
@@ -390,8 +428,10 @@ export class RelayLocks {
   }
 
   give(lock, { sessionId, leaseMs, owner }, waitedMs = 0) {
+    const renewed = lock.holder === sessionId
     lock.holder = sessionId
-    lock.takenAt = this.now()
+    // A renewal keeps the first takenAt: heldMs counts from the first grant, and the shared lock's CPU baseline stays put.
+    if (!renewed || lock.takenAt === undefined) lock.takenAt = this.now()
     if (owner === undefined) delete lock.holderOwner
     else lock.holderOwner = owner
     lock.leaseMs = leaseMs

@@ -7,8 +7,8 @@
  * Within one process every relayd keeps its instance in `liveInstances`: a record naming this pid is held while that
  * instance is live (tests run two hosts in one process), and reclaimable once it is not.
  */
-import { randomBytes } from 'node:crypto'
-import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Instances of the relayd live in this process. */
@@ -51,6 +51,99 @@ export function holderLive(record) {
   return processAlive(record.pid)
 }
 
+/** How long a claim waits for the short cross-process claim lock before yielding (overridable in tests). */
+export const CLAIM_LOCK = { waitMs: 2_000 }
+const sleepCell = new Int32Array(new SharedArrayBuffer(4))
+const sleepSync = ms => { Atomics.wait(sleepCell, 0, 0, ms) }
+
+/** The record of a claim lock whose holder process is proven gone, or undefined (alive, this process, or cut short). */
+function deadLockRecord(lockPath) {
+  let record
+  try {
+    record = readFileSync(lockPath, 'utf8')
+  } catch {
+    return undefined
+  }
+  if (!/^\d+\n$/.test(record)) return undefined
+  const pid = Number(record.trim())
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || pid === process.pid) return undefined
+  try {
+    process.kill(pid, 0)
+    return undefined
+  } catch (error) {
+    return error?.code === 'ESRCH' ? record : undefined
+  }
+}
+
+/**
+ * Remove a claim lock left behind by a process that exited, serialized by a claim named after the dead record: only
+ * one contender removes it, and only when the lock still holds that same dead record (never a fresh holder's).
+ */
+function takeOverDeadLock(lockPath) {
+  const record = deadLockRecord(lockPath)
+  if (record === undefined) return false
+  const claim = `${lockPath}.takeover-${createHash('sha256').update(record).digest('hex').slice(0, 16)}`
+  try {
+    closeSync(openSync(claim, 'wx', 0o600))
+  } catch (error) {
+    if (error?.code === 'EEXIST' || error?.code === 'EPERM') return false
+    throw error
+  }
+  try {
+    if (deadLockRecord(lockPath) !== record) return false
+    try {
+      unlinkSync(lockPath)
+    } catch {
+      return false
+    }
+    return true
+  } finally {
+    try { unlinkSync(claim) } catch { /* already gone */ }
+  }
+}
+
+/**
+ * The synchronous equivalent of the host's withFileLock for the short claim critical section: a lock file created
+ * exclusively in the same folder serializes every relayd process. A lock whose holder exited is taken over safely.
+ * @param {string} file - the claim file the lock protects.
+ * @param {() => boolean} fn - read, check, take over and publish while holding the lock.
+ * @returns {boolean} false when the lock could not be had within the wait; fn's result otherwise.
+ */
+function withClaimLock(file, fn) {
+  const lockPath = `${file}.lock`
+  const deadline = Date.now() + CLAIM_LOCK.waitMs
+  let delay = 5
+  for (;;) {
+    let fd
+    try {
+      fd = openSync(lockPath, 'wx', 0o600)
+    } catch (error) {
+      if (error?.code !== 'EEXIST' && error?.code !== 'EPERM') throw error
+      if (error?.code === 'EPERM') {
+        // Windows may report a lock just released as EPERM; retry briefly, otherwise it is real contention.
+        if (deadLockRecord(lockPath) === undefined && !(() => { try { readFileSync(lockPath); return true } catch { return false } })()) throw error
+      }
+      if (takeOverDeadLock(lockPath)) continue
+    }
+    if (fd !== undefined) {
+      try {
+        writeSync(fd, `${process.pid}\n`)
+      } finally {
+        closeSync(fd)
+      }
+      break
+    }
+    if (Date.now() >= deadline) return false
+    sleepSync(delay)
+    delay = Math.min(delay * 2, 50)
+  }
+  try {
+    return fn()
+  } finally {
+    try { unlinkSync(lockPath) } catch { /* already gone */ }
+  }
+}
+
 /** The claims of one relayd. */
 export class ChainClaims {
   /** @param {string} dir - directory of the claim files (shared by every process on the same DSH home). */
@@ -89,31 +182,32 @@ export class ChainClaims {
   claim(chainId) {
     if (!liveInstances.has(this.instance)) return false
     const path = this.path(chainId)
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    mkdirSync(this.dir, { recursive: true })
+    return withClaimLock(path, () => {
       const current = readRecord(path)
       if (current !== undefined) {
         const record = parse(current)
         if (record?.instance === this.instance) return true
         if (holderLive(record)) return false
-        // Gone (or unreadable): removed unless another relayd published a record of its own meanwhile.
-        if (readRecord(path) === current) {
-          try { unlinkSync(path) } catch { /* another DSH removed it first */ }
+        // Gone (or unreadable): while holding the cross-process claim lock nobody else reads, removes or publishes it.
+        try {
+          unlinkSync(path)
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error
         }
-        continue
       }
-      mkdirSync(this.dir, { recursive: true })
-      const staged = `${path}.${this.instance}.tmp`
+      const staged = `${path}.${this.instance}.${randomBytes(4).toString('hex')}.tmp`
       writeFileSync(staged, this.record)
       try {
         linkSync(staged, path)
         return true
       } catch (error) {
-        if (error.code !== 'EEXIST') throw error
+        if (error?.code !== 'EEXIST') throw error
+        return parse(readRecord(path) ?? '')?.instance === this.instance
       } finally {
         rmSync(staged, { force: true })
       }
-    }
-    return parse(readRecord(path) ?? '')?.instance === this.instance
+    })
   }
 
   /** Give up one claim, when this relayd holds it. */
