@@ -104,6 +104,18 @@
       },
       "versions": [
         {
+          "version": "1.17.5",
+          "publishTimestamp": 1798342049,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "808cf1a8dba9a59802cdd7d7779139d5c1218b04"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        },
+        {
           "version": "1.17.4",
           "publishTimestamp": 1798341650,
           "source": {
