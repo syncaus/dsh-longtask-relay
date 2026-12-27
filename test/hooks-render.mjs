@@ -16,7 +16,11 @@ import { DEFAULT_CONFIG } from '../lib/config.js'
 const here = dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(join(here, '..', 'client.js'), 'utf8')
 
+/** Which boot's fake React created a node: its hooks belong to that boot, whatever boot ran last. */
+const REACT_OWNERS = new WeakMap()
+
 function createFakeReact() {
+  const api = {}
   const stores = new Map()
   const storeFor = (component) => {
     let store = stores.get(component)
@@ -57,7 +61,9 @@ function createFakeReact() {
   const createElement = (type, props, ...children) => {
     const merged = { ...props }
     if (!('children' in merged) && children.length > 0) merged.children = children.length === 1 ? children[0] : children
-    return { type, props: merged, children }
+    const node = { type, props: merged, children }
+    REACT_OWNERS.set(node, api)
+    return node
   }
   function render(component, props) {
     store = storeFor(component)
@@ -117,10 +123,12 @@ function createFakeReact() {
       effectQueue = outer.effectQueue
     }
   }
-  return { createElement, useState, useRef, useCallback, useEffect, settle, renderChild }
+  Object.assign(api, { createElement, useState, useRef, useCallback, useEffect, settle, render, renderChild })
+  return api
 }
 
 let currentReact = null
+const isHookOrderError = error => error instanceof Error && error.message.startsWith('hook count changed between renders')
 
 function collectText(node, parts = []) {
   if (node === null || node === undefined || node === false) return parts
@@ -128,7 +136,7 @@ function collectText(node, parts = []) {
   if (Array.isArray(node)) { for (const child of node) collectText(child, parts); return parts }
   if (typeof node === 'object') {
     if (typeof node.type === 'function') {
-      try { collectText(currentReact.renderChild(node.type, node.props), parts) } catch { /* child owns hooks */ }
+      try { collectText((REACT_OWNERS.get(node) ?? currentReact).renderChild(node.type, node.props), parts) } catch (error) { if (isHookOrderError(error)) throw error /* child owns hooks */ }
     }
     for (const [key, value] of Object.entries(node.props ?? {})) {
       if (key === 'children') continue
@@ -145,7 +153,7 @@ function nodesOf(node, out = []) {
   if (typeof node === 'object') {
     out.push(node)
     if (typeof node.type === 'function') {
-      try { nodesOf(currentReact.renderChild(node.type, node.props), out) } catch { /* child owns hooks */ }
+      try { nodesOf((REACT_OWNERS.get(node) ?? currentReact).renderChild(node.type, node.props), out) } catch (error) { if (isHookOrderError(error)) throw error /* child owns hooks */ }
     }
     nodesOf(node.children, out)
   }
@@ -1829,6 +1837,49 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(cards.length, 2, 'both live children render')
   assert.ok(visibleText(cards[0]).includes('state_idle') && visibleText(cards[1]).includes('state_unloaded'))
   assert.ok(nodesOf(cards[0]).some(node => hasClass(node, 'rp-ws-bar') && hasClass(node, 'rp-fail')), 'P37: the context bar is judged by the session\'s own lines')
+}
+
+// F23: the hook stand-in belongs to the boot that created each node, and a hook-order change is an error the
+// read-only traversal must not swallow. Without REACT_OWNERS the first check fails after the second boot; without
+// the error rethrow the second check's mismatch disappears inside collectText.
+{
+  const reactA = createFakeReact()
+  let setCount
+  function Counter() {
+    const [count, set] = reactA.useState(0)
+    setCount = set
+    return reactA.createElement('span', null, `count=${count}`)
+  }
+  function Root() { return reactA.createElement('section', null, reactA.createElement(Counter, null)) }
+  const oldTree = reactA.render(Root, {})
+  assert.deepEqual(collectText(oldTree).filter(part => part.startsWith('count=')), ['count=0'])
+  const reactB = createFakeReact()
+  currentReact = reactB
+  setCount(3)
+  assert.deepEqual(collectText(oldTree).filter(part => part.startsWith('count=')), ['count=3'], 'a tree from an earlier boot keeps reading its own hook store after a later boot')
+
+  const reactC = createFakeReact()
+  let extraHook = false
+  function Toggle() {
+    reactC.useState(0)
+    if (extraHook) reactC.useRef(null)
+    return reactC.createElement('div', null)
+  }
+  const before = reactC.render(Toggle, {})
+  assert.equal(collectText(before).length, 0)
+  extraHook = true
+  assert.throws(() => reactC.render(Toggle, {}), /hook count changed between renders/, 'an intentionally injected hook-order change is caught')
+  const reactD = createFakeReact()
+  let extraInChild = false
+  function ChildToggle() {
+    reactD.useState(0)
+    if (extraInChild) reactD.useRef(null)
+    return reactD.createElement('div', null)
+  }
+  const childNode = reactD.createElement(ChildToggle, null)
+  assert.equal(collectText(childNode).length, 0)
+  extraInChild = true
+  assert.throws(() => collectText(childNode), /hook count changed between renders/, 'the traversal surfaces a hook-order mismatch instead of swallowing the child')
 }
 
 console.log('render check passed: the launch dock still works; the merged task session tab shows the chain header, this session\'s position/context/goal, read-only owned features and sorted downstream children (waiting/running/idle/unloaded/retired) with loading/error/empty/deleted states and session or panel jumps; the new panel shows inbox cards, overview default landing, update placement, the 「做到哪了」 progress grid, feature attention filter and inline acceptance, feature drawer, acceptance gates and confirmation, recycle bin, settings (grouped config, inline validation, credentials, save and discard) and the records directory with separate markdown, rulings, audit and session pages; the animated overview shows overall progress, KPI tiles, the shared background-session pool, live chain cards with session legs, the finished list, an empty state and a missing-capacity fallback; the conversation reminder shows native approvals and plugin-level waits, jumps to the requesting session or inbox, hides on later or non-conversation panels and returns on new work; badge, reminder, overview and inbox share one attention model; goal phases and acceptance stamps render correctly; actions reach the Host with the right arguments')

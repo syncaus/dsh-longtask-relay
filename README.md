@@ -87,7 +87,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 ## 链完成后的跟进会话
 
-链真正进入 `done`（人工确认，或 `requireHumanFinish=false` 时评审通过）时，如果 `aftercareEnabled` 打开，插件把这条链排进跟进队列：在 `aftercareCwd`（留空用刚结束链的工作区）以 `aftercareAgentPreset` 开一个全新会话，把 `aftercarePromptFile` 的提示词连同 chainId、结束时间、原任务工作区、真源根目录和完成证据投递过去。等待评审或处于「待验收」的链不算结束，不会触发。多个链先后结束时同一时间只跑一个跟进会话，等当前跟进会话的回合结束（或会话被释放）再开下一个；创建会话或投递失败会留在队列里每 60 秒重试。队列和已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（保留最近 200 个已触发 chainId），插件重载后继续未完成的触发。`aftercarePromptFile` 的相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`。
+链真正进入 `done`（人工确认，或 `requireHumanFinish=false` 时评审通过）时，如果 `aftercareEnabled` 打开，插件把这条链排进跟进队列：在 `aftercareCwd`（留空用刚结束链的工作区）以 `aftercareAgentPreset` 开一个全新会话，把 `aftercarePromptFile` 的提示词连同 chainId、结束时间、原任务工作区、真源根目录和完成证据投递过去。等待评审或处于「待验收」的链不算结束，不会触发。多个链先后结束时同一时间只跑一个跟进会话，等当前跟进会话的回合结束（或会话被释放）再开下一个；创建会话或投递失败保留在队列里，默认每 60 秒重试一次、最多尝试 3 次，3 次仍失败就放弃这条链的自动跟进，并在该链留下「需要你处理」的待办和面板提示，可以自己打开跟进会话处理；失败条目会先退到队尾，后面的链不被它长期挡住。当前跟进会话运行满 60 分钟仍未结束时不再占着队列，后结束的链照常开始，超时的跟进会话作为待办提示；它之后真正结束时仍会被归档，不等它。宿主重启打断的、已经持久化投递尝试的跟进会以「继续」的幂等提醒续问，不重发完整提示词；只创建了会话但尚未尝试投递的条目（投递状态保存失败、创建后立即卸载或工作区归位失败）会在重试或恢复时先补归位，再向同一会话发送完整提示词，不新建第二个会话；跨多个共享同一 `<DSH_HOME>` 的 DSH 进程只有认领到 aftercare 职责的那个驱动队列，其余只读。职责持有者在启动和周期扫描时还会补触发历史链：所有已完成 `done`、但还没有 aftercare 记录（没有已触发、待跟进、进行中或超时/放弃记录）的链都会各排队跟进一次，包括开启 aftercare 之前就已结束的旧链；已有记录或未完成的链不会重复触发，不想给旧链补跟进请在开启前先确认。队列和已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（保留最近 200 个已触发 chainId），插件重载后继续未完成的触发。`aftercarePromptFile` 的相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`。
 
 ## 工具
 
@@ -100,7 +100,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `relay_audit` | 读链的审计日志；默认 20 条、detail 字符串截到 300 字符，`full=true` 取原文 |
 | `relay_recall` | 按关键词检索链内记忆（PLAN / HANDOFF / history / PROGRESS / decisions / traps / features / audit） |
 | `relay_diff` | 只读：链开始以来改了什么（不带 path 给改动文件、提交、未跟踪文件；带 path 给该文件的完整 diff） |
-| `relay_lock` | 重活（全量测试、构建等）前先占位，轮到时通知、到期或释放后让路；默认的 `heavy` 按本机余量同时给几个会话（同一台电脑上的几个 DSH 合在一起算），按端口、数据库等另起名字的锁只有一个持有者；锁和排队记在宿主侧，重启不丢 |
+| `relay_lock` | 重活（全量测试、构建等）前先占位，轮到时通知、到期或释放后让路；默认的 `heavy` 按本机余量同时给几个会话（同一台电脑上的几个 DSH 合在一起算），续期（再次 acquire）只延长到期时间与刷新持有者，不重置最初占用时刻；按端口、数据库等另起名字的锁只有一个持有者；锁和排队记在宿主侧，重启不丢 |
 | `relay_finish` | 申请结束链：功能没全部通过时被拒并列出剩余项；交付的文件（含功能 `files` 点到的文档）还没提交时先点名退回一次，提交后再来，或用 `uncommitted` 写明为什么不提交（验收页和飞书卡会列出来）；通过后插件重跑全部 verify 命令，再开独立评审会话核对设计，最后等人在面板确认 |
 | `relay_review` | 只有插件开的评审会话能调：逐条给出 match / mismatch / missing、未覆盖的需求、来源文档里的遗漏需求（`originGaps`）、排除项判定和总结；match 需附读过的文件位置（`evidence`）和读取范围证据（`readScope` / `reran` / `unchecked`）；功能评审的 match 还要回答测试的前置数据和对端是不是替身（`setup: { data, peer, note }`） |
 | `relay_spawn` | 把一部分功能交给新的子会话并行执行（仅链头会话可调用） |
@@ -242,14 +242,14 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `inputCnyPerMillion` / `cachedCnyPerMillion` / `outputCnyPerMillion` | `0` | 估算费用用的每百万 token 高峰单价（人民币元） |
 | `notifyEnabled` | `true` | Webhook 与本机命令两种外部通知的开关；飞书不看它，由 `feishuEnabled` 单独开关（站内面板不受影响） |
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送。地址带令牌，存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_WEBHOOK`），配置文件里没有明文 |
-| `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。不要在命令行里写 `%RELAY_NOTICE_TEXT%`：Windows 的 cmd 先把变量展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；保存这种写法时设置页给警告，Windows 上插件不执行它 |
+| `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。命令里可能带令牌，按凭据处理：存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_COMMAND`），配置文件里没有明文，面板读回只显示 `(set)`。不要在命令行里引用 `%RELAY_NOTICE_TEXT%` 或任何通知变量：Windows 的 cmd 会先把 `%…%` 变量引用展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；`%RELAY_NOTICE_TEXT%` 以及 `%RELAY_NOTICE_TEXT:~0,120%`、`%RELAY_NOTICE_TEXT:a=b%` 这类子串、替换写法都算，保存时设置页给警告，Windows 上插件不执行它 |
 | `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表，留空时没有人能按待办卡片的按钮，也不发远程授权卡；`feishuEnabled` 默认开，没填 App ID / Secret 时不连接 |
 | `aftercareEnabled` | `false` | 链变为 `done` 后自动开一个跟进会话，见「链完成后的跟进会话」 |
 | `aftercarePromptFile` | 空 | 跟进会话的提示词文件（UTF-8）；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`；开启时必填 |
 | `aftercareCwd` | 空 | 跟进会话的工作目录（绝对路径）；留空用刚结束链的工作区 |
 | `aftercareAgentPreset` | 空 | 跟进会话的 agent preset；留空用宿主默认 |
 
-**保存设置**：面板保存时只把和默认值不同的项写进 profile 的 `cordis.patch.yml`。数值项（比例、上限、超时、预算、单价）是热配置，保存后立即生效、插件不重启，正在跑的验证命令照常跑完；改开关或文字项会让宿主重载插件。旧版本写在配置里的 `feishuAppSecret`、`notifyWebhook` 明文，插件启动时自动迁进 DSH 凭据服务并从配置里删掉（这一次插件会重载）；没有凭据服务的宿主仍存在配置里。面板读回的密钥只显示 `(set)`。
+**保存设置**：面板保存时只把和默认值不同的项写进 profile 的 `cordis.patch.yml`。数值项（比例、上限、超时、预算、单价）是热配置，保存后立即生效、插件不重启，正在跑的验证命令照常跑完；改开关或文字项会让宿主重载插件。旧版本写在配置里的 `feishuAppSecret`、`notifyWebhook`、`notifyCommand` 明文，插件启动时自动迁进 DSH 凭据服务并从配置里删掉（这一次插件会重载）；没有凭据服务的宿主仍存在配置里。面板读回的密钥（含 `notifyCommand`）只显示 `(set)`。
 
 **不合法的组合保存时被拒绝，并说明原因**：`wrapupRatio` 不低于 `handoffRatio`；`handoffRatio` 不低于宿主 `compaction-basic` 的 `thresholdRatio`（含 `modelPolicies` 里各模型的阈值，宿主关了自动压缩 `auto: false` 时不查）；打开 `aftercareEnabled` 却没填 `aftercarePromptFile`。
 
@@ -318,7 +318,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **0.2.133–0.2.134 移植补充**：组分支被合并（含手工 `git merge`）后，只统计工作区 `HEAD` 还没有的提交（`git rev-list base..branch ^HEAD`）；工作区已手工合入全部提交时撤回「合并后又多了 N 个提交」的提示并清掉对应的 `lastError`。跳过权限模式（DSH 完全访问权限预设：`permissionPresets.current/resolve`，回退 `sandboxMode` / `approvalState` 原生投影）下，`checkpoint` 中带推荐项且无副作用的阻塞按推荐项自动采用，记 `blocker.auto-picked` 审计与用户可见裁定；选项带接受覆盖/豁免整体验证动作或需要用户原话的仍等人。
 
-**跳过权限与 no-baseline 提示（1.11.1）**：路径或文件名属于 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档的，不再被 `namedDocuments` 当作设计文档，不触发 `noBaselineHold`；真正的设计文档（如 `docs/design.md`、`PRD.md`）仍照常要求人在面板确认不带基线。`noBaselineHold` 的消息明确要求会话不要直接改 `relay.json`、真理源文件或 Host 封印来绕过等待，确实只是普通工作文档时请人在面板确认。
+**跳过权限与 no-baseline 提示（1.11.1）**：路径或文件名属于 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（按文件名或目录名中的整词识别，含 `docs/TODO.md`、`docs/README.md`、`backlog.md`、`docs/progress.md` 等子目录写法；`CLAUDE.md`、`AGENTS.md` 等指令文档同样排除）的，不再被 `namedDocuments` 当作设计文档，不触发 `noBaselineHold`；真正的设计文档（如 `docs/design.md`、`PRD.md`）仍照常要求人在面板确认不带基线。`noBaselineHold` 的消息明确要求会话不要直接改 `relay.json`、真理源文件或 Host 封印来绕过等待，确实只是普通工作文档时请人在面板确认。
 
 **0.2.135 移植补充**：清理合并组 worktree 前先解除会话自建的指向 worktree 外的链接（符号链接/junction），不会顺着链接删除主检出；有评审会话仍在 worktree 内工作时暂缓清理，等它空闲再清；清理失败记 `cluster.cleanup-failed` 并通知链头；委派提示要求 worker 不要自己建链接，缺的目录在 worktree 内安装或通过 `worktreeSymlinkDirectories` / `.worktreeinclude` 配置。功能评审提示带上点名本功能或其 `splitFrom` 的裁定（含被推翻项及人要求的新做法）；手工合并/收编组分支后在工作区重跑组验证并运行 statusCheck/verifyFast（收尾时的合并除外）；部分覆盖的功能评审在跑或排队时不再提前报等人接受。
 

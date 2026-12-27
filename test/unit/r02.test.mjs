@@ -86,14 +86,14 @@ test('H10: a feature reviewer is not switched into plan mode', async (t) => {
   writeFileSync(join(store.truthDir, chainId, 'features.json'), JSON.stringify({ ...doc, features: [{ id: 'F001', title: 'one', priority: 1, passes: true, evidence: 'ran it', verify: 'node -e 0', coverage: 'full', acceptance: ['it runs'], notes: '' }] }, null, 2))
   store.update(chainId, (record) => { record.status = 'active' })
   let reviewer
-  host.engine.startReviewerSession = async ({ register }) => {
-    register('fr1')
-    reviewer = host.open({ id: 'fr1', cwd })
-    return { sessionId: 'fr1', native: false }
-  }
-  const running = host.engine.runFeatureReview(chainId, 'F001')
-  await new Promise(resolve => setTimeout(resolve, 50))
-  assert.ok(reviewer, 'the feature reviewer opened')
+    host.engine.startReviewerSession = async ({ register }) => {
+      await register('fr1')
+      reviewer = host.open({ id: 'fr1', cwd })
+      return { sessionId: 'fr1', native: false }
+    }
+    const running = host.engine.runFeatureReview(chainId, 'F001')
+    for (let at = Date.now(); !host.engine.featureReviewWaits.has('fr1') && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.ok(reviewer, 'the feature reviewer opened')
   assert.equal(planOn(host, reviewer.agent), false, 'plan mode would make the reviewer present a plan instead of a verdict')
   host.engine.featureReviewWaits.get('fr1')?.()
   await running

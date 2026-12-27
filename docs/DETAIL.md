@@ -1,5 +1,7 @@
 # 长任务接力
 
+验收页（`client.js::rpAcceptanceTab`）对只有只读文本校验（不执行代码或测试）的功能，除了风险列表外还在卡片顶部显示醒目的 `rp-textonly-banner` 提示（说明它只能证明文件这么写、不能证明能运行，并列出功能 id）；功能页抽屉与列表仍保留 `rpTextOnlyVerify` 红色提示，待办注意筛选仍把此类功能纳入。
+
 ## 它解决什么
 
 一个长任务跑久了，上下文一定会满。DSH 的自动压缩会把旧历史摘要掉，让会话继续，但摘要是有损的：细节被压平、决策理由被丢掉，越往后越容易在同一个问题上反复。而顶层会话彼此独立，`list_agents` / `send_message` 只覆盖 subagent 树，一个会话看不到另一个会话在做什么，也无法把自己没做完的事交出去。
@@ -133,7 +135,7 @@
 
 ## 1.11.1 修正：非设计文档与权限边界
 
-- `lib/engine-origin.js::namedDocuments` 通过 `notDesignDocument` 排除 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（含 `docs/backlog/` 目录），这些普通工作文档被 objective 或 SPEC 点名时不再触发 `noBaselineHold`；真正的设计文档（design/spec/PRD 等）仍触发并等人在面板确认。
+- `lib/engine-origin.js::namedDocuments` 通过 `notDesignDocument` 排除 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（按文件名或目录名中的整词识别，含 `docs/TODO.md`、`docs/README.md`、`docs/backlog/`、`CLAUDE.md`、`AGENTS.md` 等子目录/大小写变体），这些普通工作文档被 objective 或 SPEC 点名时不再触发 `noBaselineHold`；真正的设计文档（design/spec/PRD 等）仍触发并等人在面板确认。
 - `noBaselineHold` 的提示明确警告会话：不要直接编辑 `relay.json`、真理源文件或 Host 封印绕过等待，否则会被检测为篡改；普通工作文档应请人在面板确认「不带基线」。
 - 完全访问权限下 shell 能改 Host 封印（`~/.dsh/longtask-relay/seals/`），插件无法阻止，只能靠权限预设/规则禁止；不要把完全访问预设给需要强防篡改保证的链。
 - 链完成时停止链头活跃 turn：`lib/engine.js::completeChain` 在 `chain.finished` 之后，如果链头 agent 不是 idle 且提供 `cancel`，调用 `cancelAgent(head, 'chain finished')` 并记 `chain.head-stopped` 审计；同时对插件未接管的链头 goal 调用 `holdGoal(..., 'finished')` 只 disarm 不完成（保留「用户/模型自建 goal 不代完成」的规则）。`prompts.js` 的起始/集群启动/交接提示要求链头把提交推送、issue 回填/关闭、释放认领等交付动作在 `relay_finish` 前完成。
@@ -158,7 +160,7 @@
 ## 链完成触发跟进会话（aftercare）
 
 - 新增 `lib/aftercare.js::AftercareTrigger`：`lib/engine.js::completeChain` 在链真正变为 `done` 后 `enqueue` 该链，`lib/engine.js::dispose` 释放重试定时器。`aftercareEnabled` 默认关，`aftercarePromptFile` 在开启时必填，`aftercareCwd` 留空用刚结束链的工作区，`aftercareAgentPreset` 留空用宿主默认；设置面板「链结束后的跟进会话」可编辑。
-- 队列与已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（只保留最近 200 个已触发 chainId）。同一个 chainId 只触发一次；多个链串行，当前跟进会话 `turn/end`、`running→idle` 或 disposed 后才开下一个；创建会话或投递提示词失败保留 pending，每 60 秒重试；`index.js` 把 `session/event`、`agent/status`、`session/disposed` 交给触发模块，插件启动时 `resume()` 恢复未完成任务。
+- 队列与已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（只保留最近 200 个已触发 chainId）。同一个 chainId 只触发一次；多个链串行，当前跟进会话 `turn/end`、`running→idle` 或 disposed 后才开下一个；创建会话或投递提示词失败保留 pending，默认每 60 秒重试一次、最多 3 次，3 次失败后放弃自动跟进并在链上留待人处理的待办，失败条目先退到队尾。单次跟进运行满 60 分钟仍未结束时让出队列、记超时待办，会话之后真正结束仍会归档。投递前持久化 requestId 与投递中状态；宿主重启打断的 active 跟进以幂等「继续」提示续问，不重发完整提示词。只创建会话、尚未尝试投递的条目（delivering 保存失败、创建后立即卸载、placeSession 失败或崩溃在归位前）持久化 `placementPending`/`prompting:false`：重试或恢复先补 `placeSession`（失败返回 false 时保留待归位状态并重试），确认归位后再持久化 `prompting:true` 并发完整提示词；只有已持久化投递尝试（`requestId`+`deliveringAt` 且非 `prompting:false`）的条目才走幂等续问。创建后卸载若无法保存 sessionId 会归档该孤儿会话。多个共享同一 `<DSH_HOME>` 的 DSH 进程通过 `engine.claims` 的 aftercare 职责认领，只有持有者驱动队列，状态文件用唯一临时名原子保存；`index.js` 把 `session/event`、`agent/status`、`session/disposed` 交给触发模块，插件启动时 `resume()` 恢复未完成任务。`AftercareTrigger.sweep` 在启动和周期扫描时还会把 `done` 且还没有任何 aftercare 记录的历史链（包括启用 aftercare 之前就结束的旧链）各补排一次跟进；已在队列/已触发/进行中/超时或已放弃的链不重复触发。
 
 ## DSH 原生适配补充（对齐 Claude 版 0.2.145–0.2.147）
 

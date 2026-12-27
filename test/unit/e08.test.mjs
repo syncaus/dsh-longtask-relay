@@ -280,6 +280,43 @@ function relayUsageView(events) {
   return projection.wire.view(state)
 }
 
+test('E08b: relayUsage projection state stays lossless JSON on every step and retry branch', () => {
+  const projection = relayUsageProjection()
+  const usage = (inputTokens, outputTokens) => ({ inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0 })
+  const events = [
+    { type: 'step/start', time: beijing('2026-12-28T10:00:00'), data: { turn: 1, step: 1 } },
+    { type: 'llm/retry', time: beijing('2026-12-28T10:00:01'), data: { turn: 1, step: 1, provider: 'deepseek-account' } },
+    { type: 'llm/retry-started', time: beijing('2026-12-28T10:00:02'), data: { turn: 1, step: 1 } },
+    { type: 'llm/retry-started', time: beijing('2026-12-28T10:00:03'), data: { turn: 1, step: 2 } },
+    { type: 'assistant/message', time: beijing('2026-12-28T10:00:04'), data: { turn: 1, step: 2, usage: usage(10, 2), message: { source: { provider: 'deepseek-official' } } } },
+    { type: 'assistant/attempt', time: beijing('2026-12-28T10:00:05'), data: { turn: 1, step: 2, stream: [{ type: 'chunk', chunk: { type: 'usage', usage: usage(20, 3) } }] } },
+    { type: 'step/start', time: beijing('2026-12-28T10:00:06'), data: { turn: 2, step: 1 } },
+    { type: 'llm/retry-started', time: beijing('2026-12-28T10:00:07'), data: { turn: 2, step: 1 } },
+  ]
+  const assertLosslessJson = (value, path) => {
+    if (value === undefined) assert.fail(`${path} is undefined; DSH snapshotJsonValue rejects it`)
+    if (typeof value === 'number') {
+      assert.ok(Number.isFinite(value), `${path} must be a finite number`)
+      return
+    }
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return
+    assert.equal(typeof value, 'object', `${path} must be plain JSON data`)
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => assertLosslessJson(item, `${path}[${index}]`))
+      return
+    }
+    assert.equal(Object.getPrototypeOf(value), Object.prototype, `${path} must be a plain object`)
+    for (const [key, item] of Object.entries(value)) assertLosslessJson(item, `${path}.${key}`)
+  }
+  let state = projection.init()
+  assertLosslessJson(state, 'init')
+  for (const event of events) {
+    state = projection.apply(state, event)
+    assertLosslessJson(state, `after ${event.type} ${event.data.turn}.${event.data.step}`)
+    assert.deepEqual(JSON.parse(JSON.stringify(state)), state, `JSON round-trip after ${event.type}`)
+  }
+})
+
 // E08b (L15): the summary request of a context compaction (DSH logs its usage on compaction/summary; tokenUsage
 // folds only assistant settlements) is counted in tokens and cost.
 test('L15: a compaction summary request is counted in the chain tokens and priced at its time and route', async (t) => {
