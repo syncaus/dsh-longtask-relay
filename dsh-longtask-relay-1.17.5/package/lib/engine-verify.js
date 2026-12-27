@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
-import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprintAsync, trackedUnder, uncommittedFiles, uncommittedFilesAsync, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
+import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprintAsync, trackedUnderAsync, uncommittedFilesAsync, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
 import { renderHeldPassNotice, renderUpkeepNotice, rulingLines, renderGreenBeforeWorkNotice, renderTrialTimedOutNotice, upkeepExit } from './prompts.js'
 
 /** #121 M1: how long the trial run of a verify command before the work may take: it only tells whether the command passes already. */
@@ -1707,7 +1707,7 @@ export const verifyMethods = {
         // workspace looks like it failed for nothing.
         if (run.exitCode !== 0) {
           // GitHub #96: in the shared workspace, a run that fails only on other sessions' uncommitted work.
-          const blockedBy = ranIn === chain.cwd && run.timedOut !== true ? this.othersInTheWay(chain, store, self, worker, ids, now ?? document, String(run.outputTail ?? '')) : null
+        const blockedBy = ranIn === chain.cwd && run.timedOut !== true ? await this.othersInTheWay(chain, store, self, worker, ids, now ?? document, String(run.outputTail ?? '')) : null
           failed.push({ id, command, exitCode: run.exitCode, timedOut: run.timedOut, ...(ranIn === chain.cwd ? {} : { cwd: ranIn, note: `${id} belongs to a worktree group: its verify runs in ${ranIn}, so the work goes there` }), ...(blockedBy === null ? {} : { blockedBy: blockedBy.slice(0, 20) }), outputTail: clipTail(run.outputTail), ...(run.outputFile === undefined ? {} : { outputFile: run.outputFile }) })
         }
       }
@@ -1773,7 +1773,7 @@ export const verifyMethods = {
    * head, the ones nobody else holds). Null when it cannot be told (no files named, no git) or the run names its own.
    * @returns {string[]|null} the other sessions' files.
    */
-  othersInTheWay(chain, store, self, worker, ids, document, output) {
+  async othersInTheWay(chain, store, self, worker, ids, document, output) {
     const holder = (feature) => {
       const id = typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0 ? feature.assignedSessionId : null
       return id === null ? (typeof chain.currentSessionId === 'string' ? chain.currentSessionId : null) : id
@@ -1785,12 +1785,13 @@ export const verifyMethods = {
     const others = (document?.features ?? []).filter(feature => !mine(feature) && feature.passes !== true && chain.sessions.some(session => session.sessionId === holder(feature) && session.retiredAt == null))
       .flatMap(feature => feature.files ?? [])
     if (others.length === 0) return null
-    const uncommitted = uncommittedFiles(chain.cwd, store.truthDir)
+    // P44: async git (gitAsync/fs/promises) on the failed-verify path too; no sync git on the host loop.
+    const uncommitted = await uncommittedFilesAsync(chain.cwd, store.truthDir)
     if (uncommitted === null) return null
     const text = output.split('\\').join('/')
     const named = uncommitted.filter(file => !underPrefixes(file, prefixes) && underPrefixes(file, others) && outputNames(text, file))
     if (named.length === 0) return null
-    const own = new Set([...trackedUnder(chain.cwd, prefixes), ...uncommitted.filter(file => underPrefixes(file, prefixes))])
+    const own = new Set([...(await trackedUnderAsync(chain.cwd, prefixes)), ...uncommitted.filter(file => underPrefixes(file, prefixes))])
     for (const file of own) if (outputNames(text, file)) return null
     return named
   },

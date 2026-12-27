@@ -570,15 +570,16 @@ export const clusterMethods = {
         mode: 'queue',
         content: [{ type: 'text', text: prompt }],
       }, AbortSignal.timeout(60_000))
-      // Seed the goal only after the task prompt is accepted: an idle worker
-      // with an armed goal could otherwise receive a goal round before its brief.
-      this.seedClusterWorkerGoal(chain,store,createdSessionId,goal)
-
+      // P43: the brief is accepted; write its durable delegation.created record at once, before any other work (goal
+      // seeding), so a stop right after the accepted prompt does not look like an unbriefed opening on resume.
       this.record(store, chain.chainId, {
         kind: 'delegation.created',
         actor,
         detail: { childSessionId: createdSessionId, features: selected.map(feature => feature.id), note: note ?? '', ...(agentPreset === undefined ? {} : { agentPreset }), promptChars: prompt.length },
       })
+      // Seed the goal only after the task prompt is accepted: an idle worker
+      // with an armed goal could otherwise receive a goal round before its brief.
+      this.seedClusterWorkerGoal(chain,store,createdSessionId,goal)
       return {
         chainId: chain.chainId,
         sessionId: createdSessionId,

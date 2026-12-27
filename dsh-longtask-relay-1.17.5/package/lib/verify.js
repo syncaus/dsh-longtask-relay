@@ -1051,6 +1051,18 @@ export function trackedUnder(cwd, prefixes) {
   }
 }
 
+/** P44: trackedUnder with gitAsync (fs/promises/gitAsync path, no sync git on the host loop). */
+export async function trackedUnderAsync(cwd, prefixes) {
+  if (!Array.isArray(prefixes) || prefixes.length === 0) return []
+  try {
+    const spec = prefixes.map(raw => String(raw).split('\\').join('/').replace(/^\.\//, '').replace(/\/+$/, '')).map(prefix => (prefix.includes('*') ? `:(glob)${prefix}` : prefix === '' ? '.' : prefix))
+    const result = await gitAsync(['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', 'ls-files', '--', ...spec], { cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
+    return String(result.stdout ?? '').split(/\r?\n/).filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
 /**
  * GitHub #96: whether a verify run's output names `file`: as given, or by its last two path segments (a tool run in a
  * package directory prints paths from there).

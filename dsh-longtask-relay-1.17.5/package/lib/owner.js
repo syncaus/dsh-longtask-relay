@@ -8,7 +8,7 @@
  * instance is live (tests run two hosts in one process), and reclaimable once it is not.
  */
 import { randomBytes } from 'node:crypto'
-import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 /** Instances of the relayd live in this process. */
@@ -286,12 +286,16 @@ export class ChainClaims {
         const record = parse(current)
         if (record?.instance === this.instance) return true
         if (holderLive(record)) return false
-        // Gone (or unreadable): while holding the cross-process claim lock nobody else reads, removes or publishes it.
+        // F13: the stale claim is taken over with an atomic rename to a unique grave inside the cross-process claim
+        // lock (nobody else reads, removes or publishes while it is held), then the grave is removed. A crash between
+        // the two leaves only a uniquely named grave, never a partially removed or competing live claim.
+        const grave = `${path}.stale-${this.instance}-${randomBytes(4).toString('hex')}`
         try {
-          unlinkSync(path)
+          renameSync(path, grave)
         } catch (error) {
           if (error?.code !== 'ENOENT') throw error
         }
+        rmSync(grave, { force: true })
       }
       const staged = `${path}.${this.instance}.${randomBytes(4).toString('hex')}.tmp`
       writeFileSync(staged, this.record)
