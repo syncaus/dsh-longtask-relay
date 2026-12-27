@@ -9,7 +9,7 @@
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 /** The switches in front of every git command line. */
@@ -19,6 +19,7 @@ export const GIT_GUARD = Object.freeze([
   '-c', 'core.attributesFile=/dev/null',
   '-c', 'commit.gpgsign=false',
   '-c', 'tag.gpgsign=false',
+  '-c', 'log.showSignature=false',
   '-c', 'credential.helper=',
 ])
 
@@ -44,8 +45,26 @@ export const repositoryNames = env => Object.keys(env).filter(name => REPOSITORY
 /** An environment without the variables that name one repository. */
 export const withoutRepository = env => Object.fromEntries(Object.entries(env).filter(([name]) => !REPOSITORY_NAMES.has(name.toUpperCase())))
 
-/** The options every git starts with; a caller that names an index itself passes its own `env`. */
-const started = options => ({ windowsHide: true, env: withoutRepository(process.env), ...options })
+/**
+ * The options every git starts with; a caller that names an index itself passes its own `env`. The driver overrides are
+ * handed over as GIT_CONFIG_COUNT entries: `-c name=value` splits at the first `=`, so a subsection that contains `=`
+ * (`filter "a=b"`) cannot be addressed with `-c`, while these variables carry key and value separately.
+ */
+function started(options, overrides = []) {
+  const base = options?.env ? { ...options.env } : withoutRepository(process.env)
+  const env = { ...base }
+  if (overrides.length > 0) {
+    let count = Number.parseInt(base.GIT_CONFIG_COUNT ?? '', 10)
+    if (!Number.isInteger(count) || count < 0) count = 0
+    for (const [key, value] of overrides) {
+      env[`GIT_CONFIG_KEY_${count}`] = key
+      env[`GIT_CONFIG_VALUE_${count}`] = value
+      count += 1
+    }
+    env.GIT_CONFIG_COUNT = String(count)
+  }
+  return { windowsHide: true, ...options, env }
+}
 
 /** A git config line without its comment (a `#` or `;` outside quotes starts one). */
 function withoutComment(line) {
@@ -117,9 +136,48 @@ function unquoteConfig(value) {
   return text
 }
 
+/** Git reads includes up to its own CONFIG_MAX_INCLUDE_DEPTH (10, the main config at depth 0); scan deeper than that. */
+const INCLUDE_SCAN_DEPTH = 32
+
+/** The home directory of `~user/` in an include path, or undefined when this system cannot resolve it. */
+function userHomeDirectory(user) {
+  try {
+    if (userInfo().username.toLowerCase() === user.toLowerCase()) return homedir()
+  } catch { /* no passwd entry for the current user */ }
+  if (process.platform !== 'win32') {
+    try {
+      for (const line of readFileSync('/etc/passwd', 'utf8').split('\n')) {
+        const fields = line.split(':')
+        if (fields[0] === user && fields[5]) return fields[5]
+      }
+    } catch { /* no passwd file */ }
+    return undefined
+  }
+  const guess = join(dirname(homedir()), user)
+  return existsSync(guess) ? guess : undefined
+}
+
+/**
+ * The file an include.path names, as git expands it (`~/`, `~user/`, `~+/`); undefined when it cannot be resolved here.
+ * A path that cannot be resolved is refused by the caller: running git without knowing what that include configures
+ * would leave its drivers unguarded.
+ */
+export function expandIncludePath(value, baseDir, cwd) {
+  if (value === '~') return homedir()
+  const tilde = /^~([^/\\]*)([/\\][\s\S]*)?$/.exec(value)
+  if (tilde !== null) {
+    const [, user, rest = ''] = tilde
+    if (user === '') return join(homedir(), rest)
+    if (user === '+') return resolve(cwd ?? process.cwd(), rest.replace(/^[/\\]/, ''))
+    const home = userHomeDirectory(user)
+    return home === undefined ? undefined : join(home, rest)
+  }
+  return isAbsolute(value) ? value : resolve(baseDir, value)
+}
+
 /** Read one local config file and the files it includes (conditions of includeIf are ignored: scanning more is safe). */
-function collectConfig(file, entries, seen, depth) {
-  if (depth > 8) return
+function collectConfig(file, entries, seen, depth, cwd) {
+  if (depth > INCLUDE_SCAN_DEPTH) return
   const real = resolve(file)
   if (seen.has(real)) return
   seen.add(real)
@@ -132,10 +190,9 @@ function collectConfig(file, entries, seen, depth) {
   for (const entry of parseGitConfig(text)) {
     entries.push(entry)
     if ((entry.section === 'include' || entry.section === 'includeif') && entry.key === 'path' && entry.value !== '') {
-      let target = entry.value
-      if (target.startsWith('~/') || target.startsWith('~\\')) target = join(homedir(), target.slice(2))
-      if (!isAbsolute(target)) target = resolve(dirname(real), target)
-      collectConfig(target, entries, seen, depth + 1)
+      const target = expandIncludePath(entry.value, dirname(real), cwd)
+      if (target === undefined) throw new Error(`relay git guard: cannot resolve the included config path ${JSON.stringify(entry.value)}`)
+      collectConfig(target, entries, seen, depth + 1, cwd)
     }
   }
 }
@@ -182,7 +239,7 @@ function localConfigFiles(cwd) {
 function localHazards(cwd) {
   const entries = []
   const seen = new Set()
-  for (const file of localConfigFiles(cwd)) collectConfig(file, entries, seen, 0)
+  for (const file of localConfigFiles(cwd)) collectConfig(file, entries, seen, 0, resolve(cwd ?? process.cwd()))
   const filters = new Set()
   const merges = new Set()
   const textconvs = new Set()
@@ -200,14 +257,14 @@ function localHazards(cwd) {
  * that ask where its hooks are (`config --get core.hooksPath`, `rev-parse --git-path hooks/...`): neither runs one.
  */
 function guarded(args, keepHooksPath, options) {
-  if (keepHooksPath) return ['-c', 'core.fsmonitor=false', ...args]
+  if (keepHooksPath) return { args: ['-c', 'core.fsmonitor=false', ...args], overrides: [] }
   const hazards = localHazards(options?.cwd)
   const overrides = []
   for (const name of hazards.filters) {
-    overrides.push('-c', `filter.${name}.clean=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`)
+    overrides.push([`filter.${name}.clean`, ''], [`filter.${name}.smudge`, ''], [`filter.${name}.process`, ''])
   }
-  for (const name of hazards.merges) overrides.push('-c', `merge.${name}.driver=`)
-  for (const name of hazards.textconvs) overrides.push('-c', `diff.${name}.textconv=`)
+  for (const name of hazards.merges) overrides.push([`merge.${name}.driver`, ''])
+  for (const name of hazards.textconvs) overrides.push([`diff.${name}.textconv`, ''])
   // Diff-like commands get the switches that stop an external diff / textconv from the repository's config.
   let index = 0
   while (index < args.length) {
@@ -230,25 +287,28 @@ function guarded(args, keepHooksPath, options) {
     if (!args.includes('--no-textconv')) flags.push('--no-textconv')
     commandArgs = [...args.slice(0, index + 1), ...flags, ...args.slice(index + 1)]
   }
-  return [...GIT_GUARD, ...overrides, ...commandArgs]
+  return { args: [...GIT_GUARD, ...commandArgs], overrides }
 }
 
 /** execFileSync('git', ...), guarded. */
 export function gitSync(args, options = {}, { keepHooksPath = false } = {}) {
   gitCounts.sync += 1
-  return execFileSync('git', guarded(args, keepHooksPath, options), started(options))
+  const call = guarded(args, keepHooksPath, options)
+  return execFileSync('git', call.args, started(options, call.overrides))
 }
 
 /** spawnSync('git', ...), guarded: a non-zero exit is data (`status`), not an exception. */
 export function gitSpawnSync(args, options = {}) {
   gitCounts.sync += 1
-  return spawnSync('git', guarded(args, false, options), started(options))
+  const call = guarded(args, false, options)
+  return spawnSync('git', call.args, started(options, call.overrides))
 }
 
 /** execFile('git', ...), guarded; returns the child process. */
 export function gitFile(args, options, callback, { keepHooksPath = false } = {}) {
   gitCounts.async += 1
-  return execFile('git', guarded(args, keepHooksPath, options), started(options), callback)
+  const call = guarded(args, keepHooksPath, options)
+  return execFile('git', call.args, started(options, call.overrides), callback)
 }
 
 /**

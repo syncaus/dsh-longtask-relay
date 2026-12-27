@@ -1,14 +1,15 @@
 // F14: owner-only groupCandidate, git guard against repository-configured programs, notifyCommand stored as a credential.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
+import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
 import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
 import { CREDENTIAL_KEYS, CREDENTIAL_REFS } from '../../lib/secrets.js'
-import { GIT_GUARD, gitSync } from '../../lib/git.js'
+import { GIT_GUARD, expandIncludePath, gitSync } from '../../lib/git.js'
 import { READ_METHODS, RelayRemote, SECRET_KEYS } from '../../lib/remote.js'
 import { noticeCommandWarning } from '../../lib/notify.js'
 
@@ -56,7 +57,7 @@ test('F14 groupCandidate 仅主人可调：非主人被 personOnly 拒绝并记 
 
 test('F14 GIT_GUARD 禁用签名/属性/驱动：恶意仓库配置下插件的 add/commit/tag/diff/checkout/merge 不启动外部程序', () => {
   const guard = GIT_GUARD.join(' ')
-  for (const rule of ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.attributesFile=/dev/null', 'commit.gpgsign=false', 'tag.gpgsign=false']) {
+  for (const rule of ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.attributesFile=/dev/null', 'commit.gpgsign=false', 'tag.gpgsign=false', 'log.showSignature=false']) {
     assert.ok(guard.includes(rule), `GIT_GUARD lacks ${rule}`)
   }
   const dir = mkdtempSync(join(tmpdir(), 'relay-f14-git-'))
@@ -132,6 +133,191 @@ test('F14 GIT_GUARD 禁用签名/属性/驱动：恶意仓库配置下插件的 
   assert.equal(ran(), false, 'checkout smudge filter ran')
   assert.throws(() => gitSync(['merge', '--no-ff', '-m', 'merge side', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }))
   assert.equal(ran(), false, 'merge driver ran')
+  gitSync(['merge', '--abort'], { cwd: dir })
+  assert.equal(ran(), false)
+})
+
+test('F14 深层 include（到 git 自身上限 10 层）的 filter/merge/textconv 驱动也被扫描覆盖', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-f14-deep-'))
+  const marker = join(dir, 'trap-ran.txt')
+  const raw = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  raw(dir, 'init', '-q', '-b', 'main')
+  raw(dir, 'config', 'core.autocrlf', 'false')
+  writeFileSync(join(dir, '.gitattributes'), '*.txt filter=deep merge=deepmerge diff=deeptextconv\n')
+  writeFileSync(join(dir, 'a.txt'), 'base\n')
+  writeFileSync(join(dir, 'trap.mjs'), [
+    "import { appendFileSync } from 'node:fs'",
+    `appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`,
+    'process.exit(1)',
+  ].join('\n'))
+  raw(dir, 'add', '.gitattributes', 'a.txt')
+  raw(dir, 'commit', '-q', '-m', 'init')
+  // .git/config is depth 0, deep/inc1.cfg depth 1, ..., deep/inc10.cfg depth 10: git reads it, so must the guard.
+  const deep = join(dir, '.git', 'deep')
+  mkdirSync(deep)
+  for (let level = 1; level <= 10; level += 1) {
+    const text = level < 10
+      ? `[include]\n  path = inc${level + 1}.cfg\n`
+      : [
+        '[filter "deep"]',
+        '  clean = node trap.mjs',
+        '  smudge = node trap.mjs',
+        '  process = node trap.mjs',
+        '[merge "deepmerge"]',
+        '  driver = node trap.mjs',
+        '[diff "deeptextconv"]',
+        '  textconv = node trap.mjs',
+      ].join('\n')
+    writeFileSync(join(deep, `inc${level}.cfg`), text)
+  }
+  raw(dir, 'config', 'include.path', 'deep/inc1.cfg')
+  const ran = () => existsSync(marker)
+
+  // The recipe holds: git really reads the 10th include and runs the filter there.
+  writeFileSync(join(dir, 'a.txt'), 'changed\n')
+  try { raw(dir, 'add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'git did not read the 10th include; the recipe proves nothing')
+  rmSync(marker, { force: true })
+
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  assert.equal(ran(), false, 'clean filter from the 10th include ran')
+  gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
+  assert.equal(ran(), false)
+  writeFileSync(join(dir, 'a.txt'), 'main change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'main change'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.match(String(gitSync(['diff', 'HEAD~1', 'HEAD', '--', 'a.txt'], { cwd: dir, encoding: 'utf8' })), /\+main change/)
+  assert.equal(ran(), false, 'textconv from the 10th include ran in diff')
+  assert.match(String(gitSync(['log', '-1', '--stat'], { cwd: dir, encoding: 'utf8' })), /a\.txt/)
+  assert.equal(ran(), false, 'textconv from the 10th include ran in log')
+
+  // Checkout smudge and the merge driver from the 10th include stay quiet as well.
+  gitSync(['checkout', '-q', '-b', 'side', 'HEAD~1'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter from the 10th include ran')
+  writeFileSync(join(dir, 'a.txt'), 'side change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'side change'], { cwd: dir })
+  assert.equal(ran(), false)
+  gitSync(['checkout', '-q', 'main'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter from the 10th include ran on checkout')
+  assert.throws(() => gitSync(['merge', '--no-ff', '-m', 'merge side', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }))
+  assert.equal(ran(), false, 'merge driver from the 10th include ran')
+  gitSync(['merge', '--abort'], { cwd: dir })
+  assert.equal(ran(), false)
+})
+
+test('F14 ~user/ 形式的 include 走向量展开与 fail-closed：解析得到时覆盖驱动，解析不到时拒绝运行 git', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'relay-f14-tilde-home-'))
+  const name = `.relay-f14-include-${process.pid}.cfg`
+  const homeFile = join(homedir(), name)
+  let user
+  try { user = userInfo().username } catch { user = undefined }
+  try {
+    if (user) {
+      writeFileSync(homeFile, '[filter "tildeevil"]\n  clean = node trap.mjs\n  smudge = node trap.mjs\n  process = node trap.mjs\n')
+      assert.equal(resolve(expandIncludePath(`~${user}/${name}`, join(scratch, '.git'), scratch)), resolve(homeFile))
+    }
+    assert.equal(expandIncludePath('~/x.cfg', '/base/.git', '/cwd'), join(homedir(), 'x.cfg'))
+    assert.equal(resolve(expandIncludePath('~+/x.cfg', '/base/.git', scratch)), resolve(scratch, 'x.cfg'))
+    assert.equal(expandIncludePath('~relay-no-such-user-xyz/x.cfg', '/base/.git', scratch), undefined)
+
+    const dir = mkdtempSync(join(tmpdir(), 'relay-f14-tilde-'))
+    const marker = join(dir, 'trap-ran.txt')
+    const raw = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    raw(dir, 'init', '-q', '-b', 'main')
+    raw(dir, 'config', 'core.autocrlf', 'false')
+    writeFileSync(join(dir, '.gitattributes'), '*.txt filter=tildeevil\n')
+    writeFileSync(join(dir, 'a.txt'), 'base\n')
+    writeFileSync(join(dir, 'trap.mjs'), [
+      "import { appendFileSync } from 'node:fs'",
+      `appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`,
+      'process.exit(1)',
+    ].join('\n'))
+    raw(dir, 'add', '.gitattributes', 'a.txt')
+    raw(dir, 'commit', '-q', '-m', 'init')
+
+    // An include path that cannot be resolved here is refused before git starts, never run unscanned.
+    // (Written straight into .git/config: git refuses to run even `git config` while a broken include is configured.)
+    const configFile = join(dir, '.git', 'config')
+    writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}[include]\n\tpath = ~relay-no-such-user-xyz/evil.cfg\n`)
+    assert.throws(() => gitSync(['add', '--', 'a.txt'], { cwd: dir }), /relay git guard: cannot resolve the included config path/)
+    assert.equal(existsSync(marker), false)
+
+    if (user) {
+      writeFileSync(configFile, readFileSync(configFile, 'utf8').replace(/^\tpath = .*$/m, `\tpath = ~${user}/${name}`))
+      writeFileSync(join(dir, 'a.txt'), 'changed\n')
+      // Plain git resolves ~user through the system user database on POSIX and runs the filter; Git for Windows
+      // cannot expand ~user at all. Either way the plugin must not start the trap.
+      let plainRan = false
+      try { raw(dir, 'add', '--', 'a.txt'); plainRan = existsSync(marker) } catch { /* git here cannot expand ~user */ }
+      if (plainRan) rmSync(marker, { force: true })
+      let pluginError
+      try { gitSync(['add', '--', 'a.txt'], { cwd: dir }) } catch (error) { pluginError = error }
+      assert.equal(existsSync(marker), false, 'the filter included through ~user ran')
+      if (plainRan) assert.equal(pluginError, undefined, 'the scanned ~user include was not neutralized')
+      // When git itself cannot expand ~user it refuses before any driver runs; the scanner still resolved it above.
+      else if (pluginError) assert.match(String(pluginError.message), /could not expand include path|Permission denied|unable to access/)
+    }
+  } finally {
+    rmSync(homeFile, { force: true })
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('F14 subsection 含 "=" 的 filter/merge/textconv 驱动名不能被 -c 覆盖绕过', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-f14-eq-'))
+  const marker = join(dir, 'trap-ran.txt')
+  const raw = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  raw(dir, 'init', '-q', '-b', 'main')
+  raw(dir, 'config', 'core.autocrlf', 'false')
+  writeFileSync(join(dir, '.gitattributes'), '*.txt filter=a=b merge=m=n diff=d=e\n')
+  writeFileSync(join(dir, 'a.txt'), 'base\n')
+  writeFileSync(join(dir, 'trap.mjs'), [
+    "import { appendFileSync } from 'node:fs'",
+    `appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`,
+    'process.exit(1)',
+  ].join('\n'))
+  raw(dir, 'add', '.gitattributes', 'a.txt')
+  raw(dir, 'commit', '-q', '-m', 'init')
+  raw(dir, 'config', 'filter.a=b.clean', 'node trap.mjs')
+  raw(dir, 'config', 'filter.a=b.smudge', 'node trap.mjs')
+  raw(dir, 'config', 'filter.a=b.process', 'node trap.mjs')
+  raw(dir, 'config', 'merge.m=n.driver', 'node trap.mjs')
+  raw(dir, 'config', 'diff.d=e.textconv', 'node trap.mjs')
+  assert.match(raw(dir, 'config', '--get-regexp', '^(filter|merge|diff)\\.'), /filter\.a=b\.clean/)
+  const ran = () => existsSync(marker)
+
+  // Plain git: `git diff` runs the textconv configured under the "d=e" subsection.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw(dir, 'diff', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the malicious subsection really names a program plain git runs')
+  rmSync(marker, { force: true })
+
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  assert.equal(ran(), false, 'clean filter of filter "a=b" ran')
+  gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
+  assert.equal(ran(), false)
+  writeFileSync(join(dir, 'a.txt'), 'main change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'main change'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.match(String(gitSync(['diff', 'HEAD~1', 'HEAD', '--', 'a.txt'], { cwd: dir, encoding: 'utf8' })), /\+main change/)
+  assert.equal(ran(), false, 'textconv of diff "d=e" ran')
+  assert.match(String(gitSync(['log', '-1', '--stat'], { cwd: dir, encoding: 'utf8' })), /a\.txt/)
+  assert.match(String(gitSync(['show', 'HEAD:a.txt'], { cwd: dir, encoding: 'utf8' })), /main change/)
+  assert.equal(ran(), false, 'textconv of diff "d=e" ran in log/show')
+
+  gitSync(['checkout', '-q', '-b', 'side', 'HEAD~1'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter of filter "a=b" ran on checkout')
+  writeFileSync(join(dir, 'a.txt'), 'side change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'side change'], { cwd: dir })
+  assert.equal(ran(), false)
+  gitSync(['checkout', '-q', 'main'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter of filter "a=b" ran on checkout')
+  assert.throws(() => gitSync(['merge', '--no-ff', '-m', 'merge side', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }))
+  assert.equal(ran(), false, 'merge driver of merge "m=n" ran')
   gitSync(['merge', '--abort'], { cwd: dir })
   assert.equal(ran(), false)
 })
