@@ -950,10 +950,22 @@ export const reviewMethods = {
     }
     // A match is a verdict on the code the reviewer read: if a feature file changed while the review ran, the verdict is
     // stale. Drop it and review the code as it is now; it does not count as a failed round.
-    if (item.verdict === 'match' && typeof entry.reviewScope === 'string' && Array.isArray(feature.files) && feature.files.length > 0) {
+    const namesFiles = Array.isArray(feature.files) && feature.files.length > 0
+    if (item.verdict === 'match' && namesFiles && typeof entry.reviewScope === 'string') {
       const scopeNow = await scopedFingerprintAsync(entry.reviewScopeCwd ?? entry.reviewCwd ?? chain.cwd, feature.files)
       if (scopeNow !== entry.reviewScope) {
         this.record(store, chain.chainId, { kind: 'feature-review.stale', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, reason: 'files-changed-during-review', recorded: entry.reviewScope, current: scopeNow } })
+        retire()
+        void this.queueFeatureReview(chain.chainId, featureId)
+        return { chainId: chain.chainId, featureId, outcome: 'stale' }
+      }
+    }
+    // F05: a feature that names no files cannot be told apart by its own files: a match is stale when the workspace's
+    // code changed since the review opened (the whole fingerprint the reviewer's session recorded).
+    if (item.verdict === 'match' && !namesFiles && typeof entry.reviewCode === 'string') {
+      const codeNow = await codeFingerprintAsync(entry.reviewScopeCwd ?? entry.reviewCwd ?? chain.cwd, store.truthDir)
+      if (codeNow !== entry.reviewCode) {
+        this.record(store, chain.chainId, { kind: 'feature-review.stale', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, reason: 'code-changed-during-review', recorded: entry.reviewCode, current: codeNow } })
         retire()
         void this.queueFeatureReview(chain.chainId, featureId)
         return { chainId: chain.chainId, featureId, outcome: 'stale' }

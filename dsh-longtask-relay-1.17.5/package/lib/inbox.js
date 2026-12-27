@@ -5,7 +5,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { acceptedRests } from './chain-store.js'
+import { acceptedRests, coverageAccepted } from './chain-store.js'
 import { isProposalGuidanceBlocker } from './approval-guidance.js'
 import { aftercareFaultText } from './aftercare.js'
 
@@ -72,10 +72,10 @@ const userWordsLines = (blocker, where, canSay) => [
     '也可以在下面的框里写你的原话，原样发进会话（等同你在会话里打字）',
   ] : []),
 ].join('\n')
-const isPartial = feature => feature?.passes === true && typeof feature.coverage === 'string' && feature.coverage !== 'full' && feature.acceptedBy !== 'human' && feature.acceptedBy !== 'review'
+const isPartial = feature => feature?.passes === true && typeof feature.coverage === 'string' && feature.coverage !== 'full' && !coverageAccepted(feature)
 /** The partial coverage feature reviews accepted, shown at the delivery: what the human did not sign one card at a time. */
 const autoAccepted = detail => {
-  const features = (detail?.features ?? []).filter(feature => feature.acceptedBy === 'review' && feature.coverage !== 'full')
+  const features = (detail?.features ?? []).filter(feature => feature.acceptedBy === 'review' && feature.coverage !== 'full' && coverageAccepted(feature))
   return features.length === 0 ? '' : `\n功能评审自动接受了这些部分覆盖（没验到的部分见各功能的证据）：\n${listed(features.map(feature => `${feature.id} ${feature.title ?? ''}`))}`
 }
 /** GitHub #104: one requirement of an origin document the baseline lacks, as one line. */

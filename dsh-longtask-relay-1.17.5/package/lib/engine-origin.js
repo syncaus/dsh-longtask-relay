@@ -11,8 +11,42 @@ import { RELAY_CODES, RelayError } from './chain-store.js'
 import { relayMessage } from './engine.js'
 import { sectionGaps } from './sources.js'
 
-/** Instruction files, logs and the like: named in an objective, they are not where its requirements come from. */
-const NOT_DESIGN = new Set(['claude.md', 'codex.md', 'agents.md', 'gemini.md', 'changelog.md', 'readme.md'])
+/**
+ * Working documents (a backlog, todo list, issue list, checklist, progress notes, logs) and instruction files: named in
+ * an objective, they are not where its requirements come from. Recognised as whole words in a file name or a directory
+ * name (README.zh.md, docs/TODO.md, docs/backlog/), in any case.
+ */
+const WORKING_WORDS = new Set(['backlog', 'backlogs', 'todo', 'todos', 'issue', 'issues', 'checklist', 'checklists', 'progress', 'note', 'notes', 'log', 'logs', 'readme', 'readmes'])
+/** Instruction files (CLAUDE.md, AGENTS.md, ...) and logs: never design documents. */
+const INSTRUCTION_WORDS = new Set(['claude', 'codex', 'agents', 'gemini', 'changelog', 'cursorrules', 'copilot', 'instructions'])
+/** A name that also says what kind of design document it is (progress-bar-spec.md, task-queue-design.md) stays one. */
+const DESIGN_WORDS = new Set(['design', 'designs', 'spec', 'specs', 'specification', 'specifications', 'prd', 'prds', 'srs', 'architecture', 'rfc', 'rfcs', 'requirement', 'requirements'])
+
+/** The lowercase words of a file or directory name, split at punctuation and camelCase. */
+function nameWords(name) {
+  return String(name ?? '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+}
+
+/** Whether a single file or directory name is a working document or an instruction file. */
+function workingName(name) {
+  const words = nameWords(name)
+  if (words.some(word => DESIGN_WORDS.has(word))) return false
+  return words.some(word => WORKING_WORDS.has(word) || INSTRUCTION_WORDS.has(word))
+}
+
+/**
+ * F06 / README 1.11.1: whether a workspace-relative path names a working document (or lives in a working-document
+ * directory) rather than a design document: backlog, todo, issue, checklist, progress, notes, log, readme and
+ * instruction documents, by whole word in the file name or any directory name.
+ * @param {string} relPath - workspace-relative path, `/` or `\` separated.
+ * @returns {boolean} true when it is not a design document.
+ */
+export function notDesignDocument(relPath) {
+  const segments = String(relPath ?? '').split(/[\\/]+/).filter(segment => segment.length > 0 && segment !== '.')
+  if (segments.length === 0) return false
+  for (const dir of segments.slice(0, -1)) if (workingName(dir)) return true
+  return workingName(segments[segments.length - 1].replace(/\.[^./\\]+$/, ''))
+}
 
 /** Gaps kept on a chain; more are counted, not listed. */
 export const ORIGIN_GAPS_MAX = 60
@@ -21,10 +55,10 @@ export const ORIGIN_GAPS_MAX = 60
 const DOCUMENT = /\.(?:md|markdown|rst|adoc|docx?|pdf)$/i
 const CJK = /[\u3400-\u9fff\uf900-\ufaff]/
 
-/** GitHub #110 A6: a folder counts when it holds a design document of its own (not only a README). */
-function holdsDocuments(folder) {
+/** GitHub #110 A6: a folder counts when it holds a design document of its own (not only a README or other working note). */
+export function holdsDocuments(folder) {
   try {
-    return readdirSync(folder).some(name => DOCUMENT.test(name) && !NOT_DESIGN.has(name.toLowerCase()))
+    return readdirSync(folder).some(name => DOCUMENT.test(name) && !notDesignDocument(name))
   } catch {
     return false
   }
@@ -60,7 +94,7 @@ export function namedDocuments(cwd, text) {
         const rel = relative(cwd, absolute)
         if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) continue
         const path = rel.split('\\').join('/')
-        if (path === '.relay' || path.startsWith('.relay/') || NOT_DESIGN.has(path.toLowerCase())) continue
+        if (path === '.relay' || path.startsWith('.relay/') || notDesignDocument(path)) continue
         try {
           if (!existsSync(absolute) || statSync(absolute).isDirectory() !== folder) continue
         } catch {
