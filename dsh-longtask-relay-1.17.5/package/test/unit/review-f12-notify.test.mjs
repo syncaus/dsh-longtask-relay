@@ -1,5 +1,8 @@
 // F12: notification command injection coverage (cmd substring/replacement syntax) and process-tree cleanup on timeout.
 import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { createNotifier, noticeCommandWarning } from '../../lib/notify.js'
 
@@ -77,7 +80,7 @@ test('F12 Windows deliver 对子串/替换写法不执行并告警，正常脚�
   assert.equal(spawned[1].line, 'node notify.mjs')
 })
 
-test('F12 非 Windows 超时先 SIGTERM 整个进程组再 SIGKILL，忽略信号不退出也会兜底释放', async () => {
+test('F12 非 Windows 超时先 SIGTERM 整个进程组再 SIGKILL：领队先退出也不取消 SIGKILL，也不记为送达', async () => {
   const signals = []
   const warnings = []
   const spawned = []
@@ -93,7 +96,11 @@ test('F12 非 Windows 超时先 SIGTERM 整个进程组再 SIGKILL，忽略信�
     platform: 'linux',
     commandTimeoutMs: 30,
     killGraceMs: 25,
-    killImpl: (pid, signal) => { signals.push([pid, signal]) },
+    killImpl: (pid, signal) => {
+      signals.push([pid, signal])
+      // The shell leader goes at once on SIGTERM (even with exit code 0) while a descendant that ignores SIGTERM lives on.
+      if (signal === 'SIGTERM') setImmediate(() => spawned[0].child.emit('exit', 0))
+    },
   })
   const started = Date.now()
   const outcome = await notifier.deliver({ ...notice, key: 'hang' })
@@ -102,7 +109,7 @@ test('F12 非 Windows 超时先 SIGTERM 整个进程组再 SIGKILL，忽略信�
   assert.equal(spawned.length, 1)
   assert.equal(spawned[0].options.detached, true, 'the shell must lead its own process group')
   assert.equal(spawned[0].options.shell, true)
-  assert.deepEqual(signals, [[-4242, 'SIGTERM'], [-4242, 'SIGKILL']], 'the whole group is ended, politely then forcefully')
+  assert.deepEqual(signals, [[-4242, 'SIGTERM'], [-4242, 'SIGKILL']], 'the leader exiting does not cancel the SIGKILL to the group')
   assert.ok(elapsed >= 50, `resolved before SIGKILL: ${elapsed} ms`)
   assert.ok(elapsed < 1500, `resolved too late: ${elapsed} ms`)
   assert.ok(warnings.some(line => /stopped after/.test(line)), warnings.join('\n'))
@@ -193,21 +200,50 @@ test('F12 notify() 只在真正送达时为 true，失败/超时为 false', asyn
 // The real process-group test only applies where the non-Windows branch runs; on Windows the branch is covered above
 // with an injected process stand-in and kill seam.
 if (process.platform !== 'win32') {
-  test('F12 非 Windows 真进程：忽略 SIGTERM 的整组命令被 SIGKILL，deliver 不会永远挂起', async () => {
+  test('F12 非 Windows 真进程：领队 shell 先退、子孙忽略 SIGTERM 时仍被 SIGKILL，deliver 不挂起也不遗留进程', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-f12-'))
+    const script = join(dir, 'ignore-term.mjs')
+    const pidFile = join(dir, 'child.pid')
+    writeFileSync(script, [
+      "import { writeFileSync } from 'node:fs'",
+      'writeFileSync(process.argv[2], String(process.pid))',
+      "process.on('SIGTERM', () => {})",
+      'setInterval(() => {}, 1000)',
+    ].join('\n'))
     const warnings = []
     const notifier = createNotifier({
-      config: () => ({ notifyCommand: 'node -e "process.on(\'SIGTERM\', () => {}); setInterval(() => {}, 1000)"' }),
+      // The shell backgrounds node and waits: on SIGTERM the shell (the group leader) exits while node lives on.
+      config: () => ({ notifyCommand: `node "${script}" "${pidFile}" & wait` }),
       warn: text => warnings.push(text),
       platform: process.platform,
-      commandTimeoutMs: 200,
-      killGraceMs: 150,
+      commandTimeoutMs: 800,
+      killGraceMs: 300,
     })
     const started = Date.now()
-    const outcome = await notifier.deliver({ ...notice, key: 'real-ignore-term' })
-    const elapsed = Date.now() - started
-    assert.equal(outcome, 'failed')
-    assert.ok(elapsed >= 300, `stopped before SIGKILL grace: ${elapsed} ms`)
-    assert.ok(elapsed < 5000, `deliver hung: ${elapsed} ms`)
-    assert.ok(warnings.some(line => /stopped after/.test(line)), warnings.join('\n'))
+    let pid
+    try {
+      const outcome = await notifier.deliver({ ...notice, key: 'real-leader-exits' })
+      const elapsed = Date.now() - started
+      assert.equal(outcome, 'failed')
+      assert.ok(existsSync(pidFile), 'the descendant did not start')
+      pid = Number(readFileSync(pidFile, 'utf8'))
+      assert.ok(Number.isInteger(pid) && pid > 0)
+      assert.ok(elapsed >= 1000, `resolved before the SIGKILL grace: ${elapsed} ms`)
+      assert.ok(elapsed < 6000, `deliver hung: ${elapsed} ms`)
+      assert.ok(warnings.some(line => /stopped after/.test(line)), warnings.join('\n'))
+      let alive = true
+      for (let i = 0; i < 100 && alive; i += 1) {
+        try {
+          process.kill(pid, 0)
+          await new Promise(resolve => setTimeout(resolve, 20))
+        } catch {
+          alive = false
+        }
+      }
+      assert.equal(alive, false, 'the descendant that ignored SIGTERM is still running after the timeout')
+      pid = undefined
+    } finally {
+      if (pid !== undefined) try { process.kill(pid, 'SIGKILL') } catch { /* already gone */ }
+    }
   })
 }

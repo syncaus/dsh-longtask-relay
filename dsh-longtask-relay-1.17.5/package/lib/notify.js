@@ -147,8 +147,9 @@ export function createNotifier({ config, warn, info = () => {}, fetchImpl = fetc
               signalGroup('SIGTERM')
               killTimer = setTimeout(() => {
                 signalGroup('SIGKILL')
-                // Whatever the child does (even ignoring SIGTERM and never emitting exit): delivery is released.
-                fallbackTimer = setTimeout(() => finish(stoppedWarning), killGraceMs)
+                // The leader exiting on SIGTERM does not mean the group is gone: SIGKILL always goes out at the deadline,
+                // and the delivery is released then whatever the child does (even if it never emits exit).
+                finish(stoppedWarning)
               }, killGraceMs)
             }
           }, commandTimeoutMs)
@@ -156,6 +157,9 @@ export function createNotifier({ config, warn, info = () => {}, fetchImpl = fetc
           child.on('error', (error) => finish(`notify command failed: ${error.message}`))
           child.on('exit', (code) => {
             if (finished) return
+            // Outside Windows a stopped command waits for the SIGKILL deadline: its shell may go on SIGTERM while
+            // descendants that ignored SIGTERM are still alive in its process group.
+            if (stopped && platform !== 'win32') return
             if (stopped || code === null) finish(stoppedWarning)
             else if (code !== 0) finish(`notify command exited ${code}`)
             else {
