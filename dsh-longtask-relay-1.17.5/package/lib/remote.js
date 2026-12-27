@@ -184,7 +184,12 @@ export class RelayRemote {
       const listed = (this.engine.findChain(chain.chainId).store.readFeatures(chain.chainId)?.features ?? []).find(entry => entry.id === feature)
       if (listed === undefined) throw new RelayError(RELAY_CODES.notFound, `功能 ${feature} 已不在清单里，没有评审可重开`)
       if (listed.passes !== true) throw new RelayError(RELAY_CODES.invalid, `功能 ${feature} 还没通过，通过后才评审`)
-      void this.engine.queueFeatureReview(chain.chainId, feature)
+      // P31: retrying a feature review keeps the workspace it was passed from, as recorded on the owed entry or the
+      // previous reviewer session, instead of falling back to the worktree group's directory.
+      const owedPassedIn = chain.reviewsOwedPassedIn?.[feature]
+      const priorPassedIn = [...(chain.sessions ?? [])].reverse().find(session => session.featureReview === feature && typeof session.reviewPassedIn === 'string')?.reviewPassedIn
+      const passedIn = typeof owedPassedIn === 'string' ? owedPassedIn : priorPassedIn
+      void this.engine.queueFeatureReview(chain.chainId, feature, typeof passedIn === 'string' ? { passedIn } : {})
     } else {
       return await this.engine.restartReview({ chainId: chain.chainId })
     }

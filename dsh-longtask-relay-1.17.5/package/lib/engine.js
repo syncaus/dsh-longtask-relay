@@ -8260,6 +8260,7 @@ export class RelayEngine {
     }
     let createdSessionId
     let briefQueued = false
+    let provisionalSuccessor = false
     try {
       // A failed handoff may already have created the successor. Reuse it when
       // it is still live instead of leaving an orphan and creating a second one.
@@ -8315,6 +8316,7 @@ export class RelayEngine {
               parentSessionId: oldEntry?.parentSessionId ?? null,
             }
             record.sessions.push(entry)
+            provisionalSuccessor = true
           }
           if (successorRole === 'worker') entry.workerMcp = carriedWorkerMcp
         })
@@ -8500,6 +8502,17 @@ export class RelayEngine {
       return { chainId: chain.chainId, newSessionId: createdSessionId, handoffNo, reason }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      // F20: a successor entry published early only so the policy could locate it is not a joined session when the
+      // handoff fails; drop it again (unless the final write already made it the head), or a later reconcile would
+      // mistake the stopped successor for the recovered head.
+      if (provisionalSuccessor && createdSessionId !== undefined) {
+        try {
+          store.update(chain.chainId, record => {
+            if (record.currentSessionId !== createdSessionId) record.sessions = record.sessions.filter(session => session.sessionId !== createdSessionId)
+          })
+        } catch { /* the failure record below reports the write problem */ }
+        this.members.delete(createdSessionId)
+      }
       // GitHub #85: every session place taken is a wait, not a failure: the chain stays as it is (no pause, no error
       // card) and the handoff is tried again each slotRetryMs until a place frees; feature reviews let it go first.
       if (createdSessionId === undefined && isSlotRefusal(error)) {

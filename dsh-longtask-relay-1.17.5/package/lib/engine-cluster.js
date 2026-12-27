@@ -3166,7 +3166,8 @@ export const clusterMethods = {
           this.retireFeatureReviewer(store, current.chainId, orphan.sessionId, 'feature-review-orphaned')
           this.record(store, current.chainId, { kind: 'feature-review.orphaned', actor: 'system', detail: { id: orphan.featureReview, sessionId: orphan.sessionId } })
           const feature = document?.features.find(candidate => candidate.id === orphan.featureReview)
-          if (feature?.passes === true && this.config.featureReview && this.config.independentReview) void this.queueFeatureReview(current.chainId, feature.id)
+          // P30: the orphaned reviewer recorded which workspace it was passed from; the re-queued review keeps it.
+          if (feature?.passes === true && this.config.featureReview && this.config.independentReview) void this.queueFeatureReview(current.chainId, feature.id, typeof orphan.reviewPassedIn === 'string' ? { passedIn: orphan.reviewPassedIn } : {})
         }
       }
       this.requeueOwedReviews(store.readChain(current.chainId) ?? current, store, document)
