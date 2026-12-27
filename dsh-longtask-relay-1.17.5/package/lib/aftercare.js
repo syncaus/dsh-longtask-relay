@@ -465,6 +465,9 @@ export class AftercareTrigger {
         if (!placed) throw new Error(`could not place session ${sessionId} into its workspace`)
         this.unplaced.delete(sessionId)
       }
+      // R1: placement may have waited on the host registry; if this engine was unloaded or lost duty meanwhile,
+      // leave the persisted state at prompting:false so the next holder retries placement and sends the full prompt.
+      if (this.unloaded || !this.held()) return
       // Persist "prompting" only after placement succeeded and before the prompt is sent. A crash before this point
       // leaves placementPending + prompting:false, so the next holder places the session and sends the full prompt.
       const ready = this.cloneState()

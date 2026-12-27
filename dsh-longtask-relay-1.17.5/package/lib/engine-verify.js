@@ -1912,6 +1912,8 @@ export const verifyMethods = {
       // Review of #99: the other session is still at work on them while they change from round to round: a run now
       // fails again. Run once they are committed or put back, or stayed the same for a round.
       const open = await uncommittedFilesAsync(chain.cwd, store.truthDir)
+      const stillOpen = store.readChain(chain.chainId)?.heldPasses?.[id]
+      if (stillOpen === undefined || stillOpen.at !== entry.at) continue
       const settled = open !== null && !entry.files.some(file => open.includes(file))
       if (!settled && entry.seen !== now) {
         store.update(chain.chainId, (record) => { if (record.heldPasses?.[id]?.at === entry.at) record.heldPasses = { ...record.heldPasses, [id]: { ...record.heldPasses[id], seen: now } } })

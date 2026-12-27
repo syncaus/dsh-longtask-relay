@@ -46,12 +46,12 @@ export function endTrees(pids, { since, wait = false, missing = () => {}, failed
           resolve()
           return
         }
-        execFile(...sweep(named(pids, stdout), since, Date.now()), { windowsHide: true }, (sweepError) => {
-          if (error) {
-            endAlone(pids)
-            failed(error)
-          }
-          if (sweepError && sweepError.code !== 'ENOENT') failed(sweepError)
+        if (error) {
+          endAlone(pids)
+          failed(error)
+        }
+        execFile(...sweep(named(pids, stdout), since, Date.now()), { windowsHide: true, timeout: 10_000 }, (sweepError) => {
+          if (sweepError && sweepError.code !== 'ENOENT' && !error) failed(sweepError)
           resolve()
         })
       })

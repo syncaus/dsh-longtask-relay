@@ -64,3 +64,51 @@ test('F44 a failed claim write keeps goalClaiming and the next backfill still cl
     w.engine.dispose()
   }
 })
+
+test('F52/D a cluster-group goal created with a group is still claimed by the production backfill that passes group undefined', async () => {
+  const w = world({ features: [feature('F1', file('F1.js'))] })
+  try {
+    const sessionId = 'worker-group-backfill'
+    w.host.seen({ id: sessionId, cwd: w.cwd })
+    w.store.update(w.chainId, record => {
+      record.sessions.push({ sessionId, role: 'worker', index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: 'head' })
+    })
+    w.store.patchFeatures(w.chainId, [{ id: 'F1', assignedSessionId: sessionId }])
+    const goals = new Map()
+    let creates = 0
+    const goalsApi = {
+      create(agent, options) {
+        creates += 1
+        const view = { id: `goal-${creates}`, revision: 1, phase: 'active', activation: 'armed', roundsStarted: 0, maxGoalRounds: options.maxGoalRounds, objective: options.objective }
+        goals.set(agent.id, view)
+        return view
+      },
+      get(agent) { return goals.get(agent.id) },
+    }
+    const originalGet = w.engine.ctx.get
+    w.engine.ctx.get = name => (name === 'goals' ? goalsApi : originalGet(name))
+    const originalUpdate = w.store.update
+    let calls = 0
+    w.store.update = function (chainId, mutate) {
+      calls += 1
+      if (calls === 2) throw Object.assign(new Error('ENOSPC writing goalId'), { code: 'ENOSPC' })
+      return originalUpdate.call(this, chainId, mutate)
+    }
+    // Creation uses the real spawn-shaped group object; the backfill below passes group undefined like syncWorkerGoal.
+    w.engine.seedClusterWorkerGoal(w.store.readChain(w.chainId), w.store, sessionId, { title: 'group G1', features: ['F1'], more: true })
+    let entry = w.store.readChain(w.chainId).sessions.find(item => item.sessionId === sessionId)
+    assert.equal(creates, 1)
+    assert.equal(entry.goalClaiming, true)
+    assert.equal(entry.goalId, undefined)
+    w.store.update = originalUpdate
+    w.engine.seedClusterWorkerGoal(w.store.readChain(w.chainId), w.store, sessionId, undefined)
+    entry = w.store.readChain(w.chainId).sessions.find(item => item.sessionId === sessionId)
+    assert.equal(creates, 1, 'the existing cluster goal was claimed, not recreated')
+    assert.equal(entry.goalId, 'goal-1')
+    assert.equal(entry.goalSeeded, true)
+    assert.equal(entry.goalClaiming, undefined)
+    assert.equal(w.engine.workerGoalOf(entry)?.view.id, 'goal-1')
+  } finally {
+    w.engine.dispose()
+  }
+})

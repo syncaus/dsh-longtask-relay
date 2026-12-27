@@ -701,3 +701,45 @@ test('F52/A a crash after persisting the new session but before placement sends 
     cleanup(built)
   }
 })
+
+test('F52/R1 unloading while placeSession is pending leaves prompting:false so the next holder sends the full prompt', async () => {
+  const { home, promptFile } = makeHome()
+  const claimsDir = join(home, 'owners')
+  const firstController = controllerStub()
+  const first = makeTrigger({ home, promptFile, controller: firstController, claimsDir, retryMs: 20, claimMs: 60000 })
+  let releasePlace
+  let placeStarted = false
+  const placeGate = new Promise(resolve => { releasePlace = resolve })
+  first.engine.placeSession = async () => { placeStarted = true; await placeGate; return true }
+  let second = null
+  try {
+    assert.equal(first.trigger.enqueue(chainRecord('chain-unload-place', home), storeLike(home), 'EVIDENCE_UNLOAD_PLACE'), true)
+    await until(() => placeStarted, 'placement started')
+    const during = readState(home)
+    assert.equal(during.pending[0].prompting, false, 'prompting is still false while placement is pending')
+    assert.equal(during.pending[0].placementPending, true)
+    first.trigger.dispose()
+    releasePlace(true)
+    await until(() => first.trigger.onDuty === false, 'the unloading engine released duty after placement settled')
+    const kept = readState(home)
+    assert.equal(kept.pending[0].sessionId, 'aftercare-1')
+    assert.equal(kept.pending[0].prompting, false, 'an unloaded placement was not recorded as prompting')
+    assert.equal(kept.pending[0].placementPending, true, 'placement is retried by the next holder')
+    assert.equal(firstController.calls.prompts.length, 0)
+    const secondController = controllerStub()
+    second = makeTrigger({ home, promptFile, controller: secondController, claimsDir, retryMs: 20, claimMs: 60000 })
+    const placed = []
+    second.engine.placeSession = async (id, cwd) => { placed.push({ id, cwd }); return true }
+    await second.trigger.resume()
+    await until(() => secondController.calls.prompts.length === 1, 'the next holder prompts the created session')
+    assert.equal(secondController.calls.creates.length, 0)
+    assert.deepEqual(placed, [{ id: 'aftercare-1', cwd: home }])
+    const prompt = secondController.calls.prompts[0]
+    assert.equal(prompt.sessionId, 'aftercare-1')
+    assert.equal(prompt.text.includes(MARKER), true, 'the never-prompted session receives the full prompt, not Continue')
+    assert.equal(prompt.text.includes('EVIDENCE_UNLOAD_PLACE'), true)
+  } finally {
+    releasePlace(true)
+    cleanup(first, second)
+  }
+})

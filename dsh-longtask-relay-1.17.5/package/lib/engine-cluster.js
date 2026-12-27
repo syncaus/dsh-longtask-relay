@@ -2659,10 +2659,11 @@ export const clusterMethods = {
         const markerEntry = store.readChain(chain.chainId)?.sessions.find(session => session.sessionId === sessionId)
         // F52/D: only claim a goal whose objective matches the one this marker was about to create; a user goal
         // created after a failed/crashed create stays untouched.
-        const claimedOwned = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === sessionId).map(feature => feature.id)
-        const expectedObjective = `${chain.objective} — ${group === undefined ? 'delegated work' : `cluster group ${group.title}`}: features ${(group?.features ?? claimedOwned).join(', ')}${group?.more === true ? ', and any batch the relay hands this session after them' : ''}. ${GOAL_KEEP_RULE}`
-        const expectedHash = createHash('sha256').update(expectedObjective).digest('hex')
-        if (markerEntry?.goalClaiming === true && markerEntry.goalClaimHash === expectedHash && typeof existing.objective === 'string' && createHash('sha256').update(existing.objective).digest('hex') === expectedHash) {
+        // The marker stores the objective hash written when the plugin was about to create its goal. Backfills pass
+        // no group (and features may have grown), so never recompute the objective from the backfill arguments: match
+        // the live goal against the marker's stored hash only.
+        const existingHash = typeof existing.objective === 'string' ? createHash('sha256').update(existing.objective).digest('hex') : null
+        if (markerEntry?.goalClaiming === true && typeof markerEntry.goalClaimHash === 'string' && existingHash === markerEntry.goalClaimHash && typeof existing.id === 'string') {
           createdGoalId = existing.id
           store.update(chain.chainId, record => {
             const entry = record.sessions.find(session => session.sessionId === sessionId)
