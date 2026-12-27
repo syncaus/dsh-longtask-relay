@@ -2656,6 +2656,7 @@ export const clusterMethods = {
         // backfill recognises the goal it was about to own and claims it instead of leaving it unowned for ever.
         const markerEntry = store.readChain(chain.chainId)?.sessions.find(session => session.sessionId === sessionId)
         if (markerEntry?.goalClaiming === true && typeof existing.id === 'string') {
+          createdGoalId = existing.id
           store.update(chain.chainId, record => {
             const entry = record.sessions.find(session => session.sessionId === sessionId)
             if (entry !== undefined) {
