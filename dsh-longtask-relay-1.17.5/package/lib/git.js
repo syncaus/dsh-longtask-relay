@@ -118,7 +118,8 @@ function parseGitConfig(text) {
     const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(trimmed)
     if (pair !== null) entries.push({ section, subsection, key: pair[1].toLowerCase(), value: unquoteConfig(pair[2] ?? 'true') })
   }
-  for (const line of text.split(/\r?\n/)) {
+  // Git reads a lone CR as a line ending too (config.c), so a config written with CR-only breaks must split the same way.
+  for (const line of text.split(/\r\n|\r|\n/)) {
     if (line.endsWith('\\')) {
       carry += line.slice(0, -1)
       continue

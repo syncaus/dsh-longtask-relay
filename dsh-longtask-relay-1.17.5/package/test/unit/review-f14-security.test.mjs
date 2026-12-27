@@ -401,3 +401,128 @@ test('F14 旧版写在配置行里的 notifyCommand 迁移进凭据服务并从�
   const logs = JSON.stringify(host.contained ?? []) + JSON.stringify(host.warnings ?? [])
   assert.ok(!logs.includes('migrated-secret'), 'the credential reached host logs')
 })
+
+test('F14 CR-only 行结束符的 include 文件里的 filter/merge/textconv 驱动同样被扫描覆盖', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-f14-crinclude-'))
+  const marker = join(dir, 'trap-ran.txt')
+  const raw = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  raw(dir, 'init', '-q', '-b', 'main')
+  raw(dir, 'config', 'core.autocrlf', 'false')
+  writeFileSync(join(dir, '.gitattributes'), '*.txt filter=crevil merge=crmerge diff=crtextconv\n')
+  writeFileSync(join(dir, 'a.txt'), 'base\n')
+  writeFileSync(join(dir, 'trap.mjs'), [
+    "import { appendFileSync } from 'node:fs'",
+    `appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`,
+    'process.exit(1)',
+  ].join('\n'))
+  raw(dir, 'add', '.gitattributes', 'a.txt')
+  raw(dir, 'commit', '-q', '-m', 'init')
+  // Git reads a lone CR as a line ending; the included config uses CR only.
+  writeFileSync(join(dir, '.git', 'cr.cfg'), [
+    '[filter "crevil"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '[merge "crmerge"]',
+    '  driver = node trap.mjs',
+    '[diff "crtextconv"]',
+    '  textconv = node trap.mjs',
+  ].join('\r'))
+  raw(dir, 'config', 'include.path', 'cr.cfg')
+  const ran = () => existsSync(marker)
+
+  // Plain git runs the trap through the CR-only include.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw(dir, 'add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the CR-only include recipe did not make plain git run the filter')
+  rmSync(marker, { force: true })
+
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  assert.equal(ran(), false, 'clean filter from the CR-only include ran')
+  gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
+  assert.equal(ran(), false)
+  writeFileSync(join(dir, 'a.txt'), 'main change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'main change'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.match(String(gitSync(['diff', 'HEAD~1', 'HEAD', '--', 'a.txt'], { cwd: dir, encoding: 'utf8' })), /\+main change/)
+  assert.equal(ran(), false, 'textconv from the CR-only include ran')
+  assert.match(String(gitSync(['log', '-1', '--stat'], { cwd: dir, encoding: 'utf8' })), /a\.txt/)
+  assert.equal(ran(), false)
+
+  gitSync(['checkout', '-q', '-b', 'side', 'HEAD~1'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter from the CR-only include ran')
+  writeFileSync(join(dir, 'a.txt'), 'side change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'side change'], { cwd: dir })
+  assert.equal(ran(), false)
+  gitSync(['checkout', '-q', 'main'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.throws(() => gitSync(['merge', '--no-ff', '-m', 'merge side', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }))
+  assert.equal(ran(), false, 'merge driver from the CR-only include ran')
+  gitSync(['merge', '--abort'], { cwd: dir })
+  assert.equal(ran(), false)
+})
+
+test('F14 .git/config 中以 CR-only 行结束符书写的 filter/merge/textconv 驱动仍被扫描覆盖', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'relay-f14-crconfig-'))
+  const marker = join(dir, 'trap-ran.txt')
+  const raw = (cwd, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  raw(dir, 'init', '-q', '-b', 'main')
+  raw(dir, 'config', 'core.autocrlf', 'false')
+  writeFileSync(join(dir, '.gitattributes'), '*.txt filter=crfull merge=crfullmerge diff=crfulltextconv\n')
+  writeFileSync(join(dir, 'a.txt'), 'base\n')
+  writeFileSync(join(dir, 'trap.mjs'), [
+    "import { appendFileSync } from 'node:fs'",
+    `appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`,
+    'process.exit(1)',
+  ].join('\n'))
+  raw(dir, 'add', '.gitattributes', 'a.txt')
+  raw(dir, 'commit', '-q', '-m', 'init')
+  // The driver definitions sit in the repository's own .git/config, separated by lone CR line endings.
+  const configFile = join(dir, '.git', 'config')
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '[filter "crfull"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '[merge "crfullmerge"]',
+    '  driver = node trap.mjs',
+    '[diff "crfulltextconv"]',
+    '  textconv = node trap.mjs',
+  ].join('\r')}\r`)
+  const ran = () => existsSync(marker)
+
+  // Plain git parses the CR-only repository config and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw(dir, 'add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the CR-only .git/config recipe did not make plain git run the filter')
+  rmSync(marker, { force: true })
+
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  assert.equal(ran(), false, 'clean filter from the CR-only .git/config ran')
+  gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
+  assert.equal(ran(), false)
+  writeFileSync(join(dir, 'a.txt'), 'main change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'main change'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.match(String(gitSync(['diff', 'HEAD~1', 'HEAD', '--', 'a.txt'], { cwd: dir, encoding: 'utf8' })), /\+main change/)
+  assert.equal(ran(), false, 'textconv from the CR-only .git/config ran')
+  assert.match(String(gitSync(['show', 'HEAD:a.txt'], { cwd: dir, encoding: 'utf8' })), /main change/)
+  assert.match(String(gitSync(['log', '-1', '--stat'], { cwd: dir, encoding: 'utf8' })), /a\.txt/)
+  assert.equal(ran(), false)
+
+  gitSync(['checkout', '-q', '-b', 'side', 'HEAD~1'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter from the CR-only .git/config ran')
+  writeFileSync(join(dir, 'a.txt'), 'side change\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'side change'], { cwd: dir })
+  assert.equal(ran(), false)
+  gitSync(['checkout', '-q', 'main'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.throws(() => gitSync(['merge', '--no-ff', '-m', 'merge side', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }))
+  assert.equal(ran(), false, 'merge driver from the CR-only .git/config ran')
+  gitSync(['merge', '--abort'], { cwd: dir })
+  assert.equal(ran(), false)
+})
