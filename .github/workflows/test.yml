@@ -32,7 +32,7 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - name: Install the real host (DSH 0.3.0-rc.4) and its Node
+      - name: Install the real host (DSH 0.4.0-rc.1) and its Node
         run: node test/live/install.mjs
       - name: npm test (smoke in shards, client boot, panel render)
         run: npm test

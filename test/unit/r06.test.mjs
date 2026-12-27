@@ -3,7 +3,7 @@
 // native-20). Each case is named after the review item it covers.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
@@ -20,22 +20,32 @@ const workspace = (name = 'ws') => {
 const baseConfig = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false, workerApproval: 'inherit' }
 
 /**
- * The Host's workspace registry as dsh-workspace keeps it: a workspace owns one canonical path and attaches only a
- * session whose cwd is that path; archiving writes the archive set and, with stopActivity, stops the session's work.
+ * The Host's workspace registry as dsh-workspace 0.4 keeps it: a project owns its own default environment, a session
+ * belongs to whichever project accounts it whatever directory it works in, and one session can be in only one project.
+ * Archiving writes the archive set and, with stopActivity, stops the session's work.
  */
 function fakeRegistry(sessionCwd) {
   const workspaces = new Map()
   const archived = []
   const calls = []
+  let next = 0
   const make = (path) => {
     const entity = {
+      id: `ws-${next += 1}`,
       path,
       sessionIds: [],
       async attachSession(sessionId) {
-        const cwd = sessionCwd(sessionId)
-        if (cwd === undefined || resolve(cwd) !== path) throw new Error(`cannot attach session '${sessionId}' to workspace '${path}': its cwd resolves to '${cwd}'`)
+        if (sessionCwd(sessionId) === undefined) throw new Error(`cannot attach unknown session '${sessionId}'`)
+        for (const other of workspaces.values()) {
+          if (other !== entity && other.sessionIds.includes(sessionId)) throw new Error(`cannot attach session '${sessionId}': workspace '${other.id}' already accounts it`)
+        }
         calls.push(['attach', path, sessionId])
         if (!entity.sessionIds.includes(sessionId)) entity.sessionIds.unshift(sessionId)
+      },
+      async detachSession(sessionId) {
+        calls.push(['detach', path, sessionId])
+        const at = entity.sessionIds.indexOf(sessionId)
+        if (at >= 0) entity.sessionIds.splice(at, 1)
       },
     }
     workspaces.set(path, entity)
@@ -44,6 +54,15 @@ function fakeRegistry(sessionCwd) {
   const registry = {
     async resolveByPath(path) { return workspaces.get(resolve(path)) },
     async create(path) { calls.push(['create', resolve(path)]); return workspaces.get(resolve(path)) ?? make(resolve(path)) },
+    resolveBySession(sessionId) { return [...workspaces.values()].find(entity => entity.sessionIds.includes(sessionId)) },
+    list() { return [...workspaces.values()] },
+    async delete(id) {
+      const found = [...workspaces.values()].find(entity => entity.id === id)
+      if (found === undefined) return false
+      workspaces.delete(found.path)
+      calls.push(['delete', id])
+      return true
+    },
     async archiveSession(sessionId, options = {}) {
       calls.push(['archive', sessionId, options])
       if (!archived.includes(sessionId)) archived.push(sessionId)
@@ -137,7 +156,7 @@ test('L01: a reviewer opened as a separate session joins the workspace, and is a
   assert.ok(host.remote.chainDetail(chainId).sessions.some(session => session.sessionId === opened.sessionId && session.role === 'reviewer'))
 })
 
-test('L01: a worker in a worktree directory no workspace owns gets a workspace of that directory', async (t) => {
+test('L01: a worker in a worktree directory joins the chain\'s project instead of creating a workspace for the worktree', async (t) => {
   const { host, drive, chainId, store, fake } = await chainInWorkspace()
   t.after(() => host.dispose())
   const tree = workspace('tree')
@@ -145,8 +164,56 @@ test('L01: a worker in a worktree directory no workspace owns gets a workspace o
   const features = store.readFeatures(chainId).features.filter(feature => feature.id === 'F002')
   const created = await host.engine.spawnWorker(chain, store, drive.agent, features, { actor: 's1', cwd: tree })
   const worker = created?.sessionId ?? workerOf(store, chainId)
-  assert.ok(await until(() => fake.workspaces.get(tree)?.sessionIds.includes(worker)), JSON.stringify(fake.calls))
-  assert.deepEqual(fake.calls.filter(call => call[0] === 'create').map(call => call[1]), [tree])
+  const ws = fake.workspaces.get(chain.cwd)
+  assert.ok(await until(() => ws?.sessionIds.includes(worker)), JSON.stringify(fake.calls))
+  assert.equal(fake.workspaces.get(tree), undefined, 'no project is created for the worktree directory')
+  assert.deepEqual(fake.calls.filter(call => call[0] === 'create'), [])
+})
+
+test('L01: an earlier relay worktree workspace is adopted into the chain\'s project and removed when empty', async (t) => {
+  const { host, drive, chainId, store, ws, fake } = await chainInWorkspace()
+  t.after(() => host.dispose())
+  const tree = workspace('legacy-tree')
+  const chain = store.readChain(chainId)
+  const features = store.readFeatures(chainId).features.filter(feature => feature.id === 'F002')
+  const created = await host.engine.spawnWorker(chain, store, drive.agent, features, { actor: 's1', cwd: tree })
+  const worker = created.sessionId
+  assert.ok(await until(() => ws.sessionIds.includes(worker)))
+  // As version 1.17.7 left it: the worker sits in a top-level workspace of the worktree directory.
+  const legacy = fake.make(tree)
+  await ws.detachSession(worker)
+  await legacy.attachSession(worker)
+  store.update(chainId, (record) => {
+    record.launchPlan = { groups: [{ id: 'G1', title: 'g', features: ['F002'], isolation: 'worktree', reason: 'own files' }], results: [{ id: 'G1', launched: true, worktree: { path: tree, branch: 'relay/x/G1' } }] }
+  })
+  assert.equal(await host.engine.adoptRelayWorktreeWorkspaces(), 1)
+  assert.ok(ws.sessionIds.includes(worker), 'the worker joins the chain\'s project')
+  assert.equal(fake.workspaces.get(tree), undefined, 'the temporary top-level workspace is removed')
+  assert.ok(host.remote.chainDetail(chainId).sessions.some(session => session.sessionId === worker), 'the session stays listed in the chain')
+})
+
+test('L01: adopting a relay worktree workspace leaves a user session there and only moves the chain\'s sessions', async (t) => {
+  const { host, drive, chainId, store, ws, fake } = await chainInWorkspace()
+  t.after(() => host.dispose())
+  const tree = workspace('legacy-user-tree')
+  const sub = join(tree, 'apps', 'shop')
+  mkdirSync(sub, { recursive: true })
+  const chain = store.readChain(chainId)
+  const features = store.readFeatures(chainId).features.filter(feature => feature.id === 'F002')
+  const created = await host.engine.spawnWorker(chain, store, drive.agent, features, { actor: 's1', cwd: tree })
+  const worker = created.sessionId
+  assert.ok(await until(() => ws.sessionIds.includes(worker)))
+  const legacy = fake.make(sub)
+  await ws.detachSession(worker)
+  await legacy.attachSession(worker)
+  const user = host.open({ id: 'user-2', cwd: tree })
+  await legacy.attachSession(user.agent.id)
+  store.update(chainId, (record) => {
+    record.launchPlan = { groups: [{ id: 'G1', title: 'g', features: ['F002'], isolation: 'worktree', reason: 'own files' }], results: [{ id: 'G1', launched: true, worktree: { path: tree, sessionCwd: sub, branch: 'relay/x/G1' } }] }
+  })
+  assert.equal(await host.engine.adoptRelayWorktreeWorkspaces(), 0)
+  assert.ok(ws.sessionIds.includes(worker), 'the chain worker still joins the chain\'s project')
+  assert.deepEqual([...legacy.sessionIds], ['user-2'], 'the user\'s session keeps its workspace')
 })
 
 test('L01: a worker that finished its features is archived when retired, and the chain detail still lists it', async (t) => {

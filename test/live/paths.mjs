@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const DSH_VERSION = '0.3.0-rc.4'
+export const DSH_VERSION = '0.4.0-rc.1'
 export const here = dirname(fileURLToPath(import.meta.url))
 export const repo = resolve(here, '..', '..')
 

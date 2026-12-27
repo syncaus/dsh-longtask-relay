@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.7'
+const PLUGIN_VERSION = '1.17.8'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -435,6 +435,7 @@ const PLUGIN_VERSION = '1.17.7'
       timeDay: '天前',
       durMin: '分',
       durHour: '小时',
+      durSec: '秒',
       sep: '，',
       status_active: '进行中',
       status_paused: '已暂停',
@@ -945,6 +946,7 @@ const PLUGIN_VERSION = '1.17.7'
       timeDay: 'd ago',
       durMin: 'min',
       durHour: 'h',
+      durSec: 's',
       sep: ', ',
       status_active: 'Active',
       status_paused: 'Paused',
@@ -1800,6 +1802,22 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "cfgErrAftercarePrompt": "开启跟进会话后必须填写提示词文件",
           "rpUpdatedNow": "刚刚更新",
           "rpUpdated": "更新于",
+          "rpFinishedAt": "完成时间",
+          "rpFinishedShort": "完成",
+          "rpChainEndedAt": "结束时间",
+          "rpElapsed": "用时",
+          "rpChainElapsed": "已用时",
+          "rpTaskTime": "时间记录",
+          "rpTaskNotFinished": "尚未完成",
+          "rpTaskTimeUnknown": "完成时间未知",
+          "rpSinceChainStart": "距任务链开始",
+          "rpEstimateFinish": "预计结束",
+          "rpEstimateShort": "预计",
+          "rpFeatureEstimate": "预计完成",
+          "rpEstimateLeft": "预计剩余",
+          "rpEstimateIn": "约 {d} 后",
+          "rpEstimateOverdue": "已超出估算",
+          "rpEstimateHint": "按最近通过功能的耗时估算，未计入等待、审批和交接，仅供参考。",
           "rpInboxSub": "有些事只有你能定，处理完会话会自动继续。",
           "rpRailUpdate": "更新到 v{version}",
           "rpBlocksProgress": "挡住进展",
@@ -2552,6 +2570,22 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "cfgErrAftercarePrompt": "A prompt file is required when follow-up sessions are on",
           "rpUpdatedNow": "Updated just now",
           "rpUpdated": "Updated",
+          "rpFinishedAt": "Finished at",
+          "rpFinishedShort": "Done",
+          "rpChainEndedAt": "Ended at",
+          "rpElapsed": "Duration",
+          "rpChainElapsed": "Elapsed",
+          "rpTaskTime": "Timing",
+          "rpTaskNotFinished": "Not finished yet",
+          "rpTaskTimeUnknown": "Completion time unknown",
+          "rpSinceChainStart": "Since chain start",
+          "rpEstimateFinish": "Est. finish",
+          "rpEstimateShort": "Est.",
+          "rpFeatureEstimate": "Est. done",
+          "rpEstimateLeft": "Time left",
+          "rpEstimateIn": "in about {d}",
+          "rpEstimateOverdue": "past the estimate",
+          "rpEstimateHint": "Estimated from recent passed features' durations; waits, approvals and handoffs are not counted — an approximation.",
           "rpInboxSub": "Some things only you can settle; sessions continue once handled.",
           "rpRailUpdate": "Update to v{version}",
           "rpBlocksProgress": "Blocking progress",
@@ -3407,6 +3441,7 @@ body:not([data-ds-dark-theme]) .rp-app * {
 .rp-ci-bar.rp-plan i { background: var(--text-3); }
 .rp-ci-frac { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rp-ci-frac.rp-quiet { font-style: normal; }
+.rp-ci-eta { flex: none; font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rp-rail-sep { height: 1px; background: var(--border); margin: 10px 6px 2px; }
 .rp-ended-wrap { padding-top: 2px; }
 .rp-ended-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; background: none; border: none; color: var(--text-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }
@@ -3697,6 +3732,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-fnote.rp-green { color: var(--green); }
 .rp-fnote.rp-blue { color: var(--accent); font-weight: 550; }
 .rp-fowner { flex: none; width: 62px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; text-align: right; }
+.rp-ftime { flex: none; width: 108px; font-size: 11.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .rp-fchevron { flex: none; color: var(--text-3); display: inline-flex; }
 .rp-feature-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 0 2px; font-size: 12px; color: var(--text-3); }
 
@@ -4069,6 +4105,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
   .rp-frow { padding: 10px 10px; gap: 7px; }
   .rp-fcoverage { width: auto; }
   .rp-fnote { display: none; }
+  .rp-ftime { display: none; }
   .rp-fp-grid { grid-template-columns: repeat(6, minmax(0, 1fr)) !important; }
   .rp-fp-all { margin-left: 0; }
   .rp-filter-bar { align-items: stretch; }
@@ -4473,6 +4510,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return `${Math.floor(minutes / 60)} ${t('durHour')} ${minutes % 60} ${t('durMin')}`
         }
 
+        /** Elapsed time for the timing readouts: seconds under a minute, seconds and minutes under an hour, then hours and minutes. */
+        const elapsedText = (from, to) => {
+          const start = typeof from === 'string' ? Date.parse(from) : Number.NaN
+          const end = typeof to === 'string' ? Date.parse(to) : Date.now()
+          if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return ''
+          const seconds = Math.floor((end - start) / 1000)
+          if (seconds < 60) return `${seconds} ${t('durSec')}`
+          const minutes = Math.floor(seconds / 60)
+          if (minutes < 60) return `${minutes} ${t('durMin')} ${seconds % 60} ${t('durSec')}`
+          return `${Math.floor(minutes / 60)} ${t('durHour')} ${minutes % 60} ${t('durMin')}`
+        }
+
         /** Local date and time for a timestamp. */
         const clock = (iso) => {
           const date = typeof iso === 'string' ? new Date(iso) : null
@@ -4481,6 +4530,46 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (date.toDateString() === new Date().toDateString()) return time
           const two = value => String(value).padStart(2, '0')
           return `${two(date.getMonth() + 1)}-${two(date.getDate())} ${time.slice(0, 5)}`
+        }
+
+        /** Local date/time without seconds, for a projected end time. */
+        const clockMin = (iso) => {
+          const text = clock(iso)
+          return /^\d{1,2}:\d{2}:\d{2}$/.test(text) ? text.slice(0, text.lastIndexOf(':')) : text
+        }
+
+        /** How long until an estimated instant: a duration, or that the estimate has already passed. */
+        const untilText = (iso) => {
+          const at = typeof iso === 'string' ? Date.parse(iso) : Number.NaN
+          if (!Number.isFinite(at)) return ''
+          if (at <= Date.now()) return t('rpEstimateOverdue')
+          return t('rpEstimateIn').replace('{d}', span(new Date().toISOString(), iso))
+        }
+
+        /** The compact estimate shown in a row: the projected time, or that the estimate has passed. */
+        const estimateShortText = (iso, labelKey = 'rpEstimateShort') => {
+          const at = typeof iso === 'string' ? Date.parse(iso) : Number.NaN
+          if (!Number.isFinite(at)) return ''
+          if (at <= Date.now()) return t('rpEstimateOverdue')
+          return `${t(labelKey)} ${clockMin(iso)}`
+        }
+
+        /** Only a chain that is working now shows a finish estimate. */
+        const ESTIMATE_STATUSES = ['active', 'initializing', 'reviewing']
+        const estimateShownFor = chain => ESTIMATE_STATUSES.includes(chain?.status)
+
+        /** The estimated finish instant of a chain that is working now; null for any other chain. */
+        const estimateAtOf = (chain, detail) => {
+          if (!estimateShownFor(chain)) return null
+          const at = detail?.estimate?.finishAt
+          return typeof at === 'string' && at.length > 0 ? at : null
+        }
+
+        /** The estimated finish instant carried by a chain summary (the rail and overview lists). */
+        const summaryEstimateAt = (chain) => {
+          if (!estimateShownFor(chain)) return null
+          const at = chain?.estimateFinishAt
+          return typeof at === 'string' && at.length > 0 ? at : null
         }
 
         /** Last folder of a path. */
@@ -4945,7 +5034,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const accountBalanceWaiters = new Set()
         if (typeof ctx.inject === 'function') {
           try {
-            ctx.inject(['locale', 'accountUi', 'remote.account'], (scope) => {
+            ctx.inject(['locale', 'accountUi', 'remote', 'remote:account'], (scope) => {
               scope.effect(() => {
                 readAccountBalance = async () => {
                   const activeLocale = scope.locale?.getSnapshot?.()?.active
@@ -5897,13 +5986,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /* ───────── the single conversation tab: this session's place, features and downstream sessions ───────── */
 
         /* Session tab: follows DSH's conversation-view contract and theme tokens:
-           full-height root with composer overlay clearance, its own scroll area,
-           20px horizontal inset, 4/6/8/12/16px rhythm, host type scale and surfaces. */
+           the root extends under the composer, its own scroll area keeps clear of
+           the composer height, 20px horizontal inset, 4/6/8/12/16px rhythm, host
+           type scale and surfaces. */
         const RELAY_SESSION_CSS = `
-.relay-session-root { isolation: isolate; container: relay-session / inline-size; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; height: 100%; min-height: 0; padding-bottom: calc(var(--dsh-composer-height, 152px) + 8px); overflow: hidden; background: transparent; color: var(--dsw-alias-label-primary); font: var(--dsw-font-xxs-12); -webkit-font-smoothing: antialiased; }
+.relay-session-root { isolation: isolate; container: relay-session / inline-size; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; z-index: 1; flex: 1 1 0; min-height: 0; margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px)); overflow: hidden; background: transparent; color: var(--dsw-alias-label-primary); font: var(--dsw-font-xxs-12); -webkit-font-smoothing: antialiased; }
 .relay-session-root, .relay-session-root * { box-sizing: border-box; }
 .relay-session-root :where(button) { font: inherit; }
-.relay-session-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 20px 16px; overscroll-behavior-y: none; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l3) transparent; }
+.relay-session-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 12px 20px calc(var(--dsh-composer-height, 152px) + 16px); overscroll-behavior-y: none; scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l3) transparent; }
 .relay-session-content { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .relay-session-root .rp-card { margin: 0; background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); }
 .relay-session-root .rp-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -6060,9 +6150,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 }
 `
 
-        /** Frame of the conversation tab: DSH's view contract (composer overlay clearance, own scroll area, host tokens). */
+        /** Frame of the conversation tab: DSH's conversation-view contract (extends under the composer, own scroll area, host tokens). */
         function sessionShell(...children) {
-          return h('div', { className: 'relay-session-root rp-session-app', 'data-conversation-composer-overlay': '' },
+          return h('div', { className: 'relay-session-root rp-session-app' },
             h('style', { 'data-plugin': 'longtask-relay' }, RELAY_SESSION_CSS),
             h('div', { className: 'relay-session-scroll' },
               h('div', { className: 'relay-session-content' }, ...children)))
@@ -7339,7 +7429,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return { ...base, label: t('rpReviewing'), pill: 'run', sentence, railSub: sentence, canPause: true }
           }
           if (chain.status === 'done') {
-            const sentence = t('rpDoneSentence').replace('{time}', stamp(chain.updatedAt) || stamp(chain.createdAt) || '')
+            const sentence = t('rpDoneSentence').replace('{time}', stamp(chain.finishedAt) || stamp(chain.updatedAt) || stamp(chain.createdAt) || '')
             return { ...base, label: t('rpDone'), pill: 'done', barCls: 'done', sentence, railSub: sentence, canPause: false, terminal: true }
           }
           if (chain.status === 'failed') {
@@ -8855,6 +8945,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const title = chain.title || chain.chainId
             const queued = Array.isArray(chain.delegationQueue) ? chain.delegationQueue.length : 0
             const sessionCount = liveSessions.length > 0 ? liveSessions.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)
+            const estimateAt = summaryEstimateAt(chain)
             const legs = shown.map((session, legIndex) => {
               const state = stateOf(session) ?? 'idle'
               const role = typeof session.role === 'string' ? session.role : ''
@@ -8898,6 +8989,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('span', null, t('rpOvMetricHandoffs'), ' ', h('b', null, String(chain.handoffCount ?? 0))),
               h('span', null, t('rpOvMetricSessions'), ' ', h('b', null, String(sessionCount))),
               h('span', null, t('rpPeak'), ' ', h('b', null, `${Math.round(peak * 100)}%`)),
+              typeof chain.createdAt === 'string' ? h('span', null, t('rpChainElapsed'), ' ', h('b', null, elapsedText(chain.createdAt))) : null,
+              estimateAt === null ? null : h('span', { title: `${t('rpEstimateFinish')} ${stamp(estimateAt)} · ${untilText(estimateAt)} · ${t('rpEstimateHint')}` }, estimateShortText(estimateAt, 'rpEstimateFinish')),
               queued > 0 ? h('span', { className: 'rp-ov-queue' }, t('rpOvQueued').replace('{n}', String(queued))) : null,
               h('span', { className: 'rp-ov-chain-go', 'aria-hidden': true }, rpIcon('chevR', 'sm')),
             ))
@@ -8934,13 +9027,14 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 h('span', { className: 'rp-ov-sec-count' }, String(ended.length))),
               h('div', { className: 'rp-ov-done-list' }, ...ended.map((chain, index) => {
                 const status = ctx.statusOf(chain)
+                const endedAt = chain.finishedAt ?? chain.updatedAt
                 return h('button', {
                   key: chain.chainId, type: 'button', className: 'rp-ov-done-row', style: { '--rp-ov-i': String(index) },
                   onClick: () => ctx.openChain(chain.chainId), 'aria-label': `${t('rpOpenChain')}: ${chain.title || chain.chainId}`,
                 },
                 h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
                 h('span', { className: 'rp-ov-done-title' }, chain.title || chain.chainId),
-                h('span', { className: 'rp-ov-done-meta' }, `${status.frac} · ${ago(chain.updatedAt)}`),
+                h('span', { className: 'rp-ov-done-meta' }, `${status.frac} · ${t('rpFinishedShort')} ${stamp(endedAt)}${typeof chain.createdAt === 'string' ? ` · ${t('rpElapsed')} ${elapsedText(chain.createdAt, endedAt)}` : ''}`),
                 rpIcon('chevR', 'sm'))
               })))
             : null
@@ -9017,11 +9111,13 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const stepDetail = ctx.details[chain.chainId] ?? null
             const stepSessions = Array.isArray(stepDetail?.sessions) ? stepDetail.sessions : (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
             const runningNow = stepSessions.some(session => session.sessionId === chain.currentSessionId && session.running === true)
+            const estimateAt = summaryEstimateAt(chain)
             const foot = status.planFoot
               ? h('div', { className: 'rp-ci-foot' }, h('span', { className: 'rp-ci-frac rp-quiet' }, t('rpPlanFoot')))
               : h('div', { className: 'rp-ci-foot' },
                 h('span', { className: `rp-ci-bar${status.barCls ? ` rp-${status.barCls}` : ''}` }, h('i', { style: { width: `${status.barPct}%` } })),
-                h('span', { className: 'rp-ci-frac' }, status.frac))
+                h('span', { className: 'rp-ci-frac' }, status.frac),
+                estimateAt === null ? null : h('span', { className: 'rp-ci-eta', title: `${t('rpEstimateFinish')} ${stamp(estimateAt)} · ${untilText(estimateAt)} · ${t('rpEstimateHint')}` }, estimateShortText(estimateAt)))
             return h('button', { key: chain.chainId, type: 'button', className: `rp-chain-item${selected ? ' rp-active' : ''}${runningNow ? ' rp-running' : ''}`, onClick: () => ctx.openChain(chain.chainId) },
               h('div', { className: 'rp-ci-top' },
                 runningNow ? h('span', { className: 'rp-ci-live', 'aria-label': t('rpSessionRunning') }) : null,
@@ -9316,12 +9412,27 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const continuityCard = (detail.continuity !== null && detail.continuity !== undefined) || (detail.evidenceGaps !== null && detail.evidenceGaps !== undefined)
             ? h('div', { className: 'rp-card rp-compat rp-continuity' }, h(ContinuityCard, { detail }))
             : null
+          const chainEndedAt = typeof chain.finishedAt === 'string' && chain.finishedAt.length > 0
+            ? chain.finishedAt
+            : (chain.status === 'done' || chain.status === 'failed') ? chain.updatedAt : null
+          const chainElapsed = typeof chain.createdAt === 'string'
+            ? elapsedText(chain.createdAt, chainEndedAt ?? undefined)
+            : ''
+          const estimateAt = estimateAtOf(chain, detail)
           const factsCard = h('div', { className: 'rp-card rp-compat rp-facts-card' },
             h('dl', { className: 'relay-facts' },
               h('dt', {}, t('workspace')),
               h('dd', {},
                 h('span', { className: 'relay-mono', title: chain.cwd }, chain.cwd ?? '—'),
                 typeof chain.cwd === 'string' && chain.cwd.length > 0 ? h(CopyButton, { text: chain.cwd }, t('copy')) : null),
+              h('dt', {}, t('createdAt')),
+              h('dd', {}, typeof chain.createdAt === 'string' ? stamp(chain.createdAt) : '—'),
+              h('dt', {}, t('rpChainEndedAt')),
+              h('dd', {}, chainEndedAt !== null ? stamp(chainEndedAt) : t('rpInProgress')),
+              h('dt', {}, chainEndedAt !== null ? t('rpElapsed') : t('rpChainElapsed')),
+              h('dd', {}, chainElapsed || '—'),
+              estimateAt === null ? null : h('dt', {}, t('rpEstimateFinish')),
+              estimateAt === null ? null : h('dd', { title: t('rpEstimateHint') }, h('span', {}, stamp(estimateAt)), h('span', { className: 'relay-tag' }, untilText(estimateAt))),
               h('dt', {}, t('currentSession')),
               h('dd', {},
                 currentSession === null
@@ -9415,6 +9526,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         function rpFeaturesTab(ctx, chain, detail) {
           const features = Array.isArray(detail.features) ? detail.features : []
           const counts = rpFeatureCounts(features)
+          const estimate = detail.estimate && typeof detail.estimate === 'object' ? detail.estimate : null
+          const featureEstimates = estimate?.features && typeof estimate.features === 'object' ? estimate.features : {}
+          const estimateOn = estimateAtOf(chain, detail) !== null
           const pendingCommandIds = new Set((Array.isArray(detail.commands) ? detail.commands : [])
             .filter(entry => entry.approved !== true && entry.deferred !== true)
             .flatMap(entry => Array.isArray(entry.features) ? entry.features : []))
@@ -9464,6 +9578,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                   }
                   const cov = !partial ? (feature.coverage === 'full' ? rpPill(label('coverage', 'full'), 'green') : null) : rpPill(label('coverage', feature.coverage), 'amber')
                   const iconName = key === 'pass' || key === 'partial' ? 'check' : key === 'wait' || key === 'run' ? 'clock' : key === 'attn' ? 'alert' : 'circle'
+                  const doneAt = feature.passes === true && typeof feature.completedAt === 'string' ? feature.completedAt : null
+                  const projected = doneAt === null && estimateOn ? featureEstimates[feature.id] : null
+                  const projectedAt = projected && typeof projected.finishAt === 'string' && projected.finishAt.length > 0 ? projected.finishAt : null
                   return h('div', { key: feature.id, className: 'rp-frow-wrap' },
                     h('button', { type: 'button', className: 'rp-frow', onClick: () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }) },
                       h('span', { className: `rp-fi rp-${key === 'partial' ? 'pass' : key === 'wait' ? 'wait' : key}` }, rpIcon(iconName)),
@@ -9471,6 +9588,10 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                       h('span', { className: 'rp-ftitle' }, feature.title ?? ''),
                       h('span', { className: 'rp-fcoverage' }, cov),
                       h('span', { className: `rp-fnote${noteCls ? ` rp-${noteCls}` : ''}` }, note),
+                      h('span', {
+                        className: 'rp-ftime',
+                        title: doneAt !== null ? `${t('rpFinishedAt')} ${stamp(doneAt)}` : projectedAt === null ? undefined : `${t('rpFeatureEstimate')} ${stamp(projectedAt)}${projected?.overdue === true ? ` · ${t('rpEstimateOverdue')}` : ''} · ${t('rpEstimateHint')}`,
+                      }, doneAt !== null ? `${t('rpFinishedShort')} ${clock(doneAt)}` : projectedAt === null ? '' : estimateShortText(projectedAt)),
                       h('span', { className: 'rp-fowner' }, feature.assignedSessionId ? shortId(feature.assignedSessionId) : ''),
                       h('span', { className: 'rp-fchevron' }, rpIcon('chevR', 'sm')),
                     ),
@@ -10081,6 +10202,28 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const covTone = partial ? 'amber' : (feature.coverage === 'full' ? 'green' : 'gray')
           const sections = []
           if (holdOf(chain, feature.id) !== null) sections.push(h('div', { key: 'hold', className: 'rp-notice' }, rpIcon('clock'), h('div', { className: 'rp-grow' }, holdText(holdOf(chain, feature.id)))))
+          const featureDoneAt = feature.passes === true && typeof feature.completedAt === 'string' ? feature.completedAt : null
+          const featurePassed = feature.passes === true
+          const featureEstimate = feature.passes !== true && estimateAtOf(chain, detail) !== null && detail.estimate?.features && typeof detail.estimate.features === 'object' ? detail.estimate.features[feature.id] : null
+          const featureEstimateAt = featureEstimate && typeof featureEstimate.finishAt === 'string' && featureEstimate.finishAt.length > 0 ? featureEstimate.finishAt : null
+          sections.push(h('section', { key: 'timing', className: 'rp-d-section' },
+            h('div', { className: 'rp-d-label' }, t('rpTaskTime')),
+            featurePassed
+              ? (featureDoneAt === null
+                ? h('div', { key: 'unknown', className: 'rp-hint' }, t('rpTaskTimeUnknown'))
+                : h('dl', { key: 'done', className: 'rp-kv' },
+                  h('dt', {}, t('rpFinishedAt')), h('dd', {}, stamp(featureDoneAt)),
+                  typeof chain.createdAt === 'string'
+                    ? h(React.Fragment, null,
+                      h('dt', {}, t('rpSinceChainStart')), h('dd', {}, elapsedText(chain.createdAt, featureDoneAt)))
+                    : null))
+              : [
+                h('div', { key: 'open', className: 'rp-hint' }, t('rpTaskNotFinished')),
+                featureEstimateAt === null ? null : h('dl', { key: 'est', className: 'rp-kv' },
+                  h('dt', {}, t('rpFeatureEstimate')), h('dd', {}, stamp(featureEstimateAt)),
+                  h('dt', {}, t('rpEstimateLeft')), h('dd', {}, featureEstimate?.overdue === true || Date.parse(featureEstimateAt) <= Date.now() ? t('rpEstimateOverdue') : untilText(featureEstimateAt))),
+              ],
+          ))
           sections.push(h('section', { key: 'acceptance', className: 'rp-d-section' },
             h('div', { className: 'rp-d-label' }, t('rpAcceptanceItems')),
             acceptance.length === 0
@@ -10278,11 +10421,13 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           ))
 
           const subParts = []
+          const estimateAt = estimateAtOf(chain, detail)
           if (status.planFoot) subParts.push(t('rpPlanningSub'))
           else {
             if ((chain.estimatedCnyNano ?? 0) > 0 || (chain.tokens ?? 0) > 0) subParts.push(`${t('chainCostLabel')} ${formatCny(chain.estimatedCnyNano ?? 0)}`)
             if ((chain.tokens ?? 0) > 0) subParts.push(`${kilo(chain.tokens)} tokens`)
             subParts.push(`${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)
+            if (estimateAt !== null) subParts.push(`${t('rpEstimateFinish')} ${clockMin(estimateAt)} · ${untilText(estimateAt)}`)
             if (partialPendingCount > 0) subParts.push(t('rpHeaderPendingPartial').replace('{n}', String(partialPendingCount)))
             if (currentSession?.pressureRatio !== undefined && currentSession?.loaded !== false && chain.status !== 'done') subParts.push(t('rpCurrentContext').replace('{n}', String(pct(currentSession.pressureRatio))))
             if (chain.finishing === true) subParts.push(t('rpFinishing'))
@@ -10311,7 +10456,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('div', { className: 'rp-ws-meta' },
                 rpRepo(chain) ? h('span', { className: 'rp-repo-chip' }, rpRepo(chain)) : null,
                 h('span', {}, '·'), h('span', {}, `chain ${String(chain.chainId).slice(0, 10)}`), h('span', {}, '·'),
-                h('span', {}, chain.status === 'done' ? `${t('rpAcceptedAt')} ${stamp(chain.updatedAt) || '—'}` : `${t('rpUpdated')} ${ago(chain.updatedAt) || stamp(chain.updatedAt) || '—'}`),
+                h('span', {}, chain.status === 'done'
+                  ? `${t('rpChainEndedAt')} ${stamp(chain.finishedAt || chain.updatedAt) || '—'}${typeof chain.createdAt === 'string' ? ` · ${t('rpElapsed')} ${elapsedText(chain.createdAt, chain.finishedAt || chain.updatedAt)}` : ''}`
+                  : `${t('rpUpdated')} ${ago(chain.updatedAt) || stamp(chain.updatedAt) || '—'}${typeof chain.createdAt === 'string' ? ` · ${t('rpChainElapsed')} ${elapsedText(chain.createdAt)}` : ''}`),
               ),
               typeof chain.objective === 'string' && chain.objective.trim().length > 0 && chain.objective.trim() !== String(chain.title ?? '').trim()
                 ? h('p', { className: 'rp-ws-objective', title: chain.objective }, chain.objective)
@@ -11061,7 +11208,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 h('div', { className: 'rp-ws-meta' },
                   rpRepo(chain) ? h('span', { className: 'rp-repo-chip' }, rpRepo(chain)) : null,
                   h('span', {}, '·'), h('span', {}, `chain ${String(chain.chainId).slice(0, 10)}`), h('span', {}, '·'),
-                  h('span', {}, chain.status === 'done' ? `${t('rpAcceptedAt')} ${stamp(chain.updatedAt) || '—'}` : `${t('rpUpdated')} ${ago(chain.updatedAt) || stamp(chain.updatedAt) || '—'}`),
+                  h('span', {}, chain.status === 'done'
+                    ? `${t('rpChainEndedAt')} ${stamp(chain.finishedAt || chain.updatedAt) || '—'}${typeof chain.createdAt === 'string' ? ` · ${t('rpElapsed')} ${elapsedText(chain.createdAt, chain.finishedAt || chain.updatedAt)}` : ''}`
+                    : `${t('rpUpdated')} ${ago(chain.updatedAt) || stamp(chain.updatedAt) || '—'}${typeof chain.createdAt === 'string' ? ` · ${t('rpChainElapsed')} ${elapsedText(chain.createdAt)}` : ''}`),
                 ),
               ),
               h('div', { className: 'rp-card' },
@@ -11123,6 +11272,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           // X11: the finish note is kept per chain, so another chain's page does not show it.
           const [finishEvidenceOf, setFinishEvidenceOf] = useState({})
           const [refreshing, setRefreshing] = useState(false)
+          const [, setClockTick] = useState(0)
           const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
           rpRefreshState.view = view
           const chainsRef = useRef(chains)
@@ -11274,7 +11424,11 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               setView('inbox')
             }
             loadThresholds()
-            const stop = rpSubscribe(() => { void refresh(true) })
+            const stop = rpSubscribe(() => {
+              // Relative times (remaining, elapsed) advance even when a poll answers "unchanged" and React keeps the data objects.
+              if (chainsRef.current.some(chain => summaryEstimateAt(chain) !== null)) setClockTick(value => value + 1)
+              void refresh(true)
+            })
             return () => {
               focus.listeners.delete(openChain)
               focus.inboxListeners.delete(openInbox)
