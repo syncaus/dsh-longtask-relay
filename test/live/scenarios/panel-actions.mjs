@@ -202,7 +202,10 @@ async function openChain(page, title) {
   await page.waitFor(`[...document.querySelectorAll('.rp-page h1, .rp-page h2')].some(node => node.innerText.includes(${JSON.stringify(title)})) || null`, 15000)
 }
 
-/** Press the chain page's pause / resume button, once it can be: it is off while an earlier press on the chain is still being answered. */
+/**
+ * Press the chain page's pause / resume button, once it can be: it is off while an earlier press on the chain is still
+ * being answered, and not there yet while the page, its title already shown, still reads the chain's details (#3).
+ */
 async function clickPause(page) {
   return page.waitFor(`(() => {
     const button = [...document.querySelectorAll('.rp-page button.rp-btn-secondary')].find(node => /^(暂停|恢复|取消评审并暂停)$/.test(node.innerText.trim()))
