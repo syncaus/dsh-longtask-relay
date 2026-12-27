@@ -1102,7 +1102,7 @@ export function revisioned(value, since) {
 export const actorOf = principal => (principal === undefined ? 'human' : `principal:${String(principal.kind)}`)
 
 /** L22: the methods that only read; every other one is an action only a person (the Host's owner) takes. */
-export const READ_METHODS = new Set(['listChains', 'listDeleted', 'chainDetail', 'chainAudit', 'chainDoc', 'sessionView', 'recall', 'getConfig', 'previewCluster', 'groupCandidate'])
+export const READ_METHODS = new Set(['listChains', 'listDeleted', 'chainDetail', 'chainAudit', 'chainDoc', 'sessionView', 'recall', 'getConfig', 'previewCluster'])
 
 /**
  * L22: refuse an action from a caller that is not the Host's owner, and audit who it was. The Gateway calls a method
@@ -1133,7 +1133,7 @@ function personOnly(remote, method, chainId) {
 }
 
 /** Methods that only read a chain, or that act on the Host rather than one chain. */
-const NOT_CHAIN_WRITES = new Set(['listChains', 'listDeleted', 'chainDetail', 'chainAudit', 'chainDoc', 'sessionView', 'previewCluster', 'recall', 'getConfig', 'saveConfig', 'checkUpdate', 'applyUpdate', 'groupCandidate'])
+const NOT_CHAIN_WRITES = new Set(['listChains', 'listDeleted', 'chainDetail', 'chainAudit', 'chainDoc', 'sessionView', 'previewCluster', 'recall', 'getConfig', 'saveConfig', 'checkUpdate', 'applyUpdate'])
 
 /** Review of 1.15.0 (H15): a panel action on a chain another DSH on this computer drives says so instead of acting. */
 const chainHere = (remote, chainId) => remote.engine.assertChainHere?.(chainId)

@@ -1,15 +1,29 @@
 /**
  * Every git the plugin runs goes through here (review of 1.15.0, M29). The plugin runs git in the host process, outside
  * any session's sandbox and with the host's credentials, while a session may write the repository's config and hooks:
- * a `core.fsmonitor` program, a hook (post-checkout, post-merge, pre-commit) or a submodule's `diff.external` named
- * there would run with them. So no hook and no fsmonitor runs; `-c` settings reach the git a submodule runs too
+ * a `core.fsmonitor` program, a hook (post-checkout, post-merge, pre-commit), a configured filter/merge/diff driver or a
+ * submodule's `diff.external` named there would run with them. So no hook, fsmonitor, attributes file, signing, custom
+ * filter/merge/textconv driver or external diff runs; `-c` settings reach the git a submodule runs too
  * (GIT_CONFIG_PARAMETERS). Callers keep away from `--submodule=diff`, which hands the diff to the submodule's own config.
  * test/unit/v05.test.mjs scans lib/ and index.js for a git started anywhere else.
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 /** The switches in front of every git command line. */
-export const GIT_GUARD = Object.freeze(['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'])
+export const GIT_GUARD = Object.freeze([
+  '-c', 'core.hooksPath=/dev/null',
+  '-c', 'core.fsmonitor=false',
+  '-c', 'core.attributesFile=/dev/null',
+  '-c', 'commit.gpgsign=false',
+  '-c', 'tag.gpgsign=false',
+  '-c', 'credential.helper=',
+])
+
+/** Git commands whose output can run a configured external diff or textconv driver. */
+const DIFF_COMMANDS = new Set(['diff', 'diff-tree', 'diff-index', 'diff-files', 'show', 'log', 'whatchanged', 'format-patch'])
 
 /**
  * How many git processes were started, by kind: what test/unit/v02.test.mjs counts (a git run synchronously holds the
@@ -33,30 +47,208 @@ export const withoutRepository = env => Object.fromEntries(Object.entries(env).f
 /** The options every git starts with; a caller that names an index itself passes its own `env`. */
 const started = options => ({ windowsHide: true, env: withoutRepository(process.env), ...options })
 
+/** A git config line without its comment (a `#` or `;` outside quotes starts one). */
+function withoutComment(line) {
+  let quoted = false
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index]
+    if (char === '\\') {
+      index += 1
+      continue
+    }
+    if (char === '"') {
+      quoted = !quoted
+      continue
+    }
+    if (!quoted && (char === '#' || char === ';')) return line.slice(0, index)
+  }
+  return line
+}
+
+/** The entries of one git config text as `{ section, subsection, key, value }` (lower-case names, unescaped values). */
+function parseGitConfig(text) {
+  const entries = []
+  let section = ''
+  let subsection
+  let carry = ''
+  const takeLine = (raw) => {
+    const trimmed = withoutComment(raw).trim()
+    if (trimmed === '') return
+    if (trimmed.startsWith('[')) {
+      const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(trimmed)
+      if (header === null) return
+      const name = header[1].toLowerCase()
+      const dot = name.indexOf('.')
+      if (header[2] !== undefined) {
+        section = name
+        subsection = header[2].replace(/\\(.)/g, '$1')
+      } else if (dot > 0) {
+        section = name.slice(0, dot)
+        subsection = name.slice(dot + 1)
+      } else {
+        section = name
+        subsection = undefined
+      }
+      const rest = trimmed.slice(header[0].length).trim()
+      if (rest !== '') {
+        const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(rest)
+        if (pair !== null) entries.push({ section, subsection, key: pair[1].toLowerCase(), value: unquoteConfig(pair[2] ?? 'true') })
+      }
+      return
+    }
+    const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(trimmed)
+    if (pair !== null) entries.push({ section, subsection, key: pair[1].toLowerCase(), value: unquoteConfig(pair[2] ?? 'true') })
+  }
+  for (const line of text.split(/\r?\n/)) {
+    if (line.endsWith('\\')) {
+      carry += line.slice(0, -1)
+      continue
+    }
+    takeLine(carry + line)
+    carry = ''
+  }
+  if (carry !== '') takeLine(carry)
+  return entries
+}
+
+function unquoteConfig(value) {
+  let text = value.trim()
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1).replace(/\\(.)/g, '$1')
+  return text
+}
+
+/** Read one local config file and the files it includes (conditions of includeIf are ignored: scanning more is safe). */
+function collectConfig(file, entries, seen, depth) {
+  if (depth > 8) return
+  const real = resolve(file)
+  if (seen.has(real)) return
+  seen.add(real)
+  let text
+  try {
+    text = readFileSync(real, 'utf8')
+  } catch {
+    return
+  }
+  for (const entry of parseGitConfig(text)) {
+    entries.push(entry)
+    if ((entry.section === 'include' || entry.section === 'includeif') && entry.key === 'path' && entry.value !== '') {
+      let target = entry.value
+      if (target.startsWith('~/') || target.startsWith('~\\')) target = join(homedir(), target.slice(2))
+      if (!isAbsolute(target)) target = resolve(dirname(real), target)
+      collectConfig(target, entries, seen, depth + 1)
+    }
+  }
+}
+
+/** The local config files git reads for a directory: the repository's common config, a worktree's own, and config.worktree. */
+function localConfigFiles(cwd) {
+  let dir = resolve(cwd ?? process.cwd())
+  for (;;) {
+    const dotgit = join(dir, '.git')
+    let gitDir
+    try {
+      const info = statSync(dotgit)
+      if (info.isDirectory()) {
+        gitDir = dotgit
+      } else if (info.isFile()) {
+        const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(dotgit, 'utf8'))
+        if (pointer !== null) gitDir = resolve(dir, pointer[1])
+      }
+    } catch { /* not here */ }
+    if (gitDir === undefined) {
+      // A bare repository is its own git directory.
+      try {
+        if (existsSync(join(dir, 'HEAD')) && existsSync(join(dir, 'objects')) && statSync(join(dir, 'config')).isFile()) gitDir = dir
+      } catch { /* not here */ }
+    }
+    if (gitDir !== undefined) {
+      let common = gitDir
+      try {
+        const pointer = readFileSync(join(gitDir, 'commondir'), 'utf8').trim()
+        if (pointer !== '') common = resolve(gitDir, pointer)
+      } catch { /* not a linked worktree */ }
+      const files = [join(common, 'config')]
+      if (resolve(gitDir) !== resolve(common)) files.push(join(gitDir, 'config'))
+      files.push(join(gitDir, 'config.worktree'))
+      return files
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return []
+    dir = parent
+  }
+}
+
+/** Driver names a repository's own config lets git run; each is overridden with an empty command below. */
+function localHazards(cwd) {
+  const entries = []
+  const seen = new Set()
+  for (const file of localConfigFiles(cwd)) collectConfig(file, entries, seen, 0)
+  const filters = new Set()
+  const merges = new Set()
+  const textconvs = new Set()
+  for (const { section, subsection, key, value } of entries) {
+    if (subsection === undefined || value === '') continue
+    if (section === 'filter' && ['clean', 'smudge', 'process'].includes(key)) filters.add(subsection)
+    else if (section === 'merge' && key === 'driver') merges.add(subsection)
+    else if (section === 'diff' && key === 'textconv') textconvs.add(subsection)
+  }
+  return { filters: [...filters], merges: [...merges], textconvs: [...textconvs] }
+}
+
 /**
  * The command line after `git`. `keepHooksPath` leaves the repository's core.hooksPath readable for the two questions
  * that ask where its hooks are (`config --get core.hooksPath`, `rev-parse --git-path hooks/...`): neither runs one.
  */
-function guarded(args, keepHooksPath) {
-  return keepHooksPath ? ['-c', 'core.fsmonitor=false', ...args] : [...GIT_GUARD, ...args]
+function guarded(args, keepHooksPath, options) {
+  if (keepHooksPath) return ['-c', 'core.fsmonitor=false', ...args]
+  const hazards = localHazards(options?.cwd)
+  const overrides = []
+  for (const name of hazards.filters) {
+    overrides.push('-c', `filter.${name}.clean=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`)
+  }
+  for (const name of hazards.merges) overrides.push('-c', `merge.${name}.driver=`)
+  for (const name of hazards.textconvs) overrides.push('-c', `diff.${name}.textconv=`)
+  // Diff-like commands get the switches that stop an external diff / textconv from the repository's config.
+  let index = 0
+  while (index < args.length) {
+    const token = args[index]
+    if (token === '-c' || token === '--config-env') {
+      index += 2
+      continue
+    }
+    if (token.startsWith('-')) {
+      index += 1
+      continue
+    }
+    break
+  }
+  const command = args[index]
+  let commandArgs = args
+  if (DIFF_COMMANDS.has(command) && (!args.includes('--no-ext-diff') || !args.includes('--no-textconv'))) {
+    const flags = []
+    if (!args.includes('--no-ext-diff')) flags.push('--no-ext-diff')
+    if (!args.includes('--no-textconv')) flags.push('--no-textconv')
+    commandArgs = [...args.slice(0, index + 1), ...flags, ...args.slice(index + 1)]
+  }
+  return [...GIT_GUARD, ...overrides, ...commandArgs]
 }
 
 /** execFileSync('git', ...), guarded. */
 export function gitSync(args, options = {}, { keepHooksPath = false } = {}) {
   gitCounts.sync += 1
-  return execFileSync('git', guarded(args, keepHooksPath), started(options))
+  return execFileSync('git', guarded(args, keepHooksPath, options), started(options))
 }
 
 /** spawnSync('git', ...), guarded: a non-zero exit is data (`status`), not an exception. */
 export function gitSpawnSync(args, options = {}) {
   gitCounts.sync += 1
-  return spawnSync('git', guarded(args, false), started(options))
+  return spawnSync('git', guarded(args, false, options), started(options))
 }
 
 /** execFile('git', ...), guarded; returns the child process. */
 export function gitFile(args, options, callback, { keepHooksPath = false } = {}) {
   gitCounts.async += 1
-  return execFile('git', guarded(args, keepHooksPath), started(options), callback)
+  return execFile('git', guarded(args, keepHooksPath, options), started(options), callback)
 }
 
 /**
