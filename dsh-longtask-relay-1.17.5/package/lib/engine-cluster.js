@@ -1677,7 +1677,9 @@ export const clusterMethods = {
           break
         }
       } catch (error) {
-        failures.push(`Group ${result.id} was not merged: ${error instanceof Error ? error.message : String(error)}`)
+        // F-05: any failure stops the line, not only a conflict: a later group merged meanwhile would go in before this one.
+        failures.push(`Group ${result.id} was not merged: ${error instanceof Error ? error.message : String(error)}; no further group was merged.`)
+        break
       }
     }
     // #127: one check for them all, waited for here: a feature it reopens holds this finish back.
@@ -1693,10 +1695,14 @@ export const clusterMethods = {
    * @returns {Array<object>} their entries in launchPlan.results.
    */
   unmergedGroupsOf(chain, feature) {
-    // A group's own feature, one its worker gave back too, is worked in its worktree: the merge waits for it, not it for the merge.
-    if ((chain.launchPlan?.groups ?? []).some(group => group.features?.includes(feature.id))) return []
     const needs = new Set(feature.dependsOn ?? [])
+    if (needs.size === 0) return []
+    // F-05: a group's own feature, one its worker gave back too, is worked in its worktree: the merge waits for it, not it
+    // for the merge. Its own group is skipped, yet a dependency on another unmerged group still waits (an appended
+    // splitFrom feature joined to this group may depend on a feature of another group).
+    const own = new Set((chain.launchPlan?.groups ?? []).filter(group => group.features?.includes(feature.id)).map(group => group.id))
     return (chain.launchPlan?.results ?? []).filter(result => result.launched === true && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged'
+      && !own.has(result.id)
       && (chain.launchPlan.groups?.find(group => group.id === result.id)?.features ?? []).some(id => needs.has(id)))
   },
 
@@ -1766,7 +1772,7 @@ export const clusterMethods = {
           const reason = error instanceof Error ? error.message : String(error)
           // Another operation holds the chain: nothing for the head to clear, tried again soon. H04 3: by this call itself,
           // not by the head's next idle evaluation, which a head kept busy by its goal never finishes.
-          if (this.busyChains.has(chainId)) setTimeout(() => { void this.mergeForDependents(chainId) }, 30_000).unref?.()
+          if (this.busyChains.has(chainId)) this.scheduleDependentMergeRetry(chainId)
           else stuck = `${id}: ${reason}`
           break
         }
@@ -1794,6 +1800,24 @@ export const clusterMethods = {
       this.dependentMerges.delete(chainId)
       if (this.dependentMergesAgain.delete(chainId)) void this.mergeForDependents(chainId)
     }
+  },
+
+  /**
+   * F-05: a busy chain is retried for mergeForDependents after 30 s. Kept in the engine's group timer table so
+   * dispose clears it with the others, and the callback looks at `unloaded` so a timer that fired meanwhile does nothing.
+   * @param {string} chainId - chain identity.
+   * @returns {void}
+   */
+  scheduleDependentMergeRetry(chainId) {
+    const key = `mergeForDependents\n${chainId}`
+    if (this.unloaded || this.groupSlotTimers.has(key)) return
+    const handle = setTimeout(() => {
+      this.groupSlotTimers.delete(key)
+      if (this.unloaded) return
+      void this.mergeForDependents(chainId)
+    }, 30_000)
+    handle.unref?.()
+    this.groupSlotTimers.set(key, handle)
   },
 
   /**

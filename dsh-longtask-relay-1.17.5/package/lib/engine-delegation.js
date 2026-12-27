@@ -170,10 +170,11 @@ export const delegationMethods = {
       .filter(need => !item.features.includes(need) && byId.get(need)?.passes !== true && !never(id, need))))]
     const missing = needs(entry)
     if (missing.length > 0) return { kind: 'dependencies', ids: missing }
-    if (this.config.autoMergeOnFinish !== false) {
-      const unmerged = [...new Set(entry.features.flatMap(id => (byId.has(id) ? this.unmergedGroupsOf(chain, byId.get(id)) : [])).map(result => result.id))]
-      if (unmerged.length > 0) return { kind: 'merge', ids: unmerged }
-    }
+    // F-05: an unmerged worktree group always holds a delegation back: a feature's code is on its branch, not in the
+    // workspace. autoMergeOnFinish=false only stops the plugin from merging on its own (mergeForDependents); the
+    // delegation then waits for a human to merge the group in the panel.
+    const unmerged = [...new Set(entry.features.flatMap(id => (byId.has(id) ? this.unmergedGroupsOf(chain, byId.get(id)) : [])).map(result => result.id))]
+    if (unmerged.length > 0) return { kind: 'merge', ids: unmerged }
     const groups = this.launchedGroupsOf(chain, entry.features)
     for (const item of groups) {
       const worker = this.groupWorker(chain, document, item)

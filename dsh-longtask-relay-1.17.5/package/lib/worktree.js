@@ -87,7 +87,8 @@ export function groupBranch(chainId, groupId) {
  * @param {string} [ignore] - absolute directory whose files do not count (the truth directory).
  * @param {(path: string) => boolean} [counts] - GitHub #88: only the files it accepts count; it is given each path
  *   relative to `cwd`, with `/`, as features name their files.
- *   With it, a file not added yet counts too (GitHub #124 2.3), but for what a verify run leaves (a screenshot, a report).
+ *   A file not added yet counts too (GitHub #124 2.3), with or without it, but for what a verify run leaves (a
+ *   screenshot, a report) and what git ignores.
  * @returns {Promise<Array<string>>} the changed files.
  */
 export async function trackedChanges(cwd, ignore, counts, root) {
@@ -95,7 +96,9 @@ export async function trackedChanges(cwd, ignore, counts, root) {
   if (place === null) throw new Error(`the workspace ${cwd} is not a git repository, so a worktree group cannot be isolated`)
   const { root: top, prefix } = place
   root = root ?? top
-  const status = await git(root, ['status', '--porcelain=v1', '-z', `--untracked-files=${counts === undefined ? 'no' : 'all'}`])
+  // F-05: list untracked files even when the group's scope is unknown: a new source file not added yet would be
+  // missing from a worktree cut from HEAD. Git leaves ignored files out; run outputs are filtered below.
+  const status = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all'])
   if (status.code !== 0) throw new Error(`git status failed: ${reason(status)}`)
   const skip = typeof ignore === 'string' ? posix.join(prefix, relative(resolve(cwd), resolve(ignore)).split('\\').join('/')) : ''
   const inside = skip.length > 0 && !skip.startsWith('..') ? `${skip}/` : undefined
@@ -109,7 +112,8 @@ export async function trackedChanges(cwd, ignore, counts, root) {
     const path = entry.slice(3)
     if (inside !== undefined && path.startsWith(inside)) continue
     if (counts !== undefined && !counts(posix.relative(prefix, path))) continue
-    if (entry.startsWith('??') && isRunOutput(path)) continue
+    // #116 6.2: a local .worktreeinclude is worktree setup the main workspace keeps, read from here by copyIncluded.
+    if (entry.startsWith('??') && (isRunOutput(path) || path === '.worktreeinclude')) continue
     changed.push(path)
   }
   return changed
