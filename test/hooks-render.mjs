@@ -1298,6 +1298,8 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(saves.length, 3)
   assert.equal(saves[2].args.config.notifyWebhook, '', 'clearing a credential sends an empty string')
   assert.equal(saves[2].args.config.notifyCommand, '(set)', 'other credentials stay set')
+  // #2: a credential not stored reads 「未设置」, and its button offers to set one; it read 「已设置」, the text of a stored one.
+  assert.match(collectText(formTree).join('|'), /rpSecretNotSet\|button\|[^|]*\|rpSecretSetAction/, 'the button beside a credential not stored offers to set it')
 
   // A list (verifyPassEnv) is edited as text and saved as names.
   const moreOf = key => nodesOf(formTree).filter(node => node.type === 'section').find(node => collectText(node).join('|').includes(key))
@@ -1329,6 +1331,7 @@ const openRecordsTab = async (app, panel) => {
   const cardText = collectText(cardTree).join('|')
   assert.ok(cardText.includes('cfg_group_gates_title') && cardText.includes('cfg_requireCommandApproval_label'), 'the host plugin page card uses the same translated settings')
   assert.ok(cardText.includes('rpSecretSet'), 'the host card also shows stored credentials as set')
+  assert.match(cardText, /rpSecretNotSet\|button\|[^|]*\|rpSecretSetAction/, 'the button beside a credential not stored offers to set it on the host card too')
   assert.ok(nodesOf(cardTree).some(node => node.type === 'input' && node.props.id === 'relay-field-wrapupRatio'), 'the host card keeps its own field ids')
   findButtons(cardTree, 'rpSecretChange')[0].props.onClick()
   cardTree = await app.react.settle(card.component, { view: 'page' })
