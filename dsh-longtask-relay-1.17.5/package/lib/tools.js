@@ -1163,7 +1163,7 @@ export function registerTools(ctx, engine) {
       required: ['verdicts', 'summary'],
     },
     output: { schema: ANY_OBJECT, render: renderJson },
-    execute(args, exec) {
+    async execute(args, exec) {
       const refused = call(exec.agent, true)
       if (refused !== undefined) return refused
       if (exec.agent === undefined) return { ok: false, code: 'no_agent', message: 'relay_review needs a calling agent.' }
@@ -1199,7 +1199,10 @@ export function registerTools(ctx, engine) {
         if (args.requirementsCheck !== undefined && typeof args.requirementsCheck !== 'string') {
           return { ok: false, code: 'invalid_arguments', message: 'requirementsCheck must be a string.' }
         }
-        return { ok: true, ...engine.submitReview({ agent: exec.agent, verdicts: args.verdicts, uncovered: args.uncovered, exclusions: args.exclusions, summary: args.summary, requirementsCheck: args.requirementsCheck, originGaps: args.originGaps, problems: args.problems }) }
+        // F04: a feature review's verdict path returns a Promise (async scoped fingerprints); a final or mapping review
+        // stays a plain object, so both are awaited here and a rejection is refused the same way as a thrown error.
+        const outcome = engine.submitReview({ agent: exec.agent, verdicts: args.verdicts, uncovered: args.uncovered, exclusions: args.exclusions, summary: args.summary, requirementsCheck: args.requirementsCheck, originGaps: args.originGaps, problems: args.problems })
+        return { ok: true, ...(typeof outcome?.then === 'function' ? await outcome : outcome) }
       } catch (error) {
         return refusal(error)
       }

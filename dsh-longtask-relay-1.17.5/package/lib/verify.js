@@ -11,7 +11,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { gitAsync, gitFile, gitSync, repositoryNames, withoutRepository } from './git.js'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { readFile, readdir, rm, stat } from 'node:fs/promises'
+import { lstat, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path'
 import { TextDecoder } from 'node:util'
@@ -1119,7 +1119,7 @@ export async function scopedFingerprintAsync(cwd, prefixes) {
     for (const file of untracked.toString('utf8').split('\0').filter(Boolean).sort()) {
       hash.update(`\0${file}\0`).update(await readFile(join(cwd, file)))
     }
-    if (hasSubmodules(cwd)) hash.update(submoduleContent(cwd, (await git(['ls-files', '-s', '-z'])).toString('utf8'), prefixes))
+    if (hasSubmodules(cwd)) hash.update(await submoduleContentAsync(cwd, (await git(['ls-files', '-s', '-z'])).toString('utf8'), prefixes))
     return hash.digest('hex')
   } catch {
     return null
@@ -1284,6 +1284,23 @@ function submoduleContent(cwd, listing, prefixes) {
       continue
     }
     const files = contentMap(path)
+    if (files === null) throw new Error(`what ${path} holds cannot be told`)
+    held.push(...[...files].filter(([file]) => touchesPrefixes(`${name}/${file}`, prefixes)).map(([file, id]) => `\0${name}/${file}\0${id}`).sort())
+  }
+  return held.join('')
+}
+
+/** @private F04: submoduleContent without holding the event loop; the same bytes to hash. */
+async function submoduleContentAsync(cwd, listing, prefixes) {
+  const held = []
+  for (const name of listing.split('\0').filter(line => line.startsWith('160000 ')).map(line => line.slice(line.indexOf('\t') + 1))) {
+    const path = join(cwd, name)
+    if ((prefixes !== undefined && !touchesPrefixes(name, prefixes)) || !existsSync(join(path, '.git'))) continue
+    if (prefixes === undefined || underPrefixes(name, prefixes)) {
+      held.push(...(await uncommittedInAsync(path)).map(([file, id]) => `\0${name}/${file}\0${id}`))
+      continue
+    }
+    const files = await contentMapAsync(path)
     if (files === null) throw new Error(`what ${path} holds cannot be told`)
     held.push(...[...files].filter(([file]) => touchesPrefixes(`${name}/${file}`, prefixes)).map(([file, id]) => `\0${name}/${file}\0${id}`).sort())
   }
@@ -1461,7 +1478,10 @@ export function undoRewrites(map, rewrote) {
  * @param {string} [exclude] - the truth directory to leave out.
  * @returns {string|null} fingerprint, or null when it cannot be computed.
  */
-const FINGERPRINT_SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.turbo', '.vite', '.cache', '__pycache__', '.pytest_cache', '.parcel-cache', '.nuxt', '.svelte-kit'])
+// F04: dependency and tool cache trees are never source an ignored-input fingerprint needs, and are often huge
+// (.venv, target, vendor, .gradle): left out in both the sync and the async walker. Build output trees (dist, build)
+// are NOT skipped: generated code there can be an input, so they are walked asynchronously instead.
+const FINGERPRINT_SKIP_DIRS = new Set(['.git', 'node_modules', '.next', '.turbo', '.vite', '.cache', '__pycache__', '.pytest_cache', '.parcel-cache', '.nuxt', '.svelte-kit', '.venv', 'venv', '.tox', '.mypy_cache', '.ruff_cache', '.eggs', 'target', 'vendor', '.gradle', '.yarn', '.pnpm-store', 'bower_components'])
 
 /** @private The git listing of the ignored files and folders completeContentFingerprint starts from. */
 const IGNORED_LISTING = ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', 'ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--', '.']
@@ -1515,6 +1535,82 @@ function ignoredFingerprintFiles(top, excluded, listed) {
       files.add(name)
     }
   }
+  return [...files].sort()
+}
+
+/** @private F04: bounds how many fs/promises operations the async ignored-tree walk has in flight at once. */
+function asyncLimit(width) {
+  let active = 0
+  const waiting = []
+  return async (task) => {
+    if (active < width) active += 1
+    else await new Promise(resolve => waiting.push(resolve))
+    try {
+      return await task()
+    } finally {
+      // Hand the slot straight to the next waiter so the count never exceeds `width`.
+      const next = waiting.shift()
+      if (next !== undefined) next()
+      else active -= 1
+    }
+  }
+}
+
+/**
+ * @private F04: ignoredFingerprintFiles without holding the event loop: fs/promises only (no readdirSync/lstatSync),
+ * a bounded number of operations at once, the same files as the sync one.
+ */
+async function ignoredFingerprintFilesAsync(top, excluded, listed) {
+  const skipped = (name) => {
+    if (name === '.git' || name.startsWith('.git/')) return true
+    if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) return true
+    return name.split('/').some(part => FINGERPRINT_SKIP_DIRS.has(part))
+  }
+  const limited = asyncLimit(16)
+  const files = new Set()
+  const walk = async (dir) => {
+    let entries
+    try { entries = await limited(() => readdir(join(top, dir), { withFileTypes: true })) } catch { return false }
+    const deeper = []
+    for (const entry of entries) {
+      if (entry.isDirectory() && FINGERPRINT_SKIP_DIRS.has(entry.name)) continue
+      const name = `${dir}/${entry.name}`
+      if (entry.isDirectory()) {
+        if (excluded !== null && (name === excluded || name.startsWith(`${excluded}/`))) continue
+        deeper.push(name)
+        continue
+      }
+      if (entry.isSymbolicLink()) {
+        let target
+        try { target = await limited(() => stat(join(top, name))) } catch { continue }
+        if (!target.isFile()) continue
+      } else if (!entry.isFile()) continue
+      files.add(name)
+    }
+    if (deeper.length === 0) return true
+    const done = await Promise.all(deeper.map(sub => walk(sub)))
+    return done.every(Boolean)
+  }
+  const names = []
+  for (const raw of listed.toString('utf8').split('\0').filter(Boolean)) {
+    const name = raw.split('\\').join('/').replace(/\/+$/, '')
+    if (name === '' || skipped(name)) continue
+    names.push(name)
+  }
+  const done = await Promise.all(names.map(async (name) => {
+    let kind
+    try { kind = await limited(() => lstat(join(top, name))) } catch { return true }
+    if (kind.isSymbolicLink()) {
+      let target
+      try { target = await limited(() => stat(join(top, name))) } catch { return true }
+      if (target.isFile()) files.add(name)
+      return true
+    }
+    if (kind.isDirectory()) return walk(name)
+    if (kind.isFile()) files.add(name)
+    return true
+  }))
+  if (done.some(ok => ok === false)) return null
   return [...files].sort()
 }
 
@@ -1597,13 +1693,29 @@ export async function completeContentMapAsync(cwd, exclude) {
   try {
     const { top, below } = await placeOfAsync(cwd)
     const listed = (await gitAsync(IGNORED_LISTING, { cwd: top, encoding: 'buffer', ...IGNORED_OPTIONS })).stdout
-    const ignored = ignoredFingerprintFiles(top, excludedBelow(below, exclude), listed)
+    const ignored = await ignoredFingerprintFilesAsync(top, excludedBelow(below, exclude), listed)
     if (ignored === null) return null
     const map = new Map()
     for (const [name, id] of base) if (!isRunOutput(name)) map.set(name, id)
-    for (const name of ignored) {
-      if (isRunOutput(name)) continue
-      try { map.set(name, ignoredMark(await stat(join(top, name), { bigint: true }))) } catch { return null }
+    const wanted = ignored.filter(name => !isRunOutput(name))
+    // F04: the metadata stats run a few at a time off the event loop, and the map keeps the sorted order of the sync one.
+    const marks = new Map()
+    let next = 0
+    const lane = async () => {
+      while (next < wanted.length) {
+        const name = wanted[next++]
+        try {
+          marks.set(name, ignoredMark(await stat(join(top, name), { bigint: true })))
+        } catch {
+          marks.set(name, null)
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(16, wanted.length) }, lane))
+    for (const name of wanted) {
+      const mark = marks.get(name)
+      if (typeof mark !== 'string') return null
+      map.set(name, mark)
     }
     return map
   } catch {
@@ -1649,6 +1761,38 @@ export function codeFingerprint(cwd, exclude) {
     const untracked = git(['ls-files', '--others', '--exclude-standard', '-z', ...spec]).toString('utf8').split('\0').filter(Boolean).sort()
     for (const file of untracked.filter(name => !name.endsWith('/'))) hash.update(`\0${file}\0`).update(createHash('sha256').update(readFileSync(join(top, file))).digest('hex'))
     if (hasSubmodules(top)) hash.update(submoduleContent(top, git(['ls-files', '-s', '-z']).toString('utf8')))
+    return hash.digest('hex')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * F04: codeFingerprint without holding the event loop (git through gitAsync, untracked files through fs/promises); the
+ * same value as the sync one.
+ * @param {string} cwd - workspace.
+ * @param {string} [exclude] - a directory to leave out (the truth directory).
+ * @returns {Promise<string|null>} the fingerprint, or null when it cannot be told.
+ */
+export async function codeFingerprintAsync(cwd, exclude) {
+  try {
+    const run = async (args, at) => (await gitAsync(['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd: at, encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 })).stdout
+    const { top, below } = await placeOfAsync(cwd)
+    const git = args => run(args, top)
+    const rel = exclude === undefined ? '' : below(exclude)
+    const excluded = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? `${rel}/` : null
+    const spec = excluded === null ? ['--', '.'] : ['--', '.', `:(exclude)${rel}`]
+    const [treeRaw, diffRaw, untrackedRaw] = await Promise.all([
+      git(['ls-tree', '-r', '--full-tree', 'HEAD']),
+      git(['diff', 'HEAD', ...DIFF_CONTENT, ...spec]),
+      git(['ls-files', '--others', '--exclude-standard', '-z', ...spec]),
+    ])
+    const tree = treeRaw.toString('utf8').split('\n').filter(line => line !== '' && (excluded === null || !line.split('\t')[1]?.startsWith(excluded)))
+    const hash = createHash('sha256').update(tree.join('\n')).update('\0').update(diffRaw)
+    // Files not added yet are code too (a new module the tracked code imports): by content.
+    const untracked = untrackedRaw.toString('utf8').split('\0').filter(Boolean).sort()
+    for (const file of untracked.filter(name => !name.endsWith('/'))) hash.update(`\0${file}\0`).update(createHash('sha256').update(await readFile(join(top, file))).digest('hex'))
+    if (hasSubmodules(top)) hash.update(await submoduleContentAsync(top, (await git(['ls-files', '-s', '-z'])).toString('utf8')))
     return hash.digest('hex')
   } catch {
     return null
@@ -2015,19 +2159,41 @@ export async function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {
       }, timeoutMs + 10_000)
       backstop.unref?.()
       void (async () => {
-        const execution = await sandbox.shell.execute(sandbox.shell.resolve({ command: withoutRepositoryNames(command, sandbox.shell.program?.dialect), workdir: cwd, timeoutMs, onExpiry: 'none', stdoutMaxBytes: OUTPUT_LOG * 4, env, sandboxPolicy: { ...sandbox.policy, additionalWritableRoots: roots } }))
+        let execution
+        try {
+          execution = await sandbox.shell.execute(sandbox.shell.resolve({ command: withoutRepositoryNames(command, sandbox.shell.program?.dialect), workdir: cwd, timeoutMs, onExpiry: 'none', stdoutMaxBytes: OUTPUT_LOG * 4, env, sandboxPolicy: { ...sandbox.policy, additionalWritableRoots: roots } }))
+        } catch (error) {
+          finish(null, `\n[relay] could not start: ${error instanceof Error ? error.message : String(error)}`)
+          return
+        }
         child = execution
-        running.set(execution, startedAt)
-        signal?.addEventListener('abort', onAbort, { once: true })
-        if (signal?.aborted === true) onAbort()
-        timer = setTimeout(() => {
-          timedOut = true
-          execution.kill()
-        }, timeoutMs)
-        const result = await execution.result()
-        for (const part of [result.stdout?.text, result.stderr?.text]) if (typeof part === 'string' && part.length > 0) keep(Buffer.from(part, 'utf8'))
-        finish(timedOut ? null : result.exitCode, timedOut ? `\n[relay] killed after ${Math.round(timeoutMs / 1000)}s` : '')
-      })().catch(error => finish(null, `\n[relay] could not start: ${error instanceof Error ? error.message : String(error)}`))
+        // F03: the backstop (or the host stopping) finished this run while shell.execute was still starting it: stop the
+        // execution at once; it never enters the running map and starts no timer.
+        if (settled) {
+          try { execution.kill?.() } catch { /* gone */ }
+          return
+        }
+        if (signal?.aborted === true) {
+          // F03: stopped while it was still being started: terminate it now that it exists, and keep it out of the
+          // running map (nothing is left behind for stopVerifyRuns to find); no time limit timer is started for it.
+          userStopped = true
+          try { execution.kill?.() } catch { /* gone */ }
+        } else {
+          running.set(execution, startedAt)
+          signal?.addEventListener('abort', onAbort, { once: true })
+          timer = setTimeout(() => {
+            timedOut = true
+            execution.kill()
+          }, timeoutMs)
+        }
+        try {
+          const result = await execution.result()
+          for (const part of [result.stdout?.text, result.stderr?.text]) if (typeof part === 'string' && part.length > 0) keep(Buffer.from(part, 'utf8'))
+          finish(timedOut ? null : result.exitCode, timedOut ? `\n[relay] killed after ${Math.round(timeoutMs / 1000)}s` : '')
+        } catch (error) {
+          finish(null, `\n[relay] could not start: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      })()
       return
     }
     let argv = null

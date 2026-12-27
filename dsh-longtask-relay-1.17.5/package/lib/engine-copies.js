@@ -128,7 +128,9 @@ export const copyMethods = {
           continue
         }
         progress({ done: runs.size, total, command, directories })
-        const run = (await this.runCommands(chain, [command], cwd, undefined, itsReuse, { fresh: true, once: !own, approvedIn: chain.cwd })).get(command)
+        // F04: a copy's results are not put into the verify result cache: its temporary path never matches the workspace
+        // again once the copy is removed, so such entries only took main cache slots from real passes.
+        const run = (await this.runCommands(chain, [command], cwd, undefined, itsReuse, { fresh: true, once: !own, approvedIn: chain.cwd, ...(own ? {} : { noCache: true }) })).get(command)
         if (this.unloaded) break
         count += 1
         if (!own) {

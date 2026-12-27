@@ -19,7 +19,7 @@ import { SealStore, TruthGuard, canonicalJson } from './seals.js'
 import { RelayLocks } from './locks.js'
 import { noSpace } from './cluster-storage.js'
 import { AloneCommands, MachineGate, runOnMachine, sessionLimit } from './machine.js'
-import { contentMark, touchesPrefixes, uncommittedFiles, uncommittedFilesAsync, fragileHints, scriptsDigest, notApproved, preconditionFailed, preconditionReasons, ciGaps, completeContentMapAsync, contentMap, contentMapAsync, filesChangedSince, filesChangedSinceAsync, fingerprintOf, ignoredFingerprintOf, gitHead, projectOf, gitHeadAsync, isDeliveredCode, isDeliveredDocument, isDocument, isRunOutput, mapChanges, workspacePaths, undoRewrites, contentFingerprint, lineBreakOf, resolveVerify, ROOT_COMMANDS, ROOT_SLOTS, runVerifyCommand, SLOT_OF, stopVerifyRuns, textOnlyVerify, verifyScripts, defaultPwsh } from './verify.js'
+import { contentMark, touchesPrefixes, uncommittedFiles, uncommittedFilesAsync, fragileHints, scriptsDigest, notApproved, preconditionFailed, preconditionReasons, ciGaps, completeContentMapAsync, contentMap, contentMapAsync, filesChangedSinceAsync, fingerprintOf, ignoredFingerprintOf, gitHead, projectOf, gitHeadAsync, isDeliveredCode, isDeliveredDocument, isDocument, isRunOutput, mapChanges, workspacePaths, undoRewrites, contentFingerprint, lineBreakOf, resolveVerify, ROOT_COMMANDS, ROOT_SLOTS, runVerifyCommand, SLOT_OF, stopVerifyRuns, textOnlyVerify, verifyScripts, defaultPwsh } from './verify.js'
 // codex-relay: worktree groups (spec §7.4); upstream never implemented them.
 import { cleanupGroupWorktree, commitPaths, removeFolder, worktreeIsDirty } from './worktree.js'
 import {
@@ -5013,28 +5013,29 @@ export class RelayEngine {
    * @param {string[]} wanted - the commands of this final run.
    * @returns {Map<string, object>} the passes carried over, each with `reusedFrom` (the commit it passed on).
    */
-  carriedPasses({ chain, store, document }, earlier, wanted, ignored = new Set(), current = {}) {
+  async carriedPasses({ chain, store, document }, earlier, wanted, ignored = new Set(), current = {}) {
     const carried = new Map()
     const full = String(document.verifyFull ?? '').trim()
     // Review of #112: passes run on uncommitted changes since undone would be judged against the wrong code.
     if (earlier == null || earlier.clean !== true || full.length === 0) return carried
     // F01: a changed execution environment or a changed ignored input is not carried over: an earlier pass belongs to
-    // the environment and the ignored files it ran on (filesChangedSince below sees tracked and untracked files only).
+    // the environment and the ignored files it ran on (filesChangedSince sees tracked and untracked files only).
     if (current.environment !== undefined && earlier.environment !== current.environment) return carried
     if (current.ignoredPrint !== undefined && earlier.ignoredPrint !== current.ignoredPrint) return carried
     const features = document.features ?? []
     // Review of 1.15.0 (P8, H03): only while nothing in the workspace changed since the commit they passed on, run outputs
     // a final run rewrote aside. 1.15.0 judged by the features' `files`: a change F2 made in its own files, which F1's
     // command reads, carried F1's pass over and F1 never ran again.
+    // F04: the git check of each commit runs without holding the event loop (filesChangedSinceAsync), once per commit.
     const unchangedAt = new Map()
-    const unchangedSince = head => (filesChangedSince(chain.cwd, head, store.truthDir)?.filter(file => !ignored.has(file)) ?? null)?.length === 0
+    const unchangedSince = async head => (await filesChangedSinceAsync(chain.cwd, head, store.truthDir))?.filter(file => !ignored.has(file))?.length === 0
     for (const command of wanted) {
       const run = earlier.runs.get(command)
       if (command === full || run === undefined || run.exitCode !== 0 || run.timedOut === true || typeof run.head !== 'string') continue
       const owners = features.filter(feature => resolveVerify(feature, document) === command)
       if (owners.length === 0) continue
       if (owners.some(feature => typeof feature.verification?.at === 'string' && typeof run.at === 'string' && feature.verification.at > run.at)) continue
-      if (!unchangedAt.has(run.head)) unchangedAt.set(run.head, unchangedSince(run.head))
+      if (!unchangedAt.has(run.head)) unchangedAt.set(run.head, await unchangedSince(run.head))
       if (unchangedAt.get(run.head) !== true) continue
       carried.set(command, { ...run, reusedFrom: run.head })
     }
@@ -5071,12 +5072,26 @@ export class RelayEngine {
     return free >= least ? null : `the disk of ${cwd} has ${free.toFixed(1)} GiB free, less than the ${least} GiB a final run needs (finishMinFreeGiB): commands that fill it halfway fail and read as regressions. Free space, then call relay_finish again; if only a human can, raise an external blocker saying so. A human may lower 「收尾前最少空闲空间」 on the relay panel's settings page.`
   }
 
-  fullFailureStands(chain, store) {
+  /** @private F04: the remembered verifyFull failure while command, limit and waiver still make it stand (the content check is the caller's). */
+  fullFailureRecord(chain, store) {
     const failed = this.fullFailures.get(chain.chainId)
-    if (failed === undefined || failed.fingerprint === null || chain.verifyFullWaiver != null) return null
-    if (failed.timeoutSeconds !== this.timeoutOf(chain)) return null
-    if (String(store.readFeatures(chain.chainId)?.verifyFull ?? '').trim() !== failed.command) return null
+    if (failed === undefined || failed.fingerprint === null || chain.verifyFullWaiver != null) return undefined
+    if (failed.timeoutSeconds !== this.timeoutOf(chain)) return undefined
+    if (String(store.readFeatures(chain.chainId)?.verifyFull ?? '').trim() !== failed.command) return undefined
+    return failed
+  }
+
+  fullFailureStands(chain, store) {
+    const failed = this.fullFailureRecord(chain, store)
+    if (failed === undefined) return null
     return this.workFingerprint(chain, store) === failed.fingerprint ? failed : null
+  }
+
+  /** F04: fullFailureStands without holding the event loop (the async content map); the same verdict. */
+  async fullFailureStandsAsync(chain, store) {
+    const failed = this.fullFailureRecord(chain, store)
+    if (failed === undefined) return null
+    return (await this.workFingerprintAsync(chain, store)) === failed.fingerprint ? failed : null
   }
 
   restartSupervision(chainId, store) {
@@ -5411,12 +5426,12 @@ export class RelayEngine {
    * @param {{ agent?: object, chainId?: string, evidence: string }} input - finish input.
    * @returns {object} finish result or a refusal.
    */
-  finish({ agent, chainId, evidence, finalRun, reviewFirst = false, reviewed, afterReview = false }) {
+  finish({ agent, chainId, evidence, finalRun, reviewFirst = false, reviewed, afterReview = false, reviewContent = undefined }) {
     const { chain, store, document, progress, refusal } = this.finishGate({ agent, chainId, afterReview })
     if (refusal !== undefined) return refusal
     const actor = agent?.session?.id ?? 'host'
     // #120 3.1: the review comes before the final run; this call only moves the chain to it.
-    if (reviewFirst) return this.requestReview(chain, store, document, progress, actor, evidence)
+    if (reviewFirst) return this.requestReview(chain, store, document, progress, actor, evidence, reviewContent)
     if (this.config.pluginVerify) {
       // The gate only proves that every feature passed once; the final run proves they still do.
       if (finalRun === undefined) {
@@ -5563,7 +5578,7 @@ export class RelayEngine {
       return { ok: true, chainId: chain.chainId, status, featuresTotal: progress.total, ...restsOf(document) }
     }
     if (!this.reviewWanted(chain)) return this.settleUnreviewed(chain, store, document, progress, actor, evidence)
-    return this.requestReview(chain, store, document, progress, actor, evidence)
+    return this.requestReview(chain, store, document, progress, actor, evidence, reviewContent)
   }
 
   /**
@@ -5594,13 +5609,15 @@ export class RelayEngine {
   }
 
   /** #120 3.1: hand the delivery to the independent review; nothing runs before it. */
-  requestReview(chain, store, document, progress, actor, evidence) {
+  requestReview(chain, store, document, progress, actor, evidence, knownContent = undefined) {
     this.noteFinishRequested(chain, store, progress, actor, evidence)
     const previous = chain.review ?? null
     const round = (previous?.round ?? 0) + 1
     const failedRounds = previous?.failedRounds ?? 0
     // #120 3.1: the code the review judges; a finish again on it, once the review passed, is not reviewed again (reviewedOn).
-    const content = this.workContent(chain, store)
+    // F04: the async finish path hands in the content it computed with contentMapAsync (workContentAsync); the sync
+    // fallback stays for the few synchronous callers of this method.
+    const content = knownContent !== undefined ? knownContent : this.workContent(chain, store)
     const codeAt = fingerprintOf(content?.map ?? null)
     // Review of #120: the code alone, for the final run after the review (notes written meanwhile do not count).
     const sourceAt = this.sourcePrint(content)
@@ -5617,12 +5634,12 @@ export class RelayEngine {
   }
 
   /** #120 3.1: the outcome of a final review that passed on the code as it is now (a finish again skips the review), or null. */
-  reviewedOn(chain, store) {
+  async reviewedOn(chain, store) {
     const review = chain.review
     if (review?.outcome !== 'passed' && review?.outcome !== 'uncovered') return null
     // Review of #120: a feature added since was never before that review, even with the code the same.
     if (Array.isArray(review.features) && (store.readFeatures(chain.chainId)?.features ?? []).some(feature => !review.features.includes(feature.id))) return null
-    const now = this.workFingerprint(chain, store)
+    const now = await this.workFingerprintAsync(chain, store)
     return now !== null && review.codeAt === now ? review.outcome : null
   }
 
@@ -5642,9 +5659,19 @@ export class RelayEngine {
     return { raw, map: undoRewrites(raw, rewrote), rewrote }
   }
 
+  /** F04: workContent without holding the event loop (contentMapAsync, unless the caller already holds the raw map). */
+  async workContentAsync(chain, store, raw = undefined) {
+    return this.workContent(chain, store, raw === undefined ? await contentMapAsync(chain.cwd, store.truthDir) : raw)
+  }
+
   /** #120 3.2: the fingerprint of workContent: what a final run's passes, a review and a timed-out verifyFull hold to. */
   workFingerprint(chain, store) {
     return fingerprintOf(this.workContent(chain, store)?.map ?? null)
+  }
+
+  /** F04: workFingerprint without holding the event loop (the async content map); the same value. */
+  async workFingerprintAsync(chain, store) {
+    return fingerprintOf((await this.workContentAsync(chain, store))?.map ?? null)
   }
 
   noteFinishRequested(chain, store, progress, actor, evidence) {
@@ -5929,7 +5956,7 @@ export class RelayEngine {
     try {
       // GitHub #57: a verifyFull that timed out on this same code, command and time limit times out again: 15 minutes
       // and more spent for the same answer, three times on one chain. Refused at once, with what gets past it.
-      const stood = this.config.pluginVerify ? this.fullFailureStands(gate.chain, gate.store) : null
+      const stood = this.config.pluginVerify ? await this.fullFailureStandsAsync(gate.chain, gate.store) : null
       if (stood !== null && stood.timedOut) {
         const minutes = Math.max(1, Math.round((Date.now() - stood.at) / 60_000))
         const message = `verifyFull timed out ${minutes} min ago on this same code, with the same command and time limit (${stood.timeoutSeconds} s), and was not run again: it would time out again. Only a human gets past it, in the relay panel: raise 「验证命令超时」 on the 「设置」 page (it takes effect at once), change the verifyFull command under 「验证设置（高级）」 on the 「验收」 page, or waive it for one finish there with a reason (「豁免这一次」). To ask, offer the waiver as a blocker option that does it (options[].does.waiveVerifyFull).`
@@ -5946,14 +5973,18 @@ export class RelayEngine {
       // not cost a final run. A review that passed on this same code is not asked again.
       // Review of #120: code that changed after the review was asked for is code no review saw.
       if (afterReview && typeof gate.chain.review?.sourceAt === 'string' && reviewedOutcome(gate.chain) !== 'skipped') {
-        const now = this.sourcePrint(this.workContent(gate.chain, gate.store, await contentMapAsync(gate.chain.cwd, gate.store.truthDir)))
+        const now = this.sourcePrint(await this.workContentAsync(gate.chain, gate.store))
         if (now !== null && now !== gate.chain.review.sourceAt) {
           return { ok: false, code: 'code_changed', message: 'the code changed after the independent review was asked for, so nobody reviewed it as it is now; the final run did not start. Commit or undo the change, then finish again: it is reviewed anew. Leave the workspace alone while a finish goes on.', features: [] }
         }
       }
-      const reviewed = afterReview ? reviewedOutcome(gate.chain) : this.reviewWanted(gate.chain) ? this.reviewedOn(gate.chain, gate.store) : undefined
+      const reviewed = afterReview ? reviewedOutcome(gate.chain) : this.reviewWanted(gate.chain) ? await this.reviewedOn(gate.chain, gate.store) : undefined
       if (reviewed === null) {
-        return await committed() ?? await this.finish({ agent, chainId: gate.chain.chainId, evidence, reviewFirst: true })
+        const refusal = await committed()
+        if (refusal !== undefined) return refusal
+        // F04: the code the review opens on is read without holding the event loop (workContentAsync).
+        const reviewContent = await this.workContentAsync(gate.chain, gate.store)
+        return await this.finish({ agent, chainId: gate.chain.chainId, evidence, reviewFirst: true, reviewContent })
       }
       const { commands } = this.commandsOf(gate.chain.chainId, gate.document)
       const wanted = this.config.pluginVerify ? commands.filter(isGateCommand).map(entry => entry.command) : []
@@ -5973,7 +6004,7 @@ export class RelayEngine {
         // chain record, so a relayd restart in the middle of a final run does not start it again from nothing.
         // #120 3.2: run outputs earlier final runs rewrote (screenshots, reports) count as they were before.
         // Review of 1.15.0 (H16): the git of a final run's start and end runs without holding the host.
-        const content = this.workContent(gate.chain, gate.store, await contentMapAsync(gate.chain.cwd, gate.store.truthDir))
+        const content = await this.workContentAsync(gate.chain, gate.store)
         // F01: final passes, copies and the verify result cache share one complete content fingerprint: tracked and
         // untracked files, and ignored files by their metadata, run outputs and the truth directory left out.
         const complete = await completeContentMapAsync(gate.chain.cwd, gate.store.truthDir)
@@ -5991,7 +6022,7 @@ export class RelayEngine {
         // GitHub #124 3.4: passes on uncommitted work, committed as it was since: they count for that commit from now on. Kept
         // under the one the work began from, they were carried to the code without it once the work was undone.
         const headNow = same && clean && earlier.clean !== true ? await gitHeadAsync(gate.chain.cwd) : null
-        const carried = !same ? this.carriedPasses(gate, earlier, wanted, outputsKept, { environment, ignoredPrint })
+        const carried = !same ? await this.carriedPasses(gate, earlier, wanted, outputsKept, { environment, ignoredPrint })
           : headNow === null ? earlier.runs : new Map([...earlier.runs].map(([command, run]) => [command, { ...run, head: headNow }]))
         // Review of 1.15.0 (H03): an earlier pass is not kept for a command the workspace does not decide (remoteGate, a noCode
         // feature's probe of production), nor for one whose scripts changed since (one in .relay/, approved again).
@@ -6198,7 +6229,8 @@ export class RelayEngine {
         this.record(gate.store, gate.chain.chainId, { kind: 'verify.final-moved', actor: 'system', detail: { files: moved.slice(0, 20), total: moved.length } })
         return { ok: false, code: 'code_changed', message: `every command passed${waiver === null ? '' : ' or was waived'}, but ${moved.length} file(s) changed while they ran (${moved.slice(0, 10).join(', ')}), so the code as it is now was not verified as a whole. Check who changed them, commit or undo, then finish again. If the commands themselves write these files, finish again as it is: the same files changing once more do not hold it.`, files: moved.slice(0, 20), features: [] }
       }
-      const settled = this.finish({ agent, chainId: gate.chain.chainId, evidence, finalRun, reviewed, afterReview })
+      const reviewContent = reviewed === undefined && this.reviewWanted(gate.chain) ? await this.workContentAsync(gate.chain, gate.store) : undefined
+      const settled = this.finish({ agent, chainId: gate.chain.chainId, evidence, finalRun, reviewed, afterReview, reviewContent })
       // GitHub #112: the commands that failed once and passed when run again alone, said to the head as well.
       const flakyOf = (finalRun?.flaky ?? []).length > 0
         ? { ...settled, flaky: finalRun.flaky, flakyNote: 'These commands failed in the final run and passed when run again alone on the same code (whole: true: the first run left out the parts that had just passed in another command, the second ran all of it): counted as passed, not reopened. The human sees them at the acceptance; the first run\'s output is in outputFile. A test that fails now and then is worth fixing: it costs a rerun at every finish.' }

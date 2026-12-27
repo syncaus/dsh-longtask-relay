@@ -1223,6 +1223,9 @@ export const verifyMethods = {
     // #129: a copy of the workspace (engine-copies.js) holds its content: a command is approved there as it is here.
     const approvedIn = limits?.approvedIn ?? cwd
     const optionsFor = command => ({ cwd, timeoutMs, env: verifyEnv(chain), chain, signal, once: limits?.once === true, waitsOnly: limits?.waitsOnly === true, keepFirst: first => this.firstTryOf(chain, first), mayRun: () => this.unapprovedNow(chain, command, approvedIn) })
+    // F03: a command the user's stop reached before it ran (or instead of a cached or shared-parts pass) is stopped: no
+    // verdict, exitCode null, never a pass.
+    const stoppedRun = command => ({ command, exitCode: null, signal: null, timedOut: false, stopped: true, durationMs: 0, at: new Date().toISOString(), head: null, outputTail: `[relay] ${STOPPED_TEXT}: not started` })
     // GitHub #99: the parts of passed commands, at the code they passed on (`reuse.at`); a caller shares one `reuse`
     // across calls: { fingerprint: () => string|null|Promise<string|null>, passed?: Set, at?: string|null, onDone?: (command, run) => void }.
     // Review of 1.15.0 (H03): `limits.fresh` runs every command for real (a final run): no pass is taken from the
@@ -1243,6 +1246,12 @@ export const verifyMethods = {
     }
     for (const command of commands) {
       if (runs.has(command)) continue
+      // F03: the stop may have come while this call waited (its turn in the queue, an earlier command, a fingerprint):
+      // checked at the start of every command, nothing is run, cached or judged after it.
+      if (signal?.aborted === true) {
+        runs.set(command, stoppedRun(command))
+        continue
+      }
       onRun?.({ done: runs.size, total, command })
       // GitHub #82 V13: approval is checked when a run is asked for and runs wait their turn: a script changed while
       // this one waited is caught here, just before it runs.
@@ -1274,18 +1283,23 @@ export const verifyMethods = {
             cacheKey = this.verifyCacheKey(cwd, command, fingerprintBefore, chain, store)
             const hit = fresh ? undefined : this.verifyResultCache?.get(cacheKey)
             if (hit !== undefined) {
-              run = {
-                ...hit,
-                at: new Date().toISOString(),
-                durationMs: 0,
-                originalDurationMs: hit.durationMs,
-                reused: true,
-                reusedFrom: hit.at,
-                outputTail: `[relay] reused a passing run on the same worktree content: ${command}`,
-              }
-              if (parts !== null && reuse !== undefined) {
-                reuse.passed ??= new Set()
-                for (const part of parts) reuse.passed.add(part)
+              // F03: a pass from the result cache is still a verdict: a stopped report takes none.
+              if (signal?.aborted === true) {
+                run = stoppedRun(command)
+              } else {
+                run = {
+                  ...hit,
+                  at: new Date().toISOString(),
+                  durationMs: 0,
+                  originalDurationMs: hit.durationMs,
+                  reused: true,
+                  reusedFrom: hit.at,
+                  outputTail: `[relay] reused a passing run on the same worktree content: ${command}`,
+                }
+                if (parts !== null && reuse !== undefined) {
+                  reuse.passed ??= new Set()
+                  for (const part of parts) reuse.passed.add(part)
+                }
               }
             }
           }
@@ -1294,8 +1308,11 @@ export const verifyMethods = {
           cacheKey = null
         }
       }
+      // F03: stopped while the fingerprint was computed (or while parts of earlier commands were checked): no cache
+      // hit, no all-parts-passed shortcut and no command run may turn into a pass.
+      if (signal?.aborted === true && run?.stopped !== true) run = stoppedRun(command)
       if (run !== undefined) {
-        // already filled from the passing-run cache above
+        // already filled from the passing-run cache or the stop above
       } else if(exhausted){
         run={command,exitCode:null,signal:null,head:null,timedOut:false,durationMs:0,at:new Date().toISOString(),outputTail:'ENOSPC: 本轮后续验证已停止，请释放空间后重试'}
       } else if (parts !== null && left.length === 0) {
@@ -1315,7 +1332,8 @@ export const verifyMethods = {
       if (parts !== null && run.exitCode === 0 && run.timedOut !== true) for (const part of parts) reuse.passed.add(part)
       exhausted ||= noSpace(run)
       let afterFingerprint = null
-      if (cacheKey !== null && fingerprintBefore !== null && run.reused !== true && run.exitCode === 0 && run.timedOut !== true) {
+      // F04: limits.noCache keeps runs of a temporary copy out of the result cache (the copy is removed afterwards).
+      if (cacheKey !== null && fingerprintBefore !== null && run.reused !== true && run.exitCode === 0 && run.timedOut !== true && limits?.noCache !== true) {
         try {
           const store = this.findChain(chain.chainId).store
           afterFingerprint = await this.verifyCommandFingerprint(chain, store, cwd, command, () => contentNow(store))
