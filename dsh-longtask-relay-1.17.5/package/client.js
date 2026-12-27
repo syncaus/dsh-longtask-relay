@@ -165,6 +165,7 @@ const PLUGIN_VERSION = '1.17.5'
       launchUnknown: '没写文件范围',
       launchRefused: '现在不能启动',
       launchCheckFailed: '没能向引擎核对这份分组，稍后自动重试',
+      launchPlanChanged: '启动方案已变更，已重新读取分组，请确认后再启动',
       issueCrossGroup: '依赖在另一组，放进同一组才能启动',
       issueMissingDep: '依赖的功能不存在',
       issueBlocker: '有未解除的阻塞，先解除',
@@ -236,6 +237,7 @@ const PLUGIN_VERSION = '1.17.5'
       posCurrent: '当前接力会话',
       posSuccessor: '已交接给',
       open: '打开',
+      openSession: '打开会话',
       viewInPanel: '在面板中查看',
       viewChain: '查看这条链',
       childCount: '子会话',
@@ -401,6 +403,7 @@ const PLUGIN_VERSION = '1.17.5'
       confirmDelete: '移入最近删除',
       deleteBlocked: '先暂停这条链才能删除',
       deleteRunning: '有会话正在运行，等它这一轮结束再删除',
+      deleteBusy: '正在收尾或处理其他操作，结束后再删除',
       deleteConfirmTitle: '删除这条任务链？',
       deleteKeepsSessions: '保留 {count} 个会话：{ids}。会话和目标不会被删除；目标会先暂停。',
       deleteGoalNote: '删除后这些会话不再受接力监管；恢复链后目标仍是暂停的。',
@@ -671,6 +674,7 @@ const PLUGIN_VERSION = '1.17.5'
       launchUnknown: 'No file scope given',
       launchRefused: 'Cannot launch yet',
       launchCheckFailed: 'Could not check this grouping with the engine; retrying shortly',
+      launchPlanChanged: 'The launch plan changed; the groups were reloaded, so check them again before launching',
       issueCrossGroup: 'depends on another group; put both in one group',
       issueMissingDep: 'depends on a feature that does not exist',
       issueBlocker: 'An open blocker must be cleared first',
@@ -742,6 +746,7 @@ const PLUGIN_VERSION = '1.17.5'
       posCurrent: 'Current relay session',
       posSuccessor: 'Handed over to',
       open: 'Open',
+      openSession: 'Open session',
       viewInPanel: 'View in panel',
       viewChain: 'View chain',
       childCount: 'Children',
@@ -907,6 +912,7 @@ const PLUGIN_VERSION = '1.17.5'
       confirmDelete: 'Move to deleted',
       deleteBlocked: 'Pause the chain before deleting it',
       deleteRunning: 'A session is running; wait for its turn to end before deleting',
+      deleteBusy: 'A finish or another action is in progress; delete once it settles',
       deleteConfirmTitle: 'Delete this relay chain?',
       deleteKeepsSessions: 'Keep {count} sessions: {ids}. The sessions and their goals stay; the goals are paused first.',
       deleteGoalNote: 'After this, those sessions are no longer supervised; a restored chain still has its goals paused.',
@@ -1859,6 +1865,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReadyFinish": "全部功能已通过，可以发起收尾",
           "rpNeedYou": "等你",
           "rpFinishing": "正在收尾复验",
+          "rpBlockedTamper": "真源被外部改动，先恢复或采纳后才能操作",
+          "rpCoverageLocked": "评审中、待验收或已完成时不能接受或撤销部分验证",
+          "rpGroupNeedsPass": "组内功能全部通过后才能合并",
+          "rpGroupNeedsOpen": "只在链进行中或已暂停、且没有收尾或其他操作占用时可操作",
+          "rpRelaunchTaken": "组内功能已通过或已委派，不能重开",
           "rpTagApproveCommands": "批准验证命令",
           "rpCommandsQuestion": "允许这 {n} 条验证命令在这台电脑上运行吗？",
           "rpCommandsWhy": "插件会在会话之外执行它们，用退出码判定对应功能是否做完。命令能读写你的文件、运行测试。",
@@ -2165,7 +2176,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpNeedKnow": "需要你知道的情况",
           "rpNoRisks": "没有需要特别说明的未验证部分或风险。",
           "rpVerifySettings": "验证设置（高级）",
-          "rpVerifyLocked": "评审中、待验收、已完成或失败时不能修改验证命令。",
+          "rpVerifyLocked": "评审中、待验收、已完成或真源被篡改时不能修改验证命令。",
           "rpAcceptFootNote": "验收是最后一道关：确认后链进入已完成，记录不可改写",
           "rpRemainFeatures": "还有 {n} 项功能未通过，全部通过后才会进入独立评审。",
           "rpPendingCoverageGate": "有 {n} 项部分验证待你接受，可以在待办里或功能页里确认。",
@@ -2604,6 +2615,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReadyFinish": "All features pass — ready to finish",
           "rpNeedYou": "Needs you",
           "rpFinishing": "Final verification running",
+          "rpBlockedTamper": "The truth source was changed outside the plugin; restore or adopt it before acting",
+          "rpCoverageLocked": "Partial coverage cannot be accepted or revoked while reviewing, awaiting acceptance or done",
+          "rpGroupNeedsPass": "The group can be merged once all its features pass",
+          "rpGroupNeedsOpen": "Available only while the chain is active or paused and no finish or other action holds it",
+          "rpRelaunchTaken": "The group cannot be reopened: a feature already passed or is delegated",
           "rpTagApproveCommands": "Approve verify commands",
           "rpCommandsQuestion": "Allow these {n} verify commands to run on this machine?",
           "rpCommandsWhy": "The plugin runs them outside the session and uses the exit code to decide whether a feature is done. Commands can read and write your files and run tests.",
@@ -2910,7 +2926,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpNeedKnow": "What you should know",
           "rpNoRisks": "No extra notes on untested parts or risks.",
           "rpVerifySettings": "Verify settings (advanced)",
-          "rpVerifyLocked": "Verify commands cannot change while reviewing, awaiting acceptance, done or failed.",
+          "rpVerifyLocked": "Verify commands cannot change while reviewing, awaiting acceptance, done, or while the truth source is tampered.",
           "rpAcceptFootNote": "Acceptance is the last gate: confirming finishes the chain and makes the record final",
           "rpRemainFeatures": "{n} features have not passed yet; the independent review starts once all pass.",
           "rpPendingCoverageGate": "{n} partial-coverage features need your acceptance, from the inbox or the features tab.",
@@ -4193,7 +4209,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * the jobs that are due, and only while the page is visible: a hidden tab stops it, and showing the tab again runs
          * every job at once.
          */
-        const rpPoll = { jobs: new Set(), timer: null, watching: false }
+        const rpPoll = { jobs: new Set(), timer: null, watching: false, onVisibility: null }
         const rpVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
         const rpRunJob = (entry) => {
           entry.ticks = 0
@@ -4215,18 +4231,38 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             rpPoll.timer = null
           }
         }
+        /** F16: the visibilitychange listener lives only while a job is subscribed; the last unsubscribe or a plugin unload removes it. */
+        function rpPollAttach() {
+          if (rpPoll.watching || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return
+          rpPoll.watching = true
+          rpPoll.onVisibility = () => {
+            rpPollSync()
+            if (rpVisible()) for (const entry of rpPoll.jobs) rpRunJob(entry)
+          }
+          document.addEventListener('visibilitychange', rpPoll.onVisibility)
+        }
+        function rpPollDetach(force = false) {
+          if (!force && rpPoll.jobs.size > 0) return
+          if (rpPoll.timer !== null) {
+            clearInterval(rpPoll.timer)
+            rpPoll.timer = null
+          }
+          if (rpPoll.watching) {
+            if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', rpPoll.onVisibility)
+            rpPoll.watching = false
+            rpPoll.onVisibility = null
+          }
+          if (force) rpPoll.jobs.clear()
+        }
+        if (typeof ctx.effect === 'function') {
+          try { ctx.effect(() => () => { rpPollDetach(true) }, 'relay: panel poller listener') } catch { /* no effect scope */ }
+        }
         /**
          * Run `job` now and then every `periodMs` while the page is visible.
          * @returns {() => void} unsubscribe.
          */
         function rpSubscribe(job, periodMs = POLL_MS) {
-          if (!rpPoll.watching && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-            rpPoll.watching = true
-            document.addEventListener('visibilitychange', () => {
-              rpPollSync()
-              if (rpVisible()) for (const entry of rpPoll.jobs) rpRunJob(entry)
-            })
-          }
+          rpPollAttach()
           const entry = { job, every: Math.max(1, Math.round(periodMs / POLL_MS)), ticks: 0 }
           rpPoll.jobs.add(entry)
           if (rpVisible()) rpRunJob(entry)
@@ -4234,6 +4270,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return () => {
             rpPoll.jobs.delete(entry)
             rpPollSync()
+            rpPollDetach()
           }
         }
 
@@ -4243,22 +4280,63 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * nothing changed the Host answers `{ unchanged: true }` without the content, and the caller gets the very
          * object it had (React keeps the page as it is).
          */
-        const rpReads = { inflight: new Map(), revisions: new Map() }
+        const rpReads = { inflight: new Map(), revisions: new Map(), written: new Map(), seq: 0 }
         const RP_REVISIONED = new Set(['relay/listChains', 'relay/chainDetail', 'relay/sessionView'])
-        function rpRead(endpoint, args = {}, { share = true } = {}) {
+        function rpReadAborted() {
+          const error = new Error('relay read cancelled')
+          error.name = 'AbortError'
+          return error
+        }
+        function rpRead(endpoint, args = {}, { share = true, signal } = {}) {
+          if (signal?.aborted) return Promise.reject(rpReadAborted())
           const key = `${endpoint} ${JSON.stringify(args)}`
           // A read after an action (share false) must not take an answer asked for before the action.
           const running = share ? rpReads.inflight.get(key) : undefined
           if (running !== undefined) return running
-          const kept = RP_REVISIONED.has(endpoint) ? rpReads.revisions.get(key) : undefined
-          const read = call(endpoint, kept === undefined ? args : { ...args, since: kept.revision })
-            .then((answer) => {
-              if (kept !== undefined && answer?.unchanged === true && answer.revision === kept.revision) return kept.value
-              if (RP_REVISIONED.has(endpoint) && typeof answer?.revision === 'string') rpReads.revisions.set(key, { revision: answer.revision, value: answer })
-              return answer
+          // F16: a read takes a ticket; a response that comes back after a newer read already wrote the revision cache
+          // never overwrites it, and its caller gets the newer cached answer instead.
+          const ticket = ++rpReads.seq
+          const revisioned = RP_REVISIONED.has(endpoint)
+          const kept = revisioned ? rpReads.revisions.get(key) : undefined
+          const request = call(endpoint, kept === undefined ? args : { ...args, since: kept.revision })
+          let read
+          read = new Promise((resolve, reject) => {
+            let settled = false
+            const onAbort = () => {
+              if (settled) return
+              settled = true
+              if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              reject(rpReadAborted())
+            }
+            if (signal !== undefined && typeof signal.addEventListener === 'function') signal.addEventListener('abort', onAbort, { once: true })
+            request.then((answer) => {
+              if (settled) return
+              settled = true
+              if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              const unchanged = kept !== undefined && answer?.unchanged === true && answer.revision === kept.revision
+              const hasRevision = answer !== null && typeof answer === 'object' && typeof answer.revision === 'string'
+              const prior = rpReads.written.get(key) ?? 0
+              if (revisioned) {
+                if (unchanged) {
+                  if (ticket > prior) rpReads.written.set(key, ticket)
+                } else if (hasRevision && ticket >= prior) {
+                  rpReads.written.set(key, ticket)
+                  rpReads.revisions.set(key, { revision: answer.revision, value: answer })
+                }
+              }
+              if (unchanged) resolve(prior > ticket && rpReads.revisions.has(key) ? rpReads.revisions.get(key).value : kept.value)
+              else if (revisioned && prior > ticket && rpReads.revisions.has(key)) resolve(rpReads.revisions.get(key).value)
+              else resolve(answer)
+            }, (failure) => {
+              if (settled) return
+              settled = true
+              if (typeof signal?.removeEventListener === 'function') signal.removeEventListener('abort', onAbort)
+              reject(failure)
             })
-            .finally(() => { rpReads.inflight.delete(key) })
+          })
           rpReads.inflight.set(key, read)
+          const forget = () => { if (rpReads.inflight.get(key) === read) rpReads.inflight.delete(key) }
+          read.then(forget, forget)
           return read
         }
 
@@ -4651,7 +4729,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** One light listChains poll shared by the sidebar badge and the conversation reminder. */
-        const attentionWatch = { chains: [], inbox: [], stopPoll: null, listeners: new Set() }
+        const attentionWatch = { chains: [], inbox: [], loaded: false, stopPoll: null, listeners: new Set() }
+
+        /** F16: same list, element by element (an unchanged revisioned answer hands back the very same array). */
+        function rpSameShallow(left, right) {
+          if (left === right) return true
+          if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+          for (let index = 0; index < left.length; index += 1) if (left[index] !== right[index]) return false
+          return true
+        }
+
+        /** F16: the same deleted-chain rows (fresh objects with the same fields count as the same list). */
+        function rpSameDeleted(left, right) {
+          if (left === right) return true
+          if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false
+          try { return JSON.stringify(left) === JSON.stringify(right) } catch { return false }
+        }
 
         function publishAttentionWatch() {
           for (const listener of [...attentionWatch.listeners]) {
@@ -4667,8 +4760,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           try {
             const listed = await rpRead('relay/listChains')
             if (Array.isArray(listed?.chains)) {
-              attentionWatch.chains = listed.chains
-              attentionWatch.inbox = Array.isArray(listed?.inbox) ? listed.inbox : []
+              const nextChains = listed.chains
+              const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
+              // F16: after the first answer, an unchanged poll keeps the references and wakes nobody: the badge and the bubble are not drawn again.
+              if (attentionWatch.loaded && rpSameShallow(attentionWatch.chains, nextChains) && rpSameShallow(attentionWatch.inbox, nextInbox)) return
+              attentionWatch.loaded = true
+              attentionWatch.chains = nextChains
+              attentionWatch.inbox = nextInbox
               publishAttentionWatch()
             }
           } catch {
@@ -4685,6 +4783,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (attentionWatch.listeners.size === 0 && attentionWatch.stopPoll !== null) {
               attentionWatch.stopPoll()
               attentionWatch.stopPoll = null
+              // F16: the poll stopped; the next subscriber's first answer is published once even if it matches the stale arrays.
+              attentionWatch.loaded = false
             }
           }
         }
@@ -4692,7 +4792,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Subscribe a component to the shared poll: the chains and the host's to-dos. */
         function useAttentionWatch() {
           const [watched, setWatched] = useState(() => ({ chains: attentionWatch.chains, inbox: attentionWatch.inbox }))
-          useEffect(() => subscribeAttentionChains((chains, inbox) => setWatched({ chains, inbox })), [])
+          useEffect(() => subscribeAttentionChains((chains, inbox) => setWatched(current => (current.chains === chains && current.inbox === inbox ? current : { chains, inbox }))), [])
           return watched
         }
 
@@ -4915,12 +5015,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** Button that copies a text and confirms it for a moment. */
         function CopyButton({ text, children, small = true }) {
           const [copied, setCopied] = useState(false)
+          const timerRef = useRef(null)
+          // F16: the reset timer goes with the component (or with the next copy), not on after it is gone.
+          useEffect(() => () => {
+            if (timerRef.current !== null) clearTimeout(timerRef.current)
+            timerRef.current = null
+          }, [timerRef])
           const copy = () => {
             try {
               void Promise.resolve(navigator.clipboard?.writeText(text))
                 .then(() => {
                   setCopied(true)
-                  setTimeout(() => setCopied(false), 1600)
+                  if (timerRef.current !== null) clearTimeout(timerRef.current)
+                  timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false) }, 1600)
                 })
                 .catch(() => undefined)
             } catch {
@@ -4974,15 +5081,16 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           && typeof feature.acceptedAt === 'string'
 
         /** Inline editor for one verify command; the Host approves a command a human typed here. */
-        function VerifyEdit({ chainId, featureId, label, value, busy, onAct, submitLabel, clearLabel, allowEmpty = false }) {
+        function VerifyEdit({ chainId, featureId, label, value, busy, onAct, submitLabel, clearLabel, allowEmpty = false, disabled = false }) {
           const [text, setText] = useState(typeof value === 'string' ? value : '')
           useEffect(() => { setText(typeof value === 'string' ? value : '') }, [value])
           const trimmed = text.trim()
+          const locked = disabled === true
           return h('form', {
             className: 'relay-finish',
             onSubmit: (event) => {
               event.preventDefault()
-              if (busy || (!allowEmpty && trimmed.length === 0)) return
+              if (locked || busy || (!allowEmpty && trimmed.length === 0)) return
               void onAct('relay/setVerify', { chainId, featureId, command: trimmed })
             },
           },
@@ -4992,16 +5100,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               rows: 1,
               value: text,
               'aria-label': label ?? featureId,
+              disabled: locked || busy === true,
+              title: locked ? t('rpVerifyLocked') : undefined,
               onChange: event => setText(event.target.value),
             }),
             h('div', { className: 'relay-actions' },
-              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || (!allowEmpty && trimmed.length === 0) }, submitLabel ?? t('verifySave')),
+              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: locked || busy || (!allowEmpty && trimmed.length === 0), title: locked ? t('rpVerifyLocked') : undefined }, submitLabel ?? t('verifySave')),
               clearLabel === undefined
                 ? null
                 : h('button', {
                   type: 'button',
                   className: 'relay-btn is-small',
-                  disabled: busy,
+                  disabled: locked || busy,
+                  title: locked ? t('rpVerifyLocked') : undefined,
                   onClick: () => { void onAct('relay/setVerify', { chainId, featureId, command: '' }) },
                 }, clearLabel),
             ),
@@ -5465,6 +5576,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (results.length === 0) return null
           const groups = Array.isArray(plan.groups) ? plan.groups : []
           const features = Array.isArray(detail.features) ? detail.features : []
+          const caps = rpCaps(chain, detail)
           return h('div', { className: 'rp-group-grid' },
             results.map((result) => {
               const group = groups.find(candidate => candidate.id === result.id)
@@ -5520,10 +5632,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 (() => {
                   const actions = []
                   if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
-                    actions.push(h(RpConfirmButton, { key: 'merge', label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true, onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } }))
+                    actions.push(h(RpConfirmButton, { key: 'merge', label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true || caps.canMergeGroups[result.id] !== true, title: rpGroupBlockedReason(chain, detail, result, caps, 'merge'), onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } }))
                   }
                   if (result.launched === false && result.waiting !== true && !taken && typeof onAct === 'function') {
-                    actions.push(h('button', { key: 'relaunch', type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup')))
+                    actions.push(h('button', { key: 'relaunch', type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true || caps.canRelaunchGroups[result.id] !== true, title: rpGroupBlockedReason(chain, detail, result, caps, 'relaunch'), onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup')))
                   }
                   if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
                     actions.push(h(CandidateControl, { key: 'candidate', chain, result, onAct, busy }))
@@ -5716,34 +5828,41 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * is in no chain.
          */
         function useSessionView(sessionId) {
-          const [view, setView] = useState(() => sessionViewCache.get(sessionId))
-          const [error, setError] = useState(null)
+          const key = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null
+          // F18: the view and its error belong to the session they were read for. A reused component that switches
+          // sessionId shows the new session's own cache (or the loading state), never the previous session's data.
+          const [stored, setStored] = useState(() => ({ sessionId: key, view: sessionViewCache.get(key ?? sessionId) }))
+          const [errorState, setErrorState] = useState(() => ({ sessionId: key, error: null }))
           const [reloads, setReloads] = useState(0)
           useEffect(() => {
-            if (typeof sessionId !== 'string' || sessionId.length === 0) {
-              setView(null)
+            if (key === null) {
+              setStored(previous => (previous.sessionId === null && previous.view === null ? previous : { sessionId: null, view: null }))
+              setErrorState(previous => (previous.sessionId === null && previous.error === null ? previous : { sessionId: null, error: null }))
               return undefined
             }
             let live = true
             // A different session reuses this component; show that session's
             // own cache instead of the previous session's data.
-            setView(sessionViewCache.get(sessionId))
-            setError(null)
+            const cached = sessionViewCache.get(key)
+            setStored(previous => (previous.sessionId === key && previous.view === cached ? previous : { sessionId: key, view: cached }))
+            setErrorState(previous => (previous.sessionId === key && previous.error === null ? previous : { sessionId: key, error: null }))
             loadThresholds()
             const load = () => {
-              rpRead('relay/sessionView', { sessionId })
+              rpRead('relay/sessionView', { sessionId: key })
                 .then((value) => {
                   if (!live) return
                   const next = value ?? null
-                  sessionViewCache.set(sessionId, next)
-                  setView(next)
-                  setError(null)
+                  sessionViewCache.set(key, next)
+                  setStored(previous => (previous.sessionId === key && previous.view === next ? previous : { sessionId: key, view: next }))
+                  setErrorState(previous => (previous.sessionId === key && previous.error === null ? previous : { sessionId: key, error: null }))
                 })
-                .catch((failure) => { if (live) setError(messageOf(failure)) })
+                .catch((failure) => { if (live) setErrorState({ sessionId: key, error: messageOf(failure) }) })
             }
             const stop = rpSubscribe(load)
             return () => { live = false; stop() }
-          }, [sessionId, reloads])
+          }, [key, reloads])
+          const view = stored.sessionId === key ? stored.view : (key === null ? null : sessionViewCache.get(key))
+          const error = errorState.sessionId === key ? errorState.error : null
           return { view, error, reload: () => setReloads(current => current + 1) }
         }
 
@@ -6341,11 +6460,28 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setArmed(false)
             setBusy(true)
             setActionError(null)
-            call('relay/launchCluster', { chainId: chain.chainId })
+            // F18: send the groups as the bar drew them, in the same shape inbox.js / feishu-actions.js use.
+            const seen = JSON.stringify(groups.map(group => group.features ?? []))
+            call('relay/launchCluster', { chainId: chain.chainId, seen })
               .then((result) => {
                 setOutcome({ chainId: chain.chainId, results: Array.isArray(result?.results) ? result.results : [] })
               })
-              .catch((failure) => { setActionError(messageOf(failure)) })
+              .catch((failure) => {
+                const why = messageOf(failure)
+                // The stored plan moved after the bar drew its groups: read detail and preview again and say so.
+                if (/launch plan\b.*changed since it was shown/.test(why)) {
+                  setActionError(t('launchPlanChanged'))
+                  setChecked(null)
+                  rpRead('relay/chainDetail', { chainId: chain.chainId })
+                    .then((next) => { setDetail(next ?? null) })
+                    .catch(() => { /* the poll retries */ })
+                  rpRead('relay/previewCluster', { chainId: chain.chainId })
+                    .then((preview) => { setChecked(preview ?? {}) })
+                    .catch(() => { setChecked({ failed: true }) })
+                  return
+                }
+                setActionError(why)
+              })
               .finally(() => setBusy(false))
           }
           return h('section', {
@@ -6601,7 +6737,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }, [])
 
           // Mount once: callers trigger a reload explicitly through `load`.
-          useEffect(() => { void load(true) }, [])
+          useEffect(() => { void load(true) }, [load])
 
           const setField = useCallback((key, value) => {
             setStatus(null)
@@ -6669,7 +6805,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const dirty = config !== null && config !== undefined && JSON.stringify(config) !== JSON.stringify(baseline)
           const issues = configIssuesOf(config)
           return {
-            config, baseline, drafts, editable, error, status, loading, busy, dirty, issues,
+            config, baseline, drafts: drafts ?? {}, editable, error, status, loading, busy, dirty, issues,
             valid: Object.keys(issues).length === 0,
             setField, setNumberField, discard, save, load, setStatus,
           }
@@ -6816,6 +6952,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          */
         const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, capacity: null, inbox: null, machine: null }
 
+        /**
+         * F16: refreshes carry a ticket; only the newest one writes the page or the panel cache. A non-shared refresh
+         * holds an AbortController that the next non-shared refresh (or leaving the panel) aborts.
+         */
+        const rpRefreshState = { seq: 0, controller: null, view: 'overview' }
+        function rpRefreshAbort() {
+          rpRefreshState.seq += 1
+          if (rpRefreshState.controller !== null) {
+            rpRefreshState.controller.abort()
+            rpRefreshState.controller = null
+          }
+        }
+
         /** L21: why a plugin inside another project's git tree does not update, and how to update it instead. */
         const rpForeignNote = root => t('updateForeign').replace('{root}', () => root ?? '?')
 
@@ -6854,7 +7003,30 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Shared plugin self-update state: checks once per mount, then applies a
+         * F16: one session-level answer for relay/checkUpdate. Mounting the panel, the settings card or the detail
+         * action again reuses it for UPDATE_CHECK_TTL_MS instead of running `git fetch` each time; a failed check is
+         * not cached, so the next mount tries again.
+         */
+        const UPDATE_CHECK_TTL_MS = 15 * 60 * 1000
+        const updateCheck = { value: null, at: 0, pending: null }
+        function rpCheckUpdate({ force = false } = {}) {
+          if (!force && updateCheck.value !== null && Date.now() - updateCheck.at < UPDATE_CHECK_TTL_MS) return Promise.resolve(updateCheck.value)
+          if (!force && updateCheck.pending !== null) return updateCheck.pending
+          const pending = call('relay/checkUpdate').then((value) => {
+            if (updateCheck.pending === pending) {
+              updateCheck.value = value
+              updateCheck.at = Date.now()
+            }
+            return value
+          })
+          const clear = () => { if (updateCheck.pending === pending) updateCheck.pending = null }
+          pending.then(clear, clear)
+          updateCheck.pending = pending
+          return pending
+        }
+
+        /**
+         * Shared plugin self-update state: checks through the session cache, then applies a
          * fast-forward and reloads the plugin (rpApplyUpdate).
          * @param {boolean} [enabled] - false skips the git check entirely, so a
          *   detail action mounted on other plugins' pages does not fetch.
@@ -6866,7 +7038,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           useEffect(() => {
             if (!enabled) return undefined
             let live = true
-            call('relay/checkUpdate')
+            rpCheckUpdate()
               .then((value) => {
                 if (!live) return
                 setUpdate(value)
@@ -7020,6 +7192,61 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** X02: a person's pause from the panel is written `manual` (lib/engine.js setPaused); older records said human, panel or nothing. */
         const rpPausedByPerson = chain => ['manual', 'human', 'panel'].includes(chain.pausedBy) || chain.pausedBy == null
 
+        /**
+         * F17: what a human may do to this chain now. The Host projects these on every status row and detail chain
+         * (lib/engine-views.js chainCapabilities); when a fixture carries no projection, the very same conditions are
+         * worked out here, so every button reads one predicate.
+         */
+        function rpCaps(chain, detail) {
+          const status = String(chain?.status ?? '')
+          const tamper = chain?.tamper !== null && chain?.tamper !== undefined
+          const finishing = chain?.finishing === true
+          const busy = chain?.busy !== null && chain?.busy !== undefined && chain?.busy !== false
+          const features = Array.isArray(detail?.features) ? detail.features : []
+          const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (Array.isArray(chain?.sessionsDetail) ? chain.sessionsDetail : [])
+          const running = sessions.some(session => session?.running === true)
+          const projected = key => (typeof chain?.[key] === 'boolean' ? chain[key] : null)
+          const plan = detail?.launchPlan ?? chain?.launchPlan ?? null
+          const groups = Array.isArray(plan?.groups) ? plan.groups : []
+          const open = (status === 'active' || status === 'paused') && !tamper && !finishing && !busy
+          const passing = id => features.some(feature => feature.id === id && feature.passes === true)
+          const canMergeGroups = {}
+          const canRelaunchGroups = {}
+          for (const result of Array.isArray(plan?.results) ? plan.results : []) {
+            const group = groups.find(entry => entry.id === result.id)
+            const ids = Array.isArray(group?.features) ? group.features : []
+            canMergeGroups[result.id] = open && group?.isolation === 'worktree' && result.launched === true
+              && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged' && ids.every(passing)
+            const taken = ids.some((id) => {
+              const feature = features.find(entry => entry.id === id)
+              return feature === undefined || feature.passes === true
+                || (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0)
+            })
+            canRelaunchGroups[result.id] = open && chain?.mode === 'cluster' && group !== undefined
+              && result.launched === false && result.waiting !== true && !taken
+          }
+          const editable = !tamper && !['reviewing', 'awaiting_acceptance', 'done'].includes(status)
+          const projectedMerge = chain?.canMergeGroups !== null && typeof chain?.canMergeGroups === 'object' && !Array.isArray(chain.canMergeGroups) ? chain.canMergeGroups : null
+          const projectedRelaunch = chain?.canRelaunchGroups !== null && typeof chain?.canRelaunchGroups === 'object' && !Array.isArray(chain.canRelaunchGroups) ? chain.canRelaunchGroups : null
+          return {
+            canPause: projected('canPause') ?? (!tamper && !finishing && ['active', 'initializing', 'paused', 'reviewing'].includes(status)),
+            canDelete: projected('canDelete') ?? (!finishing && !busy && !running && (tamper || chain?.truthMissing === true || !['active', 'initializing', 'reviewing'].includes(status))),
+            canMergeGroups: projectedMerge ?? canMergeGroups,
+            canRelaunchGroups: projectedRelaunch ?? canRelaunchGroups,
+            coverageEditable: projected('coverageEditable') ?? editable,
+            verifyEditable: projected('verifyEditable') ?? editable,
+          }
+        }
+
+        /** F17: why a group's merge or reopen button is off, in the reader's words. */
+        function rpGroupBlockedReason(chain, detail, result, caps, action) {
+          if (action === 'merge' ? caps.canMergeGroups[result.id] === true : caps.canRelaunchGroups[result.id] === true) return undefined
+          if (chain?.tamper !== null && chain?.tamper !== undefined) return t('rpBlockedTamper')
+          if (!['active', 'paused'].includes(String(chain?.status ?? '')) || chain?.finishing === true || (chain?.busy !== null && chain?.busy !== undefined && chain?.busy !== false)) return t('rpGroupNeedsOpen')
+          if (action === 'merge') return t('rpGroupNeedsPass')
+          return t('rpRelaunchTaken')
+        }
+
         /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
         function rpChainStatus(chain, detail, chainItems) {
           const pendingAct = chainItems.filter(item => item.tier === 'act')
@@ -7139,6 +7366,31 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return { ...base, label: t('rpDoing'), pill: 'run', sentence: t('rpDoingGeneric'), railSub: t('rpDoingGeneric'), canPause: true }
         }
 
+        /** F16: statusOf is asked for every chain several times per render; remember the last answer per chain until its inputs change. */
+        const rpStatusMemo = new Map()
+        function rpCachedStatus(chain, detail, chainItems) {
+          const entry = rpStatusMemo.get(chain.chainId)
+          if (entry !== undefined && entry.chain === chain && entry.detail === detail && entry.items === chainItems) return entry.status
+          const status = rpChainStatus(chain, detail, chainItems)
+          rpStatusMemo.set(chain.chainId, { chain, detail, items: chainItems, status })
+          return status
+        }
+
+        /** F16: the inbox items of one chain, filtered once per inbox array. */
+        const rpItemsOfChainMemo = { inbox: null, byChain: new Map() }
+        function rpItemsOfChain(inbox, chainId) {
+          if (rpItemsOfChainMemo.inbox !== inbox) {
+            rpItemsOfChainMemo.inbox = inbox
+            rpItemsOfChainMemo.byChain = new Map()
+          }
+          let items = rpItemsOfChainMemo.byChain.get(chainId)
+          if (items === undefined) {
+            items = inbox.filter(item => item.chainId === chainId)
+            rpItemsOfChainMemo.byChain.set(chainId, items)
+          }
+          return items
+        }
+
         /** M42: only the details of chains still needed are kept; a stale one would keep a handled to-do on the page. */
         function rpKeepDetails(previous, needed) {
           return Object.fromEntries([...needed].filter(chainId => previous[chainId] !== undefined).map(chainId => [chainId, previous[chainId]]))
@@ -7151,7 +7403,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * `inbox`, lib/inbox.js inboxScan) plus the pending approvals and questions. A kind the panel knows gets its rich
          * card; any other comes as a generic card with the item's text and buttons.
          */
+        /** F16: rpBuildItems is pure over its four inputs; the page, the sidebar badge and the bubble share one result until an input changes. */
+        const rpItemsMemo = { chains: null, details: null, decisions: null, inbox: null, items: null }
         function rpBuildItems(chains, details, decisions, inbox) {
+          if (rpItemsMemo.items !== null && rpItemsMemo.chains === chains && rpItemsMemo.details === details && rpItemsMemo.decisions === decisions && rpItemsMemo.inbox === inbox) return rpItemsMemo.items
           const items = []
           for (const decision of decisions) {
             if (decision === null || decision === undefined) continue
@@ -7284,7 +7539,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             }
           }
           const order = { act: 0, accept: 1, info: 2 }
-          return items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+          items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
+          rpItemsMemo.chains = chains
+          rpItemsMemo.details = details
+          rpItemsMemo.decisions = decisions
+          rpItemsMemo.inbox = inbox
+          rpItemsMemo.items = items
+          return items
         }
 
         /** H18: a to-do the host tells that has no card of its own here: its text, and its buttons (pressed through relay/inboxAct). */
@@ -7440,6 +7701,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         function rpCoverageCard(item, ctx) {
+          const chain = ctx.chainsById?.get?.(item.chainId) ?? null
+          const detail = ctx.details?.[item.chainId] ?? null
+          const caps = rpCaps(chain, detail)
+          const locked = caps.coverageEditable !== true
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, t('rpTagAcceptCoverage'), 'amber'),
             h('h3', { className: 'rp-card-title' }, t('rpCoverageQuestion').replace('{n}', String(item.features.length))),
@@ -7462,7 +7727,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-card-actions' },
                 rpBtn(t('rpAcceptN').replace('{n}', String(item.features.length)), () => {
                   void ctx.act('relay/acceptCoverageMany', { chainId: item.chainId, featureIds: item.features.map(feature => feature.id) })
-                }, 'rp-btn-primary', { disabled: ctx.busy || item.features.length === 0 }),
+                }, 'rp-btn-primary', { disabled: ctx.busy || item.features.length === 0 || locked, title: locked ? t(chain?.tamper != null ? 'rpBlockedTamper' : 'rpCoverageLocked') : undefined }),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpCoverageNote')),
             ),
@@ -7626,7 +7891,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-card-actions' },
                 rpBtn(t('rpGoSession'), () => ctx.openSession(session.sessionId), 'rp-btn-secondary rp-btn-sm'),
                 rpBtn(t('rpContinueWorker'), () => { void ctx.act('relay/continueWorker', { chainId: item.chainId, sessionId: session.sessionId }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
-                rpBtn(t('rpReclaimWorker'), () => { void ctx.act('relay/reclaimWorker', { chainId: item.chainId, sessionId: session.sessionId }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                h(RpConfirmButton, { key: 'reclaim', label: t('rpReclaimWorker'), confirmLabel: t('confirm'), disabled: ctx.busy, onConfirm: () => { void ctx.act('relay/reclaimWorker', { chainId: item.chainId, sessionId: session.sessionId }) } }),
               ),
             ),
           )
@@ -7847,13 +8112,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpMergeCard(item, ctx) {
           const group = item.group ?? {}
           const groupId = typeof item.result?.id === 'string' ? item.result.id : ''
+          const chain = ctx.chainsById?.get?.(item.chainId) ?? null
+          const detail = ctx.details?.[item.chainId] ?? null
+          const caps = rpCaps(chain, detail)
+          const allowed = groupId !== '' && caps.canMergeGroups[groupId] === true
+          const reason = groupId === '' ? undefined : rpGroupBlockedReason(chain ?? {}, detail, { id: groupId }, caps, 'merge')
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
             rpCardHead(item, t('rpTagMerge'), ''),
             h('h3', { className: 'rp-card-title' }, t('rpMergeQuestion').replace('{id}', groupId !== '' ? groupId : '?')),
             h('p', { className: 'rp-card-why' }, t('rpMergeWhy').replace('{title}', group.title ?? (groupId !== '' ? groupId : '?'))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpMergeNow'), () => { if (groupId !== '') void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId }) }, 'rp-btn-primary', { disabled: ctx.busy || groupId === '' }),
+                h(RpConfirmButton, { key: 'merge', label: t('rpMergeNow'), confirmLabel: t('confirm'), primary: true, disabled: ctx.busy || groupId === '' || !allowed, title: reason, onConfirm: () => { if (groupId !== '') void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId }) } }),
                 rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost'),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpMergeMeta')),
@@ -7893,7 +8163,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** Small two-step confirmation in the new button style, for low-frequency group actions. */
-        function RpConfirmButton({ label, confirmLabel, onConfirm, disabled = false, primary = false }) {
+        function RpConfirmButton({ label, confirmLabel, onConfirm, disabled = false, primary = false, title }) {
           const [armed, setArmed] = useState(false)
           useEffect(() => {
             if (!armed) return undefined
@@ -7901,9 +8171,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return () => clearTimeout(timer)
           }, [armed])
           const cls = primary ? 'rp-btn rp-btn-primary rp-btn-sm' : 'rp-btn rp-btn-secondary rp-btn-sm'
-          if (!armed) return h('button', { type: 'button', className: cls, disabled, onClick: () => setArmed(true) }, label)
+          if (!armed) return h('button', { type: 'button', className: cls, disabled, title, onClick: () => setArmed(true) }, label)
           return h(React.Fragment, null,
-            h('button', { type: 'button', className: cls, disabled, onClick: () => { setArmed(false); onConfirm() } }, confirmLabel),
+            h('button', { type: 'button', className: cls, disabled, title, onClick: () => { setArmed(false); onConfirm() } }, confirmLabel),
             h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm', disabled, onClick: () => setArmed(false) }, t('cancel')),
           )
         }
@@ -7928,13 +8198,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'aftercare': return rpAftercareCard(item, ctx)
             case 'tamper': return rpTamperCard(item, ctx)
             case 'reviewFailed': return rpReviewFailedCard(item, ctx)
-            case 'handoffLimit': return h(RpHandoffLimitCard, { item, ctx })
+            case 'handoffLimit': return h(RpHandoffLimitCard, { key: item.id ?? item.key, item, ctx })
             case 'sources': return rpSourcesCard(item, ctx)
             case 'defaults': return rpDefaultsCard(item, ctx)
             case 'noBaseline': return rpNoBaselineCard(item, ctx)
             case 'origin': return rpOriginCard(item, ctx)
             case 'merge': return rpMergeCard(item, ctx)
-            case 'inbox': return h(RpInboxCard, { item, ctx })
+            case 'inbox': return h(RpInboxCard, { key: item.id ?? item.key, item, ctx })
             default: return rpGenericCard(item, ctx)
           }
         }
@@ -8960,9 +9230,6 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                     ? [h('div', { key: 'none', className: 'rp-next-more' }, t('rpNoneNext')),
                       (chain.status === 'awaiting_acceptance' || (chain.status === 'active' && chain.featuresDone === chain.featuresTotal && (chain.featuresTotal ?? 0) > 0))
                         ? h('div', { key: 'accept', className: 'rp-next-item' }, rpLink(`${t('rpGoAcceptance')} ▸`, () => ctx.openTab('acceptance')))
-                        : null,
-                      chain.featuresDone === chain.featuresTotal && (chain.featuresTotal ?? 0) > 0 && chain.status === 'active'
-                        ? h('div', { key: 'finish', className: 'rp-next-item' }, rpLink(`${t('rpGoAcceptance')} ▸`, () => ctx.openTab('acceptance')))
                         : null]
                     : next.map(feature => h('div', { key: feature.id, className: 'rp-next-item' },
                       h('span', { className: 'rp-fid' }, feature.id), h('span', {}, feature.title), nextPills(feature))),
@@ -9109,6 +9376,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const pendingCommandIds = new Set((Array.isArray(detail.commands) ? detail.commands : [])
             .filter(entry => entry.approved !== true && entry.deferred !== true)
             .flatMap(entry => Array.isArray(entry.features) ? entry.features : []))
+          const caps = rpCaps(chain, detail)
           return h(React.Fragment, null,
             h('div', { className: 'rp-filter-bar' },
               h('div', { className: 'rp-filters', role: 'tablist' },
@@ -9165,7 +9433,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                       h('span', { className: 'rp-fchevron' }, rpIcon('chevR', 'sm')),
                     ),
                     feature.passes === true && partial && !accepted
-                      ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-finline-accept', disabled: ctx.busy, onClick: () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) } }, t('acceptCoverage'))
+                      ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-finline-accept', disabled: ctx.busy || caps.coverageEditable !== true, title: caps.coverageEditable === true ? undefined : t(chain?.tamper != null ? 'rpBlockedTamper' : 'rpCoverageLocked'), onClick: () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) } }, t('acceptCoverage'))
                       : null,
                   )
                 }))
@@ -9298,10 +9566,20 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         /** Copy the truth-source directory without leaving the records page. */
         function RpCopyPath({ text, labelKey = 'rpCopyPath' }) {
           const [copied, setCopied] = useState(false)
+          const timerRef = useRef(null)
+          // F16: the reset timer goes with the component (or with the next copy), not on after it is gone.
+          useEffect(() => () => {
+            if (timerRef.current !== null) clearTimeout(timerRef.current)
+            timerRef.current = null
+          }, [timerRef])
           const copy = () => {
             try {
               void Promise.resolve(navigator.clipboard?.writeText(text))
-                .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1600) })
+                .then(() => {
+                  setCopied(true)
+                  if (timerRef.current !== null) clearTimeout(timerRef.current)
+                  timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false) }, 1600)
+                })
                 .catch(() => undefined)
             } catch { /* clipboard unavailable */ }
           }
@@ -9712,6 +9990,29 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const feature = detail === null ? null : (detail.features ?? []).find(item => item.id === target.featureId) ?? null
           if (chain === undefined || detail === null || feature === null) return null
           const key = rpFeatureKey(feature)
+          const caps = rpCaps(chain, detail)
+          const coverageLocked = caps.coverageEditable !== true
+          const verifyLocked = caps.verifyEditable !== true
+          const tampered = chain.tamper !== null && chain.tamper !== undefined
+          const coverageReason = coverageLocked ? t(tampered ? 'rpBlockedTamper' : 'rpCoverageLocked') : undefined
+          const verifyReason = verifyLocked ? t(tampered ? 'rpBlockedTamper' : 'rpVerifyLocked') : undefined
+          const drawerError = typeof target.error === 'string' && target.error.length > 0 ? target.error : null
+          const updateDrawer = (patch) => {
+            if (typeof ctx.setDrawer !== 'function') return
+            ctx.setDrawer(prev => (prev === null || prev === undefined || prev.chainId !== target.chainId || prev.featureId !== target.featureId ? prev : { ...prev, ...patch }))
+          }
+          // F17: a drawer action's failure is shown inside the drawer; the page banner sits behind the drawer scrim.
+          const inDrawer = async (endpoint, args) => {
+            if (typeof target.error === 'string' && target.error.length > 0) updateDrawer({ error: null })
+            let outcome
+            try {
+              outcome = await ctx.act(endpoint, args)
+            } catch (failure) {
+              outcome = { ok: false, failure: messageOf(failure) }
+            }
+            if (outcome?.ok !== true) updateDrawer({ error: outcome?.failure || t('actionFailed') })
+            return outcome
+          }
           const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
           const accepted = coverageAccepted(feature)
           const humanAccepted = feature.acceptedBy === 'human' && typeof feature.acceptedAt === 'string'
@@ -9807,9 +10108,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const actions = []
           if (feature.passes === true && partial) {
             if (humanAccepted) {
-              actions.push(rpBtn(t('revokeCoverage'), () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: false }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }))
+              actions.push(rpBtn(t('revokeCoverage'), () => { void inDrawer('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: false }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy || coverageLocked, title: coverageReason }))
             } else {
-              actions.push(rpBtn(t('acceptCoverage'), () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy }))
+              actions.push(rpBtn(t('acceptCoverage'), () => { void inDrawer('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy || coverageLocked, title: coverageReason }))
             }
           }
           if (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0) actions.push(rpBtn(t('rpGoSession'), () => ctx.openSession(feature.assignedSessionId), 'rp-btn-secondary rp-btn-sm'))
@@ -9818,7 +10119,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('summary', {}, rpIcon('chevR', 'sm'), h('span', {}, t('rpEditVerify'))),
               h('div', { className: 'rp-adv-box' },
                 h('div', { className: 'rp-hint', style: { marginBottom: '6px' } }, t('rpEditVerifyHint')),
-                h('div', { className: 'rp-compat' }, h(VerifyEdit, { chainId: chain.chainId, featureId: feature.id, label: undefined, value: verify, busy: ctx.busy, onAct: ctx.actRaw })),
+                h('div', { className: 'rp-compat' }, h(VerifyEdit, { chainId: chain.chainId, featureId: feature.id, label: undefined, value: verify, busy: ctx.busy, onAct: inDrawer, disabled: verifyLocked })),
+                verifyLocked ? h('div', { className: 'rp-hint', style: { marginTop: '6px' } }, verifyReason) : null,
               ),
             )))
           return h(React.Fragment, null,
@@ -9840,7 +10142,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 ),
                 h('button', { type: 'button', className: 'rp-icon-btn rp-drawer-close', 'aria-label': t('rpClose'), onClick: () => ctx.setDrawer(null) }, rpIcon('x')),
               ),
-              h('div', { className: 'rp-drawer-body' }, ...sections),
+              h('div', { className: 'rp-drawer-body' },
+                drawerError === null ? null : h('div', { key: 'drawer-error', className: 'rp-notice rp-amber', role: 'alert' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, `${t('actionFailed')}: ${drawerError}`)),
+                ...sections),
             ),
           )
         }
@@ -9862,11 +10166,21 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const features = Array.isArray(detail.features) ? detail.features : []
           const activeTab = ctx.tab
           const paused = chain.status === 'paused'
-          const pauseDisabled = ctx.busy || ['done', 'failed', 'planning', 'awaiting_acceptance'].includes(chain.status) || chain.finishing === true
+          // F17: pause/resume and delete follow the Host's own conditions (lib/engine-views.js chainCapabilities).
+          const caps = rpCaps(chain, detail)
+          const tampered = chain.tamper !== null && chain.tamper !== undefined
+          const pauseDisabled = ctx.busy || caps.canPause !== true
+          const pauseTitle = pauseDisabled
+            ? (tampered ? t('rpBlockedTamper') : (chain.finishing === true ? t('rpFinishing') : undefined))
+            : (chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined)
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
           const partialPendingCount = features.filter(feature => rpPartialPending(feature)).length
           const runningSessions = sessions.filter(session => session.running === true).length
-          const deleteBlocked = ['active', 'initializing', 'reviewing'].includes(chain.status) ? 'deleteBlocked' : (runningSessions > 0 ? 'deleteRunning' : null)
+          const deleteBlocked = caps.canDelete === true
+            ? null
+            : runningSessions > 0
+              ? 'deleteRunning'
+              : (chain.finishing === true || (chain.busy !== null && chain.busy !== undefined && chain.busy !== false) ? 'deleteBusy' : 'deleteBlocked')
           const currentSession = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
           const closeMenu = (event) => { const menu = event?.currentTarget?.closest?.('details'); if (menu) menu.open = false }
 
@@ -9874,7 +10188,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           if (status.canPause || paused) {
             controls.push(h('button', {
               key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
-              title: chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined,
+              title: pauseTitle,
               // P52: pausing a review cancels it; the person reads that, and that a resume reviews again, before it happens.
               onClick: () => {
                 if (chain.status === 'reviewing') ctx.setModal({ type: 'pause-review', chainId: chain.chainId })
@@ -10061,7 +10375,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         }
 
         function RpVerifySettings({ ctx, chain, detail }) {
-          const editable = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)
+          const editable = rpCaps(chain, detail).verifyEditable === true
           const fields = [
             ['@full', 'verifyFullLabel', detail.verifyFull],
             ['@fast', 'verifyFastLabel', detail.verifyFast],
@@ -10107,7 +10421,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           // GitHub #124 5.10: a chain paused by a human, a handoff limit or a blocker cannot be finished from here until resumed.
           const finishBlocked = status === 'paused' && !['session', 'blocked'].includes(chain.pausedBy ?? '')
           const finishable = allPass && pendingCoverage.length === 0 && !doneStatus && !awaiting && !reviewing && !failedStart && !failed && chain.tamper == null && !finishBlocked
-          const editableVerify = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(status)
+          const editableVerify = rpCaps(chain, detail).verifyEditable === true
 
           const gate1State = allPass && pendingCoverage.length === 0 ? 'done' : (failed ? 'fail' : (allPass ? 'doing' : 'doing'))
           const gate1Result = allPass && pendingCoverage.length === 0 ? '✓' : `${done} / ${total}`
@@ -10397,8 +10711,15 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 rpBtn(t('cancel'), close, 'rp-btn-secondary'),
                 rpBtn(t('confirmDelete'), () => {
                   void (async () => {
-                    const outcome = await ctx.act('relay/deleteChain', { chainId: modal.chainId })
+                    let outcome
+                    try {
+                      outcome = await ctx.act('relay/deleteChain', { chainId: modal.chainId })
+                    } catch (failure) {
+                      outcome = { ok: false, failure: messageOf(failure) }
+                    }
+                    // F17: a refused delete says why inside the confirmation; the page banner is behind the scrim.
                     if (outcome?.ok === true) { ctx.setModal(null); ctx.afterDelete() }
+                    else ctx.setModal(prev => (prev === null || prev === undefined ? null : { ...prev, error: outcome?.failure || t('actionFailed') }))
                   })()
                 }, 'rp-btn-danger', { disabled: ctx.busy }),
               ),
@@ -10506,6 +10827,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const editor = useConfigEditor()
           const [expanded, setExpanded] = useState({})
           const [editingSecret, setEditingSecret] = useState(null)
+          const expandedMap = expanded !== null && typeof expanded === 'object' ? expanded : {}
 
           if (editor.loading && editor.config === null) {
             return h('div', { className: 'rp-card', style: { marginTop: '14px', padding: '18px' } }, h('div', { className: 'rp-hint' }, t('loading')))
@@ -10581,7 +10903,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const groupChanged = group.fields.filter(field => changedSet.has(field.key)).length
             const hiddenChanged = extra.filter(field => changedSet.has(field.key)).length
             const extraInvalid = extra.some(field => issues[field.key] !== undefined)
-            const open = expanded[group.id] === true || extraInvalid
+            const open = expandedMap[group.id] === true || extraInvalid
             return h('section', { key: group.id, className: 'rp-sg' },
               h('div', { className: 'rp-sg-head' },
                 h('div', { className: 'rp-sg-head-main' },
@@ -10591,7 +10913,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               common.map(rowFor),
               extra.length === 0 ? null : h('div', { className: 'rp-sg-more-wrap' },
                 open ? extra.map(rowFor) : null,
-                h('button', { type: 'button', className: `rp-sg-more${open ? ' rp-open' : ''}`, 'aria-expanded': open ? 'true' : 'false', onClick: () => setExpanded(previous => ({ ...previous, [group.id]: !(previous[group.id] === true || extraInvalid) })) },
+                h('button', { type: 'button', className: `rp-sg-more${open ? ' rp-open' : ''}`, 'aria-expanded': open ? 'true' : 'false', onClick: () => setExpanded(previous => ({ ...(previous !== null && typeof previous === 'object' ? previous : {}), [group.id]: !((previous !== null && typeof previous === 'object' && previous[group.id] === true) || extraInvalid) })) },
                   rpIcon('chevR', 'sm'),
                   h('span', {}, open ? t('rpHideOptions') : t('rpMoreOptions')),
                   h('span', { className: 'rp-sg-more-count' }, String(extra.length)),
@@ -10744,6 +11066,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const [finishEvidenceOf, setFinishEvidenceOf] = useState({})
           const [refreshing, setRefreshing] = useState(false)
           const selectedRef = useRef(initialFocus ?? panelCache.selectedId ?? null)
+          rpRefreshState.view = view
           const chainsRef = useRef(chains)
           chainsRef.current = chains
           const detailsRef = useRef(details)
@@ -10760,27 +11083,52 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             flashRef.current = setTimeout(() => { setFlash(current => (current === text ? null : current)) }, 3200)
           }, [])
 
-          const refresh = useCallback(async (polled) => {
+          const refresh = useCallback(async (polled, options = {}) => {
             // M47: the poller's reads share a running request; a refresh after an action asks anew.
             const share = polled === true
+            // F16: only the newest refresh may write state or panelCache; a slow older poll answer is dropped.
+            const seq = ++rpRefreshState.seq
+            const live = () => seq === rpRefreshState.seq
+            let controller = null
+            if (!share) {
+              if (typeof AbortController === 'function') {
+                controller = new AbortController()
+                if (rpRefreshState.controller !== null && rpRefreshState.controller !== controller) rpRefreshState.controller.abort()
+                rpRefreshState.controller = controller
+              } else if (rpRefreshState.controller !== null) {
+                rpRefreshState.controller.abort()
+                rpRefreshState.controller = null
+              }
+            }
+            const signal = controller === null ? undefined : controller.signal
+            const readOptions = signal === undefined ? { share } : { share, signal }
             try {
-              const listed = await rpRead('relay/listChains', {}, { share })
+              const listed = await rpRead('relay/listChains', {}, readOptions)
+              if (!live()) return false
               const next = Array.isArray(listed?.chains) ? listed.chains : []
               const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
               const nextCapacity = listed?.capacity ?? null
               let wanted = selectedRef.current
+              let selectionChanged = false
               if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
-                selectedRef.current = wanted
-                panelCache.selectedId = wanted
-                setSelectedId(wanted)
+                selectionChanged = true
               }
-              let nextDeleted = panelCache.deleted ?? []
-              try {
-                const listedTrash = await call('relay/listDeleted')
-                nextDeleted = Array.isArray(listedTrash?.chains) ? listedTrash.chains : []
-              } catch {
-                /* keep the last known deleted list */
+              const previousDeleted = panelCache.deleted
+              let nextDeleted = previousDeleted ?? []
+              // F16: the trash list is read on demand (first load, after a trash action, on a manual refresh, or while
+              // the trash is open), not on every poll; an unchanged list keeps the array the page already has.
+              const wantDeleted = options.deleted === true || previousDeleted === null || rpRefreshState.view === 'trash'
+              if (wantDeleted) {
+                try {
+                  const listedTrash = await rpRead('relay/listDeleted', {}, readOptions)
+                  if (!live()) return false
+                  const trashChains = Array.isArray(listedTrash?.chains) ? listedTrash.chains : []
+                  nextDeleted = previousDeleted !== null && previousDeleted !== undefined && rpSameDeleted(previousDeleted, trashChains) ? previousDeleted : trashChains
+                } catch (failure) {
+                  if (!live()) return false
+                  /* keep the last known deleted list */
+                }
               }
               const needed = new Set()
               if (wanted !== null && wanted !== undefined) needed.add(wanted)
@@ -10791,39 +11139,48 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               const merged = rpKeepDetails(previous, needed)
               await Promise.all([...needed].map(async (chainId) => {
                 try {
-                  const answer = await rpRead('relay/chainDetail', { chainId }, { share })
+                  const answer = await rpRead('relay/chainDetail', { chainId }, readOptions)
                   if (answer !== null && typeof answer === 'object') merged[chainId] = answer
                 } catch {
                   /* keep the previous detail for this chain */
                 }
               }))
+              if (!live()) return false
               // M47: details that did not change keep the very object, so the page is not drawn again for them.
               const details = Object.keys(merged).length === Object.keys(previous).length && Object.keys(merged).every(chainId => merged[chainId] === previous[chainId]) ? previous : merged
+              if (selectionChanged) {
+                selectedRef.current = wanted
+                panelCache.selectedId = wanted
+                setSelectedId(wanted)
+              }
               panelCache.chains = next
               panelCache.inbox = nextInbox
               panelCache.capacity = nextCapacity
               panelCache.deleted = nextDeleted
               panelCache.details = details
               panelCache.detail = wanted !== null && wanted !== undefined ? (details[wanted] ?? null) : null
+              panelCache.machine = listed?.machine ?? null
               setChains(next)
               setHostInbox(nextInbox)
               setCapacity(nextCapacity)
-              panelCache.machine = listed?.machine ?? null
-              setMachine(panelCache.machine)
-              setDeleted(nextDeleted)
+              if (nextDeleted !== previousDeleted) setDeleted(nextDeleted)
               setDetails(details)
+              setMachine(panelCache.machine)
               setError(null)
               setLoading(false)
+              return true
             } catch (failure) {
+              if (!live()) return false
               setError(messageOf(failure))
               setLoading(false)
+              return false
             }
           }, [])
 
           const refreshNow = useCallback(async () => {
             setRefreshing(true)
             try {
-              await Promise.all([refresh(), new Promise(resolve => setTimeout(resolve, 250))])
+              await Promise.all([refresh(false, { deleted: true }), new Promise(resolve => setTimeout(resolve, 250))])
             } finally {
               setRefreshing(false)
             }
@@ -10864,6 +11221,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               focus.listeners.delete(openChain)
               focus.inboxListeners.delete(openInbox)
               stop()
+              rpRefreshAbort()
               if (flashRef.current !== null) clearTimeout(flashRef.current)
             }
           }, [openChain, refresh])
@@ -10944,7 +11302,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               else if (endpoint === 'relay/rejectChain') say(t('rpRejectedChain'))
               else say(t('rpActionDone'))
             }
-            await refresh()
+            await refresh(false, { deleted: endpoint === 'relay/deleteChain' || endpoint === 'relay/restoreChain' || endpoint === 'relay/purgeChain' })
             return { ok: failure === null, value, failure }
           }, [refresh, say])
 
@@ -10971,7 +11329,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             openSession,
             openTab: (next) => { setTab(next); setDrawer(null) },
             openRecords: (sub) => { setRecordsSub(sub); setTab('records') },
-            setView: (next) => { setView(next); setDrawer(null); setModal(null) },
+            setView: (next) => { setView(next); setDrawer(null); setModal(null); if (next === 'trash') void refresh(false, { deleted: true }) },
             setRecordsSub,
             setEndedOpen,
             setDrawer,
@@ -10985,8 +11343,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             runUpdate,
             setChainSearch,
             say,
-            itemsOfChain: (chainId) => inbox.filter(item => item.chainId === chainId),
-            statusOf: (chain) => rpChainStatus(chain, details[chain.chainId] ?? null, inbox.filter(item => item.chainId === chain.chainId)),
+            itemsOfChain: (chainId) => rpItemsOfChain(inbox, chainId),
+            statusOf: (chain) => rpCachedStatus(chain, details[chain.chainId] ?? null, rpItemsOfChain(inbox, chain.chainId)),
             afterDelete: () => { setView('inbox'); setDrawer(null) },
             afterRestore: (chainId) => { setView('inbox') },
           }

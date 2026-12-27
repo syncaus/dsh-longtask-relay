@@ -17,7 +17,80 @@ import { isProposalGuidanceBlocker } from './approval-guidance.js'
 import { resolveVerify, textOnlyVerify, verifyScripts } from './verify.js'
 import { headQuestionsOf } from './head-questions.js'
 
+/**
+ * F17: what a human may do to a chain right now, from the same conditions the Host's action handlers check:
+ * setPaused/deleteChain/mergeGroup/relaunchGroup/acceptCoverage/setVerify and the tamper guard that refuses
+ * every write to a chain whose truth source changed outside the plugin. The panel reads these fields from the
+ * status row and the detail, so a button is offered or refused exactly when the Host would accept the action.
+ * @param {object} chain - chain record (or its sealed copy).
+ * @param {{ tamper?: object|null, features?: Array<object>, finishing?: boolean, busy?: boolean, running?: boolean, truthMissing?: boolean }} [state] - what the caller read for this chain.
+ * @returns {{ canPause: boolean, canDelete: boolean, canMergeGroups: Record<string, boolean>, canRelaunchGroups: Record<string, boolean>, coverageEditable: boolean, verifyEditable: boolean }} capabilities.
+ */
+export function chainCapabilities(chain, { tamper = null, features = [], finishing = false, busy = false, running = false, truthMissing = false } = {}) {
+  const status = String(chain?.status ?? '')
+  const tampered = tamper !== null && tamper !== undefined
+  const open = (status === 'active' || status === 'paused') && !tampered && !finishing && !busy
+  const list = Array.isArray(features) ? features : []
+  const byId = new Map(list.map(feature => [feature.id, feature]))
+  const plan = chain?.launchPlan
+  const groups = Array.isArray(plan?.groups) ? plan.groups : []
+  const canMergeGroups = {}
+  const canRelaunchGroups = {}
+  for (const result of Array.isArray(plan?.results) ? plan.results : []) {
+    const group = groups.find(entry => entry.id === result.id)
+    const ids = Array.isArray(group?.features) ? group.features : []
+    canMergeGroups[result.id] = open
+      && group?.isolation === 'worktree'
+      && result.launched === true
+      && typeof result.worktree?.path === 'string'
+      && result.merge?.status !== 'merged'
+      && ids.every(id => byId.get(id)?.passes === true)
+    const taken = ids.some((id) => {
+      const feature = byId.get(id)
+      return feature === undefined || feature.passes === true
+        || (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0)
+    })
+    canRelaunchGroups[result.id] = open
+      && chain?.mode === 'cluster'
+      && group !== undefined
+      && result.launched === false
+      && result.waiting !== true
+      && !taken
+  }
+  // acceptCoverage and setVerify refuse reviewing/awaiting_acceptance/done (failed is allowed); the tamper guard
+  // refuses every write, so the same edits are locked on a tampered chain too.
+  const contentEditable = !tampered && !['reviewing', 'awaiting_acceptance', 'done'].includes(status)
+  return {
+    canPause: !tampered && !finishing && ['active', 'initializing', 'paused', 'reviewing'].includes(status),
+    canDelete: !finishing && !busy && !running && (tampered || truthMissing || !['active', 'initializing', 'reviewing'].includes(status)),
+    canMergeGroups,
+    canRelaunchGroups,
+    coverageEditable: contentEditable,
+    verifyEditable: contentEditable,
+  }
+}
+
 export const viewMethods = {
+  /**
+   * F17: the capabilities of one chain as the panel should see them.
+   * @param {object} chain - chain record.
+   * @param {{ tamper?: object|null, document?: object, truthMissing?: boolean }} [state] - what the caller already read.
+   * @returns {ReturnType<typeof chainCapabilities>} capabilities.
+   */
+  capabilitiesOf(chain, { tamper = null, document, truthMissing = false } = {}) {
+    const agents = this.ctx.get('agents')
+    const running = (Array.isArray(chain.sessions) ? chain.sessions : [])
+      .some(session => agents?.get(session.sessionId)?.status === 'running')
+    return chainCapabilities(chain, {
+      tamper,
+      features: document?.features ?? [],
+      finishing: this.finishingChains.has(chain.chainId),
+      busy: this.busyChains.has(chain.chainId),
+      running,
+      truthMissing,
+    })
+  },
+
   /** GitHub #129: this computer, the session cap it leads to, and the verify commands that run or wait for room on it. */
   machineView() {
     const set = this.config.maxConcurrentSessions
@@ -534,6 +607,7 @@ export const viewMethods = {
           const raw = readAgainOnce(() => store.readChain(chainId))
           if (raw === undefined) continue
           const chain = this.normalizeLocation(raw, store)
+          const tamper = this.guard.tamperOf(chainId)
           const document = readAgainOnce(() => store.readFeatures(chainId))
           const progress = document === undefined ? undefined : featureProgress(document)
           const reviewEvidence = Object.fromEntries((document?.features ?? []).map(feature => [feature.id, this.reviewEvidenceOf(chain, feature)]).filter(([, evidence]) => evidence !== undefined))
@@ -552,9 +626,10 @@ export const viewMethods = {
               mergesPending: this.mergeGroupsPending(chain, document).length,
               conflicts: this.crossChainConflicts(chain, document, peers),
               jobs: this.jobsOf(chain),
-              tamper: this.guard.tamperOf(chainId),
+              tamper,
               estimatedCnyNano: this.estimatedCostNanoCny(chain),
             }),
+            ...this.capabilitiesOf(chain, { tamper, document }),
             // GitHub #82 C5: the launched groups, where each works and how it stands, for relay_status.
             groups: groupsOf(chain.launchPlan, document, chain.delegationQueue),
             // codex-relay #8: the passing features not checked on the workspace's current code; null while not known.
@@ -645,7 +720,7 @@ export const viewMethods = {
       } catch {
         /* an unreadable sealed snapshot leaves the counts at 0, as before */
       }
-      items.push({ ...chainSummary(chain, { progress }), truthDir: entry.truthDir, truthMissing: true })
+      items.push({ ...chainSummary(chain, { progress }), ...this.capabilitiesOf(chain, { truthMissing: true }), truthDir: entry.truthDir, truthMissing: true })
     }
     items.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
     // A list missing a chain it could not read is not kept: the next read tries that chain again (L31).
@@ -813,17 +888,21 @@ export const viewMethods = {
     const pendingVerifyProposals = this.verifyProposalsOf(chain, document)
     // One baseline read feeds both the plan view and the confirmation view.
     const sourceReport = chain.sources == null ? undefined : this.refreshSources(chain, store, document, { write: false })
+    const tamper = this.guard.tamperOf(chainId)
     return {
-      chain: chainSummary(chain, {
+      chain: {
+        ...chainSummary(chain, {
               queue: this.queueView(chain, document),
         progress: document === undefined ? undefined : featureProgress(document),
         stall: this.stallOf(chain, document, waitingOn),
         waitingOn,
         conflicts: this.crossChainConflicts(chain, document),
         jobs: this.jobsOf(chain),
-        tamper: this.guard.tamperOf(chainId),
+        tamper,
         estimatedCnyNano: this.estimatedCostNanoCny(chain),
-      }),
+        }),
+        ...this.capabilitiesOf(chain, { tamper, document }),
+      },
       // Sealed and on-disk text of each changed file, for the human's decision.
       // M44: with the version of each on disk, which adopting sends back (relay/resolveTamper seen).
       tamperDetail: (() => {
@@ -1067,7 +1146,8 @@ export const viewMethods = {
       .map(brief)
     const waitingOn = this.humanWaits(chain, document)
     return {
-      chain: chainSummary(chain, {
+      chain: {
+        ...chainSummary(chain, {
               queue: this.queueView(chain, document),
         progress: document === undefined ? undefined : featureProgress(document),
         stall: this.stallOf(chain, document, waitingOn),
@@ -1075,7 +1155,9 @@ export const viewMethods = {
         conflicts: this.crossChainConflicts(chain, document),
         jobs: this.jobsOf(chain),
         estimatedCnyNano: this.estimatedCostNanoCny(chain),
-      }),
+        }),
+        ...this.capabilitiesOf(chain, { tamper: this.guard.tamperOf(chain.chainId), document }),
+      },
       head: this.headState(chain),
       self: describe(self),
       parent: self.parentSessionId === null || self.parentSessionId === undefined
