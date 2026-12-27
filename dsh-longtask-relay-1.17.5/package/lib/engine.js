@@ -6385,6 +6385,14 @@ export class RelayEngine {
       record.lastError = null
       record.goalPausedByRelay = null
     })
+    // F09: only a chain that actually reached done triggers its follow-up, and it is queued right after the done
+    // record is written, before the other writes below (PROGRESS, sources, audit, goals): a later failure there must
+    // not lose the trigger. The aftercare trigger itself catches its save failures and reports them with a warning.
+    try {
+      this.aftercare?.enqueue(store.readChain(chain.chainId) ?? chain, store, evidence)
+    } catch (error) {
+      this.warn(`could not queue aftercare for ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
     // GitHub #113: the merged groups' worktrees go now; nothing else looks after them once the workers are gone.
     if (chain.mode === 'cluster') void this.lookAfterGroups(store.readChain(chain.chainId) ?? chain, store).catch(error => this.warn(`could not clean up the groups of ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`))
     store.appendProgress(chain.chainId, `- [${new Date().toISOString()}] completed${typeof evidence === 'string' && evidence.length > 0 ? `: ${evidence}` : ''}\n`)
@@ -6424,13 +6432,6 @@ export class RelayEngine {
     // the head session may already be gone, and the prompts only ask sessions to commit while they work (L32).
     // SB8: a chain with a baseline commits its ledger even where the truth source stays out of git.
     if (this.config.commitTruth || chain.sources != null) void this.commitFinalTruth(chain, store)
-    // Event-driven follow-up: only a chain that actually reached done triggers it,
-    // never the review-pending or awaiting-acceptance states before that.
-    try {
-      this.aftercare?.enqueue(store.readChain(chain.chainId) ?? chain, store, evidence)
-    } catch (error) {
-      this.warn(`could not queue aftercare for ${chain.chainId}: ${error instanceof Error ? error.message : String(error)}`)
-    }
   }
 
   /**
