@@ -267,3 +267,42 @@ test('F03: a backstop that fires before shell.execute resolves terminates the la
     t.mock.timers.reset()
   }
 })
+
+test('M1: a stop arriving while HEAD is being looked up never spawns the verify command', async () => {
+  const dir = tmp('relay-f03-head-')
+  const stop = new AbortController()
+  let spawned = 0
+  let executed = 0
+  const result = await runVerifyCommand('echo SHOULD_NOT_RUN', {
+    cwd: dir,
+    timeoutMs: 30_000,
+    signal: stop.signal,
+    gitHead: async () => { stop.abort(); return null },
+    subprocess: { spawn: () => { spawned += 1; throw new Error('must not start after abort') } },
+    shellArgv: null,
+    pwsh: 'C:/not-used/pwsh.exe',
+  })
+  assert.equal(spawned, 0, 'nothing was spawned after the abort during HEAD lookup')
+  assert.equal(executed, 0)
+  assert.equal(result.stopped, true)
+  assert.equal(result.exitCode, null)
+  assert.match(result.outputTail, /not started/)
+
+  // The sandboxed path also checks the stop before calling the host shell.
+  let sandboxCalls = 0
+  const stopSandbox = new AbortController()
+  const sandbox = {
+    shell: { program: { dialect: 'bash' }, resolve: input => input, execute: async () => { sandboxCalls += 1; throw new Error('must not execute') } },
+    policy: {},
+  }
+  const sandResult = await runVerifyCommand('echo SHOULD_NOT_RUN', {
+    cwd: dir,
+    timeoutMs: 30_000,
+    signal: stopSandbox.signal,
+    gitHead: async () => { stopSandbox.abort(); return null },
+    sandbox,
+  })
+  assert.equal(sandboxCalls, 0, 'shell.execute is not called after the abort during HEAD lookup')
+  assert.equal(sandResult.stopped, true)
+  assert.equal(sandResult.exitCode, null)
+})

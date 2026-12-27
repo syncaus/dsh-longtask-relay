@@ -8613,17 +8613,21 @@ export class RelayEngine {
    * Advisory: a failure is a warning.
    * @param {string} sessionId - the session just created.
    * @param {string|undefined} cwd - the directory it was created in.
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>} whether the session joined (a host without a workspace registry counts as done).
    */
   placeSession(sessionId, cwd) {
     const registry = this.ctx.get('workspaceRegistry')
-    if (registry === undefined || typeof sessionId !== 'string' || typeof cwd !== 'string' || cwd.length === 0) return Promise.resolve()
+    if (registry === undefined || typeof sessionId !== 'string' || typeof cwd !== 'string' || cwd.length === 0) return Promise.resolve(true)
     return Promise.resolve()
       .then(async () => {
         const workspace = (await registry.resolveByPath(cwd)) ?? (await registry.create(cwd))
         await workspace?.attachSession(sessionId)
       })
-      .catch(error => this.warn(`session ${sessionId} did not join the workspace of ${cwd}: ${error instanceof Error ? error.message : String(error)}`))
+      .then(() => true)
+      .catch(error => {
+        this.warn(`session ${sessionId} did not join the workspace of ${cwd}: ${error instanceof Error ? error.message : String(error)}`)
+        return false
+      })
   }
 
   /**

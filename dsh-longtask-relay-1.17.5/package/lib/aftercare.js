@@ -376,12 +376,14 @@ export class AftercareTrigger {
       const controller = this.engine.ctx.get('sessionController')
       if (typeof controller?.create !== 'function' || typeof controller?.prompt !== 'function') throw new Error('sessionController is unavailable')
       const prior = typeof first.sessionId === 'string' && first.sessionId.length > 0 ? first.sessionId : null
-      // F09: a delivery attempt recorded before an unload/crash keeps its requestId, so its idempotent follow-up
-      // question is the same logical delivery retried (not a new prompt request with a fresh id).
-      const storedRequestId = typeof first.requestId === 'string' && first.requestId.length > 0 ? first.requestId : null
-      // F09: a fresh entry gets the full prompt; an entry whose session already exists (created before a reload or
-      // crash, or a delivery that was recorded) only gets the idempotent question to continue.
-      const text = prior === null ? this.renderPrompt(this.readPrompt(), first) : this.renderContinue(first)
+      // F09: a delivery that was persisted before prompting keeps its requestId and gets the idempotent follow-up.
+      // H1: a session that was only created (delivering save failed, unloaded right after create, placement failed)
+      // never received the task text, so its retry must still send the full prompt; `prompting !== false` keeps old
+      // delivering entries readable.
+      const attempted = prior !== null && typeof first.requestId === 'string' && first.requestId.length > 0
+        && typeof first.deliveringAt === 'string' && first.prompting !== false
+      const storedRequestId = attempted ? first.requestId : null
+      const text = attempted ? this.renderContinue(first) : this.renderPrompt(this.readPrompt(), first)
       let sessionId = prior
       let cwd
       const placementCwd = String(this.engine.config.aftercareCwd ?? '').trim() || first.cwd || undefined
@@ -402,21 +404,29 @@ export class AftercareTrigger {
             const item = kept.pending.find(entry => entry.chainId === chainId)
             if (item !== undefined && !(typeof item.sessionId === 'string' && item.sessionId.length > 0)) {
               item.sessionId = sessionId
-              this.commit(kept)
+              item.placementPending = true
+              item.prompting = false
+              if (!this.commit(kept)) {
+                // A: if the created session cannot be recorded, archive it instead of leaving an orphan to be
+                // duplicated by the next holder.
+                try { await this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
+              }
+            } else {
+              try { await this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
             }
           } else {
-            try { void this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
+            try { await this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
           }
           return
         }
         if (!this.held()) {
           // P47: created but another relayd took the duty before we could record it: close the orphan instead of
           // leaving an unprompted session behind.
-          try { void this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
+          try { await this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
           return
         }
       }
-      const requestId = prior === null ? `relay-aftercare-${chainId}-${randomUUID().slice(0, 8)}` : storedRequestId ?? `relay-aftercare-${chainId}-resume-${randomUUID().slice(0, 8)}`
+      const requestId = attempted ? storedRequestId ?? `relay-aftercare-${chainId}-resume-${randomUUID().slice(0, 8)}` : `relay-aftercare-${chainId}-${randomUUID().slice(0, 8)}`
       const now = new Date().toISOString()
       // F09: persist "delivering" (session, requestId, time) BEFORE the prompt; if this write fails nothing is sent
       // and the in-memory state is not advanced.
@@ -426,20 +436,48 @@ export class AftercareTrigger {
       marked.sessionId = sessionId
       marked.requestId = requestId
       marked.deliveringAt = now
+      marked.prompting = false
+      marked.placementPending = true
       if (!this.commit(delivering)) {
         // P47: the session was already created; keep it in the in-memory pending entry so the next retry records and
         // prompts this same session instead of creating a second orphan (the disk still has the old state until a save succeeds).
         const remembered = this.state.pending.find(entry => entry.chainId === chainId)
-        if (remembered !== undefined && !(typeof remembered.sessionId === 'string' && remembered.sessionId.length > 0)) remembered.sessionId = sessionId
+        if (remembered !== undefined) {
+          if (!(typeof remembered.sessionId === 'string' && remembered.sessionId.length > 0)) remembered.sessionId = sessionId
+          remembered.placementPending = true
+          remembered.prompting = false
+        }
         this.scheduleRetry()
         return
       }
       // L01: the follow-up sits in the workspace it works in, not under "Ungrouped".
-      // P48: a session created just before a failed delivering save (or reloaded before its first prompt) was never
-      // placed in its workspace: place it on the retry too, once placement succeeds.
-      if (prior === null || this.unplaced.has(sessionId) || (typeof first.requestId !== 'string' && typeof first.deliveringAt !== 'string')) {
-        await this.engine.placeSession?.(sessionId, placementCwd)
+      // P48/A: placementPending is persisted before the prompt, so a crash or a failed placement is retried on the
+      // next pump/reload. A failure there must not be treated as placed or as a delivered prompt.
+      const needsPlacement = prior === null || first.placementPending === true || this.unplaced.has(sessionId)
+        || (!attempted && first.placementPending !== false)
+      if (needsPlacement) {
+        let placed = false
+        try {
+          placed = (await this.engine.placeSession?.(sessionId, placementCwd)) !== false
+        } catch {
+          placed = false
+        }
+        if (!placed) throw new Error(`could not place session ${sessionId} into its workspace`)
         this.unplaced.delete(sessionId)
+      }
+      // Persist "prompting" only after placement succeeded and before the prompt is sent. A crash before this point
+      // leaves placementPending + prompting:false, so the next holder places the session and sends the full prompt.
+      const ready = this.cloneState()
+      const readyItem = ready.pending.find(entry => entry.chainId === chainId)
+      if (readyItem === undefined) return
+      readyItem.sessionId = sessionId
+      readyItem.requestId = requestId
+      readyItem.deliveringAt = now
+      readyItem.placementPending = false
+      readyItem.prompting = true
+      if (!this.commit(ready)) {
+        this.scheduleRetry()
+        return
       }
       if (this.unloaded || !this.held()) return
       await controller.prompt({
@@ -500,6 +538,7 @@ export class AftercareTrigger {
     // The delivery attempt is over: the session stays recorded, so the next try only asks it to continue.
     item.requestId = null
     item.deliveringAt = null
+    item.prompting = false
     failed.pending = failed.pending.filter(entry => entry.chainId !== chainId)
     if (item.attempts >= AFTERCARE_ATTEMPTS) {
       // L04: given up: the chain is not tried again, the person hears about it, and the next chain goes on now.

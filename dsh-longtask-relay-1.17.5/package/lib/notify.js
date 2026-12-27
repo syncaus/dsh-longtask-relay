@@ -134,11 +134,15 @@ export function createNotifier({ config, warn, info = () => {}, fetchImpl = fetc
             if (platform === 'win32') {
               // GitHub #124 4.2: Windows ends the shell alone and leaves the command it started: the tree goes.
               if (child.pid !== undefined) {
-                try {
-                  endTreesImpl([child.pid], { since: Date.now() - commandTimeoutMs - 10_000 })
-                } catch (error) {
+                const treeFailed = (error) => {
                   warn(`notify command tree could not be ended: ${error instanceof Error ? error.message : String(error)}`)
                   try { child.kill('SIGKILL') } catch { /* already gone */ }
+                }
+                try {
+                  const ending = endTreesImpl([child.pid], { since: Date.now() - commandTimeoutMs - 10_000, failed: treeFailed })
+                  if (ending !== undefined && typeof ending.then === 'function') ending.catch(treeFailed)
+                } catch (error) {
+                  treeFailed(error)
                 }
               }
               // Even when taskkill fails or no exit ever arrives: delivery is released after the grace wait.

@@ -556,7 +556,9 @@ test('F17 delete confirmation shows a failure inside the modal and closes only o
   const inside = nodesOf(tree).find(node => String(node.props?.className ?? '').split(/\s+/).includes('rp-modal'))
   const said = textOf(inside)
   assert.ok(said.includes('chain A is busy; delete it once that is over'), 'the failure is visible inside the modal')
-  assert.ok(nodesOf(inside).some(node => String(node.props?.className ?? '').split(/\s+/).includes('rp-modal-error')), 'it renders in the modal error row')
+  const errorRow = nodesOf(inside).find(node => String(node.props?.className ?? '').split(/\s+/).includes('rp-modal-error'))
+  assert.ok(errorRow, 'it renders in the modal error row')
+  assert.equal(errorRow.props?.role, 'alert', 'screen readers announce the modal failure (F52)')
 
   // A thrown transport failure is shown the same way.
   modal = { type: 'delete', chainId: 'A' }

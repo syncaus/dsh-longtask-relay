@@ -4321,15 +4321,22 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const hasRevision = answer !== null && typeof answer === 'object' && typeof answer.revision === 'string'
               const prior = rpReads.written.get(key) ?? 0
               if (revisioned) {
+                const current = rpReads.revisions.get(key)
+                const staleConfirmation = unchanged && kept !== undefined && current !== undefined && current.revision !== kept.revision
                 if (unchanged) {
-                  if (ticket > prior) rpReads.written.set(key, ticket)
+                  // F16: an unchanged confirmation only confirms the cached revision it started from; if another
+                  // answer already moved the cache to a different revision it is stale and must not suppress that one.
+                  if (!staleConfirmation && ticket > prior) rpReads.written.set(key, ticket)
                 } else if (hasRevision && ticket >= prior) {
                   rpReads.written.set(key, ticket)
                   rpReads.revisions.set(key, { revision: answer.revision, value: answer })
                 }
               }
-              if (unchanged) resolve(prior > ticket && rpReads.revisions.has(key) ? rpReads.revisions.get(key).value : kept.value)
-              else if (revisioned && prior > ticket && rpReads.revisions.has(key)) resolve(rpReads.revisions.get(key).value)
+              if (unchanged) {
+                const current = rpReads.revisions.get(key)
+                if (current !== undefined && (kept === undefined || current.revision !== kept.revision)) resolve(current.value)
+                else resolve(kept?.value ?? answer)
+              } else if (revisioned && prior > ticket && rpReads.revisions.has(key)) resolve(rpReads.revisions.get(key).value)
               else resolve(answer)
             }, (failure) => {
               if (settled) return
@@ -10391,13 +10398,13 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         }
 
         /** One root verification command, editable in place; saving goes through setVerify as before. */
-        function RpVerifySettingRow({ ctx, chainId, slot, labelKey, value, disabled, allowEmpty = false }) {
+        function RpVerifySettingRow({ ctx, chainId, slot, labelKey, value, disabled, locked = disabled, allowEmpty = false }) {
           const current = typeof value === 'string' ? value : ''
           const [editing, setEditing] = useState(false)
           const [text, setText] = useState(current)
           useEffect(() => { if (!editing) setText(current) }, [current, editing])
-          // P36: a row already open for editing when the chain becomes locked must not stay editable.
-          useEffect(() => { if (disabled === true) setEditing(false) }, [disabled])
+          // P36/F52: only the chain lock closes an open editor; transient ctx.busy disables controls but keeps the draft.
+          useEffect(() => { if (locked === true) setEditing(false) }, [locked])
           const save = async (next) => {
             const outcome = await ctx.act('relay/setVerify', { chainId, featureId: slot, command: next.trim() })
             if (outcome?.ok === true) setEditing(false)
@@ -10406,15 +10413,15 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             h('span', { className: 'rp-vs-name' }, t(labelKey)),
             editing
               ? h(React.Fragment, null,
-                h('input', { className: 'rp-text-input rp-vs-input', value: text, disabled: ctx.busy || disabled, 'aria-label': t(labelKey), onChange: event => setText(event.target.value) }),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: ctx.busy || disabled || (!allowEmpty && text.trim().length === 0), onClick: () => { void save(text) } }, t('save')),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: ctx.busy || disabled, onClick: () => { setText(current); setEditing(false) } }, t('cancel')))
+                h('input', { className: 'rp-text-input rp-vs-input', value: text, disabled: ctx.busy || disabled || locked, 'aria-label': t(labelKey), onChange: event => setText(event.target.value) }),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: ctx.busy || disabled || locked || (!allowEmpty && text.trim().length === 0), onClick: () => { void save(text) } }, t('save')),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: ctx.busy || disabled || locked, onClick: () => { setText(current); setEditing(false) } }, t('cancel')))
               : h(React.Fragment, null,
                 h('code', { className: 'rp-vs-code' }, current.trim().length > 0 ? current : t('none')),
                 allowEmpty && current.trim().length > 0
-                  ? h('button', { type: 'button', className: 'rp-link-btn', disabled: disabled, onClick: () => { void save('') } }, t('verifyClearRemote'))
+                  ? h('button', { type: 'button', className: 'rp-link-btn', disabled: disabled || locked, onClick: () => { void save('') } }, t('verifyClearRemote'))
                   : null,
-                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled, onClick: () => { setEditing(true); setText(current) } }, t('edit'))),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: disabled || locked, onClick: () => { setEditing(true); setText(current) } }, t('edit'))),
           )
         }
 
@@ -10428,7 +10435,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           ]
           return h('div', { className: 'rp-verify-settings' },
             fields.map(([slot, key, value]) => h(RpVerifySettingRow, {
-              key: slot, ctx, chainId: chain.chainId, slot, labelKey: key, value, disabled: ctx.busy || !editable, allowEmpty: slot === '@remote',
+              key: slot, ctx, chainId: chain.chainId, slot, labelKey: key, value, disabled: ctx.busy || !editable, locked: !editable, allowEmpty: slot === '@remote',
             })),
           )
         }
@@ -10663,7 +10670,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           if (typeof modal.chainId === 'string' && typeof ctx.busyFor === 'function') ctx = { ...ctx, busy: ctx.busyFor(modal.chainId) }
           const close = () => ctx.setModal(null)
           const fail = text => ctx.setModal({ ...ctx.modal, error: text })
-          const fieldError = ctx.modal.error ? h('div', { className: 'rp-modal-error' }, ctx.modal.error) : null
+          const fieldError = ctx.modal.error ? h('div', { className: 'rp-modal-error', role: 'alert' }, ctx.modal.error) : null
           const submitWith = async (endpoint, args, validate) => {
             const problem = validate !== undefined ? validate() : null
             if (problem) { fail(problem); return }

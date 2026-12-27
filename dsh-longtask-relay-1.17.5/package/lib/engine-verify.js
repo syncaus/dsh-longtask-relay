@@ -1850,6 +1850,18 @@ export const verifyMethods = {
    * @returns {Promise<void>}
    */
   async recheckHeldPasses(chainId) {
+    this.heldRechecks ??= new Set()
+    if (this.heldRechecks.has(chainId)) return
+    this.heldRechecks.add(chainId)
+    try {
+      await this.recheckHeldPassesInner(chainId)
+    } finally {
+      this.heldRechecks.delete(chainId)
+    }
+  },
+
+  /** @private the work of recheckHeldPasses, one run per chain at a time. */
+  async recheckHeldPassesInner(chainId) {
     let found
     try {
       found = this.findChain(chainId)
@@ -1893,6 +1905,9 @@ export const verifyMethods = {
       if (agent === undefined) continue
       // F04 (P16): both the fingerprint and the uncommitted check run without holding the event loop.
       const now = await scopedFingerprintAsync(chain.cwd, entry.files)
+      // L2: the report may have been replaced or dropped while the fingerprint was being computed.
+      const still = store.readChain(chain.chainId)?.heldPasses?.[id]
+      if (still === undefined || still.at !== entry.at) continue
       if (now === entry.fingerprint) continue
       // Review of #99: the other session is still at work on them while they change from round to round: a run now
       // fails again. Run once they are committed or put back, or stayed the same for a round.

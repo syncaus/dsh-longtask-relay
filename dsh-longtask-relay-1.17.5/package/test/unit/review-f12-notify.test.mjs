@@ -179,6 +179,29 @@ test('F12 Windows endTrees 失败或 exit 永不到达时也有兜底计时器�
   assert.ok(warnings2.some(line => /stopped after/.test(line)), warnings2.join('\n'))
 })
 
+test('F12 Windows endTrees 的异步失败（failed 回调或 Promise 拒绝）也告警并强杀 shell 兜底', async () => {
+  for (const mode of ['callback', 'reject']) {
+    const warnings = []
+    let child
+    const notifier = createNotifier({
+      config: () => ({ notifyCommand: 'node notify.mjs' }),
+      warn: text => warnings.push(text),
+      spawnImpl: () => (child = fakeChild(mode === 'callback' ? 779 : 780)),
+      platform: 'win32',
+      commandTimeoutMs: 20,
+      killGraceMs: 250,
+      endTreesImpl: (pids, { failed } = {}) => {
+        if (mode === 'callback') return new Promise(resolve => setTimeout(() => { failed?.(new Error('taskkill access denied')); resolve() }, 10))
+        return Promise.reject(new Error('taskkill async rejected'))
+      },
+    })
+    assert.equal(await notifier.deliver({ ...notice, key: `win-async-${mode}` }), 'failed')
+    assert.ok(child.kills.includes('SIGKILL'), `${mode}: the shell is force-killed when the tree cleanup fails asynchronously`)
+    assert.ok(warnings.some(line => /tree could not be ended/.test(line) && /taskkill/.test(line)), `${mode}: ${warnings.join('\n')}`)
+    assert.ok(warnings.some(line => /stopped after/.test(line)), `${mode}: delivery is released`)
+  }
+})
+
 test('F12 notify() 只在真正送达时为 true，失败/超时为 false', async () => {
   let exitCode = 1
   let pid = 10

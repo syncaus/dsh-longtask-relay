@@ -102,3 +102,60 @@ test('F42 a WSClient that fires onError synchronously in its constructor is hand
     bridge.close()
   }
 })
+
+test('F42 Feishu clears a stale connection error when the rebuilt connection is ready or a test card succeeds', async () => {
+  let attempts = 0
+  const sdk = baseSdk(class {
+    constructor(options) { this.options = options }
+    start() { return Promise.resolve() }
+    close() {}
+    getConnectionStatus() { return { state: 'connected' } }
+  })
+  sdk.Client = class {
+    constructor() {
+      this.im = { message: { create: async () => { attempts += 1; if (attempts === 1) throw new Error('temporary send failure'); return { data: { message_id: 'om' } } }, patch: async () => ({ data: {} }) }, chat: { list: async () => ({ data: { items: [] } }) } }
+    }
+  }
+  const { bridge } = feishuWith(sdk)
+  try {
+    await bridge.sync()
+    await flush()
+    assert.equal(bridge.ready(), true)
+    assert.equal(await bridge.send({ key: 'k', kind: 'notice', chainId: 'A', title: 't', text: 'x' }, 'title'), null)
+    assert.match(String(bridge.state().error), /temporary send failure/)
+    const tested = await bridge.sendTest()
+    assert.equal(tested.ok, true, tested.message)
+    assert.equal(bridge.state().error, null, 'a successful test card clears the old connection/card error')
+  } finally {
+    bridge.close()
+  }
+
+  const originalNow = Date.now
+  let now = 1_000_000
+  Date.now = () => now
+  try {
+    const states = ['connecting', 'connected']
+    const rebuildSdk = baseSdk(class {
+      constructor(options) { this.options = options; this.state = states.shift() ?? 'connected' }
+      start() { return Promise.resolve() }
+      close() {}
+      getConnectionStatus() { return { state: this.state } }
+    })
+    const rebuilt = feishuWith(rebuildSdk)
+    try {
+      await rebuilt.bridge.sync()
+      await flush()
+      assert.equal(rebuilt.bridge.ready(), false)
+      now += 31_000
+      await rebuilt.bridge.sync()
+      await flush()
+      assert.equal(rebuilt.bridge.ready(), true)
+      assert.equal(rebuilt.bridge.state().error, null, 'the rebuilt connected link no longer reports the stale failure')
+      assert.match(rebuilt.notes.warns.join('\n'), /rebuilding/, 'the stale failure was warned before the rebuild')
+    } finally {
+      rebuilt.bridge.close()
+    }
+  } finally {
+    Date.now = originalNow
+  }
+})

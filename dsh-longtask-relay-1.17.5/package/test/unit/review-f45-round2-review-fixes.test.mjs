@@ -2,12 +2,14 @@
 // re-armed once; the launch dock ignores an older preview response after a newer refusal refresh; shared verify parts
 // use the complete fingerprint including ignored inputs.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { cluster, feature, file, repository, until, world } from './group-world.mjs'
 import { loadClient } from './client-kit.mjs'
+import { GOAL_KEEP_RULE } from '../../lib/prompts.js'
 
 test('F45 a shared (non-worktree) multi-batch opening stopped after its brief resumes the same worker and reattaches later batches', async () => {
   const features = ['F1', 'F2', 'F3', 'F4', 'F5'].map(id => feature(id, file(`${id}.js`)))
@@ -50,12 +52,13 @@ test('F45 a goal claimed during reload backfill is still re-armed once by syncWo
   try {
     const sessionId = 'worker-rearm'
     w.host.seen({ id: sessionId, cwd: w.cwd })
+    const pluginObjective = `${w.store.readChain(w.chainId).objective} — delegated work: features F1. ${GOAL_KEEP_RULE}`
     w.store.update(w.chainId, record => {
       record.status = 'active'
-      record.sessions.push({ sessionId, role: 'worker', index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: 'head', goalClaiming: true })
+      record.sessions.push({ sessionId, role: 'worker', index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: 'head', goalClaiming: true, goalClaimHash: createHash('sha256').update(pluginObjective).digest('hex') })
     })
     w.store.patchFeatures(w.chainId, [{ id: 'F1', assignedSessionId: sessionId }])
-    const view = { id: 'goal-existing', revision: 1, phase: 'active', activation: 'disarmed', roundsStarted: 0, maxGoalRounds: 5, objective: 'plugin goal' }
+    const view = { id: 'goal-existing', revision: 1, phase: 'active', activation: 'disarmed', roundsStarted: 0, maxGoalRounds: 5, objective: pluginObjective }
     let resumed = 0
     const goalsApi = {
       get: agent => (agent.id === sessionId ? view : undefined),
@@ -70,6 +73,33 @@ test('F45 a goal claimed during reload backfill is still re-armed once by syncWo
     assert.equal(view.activation, 'armed')
     assert.equal(w.audit('goal.rearmed').length, 1)
     assert.equal(w.store.readChain(w.chainId).sessions.find(item => item.sessionId === sessionId).goalSeeded, true)
+  } finally {
+    w.engine.dispose()
+  }
+})
+
+test('F52/D a stale goalClaiming marker never claims a user goal with a different objective', async () => {
+  const w = world({ features: [feature('F1', file('F1.js'))] })
+  try {
+    const sessionId = 'worker-user-goal'
+    w.host.seen({ id: sessionId, cwd: w.cwd })
+    const chain = w.store.readChain(w.chainId)
+    const expected = `${chain.objective} — delegated work: features F1. ${GOAL_KEEP_RULE}`
+    w.store.update(w.chainId, record => {
+      record.sessions.push({ sessionId, role: 'worker', index: record.sessions.length, joinedAt: new Date().toISOString(), compactions: 0, parentSessionId: 'head', goalClaiming: true, goalClaimHash: createHash('sha256').update(expected).digest('hex') })
+    })
+    w.store.patchFeatures(w.chainId, [{ id: 'F1', assignedSessionId: sessionId }])
+    const userGoal = { id: 'goal-user', revision: 1, phase: 'active', activation: 'armed', roundsStarted: 0, maxGoalRounds: 5, objective: 'my own user goal' }
+    const originalGet = w.engine.ctx.get
+    w.engine.ctx.get = name => (name === 'goals' ? { get: agent => (agent.id === sessionId ? userGoal : undefined), create: () => { throw new Error('must not create or overwrite the user goal') } } : originalGet(name))
+    w.engine.seedClusterWorkerGoal(w.store.readChain(w.chainId), w.store, sessionId, undefined)
+    const entry = w.store.readChain(w.chainId).sessions.find(item => item.sessionId === sessionId)
+    assert.equal(entry.goalId, undefined, 'the user goal is not recorded as the plugin goal')
+    assert.equal(entry.goalSeeded, undefined)
+    assert.equal(entry.goalClaiming, undefined, 'the stale marker is cleared')
+    assert.equal(entry.goalClaimHash, undefined)
+    assert.equal(userGoal.objective, 'my own user goal')
+    assert.equal(userGoal.activation, 'armed')
   } finally {
     w.engine.dispose()
   }

@@ -2105,13 +2105,15 @@ export function decodeVerifyOutput(buffer, { truncated = false, codePage } = {})
   return parts.join('')
 }
 
-export async function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {}, subprocess, shellArgv, pwsh, sandbox, warn = () => {}, signal }) {
+export async function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {}, subprocess, shellArgv, pwsh, sandbox, warn = () => {}, signal, gitHead = gitHeadAsync }) {
   const startedAt = Date.now()
   const at = new Date(startedAt).toISOString()
   // M06: stopped before it started (it waited in the chain's verify queue): nothing runs.
   if (signal?.aborted === true) return Promise.resolve({ command, exitCode: null, timedOut: false, stopped: true, durationMs: 0, outputTail: `[relay] ${STOPPED_TEXT}: not started`, outputLog: '', head: null, at, by: 'plugin', shell: null })
   // Review of 1.15.0 (H16): asked without holding the host, once per command run.
-  const head = await gitHeadAsync(cwd)
+  const head = await gitHead(cwd)
+  // M1: the caller's stop can arrive while git is asked for HEAD; never start the command after that.
+  if (signal?.aborted === true) return { command, exitCode: null, timedOut: false, stopped: true, durationMs: Date.now() - startedAt, outputTail: `[relay] ${STOPPED_TEXT}: not started`, outputLog: '', head, at, by: 'plugin', shell: null }
   // The command's own temporary directory, removed after the run: test suites that never clean up
   // after themselves would otherwise leave every run's directories in the system temp directory.
   // Without one (a full disk) the command runs with the inherited environment.
@@ -2191,6 +2193,11 @@ export async function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {
         finish(null, '\n[relay] not run: verifySandbox is on, but the host has no shell or sandbox policy to run it under')
         return
       }
+      if (signal?.aborted === true) {
+        userStopped = true
+        finish(null)
+        return
+      }
       const roots = [...(sandbox.policy.additionalWritableRoots ?? []), cwd, ...(temp === null ? [] : [temp])]
       const env = temp === null ? { ...extra } : { TEMP: temp, TMP: temp, TMPDIR: temp, ...extra }
       backstop = setTimeout(() => {
@@ -2242,6 +2249,11 @@ export async function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {
     }
     let argv = null
     let launch
+    if (signal?.aborted === true) {
+      userStopped = true
+      finish(null)
+      return
+    }
     // M28: a command recorded with Git Bash on Windows: what it starts breaks away from the host's Job (see below). Said
     // when something may have stayed: at the time limit, or when a process still held the output after the exit.
     let leftNote = ''

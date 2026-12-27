@@ -91,6 +91,38 @@ test('F16 rpRead: an unchanged answer confirms the ticket of the cache without r
   assert.equal(sent.length, 3)
 })
 
+test('F16 rpRead: an older full answer that already moved the cache is not overwritten by a later stale unchanged answer', async () => {
+  const requests = []
+  const rpc = (endpoint, args) => {
+    const next = deferred()
+    requests.push({ args: JSON.parse(JSON.stringify(args ?? {})), ...next })
+    return next.promise
+  }
+  const client = loadClient(['rpRead', 'rpReads'], { rpc })
+  const initial = client.rpRead('relay/listChains')
+  requests[0].resolve({ ok: true, value: { chains: [{ chainId: 'A', title: 'r0' }], inbox: [], revision: 'r0' } })
+  await initial
+  const older = client.rpRead('relay/listChains')
+  const newer = client.rpRead('relay/listChains', {}, { share: false })
+  assert.equal(requests[1].args.since, 'r0')
+  assert.equal(requests[2].args.since, 'r0')
+  // The older-ticket read gets a changed full answer first and moves the cache to r1.
+  const fresh = { chains: [{ chainId: 'A', title: 'r1' }], inbox: [], revision: 'r1' }
+  requests[1].resolve({ ok: true, value: fresh })
+  assert.equal(await older, fresh)
+  // The newer-ticket read answers "unchanged" for the old revision r0, computed before the change.
+  requests[2].resolve({ ok: true, value: { unchanged: true, revision: 'r0' } })
+  const late = await newer
+  assert.equal(late, fresh, 'the stale confirmation returns the newer cached answer, not the old snapshot')
+  assert.equal(client.rpReads.revisions.get('relay/listChains {}').revision, 'r1')
+  assert.equal(client.rpReads.written.get('relay/listChains {}'), 2, 'the stale confirmation did not advance the written ticket')
+  // A later read still starts from the newer revision.
+  const next = client.rpRead('relay/listChains')
+  assert.equal(requests[3].args.since, 'r1')
+  requests[3].resolve({ ok: true, value: { ...fresh, revision: 'r1' } })
+  assert.equal((await next).revision, 'r1')
+})
+
 test('F16 rpRead: a non-shared read aborts with AbortError, writes no cache and leaves no inflight entry', async () => {
   const sent = []
   const requests = []

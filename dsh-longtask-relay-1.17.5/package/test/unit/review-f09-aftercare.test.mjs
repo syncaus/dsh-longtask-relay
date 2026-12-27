@@ -355,7 +355,7 @@ test('F09: a failed save after the prompt keeps the delivering entry; the retry 
   }
 })
 
-test('F09: unloading right after controller.create keeps the duty until create settles, records the session under the claim, and the reload continues it', async () => {
+test('F09: unloading right after controller.create keeps the duty until create settles, records the session under the claim, and the reload sends it the full prompt', async () => {
   const { home, promptFile } = makeHome()
   const claimsDir = join(home, 'owners')
   const firstController = controllerStub()
@@ -374,17 +374,20 @@ test('F09: unloading right after controller.create keeps the duty until create s
     assert.equal(kept.pending[0].sessionId, 'aftercare-created', 'the created session is persisted before the duty is released')
     assert.equal(kept.pending[0].requestId ?? null, null, 'no delivery was attempted yet')
     assert.equal(kept.pending[0].deliveringAt ?? null, null)
+    assert.equal(kept.pending[0].placementPending, true, 'the created session is still waiting to be placed')
 
     const secondController = controllerStub()
     second = makeTrigger({ home, promptFile, controller: secondController, claimsDir })
+    const placed = []
+    second.engine.placeSession = async (id, cwd) => { placed.push({ id, cwd }); return true }
     await second.trigger.resume()
     await until(() => secondController.calls.prompts.length === 1, 'the reload prompts the existing session')
     assert.equal(secondController.calls.creates.length, 0, 'no other session is created')
     const prompt = secondController.calls.prompts[0]
     assert.equal(prompt.sessionId, 'aftercare-created')
-    assert.match(prompt.text, /继续/)
-    assert.equal(prompt.text.includes(MARKER), false, 'the full prompt is not resent')
-    assert.equal(prompt.text.includes('EVIDENCE_CREATED'), false)
+    assert.equal(prompt.text.includes(MARKER), true, 'a session that never received the prompt gets the full task text')
+    assert.equal(prompt.text.includes('EVIDENCE_CREATED'), true)
+    assert.deepEqual(placed, [{ id: 'aftercare-created', cwd: home }], 'the created session is placed into its workspace before the prompt')
     await until(() => readState(home).triggered['chain-created']?.sessionId === 'aftercare-created', 'the follow-up is recorded as triggered')
     assert.deepEqual(readState(home).pending, [])
   } finally {
@@ -490,7 +493,7 @@ test('F09: startup and periodic sweeps queue done chains that never reached afte
   }
 })
 
-test('F09 rework: a create in flight at dispose keeps the next holder waiting; it settles under the claim and the next holder continues the same session', async () => {
+test('F09 rework: a create in flight at dispose keeps the next holder waiting; it settles under the claim and the next holder sends the full prompt to the same session', async () => {
   const { home, promptFile } = makeHome()
   const claimsDir = join(home, 'owners')
   const firstController = controllerStub()
@@ -517,12 +520,12 @@ test('F09 rework: a create in flight at dispose keeps the next holder waiting; i
     await until(() => readState(home).pending[0]?.sessionId === 'old-engine-created' && first.trigger.onDuty === false, 'the discharged engine merged the created session under the claim and released the duty')
     assert.equal(firstController.calls.prompts.length, 0, 'the unloading engine still sends no prompt')
     await second.trigger.resume()
-    await until(() => secondController.calls.prompts.length === 1 && readState(home).active !== null, 'the new holder continues the same session')
+    await until(() => secondController.calls.prompts.length === 1 && readState(home).active !== null, 'the new holder prompts the same session')
     assert.equal(secondController.calls.creates.length, 0, 'the new holder creates no second session')
     const prompt = secondController.calls.prompts[0]
     assert.equal(prompt.sessionId, 'old-engine-created')
-    assert.match(prompt.text, /继续/)
-    assert.equal(prompt.text.includes(MARKER), false, 'the new holder asks the idempotent follow-up, not the full prompt again')
+    assert.equal(prompt.text.includes(MARKER), true, 'the created session never received a prompt, so it gets the full prompt')
+    assert.ok(prompt.text.includes('evidence'), 'the full prompt carries the completion evidence')
     const after = readState(home)
     assert.equal(after.active.sessionId, 'old-engine-created')
     assert.equal(after.pending.some(entry => entry.chainId === 'chain-a'), false, 'the trigger is delivered, not left in pending')
@@ -596,13 +599,104 @@ test('F50 a failed delivering save after controller.create keeps that session fo
     assert.equal(controller.calls.creates.length, 1, 'the create that succeeded before the failed save is reused, not duplicated')
     const prompt = controller.calls.prompts[0]
     assert.equal(prompt.sessionId, 'aftercare-1')
-    assert.match(prompt.text, /继续/, 'the retry asks the already-created session to continue')
+    assert.equal(prompt.text.includes(MARKER), true, 'the retry sends the full prompt to the session that never received it')
     assert.equal(placed.length, 1, 'the retried session is placed into its workspace once')
     assert.deepEqual(placed[0], { id: 'aftercare-1', cwd: home }, 'placement keeps the created session workspace')
     const state = readState(home)
     assert.equal(state.pending.length, 0)
     assert.equal(state.active.sessionId, 'aftercare-1')
     assert.equal(state.triggered['chain-a'].sessionId, 'aftercare-1')
+  } finally {
+    cleanup(built)
+  }
+})
+
+test('F52/A aftercare placement failure retries placement with the same session and only then sends the full prompt', async () => {
+  const { home, promptFile } = makeHome()
+  const claimsDir = join(home, 'owners')
+  const controller = controllerStub()
+  const built = makeTrigger({ home, promptFile, controller, claimsDir, retryMs: 20, claimMs: 60000 })
+  try {
+    const placed = []
+    let calls = 0
+    built.engine.placeSession = async (id, cwd) => {
+      placed.push({ id, cwd })
+      calls += 1
+      return calls > 1
+    }
+    assert.equal(built.trigger.enqueue(chainRecord('chain-place', home), storeLike(home), 'EVIDENCE_PLACE'), true)
+    await until(() => controller.calls.prompts.length === 1, 'the retry after a failed placement prompts the same session')
+    assert.equal(controller.calls.creates.length, 1, 'a failed placement never creates another session')
+    assert.equal(placed.length, 2, 'placement is attempted before the failed try and retried before the prompt')
+    assert.ok(placed.every(item => item.id === 'aftercare-1' && item.cwd === home))
+    const prompt = controller.calls.prompts[0]
+    assert.equal(prompt.sessionId, 'aftercare-1')
+    assert.equal(prompt.text.includes(MARKER), true, 'the never-delivered session gets the full prompt, not Continue')
+    assert.equal(prompt.text.includes('EVIDENCE_PLACE'), true)
+    assert.equal(readState(home).active.sessionId, 'aftercare-1')
+    assert.equal(readState(home).pending.length, 0)
+  } finally {
+    cleanup(built)
+  }
+})
+
+test('F52/B unloaded-after-create archives the new session when its sessionId cannot be persisted', async () => {
+  const { home, promptFile } = makeHome()
+  const claimsDir = join(home, 'owners')
+  const controller = controllerStub()
+  const built = makeTrigger({ home, promptFile, controller, claimsDir })
+  try {
+    const archived = []
+    built.engine.archiveSession = async id => { archived.push(id) }
+    const realCommit = built.trigger.commit.bind(built.trigger)
+    let refused = false
+    built.trigger.commit = function (next) {
+      if (!refused && next.pending.some(entry => entry.chainId === 'chain-orphan' && entry.sessionId === 'aftercare-orphan')) {
+        refused = true
+        return false
+      }
+      return realCommit(next)
+    }
+    controller.createImpl = async () => {
+      built.trigger.dispose()
+      return { sessionId: 'aftercare-orphan' }
+    }
+    controller.calls.creates.push({ request: {} })
+    assert.equal(built.trigger.enqueue(chainRecord('chain-orphan', home), storeLike(home), 'EVIDENCE_ORPHAN'), true)
+    await until(() => archived.includes('aftercare-orphan'), 'the unrecordable created session is archived')
+    assert.equal(controller.calls.prompts.length, 0)
+    const kept = readState(home)
+    assert.equal(kept.pending[0].sessionId ?? null, null, 'the failed save did not pretend the sessionId was recorded')
+  } finally {
+    cleanup(built)
+  }
+})
+
+test('F52/A a crash after persisting the new session but before placement sends it the full prompt after placing on recovery', async () => {
+  const { home, promptFile } = makeHome()
+  const claimsDir = join(home, 'owners')
+  writeFileSync(stateFileOf(home), JSON.stringify({
+    version: 1,
+    active: null,
+    pending: [{ chainId: 'chain-crash', cwd: home, evidence: 'EVIDENCE_CRASH', sessionId: 'aftercare-crash', requestId: 'req-crash', deliveringAt: '2026-01-01T00:00:00.000Z', placementPending: true, prompting: false, attempts: 0 }],
+    triggered: {},
+    overdue: [],
+  }))
+  const controller = controllerStub()
+  const built = makeTrigger({ home, promptFile, controller, claimsDir, retryMs: 20 })
+  try {
+    const placed = []
+    built.engine.placeSession = async (id, cwd) => { placed.push({ id, cwd }); return true }
+    await built.trigger.resume()
+    await until(() => controller.calls.prompts.length === 1, 'recovery prompts the persisted new session')
+    assert.equal(controller.calls.creates.length, 0, 'the persisted session is reused')
+    assert.deepEqual(placed, [{ id: 'aftercare-crash', cwd: home }], 'placement is retried although delivering was persisted')
+    const prompt = controller.calls.prompts[0]
+    assert.equal(prompt.sessionId, 'aftercare-crash')
+    assert.equal(prompt.text.includes(MARKER), true, 'a never-prompted session gets the full prompt on recovery')
+    assert.equal(prompt.text.includes('EVIDENCE_CRASH'), true)
+    await until(() => readState(home).triggered['chain-crash'] !== undefined, 'the delivered follow-up is recorded')
+    assert.equal(readState(home).pending.length, 0)
   } finally {
     cleanup(built)
   }

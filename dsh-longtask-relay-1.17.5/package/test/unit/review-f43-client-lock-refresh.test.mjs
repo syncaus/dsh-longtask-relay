@@ -120,6 +120,40 @@ test('F43 an inline verify row already editing becomes non-editable when the cha
   assert.equal(saved, null, 'no save was sent while locked')
 })
 
+test('F52/C RpVerifySettingRow keeps its open draft during transient busy and after a failed save; only the chain lock closes it', async () => {
+  const react = hookReact()
+  const { RpVerifySettingRow } = loadClient(['RpVerifySettingRow'], { react, lookup: key => key })
+  let finishSave
+  const ctx = { busy: false, act: () => new Promise(resolve => { finishSave = resolve }) }
+  const base = { ctx, chainId: 'A', slot: '@full', labelKey: 'verifyFullLabel', value: 'node old.mjs', disabled: false, locked: false, allowEmpty: false }
+  let tree = react.render(RpVerifySettingRow, base)
+  nodesOf(tree).find(node => node.type === 'button' && textOf(node) === 'edit').props.onClick()
+  tree = react.render(RpVerifySettingRow, base)
+  const input = nodesOf(tree).find(node => node.type === 'input')
+  input.props.onChange({ target: { value: 'node draft-kept.mjs' } })
+  tree = react.render(RpVerifySettingRow, base)
+  // Pressing Save turns the chain busy while the host call is pending.
+  nodesOf(tree).find(node => node.type === 'button' && textOf(node) === 'save').props.onClick()
+  ctx.busy = true
+  tree = react.render(RpVerifySettingRow, { ...base, disabled: true })
+  const busyInput = nodesOf(tree).find(node => node.type === 'input')
+  assert.ok(busyInput, 'transient busy does not close the editor or throw the draft away')
+  assert.equal(busyInput.props.value, 'node draft-kept.mjs')
+  assert.equal(busyInput.props.disabled, true, 'controls are disabled while the request is pending')
+  assert.equal(nodesOf(tree).some(node => node.type === 'button' && textOf(node) === 'cancel' && node.props.disabled === true), true)
+  finishSave({ ok: false, failure: 'host rejected' })
+  await new Promise(resolve => setTimeout(resolve, 0))
+  ctx.busy = false
+  tree = react.render(RpVerifySettingRow, { ...base, disabled: false })
+  const kept = nodesOf(tree).find(node => node.type === 'input')
+  assert.ok(kept, 'a failed save leaves the editor open for correction')
+  assert.equal(kept.props.value, 'node draft-kept.mjs', 'the draft survived busy and the failure')
+  // The actual chain lock still closes and disables the editor.
+  tree = react.render(RpVerifySettingRow, { ...base, locked: true })
+  tree = react.render(RpVerifySettingRow, { ...base, locked: true })
+  assert.equal(nodesOf(tree).some(node => node.type === 'input'), false)
+})
+
 test('F43 the launch-plan-changed refusal refreshes chainDetail and previewCluster with share:false so a stale poll cannot answer', () => {
   const source = readFileSync(new URL('../../client.js', import.meta.url), 'utf8')
   const start = source.indexOf("setActionError(t('launchPlanChanged'))")

@@ -25,21 +25,36 @@ const endAlone = (pids) => { for (const pid of pids) try { process.kill(pid, 'SI
 /**
  * End child processes of this one and all they started (Windows).
  * @param {Array<number>} pids - the children.
- * @param {{ since: number, wait?: boolean, missing?: (error: Error) => void }} options - since: when the first of them was started, so that nothing an
+ * @param {{ since: number, wait?: boolean, missing?: (error: Error) => void, failed?: (error: Error) => void }} options - since: when the first of them was started, so that nothing an
  *   earlier holder of a pid left is touched; wait: return when it is done, for a process that is exiting itself; missing: hears that
- *   taskkill could not start, so only the processes themselves were ended.
+ *   taskkill could not start, so only the processes themselves were ended; failed: hears an asynchronous taskkill/sweep failure
+ *   after the processes themselves were force-ended. Non-wait returns a promise that settles when cleanup was attempted.
  */
-export function endTrees(pids, { since, wait = false, missing = () => {} }) {
-  if (pids.length === 0) return
+export function endTrees(pids, { since, wait = false, missing = () => {}, failed = () => {} }) {
+  if (pids.length === 0) return wait ? undefined : Promise.resolve()
   const args = ['/T', '/F', ...pids.flatMap(pid => ['/PID', String(pid)])]
   if (wait) {
     const run = spawnSync('taskkill', args, { windowsHide: true, encoding: 'latin1', timeout: 10_000 })
     if (run.error?.code === 'ENOENT') { missing(run.error); return endAlone(pids) }
     spawnSync(...sweep(named(pids, run.stdout), since, Date.now()), { windowsHide: true, stdio: 'ignore', timeout: 10_000 })
   } else {
-    execFile('taskkill', args, { windowsHide: true, encoding: 'latin1' }, (error, stdout) => {
-      if (error?.code === 'ENOENT') { missing(error); return endAlone(pids) }
-      execFile(...sweep(named(pids, stdout), since, Date.now()), { windowsHide: true }, () => {})
+    return new Promise((resolve) => {
+      execFile('taskkill', args, { windowsHide: true, encoding: 'latin1' }, (error, stdout) => {
+        if (error?.code === 'ENOENT') {
+          endAlone(pids)
+          missing(error)
+          resolve()
+          return
+        }
+        execFile(...sweep(named(pids, stdout), since, Date.now()), { windowsHide: true }, (sweepError) => {
+          if (error) {
+            endAlone(pids)
+            failed(error)
+          }
+          if (sweepError && sweepError.code !== 'ENOENT') failed(sweepError)
+          resolve()
+        })
+      })
     })
   }
 }

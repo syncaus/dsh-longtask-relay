@@ -593,17 +593,33 @@ export const mergeCheckMethods = {
     try { chain = this.findChain(chainId).chain } catch { return }
     const skipped = chain.mergeCheck?.skipped ?? []
     if (skipped.length === 0) return
-    let approved = false
-    try {
-      const approvals = this.guard.approvedCommands(chainId)
-      approved = skipped.some(item => approvals.get(item.command)?.has(item.id) === true)
-    } catch { approved = true }
+    const approved = this.mergeCheckSkippedApproved(chainId, skipped)
     if (!approved) return
     if (this.mergeChecks.has(chainId)) {
       if (tries < 200) setTimeout(() => this.kickApprovedMergeCheck(chainId, tries + 1), 25).unref?.()
       return
     }
     this.startMergeCheck(chainId)
+  },
+
+  /**
+   * L3: the one predicate for whether a skipped merge-check item has an approved command now, using commandsOf (the
+   * same source mergeCheckStep uses, including its script-change handling).
+   * @param {string} chainId - chain identity.
+   * @param {Array<{id: string, command?: string}>} skipped - persisted skipped items.
+   * @returns {boolean} whether any item can be put back and run now.
+   */
+  mergeCheckSkippedApproved(chainId, skipped) {
+    try {
+      const found = this.findChain(chainId)
+      const document = found.store.readFeatures(chainId)
+      const { commands } = this.commandsOf(chainId, document, undefined)
+      const wanted = id => document?.features.find(feature => feature.id === id && feature.passes === true)
+      const commandOf = id => (wanted(id) === undefined ? '' : resolveVerify(wanted(id), document))
+      return skipped.some(item => wanted(item.id) !== undefined && commands.find(entry => entry.command === commandOf(item.id))?.approved === true)
+    } catch {
+      return true
+    }
   },
 
   /** Queue a message for the head or a worker; one that cannot be told now hears it when it is next idle. */
@@ -648,12 +664,7 @@ export const mergeCheckMethods = {
     const names = listed(view.groups)
     if (view.waiting === 'approval') {
       // F-07: the commands are approved now: the check runs again by itself (a round already running is joined).
-      let approved = false
-      try {
-        const approvals = this.guard.approvedCommands(chain.chainId)
-        const skipped = chain.mergeCheck.skipped ?? []
-        approved = skipped.some(item => approvals.get(item.command)?.has(item.id) === true)
-      } catch { approved = true }
+      const approved = this.mergeCheckSkippedApproved(chain.chainId, chain.mergeCheck.skipped ?? [])
       if (approved) queueMicrotask(() => this.kickApprovedMergeCheck(chain.chainId))
     }
     const message = view.waiting === 'dependencies'

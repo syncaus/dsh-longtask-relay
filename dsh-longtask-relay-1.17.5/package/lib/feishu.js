@@ -220,6 +220,9 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
     running.announced = true
     running.readyEvent = true
     running.notReadySince = null
+    // A rebuilt connection that is now ready is no longer failing; an active group-discovery error is set again
+    // by syncNow after this point.
+    lastError = null
     info('feishu: long connection started')
   }
   const call = async (what, work) => {
@@ -310,6 +313,7 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
       try {
         await call('feishu test card send', running.client.im.message.create({ params: { receive_id_type: chat.type }, data: { receive_id: chat.id, msg_type: 'interactive', content: JSON.stringify(card) } }))
         info(`feishu test card sent to ${recipient}`)
+        lastError = null
         return answer(true, `测试卡片已发到 ${recipient}，去飞书按一下卡片上的按钮`)
       } catch (error) {
         return answer(false, `测试卡片没发出去：${messageOf(error)}`)

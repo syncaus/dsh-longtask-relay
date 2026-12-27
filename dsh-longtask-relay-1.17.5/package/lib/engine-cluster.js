@@ -5,7 +5,7 @@
  */
 import { commitGroupWork,deliverCandidate,replayCandidate,checkNewCheckout } from './delivery.js'
 import { diskGuard,clusterDisks,storagePlan } from './cluster-storage.js'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
@@ -2657,7 +2657,12 @@ export const clusterMethods = {
         // F-06: the pending claim marker was written before goals.create; if recording goalId then failed, the next
         // backfill recognises the goal it was about to own and claims it instead of leaving it unowned for ever.
         const markerEntry = store.readChain(chain.chainId)?.sessions.find(session => session.sessionId === sessionId)
-        if (markerEntry?.goalClaiming === true && typeof existing.id === 'string') {
+        // F52/D: only claim a goal whose objective matches the one this marker was about to create; a user goal
+        // created after a failed/crashed create stays untouched.
+        const claimedOwned = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === sessionId).map(feature => feature.id)
+        const expectedObjective = `${chain.objective} — ${group === undefined ? 'delegated work' : `cluster group ${group.title}`}: features ${(group?.features ?? claimedOwned).join(', ')}${group?.more === true ? ', and any batch the relay hands this session after them' : ''}. ${GOAL_KEEP_RULE}`
+        const expectedHash = createHash('sha256').update(expectedObjective).digest('hex')
+        if (markerEntry?.goalClaiming === true && markerEntry.goalClaimHash === expectedHash && typeof existing.objective === 'string' && createHash('sha256').update(existing.objective).digest('hex') === expectedHash) {
           createdGoalId = existing.id
           store.update(chain.chainId, record => {
             const entry = record.sessions.find(session => session.sessionId === sessionId)
@@ -2665,24 +2670,32 @@ export const clusterMethods = {
               entry.goalId = existing.id
               entry.goalSeeded = true
               delete entry.goalClaiming
+              delete entry.goalClaimHash
             }
           })
-        // P40: a goal claimed after a reload may have been disarmed by the Host; leave rearmChecked false so
-        // syncWorkerGoal's one re-arm attempt for this load can still run. (A freshly created goal still sets it below.)
+          // P40: a goal claimed after a reload may have been disarmed by the Host; leave rearmChecked false so
+          // syncWorkerGoal's one re-arm attempt for this load can still run. (A freshly created goal still sets it below.)
+          return
+        }
+        if (markerEntry?.goalClaiming === true) {
+          // Stale marker whose goal does not match (or a user goal appeared): drop only the marker, never touch the goal.
+          try { store.update(chain.chainId, record => { const entry = record.sessions.find(session => session.sessionId === sessionId); if (entry !== undefined) { delete entry.goalClaiming; delete entry.goalClaimHash } }) } catch { /* best effort */ }
         }
         return
       }
       const owned = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === sessionId).map(feature => feature.id)
+      const objective = `${chain.objective} — ${group === undefined ? 'delegated work' : `cluster group ${group.title}`}: features ${(group?.features ?? owned).join(', ')}${group?.more === true ? ', and any batch the relay hands this session after them' : ''}. ${GOAL_KEEP_RULE}`
+      const claimHash = createHash('sha256').update(objective).digest('hex')
       store.update(chain.chainId, record => {
         const entry = record.sessions.find(session => session.sessionId === sessionId)
-        if (entry !== undefined) entry.goalClaiming = true
+        if (entry !== undefined) { entry.goalClaiming = true; entry.goalClaimHash = claimHash }
       })
       const view = goals.create(child, {
-        objective: `${chain.objective} — ${group === undefined ? 'delegated work' : `cluster group ${group.title}`}: features ${(group?.features ?? owned).join(', ')}${group?.more === true ? ', and any batch the relay hands this session after them' : ''}. ${GOAL_KEEP_RULE}`,
+        objective,
         maxGoalRounds: this.config.goalRoundsPerHandoff,
       })
       if (typeof view?.id !== 'string') {
-        try { store.update(chain.chainId, record => { const entry = record.sessions.find(session => session.sessionId === sessionId); if (entry !== undefined) delete entry.goalClaiming }) } catch { /* best effort */ }
+        try { store.update(chain.chainId, record => { const entry = record.sessions.find(session => session.sessionId === sessionId); if (entry !== undefined) { delete entry.goalClaiming; delete entry.goalClaimHash } }) } catch { /* best effort */ }
         return
       }
       createdGoalId = view.id
@@ -2692,6 +2705,7 @@ export const clusterMethods = {
           entry.goalId = view.id
           entry.goalSeeded = true
           delete entry.goalClaiming
+          delete entry.goalClaimHash
         }
       })
       // The goal was just created armed in this process; a later disarm is somebody's decision (same as a handoff successor).
@@ -2701,7 +2715,7 @@ export const clusterMethods = {
         try {
           store.update(chain.chainId, record => {
             const entry = record.sessions.find(session => session.sessionId === sessionId)
-            if (entry !== undefined) delete entry.goalClaiming
+            if (entry !== undefined) { delete entry.goalClaiming; delete entry.goalClaimHash }
           })
         } catch { /* best effort: the warning below reports the original failure */ }
       }
