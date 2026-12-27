@@ -2578,11 +2578,48 @@ export class RelayEngine {
    * Note that a session was loaded (again) by the host.
    * The host disarms goals each time a session is loaded, so each load gets one re-arm attempt.
    * @param {string} sessionId - the loaded session.
+   * @param {object} [agent] - its agent: what its inbox holds now was queued before the load (#5).
    * @returns {void}
    */
-  sessionLoaded(sessionId) {
+  sessionLoaded(sessionId, agent) {
     const stats = this.stats.get(sessionId)
     if (stats !== undefined) stats.rearmChecked = false
+    if (agent !== undefined && inboxHolds(agent)) this.statsFor(sessionId).leftInInbox = new Set([...agent.inbox.nextTurn, ...agent.inbox.nextStep].map(message => message.id))
+    else if (stats !== undefined) delete stats.leftInInbox
+  }
+
+  /**
+   * #5: DSH brings back what was queued for a session when it stopped (a person's words sent while a turn ran), but starts
+   * no turn for it: the session would stay idle, and every evaluation would wait for its inbox. Hand its last message in
+   * again, the way DSH's own queue action does: that wakes it, and it takes them all up in their order. Once per load.
+   * @param {object} agent - an idle session whose inbox holds something.
+   * @returns {void}
+   */
+  startLeftInbox(agent) {
+    const stats = this.stats.get(agent.id)
+    if (stats?.leftInInbox === undefined) return
+    const membership = this.locate(agent.session)
+    if (membership === undefined) return
+    const { chain } = membership
+    const entry = chain.sessions.find(session => session.sessionId === agent.id)
+    if (entry === undefined || entry.retiredAt != null || !['active', 'initializing', 'planning', 'reviewing'].includes(chain.status)) return
+    if (!this.claims.claim(chain.chainId) || this.guard.tamperOf(chain.chainId) !== null) return
+    if (this.heldForPerson(agent.id) || this.heldForDriver(agent.id)) return
+    const turn = agent.inbox.nextTurn.at(-1)
+    const message = turn ?? agent.inbox.nextStep.findLast(item => item.source?.kind === 'user')
+    if (!stats.leftInInbox.has(message.id)) return
+    try {
+      agent.inbox.remove(message.id)
+      if (turn !== undefined) agent.followup(message)
+      else agent.steer(message)
+      delete stats.leftInInbox
+    } catch (error) {
+      // H06: refused while DSH publishes one of the session's events; nothing was taken out.
+      this.warn(`could not start the queued turn of ${agent.id}: ${error instanceof Error ? error.message : String(error)}`)
+      this.scheduleEvaluate(agent.id, 2000)
+      return
+    }
+    this.record(membership.store, chain.chainId, { kind: 'session.queue-started', actor: 'system', detail: { sessionId: agent.id } })
   }
 
   /**
@@ -7160,7 +7197,10 @@ export class RelayEngine {
     // codex-relay: a step boundary is judged mid-turn on purpose; a background worker stays `running` through it (L42).
     if (!step && agent.status !== 'idle') return
     if (this.busyAgents.has(agent.id)) return
-    if (inboxHolds(agent)) return
+    if (inboxHolds(agent)) {
+      if (!step) this.startLeftInbox(agent)
+      return
+    }
     const membership = this.locate(agent.session)
     if (membership === undefined) return
     const { store } = membership

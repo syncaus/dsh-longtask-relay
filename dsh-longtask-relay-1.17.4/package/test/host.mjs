@@ -199,7 +199,18 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
     let status = 'idle'
     let turnActive = false
     let idleWaiters = []
-    const inbox = { nextTurn: [], nextStep: [] }
+    // Kept with the session: DSH logs each change of the queue and brings it back on a load, without starting a turn (#5).
+    const inbox = stored.get(id).inbox ??= {
+      nextTurn: [],
+      nextStep: [],
+      remove(messageId) {
+        const queue = [inbox.nextTurn, inbox.nextStep].find(list => list.some(message => message.id === messageId))
+        if (queue === undefined) return false
+        session.append({ type: 'agent/inbox/spliced', data: { target: queue === inbox.nextTurn ? 'next-turn' : 'next-step', removedCount: 1 } })
+        queue.splice(queue.findIndex(message => message.id === messageId), 1)
+        return true
+      },
+    }
     const preset = stored.get(id).header.preset
     const setStatus = (next) => {
       if (status === next) return
