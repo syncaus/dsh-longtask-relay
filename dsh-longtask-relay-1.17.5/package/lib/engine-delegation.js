@@ -236,11 +236,12 @@ export const delegationMethods = {
    * @param {import('./chain-store.js').ChainStore} store - its store.
    * @param {{ id: string, title: string, reason: string }} group - the group.
    * @param {Array<Array<object>>} batches - what is left of it, in order.
+   * @param {'relay'|'all'} [workerMcp] - F-04: the value the group's workers open with.
    * @returns {void}
    */
-  queueBatches(chain, store, group, batches) {
+  queueBatches(chain, store, group, batches, workerMcp) {
     const at = new Date().toISOString()
-    const entries = batches.map(batch => ({ id: randomUUID().slice(0, 8), features: batch.map(feature => feature.id), note: `Cluster group ${group.id}: ${group.title}. ${group.reason}`, by: 'host', at, batch: true }))
+    const entries = batches.map(batch => ({ id: randomUUID().slice(0, 8), features: batch.map(feature => feature.id), note: `Cluster group ${group.id}: ${group.title}. ${group.reason}`, by: 'host', at, batch: true, ...(workerMcp === 'relay' || workerMcp === 'all' ? { workerMcp } : {}) }))
     store.update(chain.chainId, (record) => { record.delegationQueue = [...(record.delegationQueue ?? []), ...entries] })
     this.record(store, chain.chainId, { kind: 'cluster.batches-queued', actor: 'host', detail: { id: group.id, batches: entries.map(entry => entry.features) } })
     this.statusCache = null
@@ -309,8 +310,9 @@ export const delegationMethods = {
    */
   putBackInLine(chain, store, worker, { split, notStarted, onlyVerify }) {
     const { note: given = '', agentPreset } = store.readAudit(chain.chainId, 5000).filter(record => record.kind === 'delegation.created' && record.detail?.childSessionId === worker.sessionId).at(-1)?.detail ?? {}
+    const mcp = worker.workerMcp === 'relay' || worker.workerMcp === 'all' ? { workerMcp: worker.workerMcp } : {}
     const entry = (features, note, behind = []) => ({
-      id: randomUUID().slice(0, 8), features: features.map(feature => feature.id), note, by: 'host', at: new Date().toISOString(), batch: true, ...(agentPreset === undefined ? {} : { agentPreset }),
+      id: randomUUID().slice(0, 8), features: features.map(feature => feature.id), note, by: 'host', at: new Date().toISOString(), batch: true, ...mcp, ...(agentPreset === undefined ? {} : { agentPreset }),
       ...(split.length + behind.length > 0 ? { after: [...split, ...behind].map(feature => feature.id) } : {}),
       ...(behind.length > 0 ? { behind: behind.map(feature => feature.id) } : {}),
     })
