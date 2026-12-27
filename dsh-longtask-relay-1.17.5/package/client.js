@@ -165,6 +165,7 @@ const PLUGIN_VERSION = '1.17.5'
       launchUnknown: '没写文件范围',
       launchRefused: '现在不能启动',
       launchCheckFailed: '没能向引擎核对这份分组，稍后自动重试',
+      launchPlanChanged: '启动方案已变更，已重新读取分组，请确认后再启动',
       issueCrossGroup: '依赖在另一组，放进同一组才能启动',
       issueMissingDep: '依赖的功能不存在',
       issueBlocker: '有未解除的阻塞，先解除',
@@ -236,6 +237,7 @@ const PLUGIN_VERSION = '1.17.5'
       posCurrent: '当前接力会话',
       posSuccessor: '已交接给',
       open: '打开',
+      openSession: '打开会话',
       viewInPanel: '在面板中查看',
       viewChain: '查看这条链',
       childCount: '子会话',
@@ -672,6 +674,7 @@ const PLUGIN_VERSION = '1.17.5'
       launchUnknown: 'No file scope given',
       launchRefused: 'Cannot launch yet',
       launchCheckFailed: 'Could not check this grouping with the engine; retrying shortly',
+      launchPlanChanged: 'The launch plan changed; the groups were reloaded, so check them again before launching',
       issueCrossGroup: 'depends on another group; put both in one group',
       issueMissingDep: 'depends on a feature that does not exist',
       issueBlocker: 'An open blocker must be cleared first',
@@ -743,6 +746,7 @@ const PLUGIN_VERSION = '1.17.5'
       posCurrent: 'Current relay session',
       posSuccessor: 'Handed over to',
       open: 'Open',
+      openSession: 'Open session',
       viewInPanel: 'View in panel',
       viewChain: 'View chain',
       childCount: 'Children',
@@ -5824,34 +5828,41 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * is in no chain.
          */
         function useSessionView(sessionId) {
-          const [view, setView] = useState(() => sessionViewCache.get(sessionId))
-          const [error, setError] = useState(null)
+          const key = typeof sessionId === 'string' && sessionId.length > 0 ? sessionId : null
+          // F18: the view and its error belong to the session they were read for. A reused component that switches
+          // sessionId shows the new session's own cache (or the loading state), never the previous session's data.
+          const [stored, setStored] = useState(() => ({ sessionId: key, view: sessionViewCache.get(key ?? sessionId) }))
+          const [errorState, setErrorState] = useState(() => ({ sessionId: key, error: null }))
           const [reloads, setReloads] = useState(0)
           useEffect(() => {
-            if (typeof sessionId !== 'string' || sessionId.length === 0) {
-              setView(null)
+            if (key === null) {
+              setStored(previous => (previous.sessionId === null && previous.view === null ? previous : { sessionId: null, view: null }))
+              setErrorState(previous => (previous.sessionId === null && previous.error === null ? previous : { sessionId: null, error: null }))
               return undefined
             }
             let live = true
             // A different session reuses this component; show that session's
             // own cache instead of the previous session's data.
-            setView(sessionViewCache.get(sessionId))
-            setError(null)
+            const cached = sessionViewCache.get(key)
+            setStored(previous => (previous.sessionId === key && previous.view === cached ? previous : { sessionId: key, view: cached }))
+            setErrorState(previous => (previous.sessionId === key && previous.error === null ? previous : { sessionId: key, error: null }))
             loadThresholds()
             const load = () => {
-              rpRead('relay/sessionView', { sessionId })
+              rpRead('relay/sessionView', { sessionId: key })
                 .then((value) => {
                   if (!live) return
                   const next = value ?? null
-                  sessionViewCache.set(sessionId, next)
-                  setView(next)
-                  setError(null)
+                  sessionViewCache.set(key, next)
+                  setStored(previous => (previous.sessionId === key && previous.view === next ? previous : { sessionId: key, view: next }))
+                  setErrorState(previous => (previous.sessionId === key && previous.error === null ? previous : { sessionId: key, error: null }))
                 })
-                .catch((failure) => { if (live) setError(messageOf(failure)) })
+                .catch((failure) => { if (live) setErrorState({ sessionId: key, error: messageOf(failure) }) })
             }
             const stop = rpSubscribe(load)
             return () => { live = false; stop() }
-          }, [sessionId, reloads])
+          }, [key, reloads])
+          const view = stored.sessionId === key ? stored.view : (key === null ? null : sessionViewCache.get(key))
+          const error = errorState.sessionId === key ? errorState.error : null
           return { view, error, reload: () => setReloads(current => current + 1) }
         }
 
@@ -6449,11 +6460,28 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             setArmed(false)
             setBusy(true)
             setActionError(null)
-            call('relay/launchCluster', { chainId: chain.chainId })
+            // F18: send the groups as the bar drew them, in the same shape inbox.js / feishu-actions.js use.
+            const seen = JSON.stringify(groups.map(group => group.features ?? []))
+            call('relay/launchCluster', { chainId: chain.chainId, seen })
               .then((result) => {
                 setOutcome({ chainId: chain.chainId, results: Array.isArray(result?.results) ? result.results : [] })
               })
-              .catch((failure) => { setActionError(messageOf(failure)) })
+              .catch((failure) => {
+                const why = messageOf(failure)
+                // The stored plan moved after the bar drew its groups: read detail and preview again and say so.
+                if (/launch plan\b.*changed since it was shown/.test(why)) {
+                  setActionError(t('launchPlanChanged'))
+                  setChecked(null)
+                  rpRead('relay/chainDetail', { chainId: chain.chainId })
+                    .then((next) => { setDetail(next ?? null) })
+                    .catch(() => { /* the poll retries */ })
+                  rpRead('relay/previewCluster', { chainId: chain.chainId })
+                    .then((preview) => { setChecked(preview ?? {}) })
+                    .catch(() => { setChecked({ failed: true }) })
+                  return
+                }
+                setActionError(why)
+              })
               .finally(() => setBusy(false))
           }
           return h('section', {
@@ -8170,13 +8198,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'aftercare': return rpAftercareCard(item, ctx)
             case 'tamper': return rpTamperCard(item, ctx)
             case 'reviewFailed': return rpReviewFailedCard(item, ctx)
-            case 'handoffLimit': return h(RpHandoffLimitCard, { item, ctx })
+            case 'handoffLimit': return h(RpHandoffLimitCard, { key: item.id ?? item.key, item, ctx })
             case 'sources': return rpSourcesCard(item, ctx)
             case 'defaults': return rpDefaultsCard(item, ctx)
             case 'noBaseline': return rpNoBaselineCard(item, ctx)
             case 'origin': return rpOriginCard(item, ctx)
             case 'merge': return rpMergeCard(item, ctx)
-            case 'inbox': return h(RpInboxCard, { item, ctx })
+            case 'inbox': return h(RpInboxCard, { key: item.id ?? item.key, item, ctx })
             default: return rpGenericCard(item, ctx)
           }
         }
@@ -9202,9 +9230,6 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                     ? [h('div', { key: 'none', className: 'rp-next-more' }, t('rpNoneNext')),
                       (chain.status === 'awaiting_acceptance' || (chain.status === 'active' && chain.featuresDone === chain.featuresTotal && (chain.featuresTotal ?? 0) > 0))
                         ? h('div', { key: 'accept', className: 'rp-next-item' }, rpLink(`${t('rpGoAcceptance')} ▸`, () => ctx.openTab('acceptance')))
-                        : null,
-                      chain.featuresDone === chain.featuresTotal && (chain.featuresTotal ?? 0) > 0 && chain.status === 'active'
-                        ? h('div', { key: 'finish', className: 'rp-next-item' }, rpLink(`${t('rpGoAcceptance')} ▸`, () => ctx.openTab('acceptance')))
                         : null]
                     : next.map(feature => h('div', { key: feature.id, className: 'rp-next-item' },
                       h('span', { className: 'rp-fid' }, feature.id), h('span', {}, feature.title), nextPills(feature))),
