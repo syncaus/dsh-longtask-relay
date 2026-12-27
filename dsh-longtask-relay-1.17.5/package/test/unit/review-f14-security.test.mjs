@@ -9,7 +9,7 @@ import { createHost } from '../host.mjs'
 import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
 import { CREDENTIAL_KEYS, CREDENTIAL_REFS } from '../../lib/secrets.js'
-import { GIT_GUARD, expandIncludePath, gitSync } from '../../lib/git.js'
+import { GIT_GUARD, expandIncludePath, gitSync, parseGitConfig } from '../../lib/git.js'
 import { READ_METHODS, RelayRemote, SECRET_KEYS } from '../../lib/remote.js'
 import { noticeCommandWarning } from '../../lib/notify.js'
 
@@ -486,6 +486,155 @@ test('F14 subsection 含 "=" 的 filter/merge/textconv 驱动名不能被 -c 覆
   assert.equal(ran(), false, 'merge driver of merge "m=n" ran')
   gitSync(['merge', '--abort'], { cwd: dir })
   assert.equal(ran(), false)
+})
+
+test('F14 配置解析的空白字符集：VT/FF 在键与 = 之间及节头处按空白跳过，孤立 CR 是空白而非换行，带点基础名的引号节头归到第一节名', () => {
+  // git's config.c does not call the C library isspace: its locale-independent sane ctype counts only space, tab,
+  // LF and CR (GIT_SPACE), so VT/FF are literal bytes and git rejects them between a key and `=` or inside a header.
+  // The scanner skips VT/FF wherever whitespace may appear as an over-approximation: a line git rejects is only
+  // scanned more, never less, so a build that accepted them could not hide a driver.
+  assert.deepEqual(
+    parseGitConfig('[filter "evil"]\n  clean\f= node trap.mjs\n  smudge\v= node trap.mjs\n  process\f\v = node trap.mjs\n')
+      .map(({ section, subsection, key, value }) => [section, subsection, key, value]),
+    [
+      ['filter', 'evil', 'clean', 'node trap.mjs'],
+      ['filter', 'evil', 'smudge', 'node trap.mjs'],
+      ['filter', 'evil', 'process', 'node trap.mjs'],
+    ],
+  )
+  for (const space of ['\f', '\v', ' \f ', ' \v ']) {
+    assert.deepEqual(
+      parseGitConfig(`[filter${space}"evil"]\n  clean = node trap.mjs\n`).map(({ section, subsection, key, value }) => [section, subsection, key, value]),
+      [['filter', 'evil', 'clean', 'node trap.mjs']],
+      `header with VT/FF whitespace ${JSON.stringify(space)}`,
+    )
+  }
+  // A lone CR is whitespace to git, not a line ending: only LF (or CRLF folded into LF) ends a value or a comment.
+  assert.deepEqual(
+    parseGitConfig('[filter\r"evil"]\r\n  clean =\r node trap.mjs\r\n').map(({ section, subsection, key, value }) => [section, subsection, key, value]),
+    [['filter', 'evil', 'clean', 'node trap.mjs']],
+    'a lone CR between the header base and its quoted subsection, and before a value, is whitespace',
+  )
+  assert.equal(parseGitConfig('[filter "evil"]\n  clean = node\rtrap.mjs\n')[0].value, 'node\rtrap.mjs', 'an inner lone CR stays in the value')
+  // VT/FF are literal value bytes to git (not whitespace, not trimmed); the command is still non-empty.
+  assert.equal(parseGitConfig('[filter "evil"]\n  clean =\fnode trap.mjs\n')[0].value, '\fnode trap.mjs')
+  assert.equal(parseGitConfig('[filter "evil"]\n  clean =\vnode trap.mjs\n')[0].value, '\vnode trap.mjs')
+  // `[section.base "quoted"]`: git joins base and quoted part with dots; the section is before the first dot and the
+  // subsection everything after it up to the key (including the dot that starts an empty quoted part).
+  assert.deepEqual(
+    parseGitConfig('[filter.foo "bar"]\n  clean = node trap.mjs\n[filter.foo.bar ""]\n  clean = node trap.mjs\n').map(({ section, subsection }) => [section, subsection]),
+    [['filter', 'foo.bar'], ['filter', 'foo.bar.']],
+  )
+})
+
+test('F14 键与 = 之间及节头处的 VT/FF：plain git 2.53 把控制字符当坏配置行拒绝（不运行 trap），插件仍按空白解析覆盖驱动且不启动 trap', () => {
+  for (const [label, line] of [['formfeed between key and =', '\tclean\f= node trap.mjs'], ['vertical tab between key and =', '\tclean\v= node trap.mjs']]) {
+    const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-vtff-key-', '*.txt filter=vtffevil\n')
+    writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}[filter "vtffevil"]\n${line}\n`)
+    writeFileSync(join(dir, 'a.txt'), 'base2\n')
+    let plainError
+    try { raw('add', '--', 'a.txt') } catch (error) { plainError = String(error.stderr ?? error.message) }
+    assert.match(plainError, /bad config line/, `${label}: plain git no longer rejects this line; the recipe must be re-proven`)
+    assert.equal(ran(), false, `${label}: plain git ran the trap`)
+    let pluginError
+    try { gitSync(['add', '--', 'a.txt'], { cwd: dir }) } catch (error) { pluginError = error }
+    assert.equal(ran(), false, `${label}: the plugin started the trap`)
+    assert.ok(pluginError === undefined || /bad config line/.test(String(pluginError.stderr ?? pluginError.message)), `${label}: unexpected plugin git error ${pluginError}`)
+    rmSync(marker, { force: true })
+  }
+  for (const [label, header] of [['formfeed in header', '[filter\f"vtffevil"]'], ['vertical tab in header', '[filter\v"vtffevil"]']]) {
+    const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-vtff-header-', '*.txt filter=vtffevil\n')
+    writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${header}\n\tclean = node trap.mjs\n`)
+    writeFileSync(join(dir, 'a.txt'), 'base2\n')
+    let plainError
+    try { raw('add', '--', 'a.txt') } catch (error) { plainError = String(error.stderr ?? error.message) }
+    assert.match(plainError, /bad config line/, `${label}: plain git no longer rejects this header; the recipe must be re-proven`)
+    assert.equal(ran(), false, `${label}: plain git ran the trap`)
+    try { gitSync(['add', '--', 'a.txt'], { cwd: dir }) } catch { /* git rejects the config before any driver */ }
+    assert.equal(ran(), false, `${label}: the plugin started the trap`)
+    rmSync(marker, { force: true })
+  }
+})
+
+test('F14 节头 base 与引号之间的孤立 CR：[filter\\r"evil"] plain git 运行 trap，插件不运行', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-crheader-', '*.txt filter=crhspace merge=crhmergemerge diff=crhspacetextconv\n')
+  // A lone CR between the header's base name and its quoted subsection is whitespace to git; treating CR as a line
+  // ending splits the header and loses the subsection, leaving filter/merge/diff drivers uncovered.
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '[filter\r"crhspace"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '[merge\r"crhmergemerge"]',
+    '  driver = node trap.mjs',
+    '[diff\r"crhspacetextconv"]',
+    '  textconv = node trap.mjs',
+  ].join('\n')}\n`)
+  assert.equal(raw('config', '--get', 'filter.crhspace.clean').trim(), 'node trap.mjs')
+  assert.match(raw('config', '--get', 'merge.crhmergemerge.driver'), /node trap\.mjs/)
+  assert.match(raw('config', '--get', 'diff.crhspacetextconv.textconv'), /node trap\.mjs/)
+
+  // The recipe holds on git 2.53: plain git reads the CR-separated headers and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw('add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the lone-CR header recipe did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
+})
+
+test('F14 值开头的孤立 CR（clean =\\r node trap.mjs）：plain git 运行 trap，插件不运行', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-crvalue-', '*.txt filter=crvfilter merge=crvmerge diff=crvtextconv\n')
+  // git trims a lone CR at the start of a value as whitespace; reading CR as a line ending makes the value look empty
+  // (or splits it) and the driver is not overridden.
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '[filter "crvfilter"]',
+    '  clean =\r node trap.mjs',
+    '  smudge =\r node trap.mjs',
+    '  process =\r node trap.mjs',
+    '[merge "crvmerge"]',
+    '  driver =\r node trap.mjs',
+    '[diff "crvtextconv"]',
+    '  textconv =\r node trap.mjs',
+  ].join('\n')}\n`)
+  assert.equal(raw('config', '--get', 'filter.crvfilter.clean').trim(), 'node trap.mjs')
+  assert.match(raw('config', '--get', 'merge.crvmerge.driver'), /node trap\.mjs/)
+  assert.match(raw('config', '--get', 'diff.crvtextconv.textconv'), /node trap\.mjs/)
+
+  // The recipe holds: plain git reads the value after the leading CR and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw('add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the lone-CR value recipe did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
+})
+
+test('F14 带点基础名的引号节头 [filter.foo "bar"]：plain git 运行 trap，插件覆盖 foo.bar 驱动', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-dotsub-', '*.txt filter=foo.bar merge=m.x diff=d.y\n')
+  // Git joins the dotted base and the quoted part into the section name; the filter subsection is `foo.bar`, not
+  // `bar` under a section `filter.foo`, so it has to be filed under section `filter` to be overridden.
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '[filter.foo "bar"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '[merge.m "x"]',
+    '  driver = node trap.mjs',
+    '[diff.d "y"]',
+    '  textconv = node trap.mjs',
+  ].join('\n')}\n`)
+  assert.equal(raw('config', '--get', 'filter.foo.bar.clean').trim(), 'node trap.mjs')
+  assert.match(raw('config', '--get', 'merge.m.x.driver'), /node trap\.mjs/)
+  assert.match(raw('config', '--get', 'diff.d.y.textconv'), /node trap\.mjs/)
+
+  // The recipe holds: plain git files the quoted driver under foo.bar and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw('add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the dotted-base quoted section did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
 })
 
 function fakeCredentials(initial = {}) {

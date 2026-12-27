@@ -70,6 +70,17 @@ const isKeyChar = char => (char >= 'a' && char <= 'z') || (char >= 'A' && char <
 const isLetter = char => (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z')
 
 /**
+ * Git's config.c tests whitespace with its own locale-independent isspace (sane ctype): space, tab, LF and CR only.
+ * C's isspace also counts vertical tab and form feed; git reads those as literal bytes (and rejects them where only
+ * whitespace may appear). Skipping them wherever git allows whitespace is therefore a safe over-approximation: a
+ * line git rejects for them is only scanned more, never less, and drivers named that way are still overridden.
+ * Values keep VT/FF literally as git does. A lone CR is whitespace to git, not a line ending: only LF (and CRLF,
+ * folded into LF) ends a value or a comment.
+ */
+const isGitSpace = char => char === ' ' || char === '\t' || char === '\n' || char === '\r'
+const isInlineSpace = char => char === ' ' || char === '\t' || char === '\r' || char === '\v' || char === '\f'
+
+/**
  * The entries of one git config text as `{ section, subsection, key, value }` (lower-case names, unescaped values).
  * Read character by character as git's config.c does: a `#`/`;` comment outside quotes runs to the end of its line and
  * is never continued by a trailing backslash; only an unescaped backslash as the last character of a value line
@@ -77,67 +88,67 @@ const isLetter = char => (char >= 'a' && char <= 'z') || (char >= 'A' && char <=
  * newline ends the value. Splitting physical lines before deciding continuation lets a crafted config hide a
  * `[filter ...]` / `[merge ...]` / `[diff ...]` header from the scan while git still reads and runs what it configures.
  */
-function parseGitConfig(text) {
+export function parseGitConfig(text) {
   const entries = []
   // Git skips a UTF-8 byte order mark at the start of the file; without that the first header would be lost.
-  // It reads CRLF, and on DOS-like systems a lone CR, as line endings (treating a lone CR as one too scans more),
-  // and a NUL ends a C string rather than naming anything runnable, so it also breaks the line for the scan.
-  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '\n')
+  // Git folds CRLF into LF but keeps a lone CR as the whitespace character it is (it never ends a line, a value or a
+  // comment), so only CRLF is normalized here. A NUL ends git's C strings rather than naming anything runnable, so
+  // it also breaks the line for the scan.
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\0/g, '\n')
   let index = 0
   let section = ''
   let subsection
 
   const skipInlineSpace = () => {
-    while (source[index] === ' ' || source[index] === '\t') index += 1
+    while (isInlineSpace(source[index])) index += 1
   }
   const skipToLineEnd = () => {
     while (index < source.length && source[index] !== '\n') index += 1
   }
 
-  /** The value after `=`: quotes, escapes, inline comments and backslash-newline continuations, as git reads them. */
+  /**
+   * The value after `=` as git's parse_value reads it: outside quotes space/tab/CR is trimmed at both ends and kept
+   * inside (VT/FF are literal value bytes), `#`/`;` comments run to the line end, and quotes, backslash escapes
+   * (inside or outside quotes) and backslash-newline continuations behave as in git's parser.
+   */
   const parseValue = () => {
     let quote = false
+    let comment = false
     let out = ''
-    let pendingSpace = ''
-    let started = false
-    const emit = (text, quoted) => {
-      if (!quoted && (text === ' ' || text === '\t')) {
-        if (started) pendingSpace += text
-        return
-      }
-      out += pendingSpace + text
-      pendingSpace = ''
-      started = true
-    }
+    let trim = 0
     for (;;) {
       const char = source[index]
-      if (char === undefined || char === '\n') {
-        // The newline ends the value. An unterminated quote is a config error git rejects; the scan ends here too.
-        if (char === '\n') index += 1
-        break
-      }
+      // A LF (or the LF git inserts at end of file) ends the value. An unterminated quote is a config error git
+      // rejects; the scan ends here too.
+      if (char === undefined) return trim > 0 ? out.slice(0, trim) : out
       index += 1
+      if (char === '\n') return trim > 0 ? out.slice(0, trim) : out
+      if (comment) continue
+      if (!quote && (char === ' ' || char === '\t' || char === '\r')) {
+        if (trim === 0) trim = out.length
+        if (out.length > 0) out += char
+        continue
+      }
+      if (!quote && (char === '#' || char === ';')) {
+        // A comment runs to the end of its line, whatever its last character is, and never continues the value.
+        comment = true
+        continue
+      }
+      if (trim > 0) trim = 0
       if (char === '\\') {
         const next = source[index]
-        if (next === undefined) break // a trailing backslash at end of file is dropped
-        if (next === '\n') {
-          // Line continuation: the backslash and the newline are stripped, the quote state stays as it was.
-          index += 1
-          continue
-        }
+        if (next === undefined) return trim > 0 ? out.slice(0, trim) : out // a trailing backslash at end of file is dropped
         index += 1
+        // Line continuation: the backslash and the newline are stripped, the quote state stays as it was.
+        if (next === '\n') continue
         // Escapes work inside and outside quotes; an unknown escape is a config error git rejects, kept literally here.
-        emit(next === 'n' ? '\n' : next === 't' ? '\t' : next === 'b' ? '\b' : next, quote)
+        out += next === 'n' ? '\n' : next === 't' ? '\t' : next === 'b' ? '\b' : next
       } else if (char === '"') {
         quote = !quote
-      } else if (!quote && (char === '#' || char === ';')) {
-        // A comment runs to the end of its line, whatever its last character is, and never continues the value.
-        skipToLineEnd()
       } else {
-        emit(char, quote)
+        out += char
       }
     }
-    return out
   }
 
   const parseHeader = () => {
@@ -164,8 +175,12 @@ function parseGitConfig(text) {
       if (source[index] === '"') index += 1
       skipInlineSpace()
       if (source[index] === ']') index += 1
-      section = name.toLowerCase()
-      subsection = quoted
+      // `[section "subsection"]` (or `[section.base "sub"]`): git joins the base and the quoted part with dots, so
+      // the section is the part before the first dot and the subsection everything between it and the key.
+      const plain = name.toLowerCase()
+      const dot = plain.indexOf('.')
+      section = dot > 0 ? plain.slice(0, dot) : plain
+      subsection = dot > 0 ? `${plain.slice(dot + 1)}.${quoted}` : quoted
       return
     }
     // `[section]` or the deprecated `[section.subsection]`, whose subsection git lower-cases like the section.
@@ -183,7 +198,7 @@ function parseGitConfig(text) {
 
   while (index < source.length) {
     const char = source[index]
-    if (char === ' ' || char === '\t' || char === '\n') {
+    if (isGitSpace(char) || char === '\v' || char === '\f') {
       index += 1
       continue
     }
