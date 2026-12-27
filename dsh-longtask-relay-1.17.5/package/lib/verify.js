@@ -1391,6 +1391,15 @@ export function contentMark(path) {
   }
 }
 
+/** F04: contentMark without holding the event loop (fs/promises); the same mark. */
+export async function contentMarkAsync(path) {
+  try {
+    return createHash('sha1').update(await readFile(path)).digest('hex').slice(0, 16)
+  } catch {
+    return 'gone'
+  }
+}
+
 /** #121 M1: the most uncommitted files a review notes as it opens; with more it notes only that, and each counts as changed since. */
 const LOOSE_MAX = 50
 
@@ -1407,6 +1416,18 @@ export function reviewedAt(cwd, exclude) {
   return { reviewHead, ...(loose.length === 0 ? {} : loose.length > LOOSE_MAX ? { reviewLooseMany: true } : { reviewLoose: Object.fromEntries(loose.map(file => [file, contentMark(join(cwd, file))])) }) }
 }
 
+/** F04: reviewedAt without holding the event loop (gitAsync, fs/promises); the same record. */
+export async function reviewedAtAsync(cwd, exclude) {
+  const reviewHead = await gitHeadAsync(cwd)
+  if (typeof reviewHead !== 'string') return {}
+  const loose = ((await filesChangedSinceAsync(cwd, reviewHead, exclude)) ?? []).filter(isDeliveredCode)
+  if (loose.length === 0) return { reviewHead }
+  if (loose.length > LOOSE_MAX) return { reviewHead, reviewLooseMany: true }
+  const limited = asyncLimit(16)
+  const marks = await Promise.all(loose.map(file => limited(() => contentMarkAsync(join(cwd, file)))))
+  return { reviewHead, reviewLoose: Object.fromEntries(loose.map((file, at) => [file, marks[at]])) }
+}
+
 /**
  * #121 M1: of the files that differ from the commit a review opened on, those that changed since it opened: one that was not
  * committed then and holds the same now (committed since, or still not) did not.
@@ -1417,6 +1438,14 @@ export function reviewedAt(cwd, exclude) {
  */
 export function movedSince(files, loose = {}, mark) {
   return [...new Set([...files, ...Object.keys(loose)])].filter(file => loose[file] === undefined || mark(file) !== loose[file])
+}
+
+/** F04: movedSince with an asynchronous mark (contentMarkAsync); the same files. */
+export async function movedSinceAsync(files, loose = {}, mark) {
+  const all = [...new Set([...files, ...Object.keys(loose)])]
+  const limited = asyncLimit(16)
+  const marks = await Promise.all(all.map(file => (loose[file] === undefined ? undefined : limited(() => mark(file)))))
+  return all.filter((file, at) => loose[file] === undefined || marks[at] !== loose[file])
 }
 
 /** Review of #120: repository-relative paths (contentMap) as `filesChangedSince` names them, relative to the workspace. */

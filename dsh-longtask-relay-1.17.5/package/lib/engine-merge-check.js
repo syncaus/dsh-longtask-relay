@@ -406,7 +406,8 @@ export const mergeCheckMethods = {
     if (due.length > 0) void this.runUpkeep(chainId, chain.currentSessionId, { after: `merging group ${listed(due.map(group => group.id))}` })
     if (chain.mode === 'cluster') await this.lookAfterGroups(chain, store)
     if (this.unloaded) return
-    if (round.nudge === true) this.nudgeFinish(chainId, 'is over', 'the check after the merge')
+    // F04: the nudge may judge a remembered verifyFull failure on the async work fingerprint; wait for it.
+    if (round.nudge === true) await this.nudgeFinish(chainId, 'is over', 'the check after the merge')
     // Its goal was paused for the check (headWaitsFor).
     const head = store.readChain(chainId)?.currentSessionId
     if (typeof head === 'string') this.scheduleEvaluate(head, 0)

@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
-import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, contentMapAsync, fingerprintOf, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprint, trackedUnder, uncommittedFiles, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
+import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, contentMapAsync, fingerprintOf, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprintAsync, trackedUnder, uncommittedFiles, uncommittedFilesAsync, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
 import { renderHeldPassNotice, renderUpkeepNotice, rulingLines, renderGreenBeforeWorkNotice, renderTrialTimedOutNotice, upkeepExit } from './prompts.js'
 
 /** #121 M1: how long the trial run of a verify command before the work may take: it only tells whether the command passes already. */
@@ -1714,7 +1714,7 @@ export const verifyMethods = {
     // GitHub #96: a pass held on other sessions' uncommitted work is run again by the plugin once those files change
     // (recheckHeldPasses); a new report of the same feature replaces it.
     const held = failed.filter(item => Array.isArray(item.blockedBy))
-    if (changed.length === 0) this.holdPasses(chain, store, agent, heldFor ?? self?.sessionId, ids, held, overrides, updates)
+    if (changed.length === 0) await this.holdPasses(chain, store, agent, heldFor ?? self?.sessionId, ids, held, overrides, updates)
     // #120 2.1: failed runs in a row add up (not the ones that say nothing of the work); a pass starts again from 0.
     const counted = changed.length === 0 ? this.countVerifyFailures(chain, store, failed) : new Map()
     if (changed.length === 0) this.clearVerifyFailures(chain, store, [...verified.entries()].filter(([, run]) => run.exitCode === 0).map(([id]) => id))
@@ -1795,23 +1795,25 @@ export const verifyMethods = {
   },
 
   /** GitHub #96: keep the reports held on other sessions' work (`chain.heldPasses`), replacing what was held for `ids`. */
-  holdPasses(chain, store, agent, reporter, ids, held, overrides, updates) {
+  async holdPasses(chain, store, agent, reporter, ids, held, overrides, updates) {
     const existing = store.readChain(chain.chainId)?.heldPasses ?? {}
     if (held.length === 0 && !ids.some(id => existing[id] !== undefined)) return
     const at = new Date().toISOString()
+    // F04 (P16): the held files are fingerprinted without holding the event loop (fs/promises and gitAsync).
+    const fingerprints = await Promise.all(held.map(item => scopedFingerprintAsync(chain.cwd, item.blockedBy)))
     store.update(chain.chainId, (record) => {
       const next = { ...(record.heldPasses ?? {}) }
       for (const id of ids) delete next[id]
-      for (const item of held) {
+      held.forEach((item, index) => {
         next[item.id] = {
           sessionId: reporter ?? agent?.session?.id ?? null,
           update: (updates ?? []).find(update => update.id === item.id) ?? { id: item.id, passes: true },
           ...(overrides?.get(item.id) === undefined ? {} : { verify: overrides.get(item.id) }),
           files: item.blockedBy,
-          fingerprint: scopedFingerprint(chain.cwd, item.blockedBy),
+          fingerprint: fingerprints[index],
           at,
         }
-      }
+      })
       if (Object.keys(next).length > 0) record.heldPasses = next
       else delete record.heldPasses
     })
@@ -1887,11 +1889,12 @@ export const verifyMethods = {
         continue
       }
       if (agent === undefined) continue
-      const now = scopedFingerprint(chain.cwd, entry.files)
+      // F04 (P16): both the fingerprint and the uncommitted check run without holding the event loop.
+      const now = await scopedFingerprintAsync(chain.cwd, entry.files)
       if (now === entry.fingerprint) continue
       // Review of #99: the other session is still at work on them while they change from round to round: a run now
       // fails again. Run once they are committed or put back, or stayed the same for a round.
-      const open = uncommittedFiles(chain.cwd, store.truthDir)
+      const open = await uncommittedFilesAsync(chain.cwd, store.truthDir)
       const settled = open !== null && !entry.files.some(file => open.includes(file))
       if (!settled && entry.seen !== now) {
         store.update(chain.chainId, (record) => { if (record.heldPasses?.[id]?.at === entry.at) record.heldPasses = { ...record.heldPasses, [id]: { ...record.heldPasses[id], seen: now } } })
