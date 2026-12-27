@@ -94,6 +94,7 @@ export class AftercareTrigger {
     this.pumping = false
     this.abort = null
     this.releaseAfterPump = false
+    this.unplaced = new Set()
     this.sawRunning = false
     this.timer = null
     this.load()
@@ -383,12 +384,14 @@ export class AftercareTrigger {
       const text = prior === null ? this.renderPrompt(this.readPrompt(), first) : this.renderContinue(first)
       let sessionId = prior
       let cwd
+      const placementCwd = String(this.engine.config.aftercareCwd ?? '').trim() || first.cwd || undefined
       if (sessionId === null) {
-        cwd = String(this.engine.config.aftercareCwd ?? '').trim() || first.cwd || undefined
+        cwd = placementCwd
         const preset = String(this.engine.config.aftercareAgentPreset ?? '').trim()
         const created = await controller.create({ ...(cwd === undefined ? {} : { cwd }), ...(preset.length === 0 ? {} : { agentPreset: preset }) })
         sessionId = created?.sessionId
         if (typeof sessionId !== 'string' || sessionId.length === 0) throw new Error('sessionController.create returned no sessionId')
+        this.unplaced.add(sessionId)
         if (this.unloaded) {
           // F09: unloaded right after the create: record the session without prompting, so a later start asks that
           // session to continue instead of opening another one. Disposal keeps the duty until this in-flight start
@@ -432,7 +435,12 @@ export class AftercareTrigger {
         return
       }
       // L01: the follow-up sits in the workspace it works in, not under "Ungrouped".
-      if (prior === null) await this.engine.placeSession?.(sessionId, cwd)
+      // P48: a session created just before a failed delivering save (or reloaded before its first prompt) was never
+      // placed in its workspace: place it on the retry too, once placement succeeds.
+      if (prior === null || this.unplaced.has(sessionId) || (typeof first.requestId !== 'string' && typeof first.deliveringAt !== 'string')) {
+        await this.engine.placeSession?.(sessionId, placementCwd)
+        this.unplaced.delete(sessionId)
+      }
       if (this.unloaded || !this.held()) return
       await controller.prompt({
         requestId,

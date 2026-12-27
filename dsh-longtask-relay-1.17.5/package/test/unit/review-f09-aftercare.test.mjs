@@ -580,6 +580,8 @@ test('F50 a failed delivering save after controller.create keeps that session fo
   const controller = controllerStub()
   const built = makeTrigger({ home, promptFile, controller, claimsDir, retryMs: 20, claimMs: 60000 })
   try {
+    const placed = []
+    built.engine.placeSession = async (id, cwd) => { placed.push({ id, cwd }) }
     let failDelivering = 1
     const realCommit = built.trigger.commit.bind(built.trigger)
     built.trigger.commit = function (next) {
@@ -595,6 +597,8 @@ test('F50 a failed delivering save after controller.create keeps that session fo
     const prompt = controller.calls.prompts[0]
     assert.equal(prompt.sessionId, 'aftercare-1')
     assert.match(prompt.text, /继续/, 'the retry asks the already-created session to continue')
+    assert.equal(placed.length, 1, 'the retried session is placed into its workspace once')
+    assert.deepEqual(placed[0], { id: 'aftercare-1', cwd: home }, 'placement keeps the created session workspace')
     const state = readState(home)
     assert.equal(state.pending.length, 0)
     assert.equal(state.active.sessionId, 'aftercare-1')

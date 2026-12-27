@@ -4704,6 +4704,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           useEffect(() => {
             const listener = snapshot => setList(snapshot)
             decisionListeners.add(listener)
+            // F24 rework: catch up on a publish that landed between render and this subscription, using the same
+            // canonical snapshot (React bails on identical state; other callers keep the identical reference).
+            listener(decisionsSnapshot)
             return () => { decisionListeners.delete(listener) }
           }, [])
           return list

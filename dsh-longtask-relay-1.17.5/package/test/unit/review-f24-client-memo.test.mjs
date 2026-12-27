@@ -68,6 +68,16 @@ test('F24 two real usePendingDecisions hook callers receive the same canonical s
     for (const fn of queued) fn()
     return value
   }
+  const renderDeferred = (name, component) => {
+    if (!states.has(name)) states.set(name, [])
+    current = states.get(name)
+    cursor = 0
+    queued = []
+    const value = component()
+    const effects = [...queued]
+    queued = []
+    return { value, effects }
+  }
   const badge = () => ({ named: 'badge', list: client.usePendingDecisions() })
   const bubble = () => ({ named: 'bubble', list: client.usePendingDecisions() })
   const badgeFirst = render('badge', badge)
@@ -91,4 +101,14 @@ test('F24 two real usePendingDecisions hook callers receive the same canonical s
   const two = client.attentionStateOf(chains, bubbleEmpty.list, inbox).onPage
   assert.equal(two, one, 'badge and bubble no-details calls hit the same memo entry')
   assert.equal(client.attentionStateOf(chains, badgeEmpty.list, inbox).onPage, one, 'alternating callers do not recompute the no-details entry')
+  // A publish can land between a new caller's render (it read decisionsSnapshot) and its passive effect subscribing.
+  // The subscribe-time catch-up must deliver that publish without a new array identity.
+  const lateMount = renderDeferred('late', bubble)
+  client.pendingDecisions.set('approval:2', { key: 'approval:2', kind: 'approval' })
+  client.publishDecisions()
+  for (const fn of lateMount.effects) fn()
+  const lateAfter = render('late', bubble)
+  const bubbleAfter = render('bubble', bubble)
+  assert.equal(lateAfter.list, bubbleAfter.list, 'the late subscriber catches up to the same canonical snapshot')
+  assert.ok(lateAfter.list.some(decision => decision.key === 'approval:2'), 'the publish that landed before subscribe is not missed')
 })
