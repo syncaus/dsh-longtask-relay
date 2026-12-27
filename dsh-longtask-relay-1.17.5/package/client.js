@@ -1272,7 +1272,7 @@ const PLUGIN_VERSION = '1.17.5'
           { key: 'notifyWebhook', label: { zh: '通知 Webhook', en: 'Notification webhook' }, kind: 'text', secret: true, primary: true,
             hint: { zh: 'POST JSON；飞书或 Lark 自定义机器人地址会自动按文本消息格式发送。地址存进 DSH 凭据服务，不写进配置文件。留空即关闭；已设置的值不回显。', en: 'Posts JSON; a Feishu or Lark custom bot URL automatically switches to text-message format. It is stored in the DSH credential service, not in the config file. Leave empty to turn off; a stored value is never shown again.' } },
           { key: 'notifyCommand', label: { zh: '通知命令', en: 'Notification command' }, kind: 'text', secret: true, primary: true,
-            hint: { zh: '有待办时以 shell 执行，内容在 RELAY_NOTICE_* 环境变量里：调用一个脚本，在脚本里读环境变量（PowerShell $env:RELAY_NOTICE_TEXT），不要在命令行里写 %RELAY_NOTICE_TEXT%（Windows 会把正文当命令执行，插件不执行这种命令）。留空即关闭；已设置的值不回显。', en: 'Run through the shell when something is waiting, with the content in RELAY_NOTICE_* variables: call a script and read them there (PowerShell $env:RELAY_NOTICE_TEXT); a command line with %RELAY_NOTICE_TEXT% is refused, as Windows would run the text. Leave empty to turn off; a stored value is never shown again.' } },
+            hint: { zh: '有待办时以 shell 执行，内容在 RELAY_NOTICE_* 环境变量里：调用一个脚本，在脚本里读环境变量（PowerShell $env:RELAY_NOTICE_TEXT），不要在命令行里写 %RELAY_NOTICE_TEXT% 或任何 %RELAY_NOTICE_...% 引用，包括 %RELAY_NOTICE_TEXT:~0,120% 这类子串写法和 %RELAY_NOTICE_TEXT:a=b% 这类替换写法（Windows 会把正文当命令执行，插件不执行这种命令，保存时也会警告）。留空即关闭；已设置的值不回显。', en: 'Run through the shell when something is waiting, with the content in RELAY_NOTICE_* variables: call a script and read them there (PowerShell $env:RELAY_NOTICE_TEXT); a command line with %RELAY_NOTICE_TEXT% or any %RELAY_NOTICE_...% reference is refused, including substring forms like %RELAY_NOTICE_TEXT:~0,120% and replacement forms like %RELAY_NOTICE_TEXT:a=b%, as Windows would run the text; saving warns too. Leave empty to turn off; a stored value is never shown again.' } },
           { key: 'feishuEnabled', label: { zh: '飞书侧挂', en: 'Feishu companion' }, kind: 'boolean', primary: true,
             hint: { zh: '用自建飞书应用把待办和 DSH 工具授权发成交互卡片，按钮经长连接回到本机；未连接或未配置审批人时回退到 DSH 原生界面。', en: 'Push pending items and DSH tool approvals as interactive cards through your own Feishu app; button presses return over the long connection. Falls back to the DSH native UI when disconnected or no approver is configured.' } },
           { key: 'feishuAppId', label: { zh: '飞书 App ID', en: 'Feishu App ID' }, kind: 'text',
@@ -6484,10 +6484,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 if (/launch plan\b.*changed since it was shown/.test(why)) {
                   setActionError(t('launchPlanChanged'))
                   setChecked(null)
-                  rpRead('relay/chainDetail', { chainId: chain.chainId })
+                  rpRead('relay/chainDetail', { chainId: chain.chainId }, { share: false })
                     .then((next) => { setDetail(next ?? null) })
                     .catch(() => { /* the poll retries */ })
-                  rpRead('relay/previewCluster', { chainId: chain.chainId })
+                  rpRead('relay/previewCluster', { chainId: chain.chainId }, { share: false })
                     .then((preview) => { setChecked(preview ?? {}) })
                     .catch(() => { setChecked({ failed: true }) })
                   return
@@ -10373,6 +10373,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const [editing, setEditing] = useState(false)
           const [text, setText] = useState(current)
           useEffect(() => { if (!editing) setText(current) }, [current, editing])
+          // P36: a row already open for editing when the chain becomes locked must not stay editable.
+          useEffect(() => { if (disabled === true) setEditing(false) }, [disabled])
           const save = async (next) => {
             const outcome = await ctx.act('relay/setVerify', { chainId, featureId: slot, command: next.trim() })
             if (outcome?.ok === true) setEditing(false)
@@ -10381,9 +10383,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             h('span', { className: 'rp-vs-name' }, t(labelKey)),
             editing
               ? h(React.Fragment, null,
-                h('input', { className: 'rp-text-input rp-vs-input', value: text, disabled: ctx.busy, 'aria-label': t(labelKey), onChange: event => setText(event.target.value) }),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: ctx.busy || (!allowEmpty && text.trim().length === 0), onClick: () => { void save(text) } }, t('save')),
-                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: ctx.busy, onClick: () => { setText(current); setEditing(false) } }, t('cancel')))
+                h('input', { className: 'rp-text-input rp-vs-input', value: text, disabled: ctx.busy || disabled, 'aria-label': t(labelKey), onChange: event => setText(event.target.value) }),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-primary rp-btn-sm', disabled: ctx.busy || disabled || (!allowEmpty && text.trim().length === 0), onClick: () => { void save(text) } }, t('save')),
+                h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: ctx.busy || disabled, onClick: () => { setText(current); setEditing(false) } }, t('cancel')))
               : h(React.Fragment, null,
                 h('code', { className: 'rp-vs-code' }, current.trim().length > 0 ? current : t('none')),
                 allowEmpty && current.trim().length > 0

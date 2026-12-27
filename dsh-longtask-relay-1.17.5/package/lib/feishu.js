@@ -360,6 +360,8 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
         let client
         let dispatcher
         let ws
+        let readyDuringCreate = false
+        let failedDuringCreate = null
         try {
           client = new lark.Client({ appId, appSecret: secret, logger })
           dispatcher = new lark.EventDispatcher({ logger }).register({
@@ -373,20 +375,24 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
           })
           ws = new lark.WSClient({ appId, appSecret: secret, logger, loggerLevel: lark.LoggerLevel?.warn, onReady: () => {
             gaveUp = 0
-            if (running?.ws !== ws) return
+            // P35: an SDK/fake may fire onReady synchronously inside the constructor, before ws/running are assigned.
+            if (ws === undefined) { readyDuringCreate = true; return }
+            if (running === null || running.ws !== ws) return
             running.readyEvent = true
             running.notReadySince = null
             announceReady()
           }, onError: (error) => {
+            if (ws === undefined) { failedDuringCreate = error; return }
+            if (running === null || running.ws !== ws) return
             failed(`feishu: the long connection gave up: ${messageOf(error)}`)
             // Nothing pressed would arrive any more: a later sync opens another.
-            if (running?.ws !== ws) return
             reopenAt = Date.now() + Math.min(15_000 * 2 ** gaveUp, 30 * 60_000)
             gaveUp += 1
             try { ws.close?.() } catch { /* already closed */ }
             running = null
             chat = null
           } })
+          if (failedDuringCreate !== null) throw new Error(`the long connection gave up during start: ${messageOf(failedDuringCreate)}`)
         } catch (error) {
           if (!disposed) failed(`feishu: could not initialize the SDK client: ${messageOf(error)}`)
           running = null
@@ -394,8 +400,9 @@ export function createFeishu({ config, host, current, latest = () => [], scanned
           return
         }
         if (disposed) return
-        running = { appId, secret, client, ws, notReadySince: Date.now(), readyEvent: false, announced: false }
+        running = { appId, secret, client, ws, notReadySince: Date.now(), readyEvent: readyDuringCreate, announced: false }
         chat = null
+        if (readyDuringCreate) announceReady()
         for (const [kept, outcome] of settleLater.splice(0)) void bridge.settle(kept, outcome)
         // start() is async in the SDK: a rejection is a warning, not an unhandled rejection that ends relayd.
         Promise.resolve().then(() => ws.start({ eventDispatcher: dispatcher }))

@@ -1347,6 +1347,14 @@ export const clusterMethods = {
     // GitHub #126: the first batch only; a worker given a whole group read all its code and ran out before the first pass.
     const [first, ...rest] = cutBatches(selected, this.delegationSize(chain, store).limit)
     const workerMcp = this.pinnedWorkerMcp(chain, group)
+    // F-06: record what this opening is handing out (the first batch now, the later batches to queue right after the
+    // brief) before the session exists, so a stop in the middle can resume ownership and reattach the not-yet-queued ones.
+    const firstIds = first.map(feature => feature.id)
+    const laterBatches = rest.map(batch => batch.map(feature => feature.id))
+    if (mark !== undefined) {
+      prior = { ...(prior ?? {}), first: firstIds, batches: laterBatches, workerMcp }
+      mark(prior)
+    }
     let worker
     try {
       if(tree)await checkNewCheckout(tree)
@@ -1413,17 +1421,37 @@ export const clusterMethods = {
     const sessionId = typeof prior.sessionId === 'string' ? prior.sessionId : undefined
     if (sessionId !== undefined) {
       const entry = store.readChain(chain.chainId)?.sessions.find(session => session.sessionId === sessionId && !session.retiredAt)
-      const owns = group.features.every(id => store.readFeatures(chain.chainId)?.features.find(feature => feature.id === id)?.assignedSessionId === sessionId)
-      const briefed = store.readAudit(chain.chainId, 5000).some(record => record.kind === 'delegation.created' && record.detail?.childSessionId === sessionId)
+      // F-06: the opening owns the batch it was actually given (the briefed one), not every batch of the group: the
+      // later batches are queued only after the brief and still show no assignment.
+      const created = store.readAudit(chain.chainId, 5000).find(record => record.kind === 'delegation.created' && record.detail?.childSessionId === sessionId)
+      const briefed = created !== undefined
+      const delivered = Array.isArray(created?.detail?.features) && created.detail.features.length > 0
+        ? created.detail.features
+        : Array.isArray(prior.first) && prior.first.length > 0 ? prior.first : group.features
+      const owns = delivered.every(id => store.readFeatures(chain.chainId)?.features.find(feature => feature.id === id)?.assignedSessionId === sessionId)
       // #3: DSH may have stopped before it wrote the new session down; it is loaded first to know.
       const loaded = () => this.ctx.get('agents')?.get(sessionId) !== undefined
       const held = tree !== undefined && entry !== undefined && owns && briefed
       const lost = held && !loaded() && (await this.reviveSession(chain.chainId, sessionId)).lost === true
       if (held && !lost) {
         this.record(store, chain.chainId, { kind: 'cluster.group-resumed', actor: 'host', detail: { id: group.id, sessionId, path, took: 'session' } })
+        // F-06: a stop after the brief and before queueBatches lost the later batches; queue whatever is neither queued
+        // nor already assigned/passed again (queueBatches writes all of them at once, so a repeated resume is safe).
+        const batches = (Array.isArray(prior.batches) ? prior.batches : []).filter(batch => Array.isArray(batch) && batch.length > 0).map(batch => batch.map(String))
+        if (batches.length > 0) {
+          const document = store.readFeatures(chain.chainId)
+          const queued = new Set((store.readChain(chain.chainId)?.delegationQueue ?? []).flatMap(item => item.features ?? []))
+          const assigned = new Set((document?.features ?? []).filter(feature => typeof feature.assignedSessionId === 'string').map(feature => feature.id))
+          const done = new Set((document?.features ?? []).filter(feature => feature.passes === true).map(feature => feature.id))
+          const missing = batches.map(batch => batch.filter(id => !queued.has(id) && !assigned.has(id) && !done.has(id))).filter(batch => batch.length > 0)
+          if (missing.length > 0) {
+            const mcp = prior.workerMcp === 'relay' || prior.workerMcp === 'all' ? prior.workerMcp : this.pinnedWorkerMcp(chain, group)
+            this.queueBatches(store.readChain(chain.chainId) ?? chain, store, group, missing.map(ids => ids.map(id => ({ id }))), mcp)
+          }
+        }
         // P53: nobody opens it after a restart; it is loaded, and its seeded goal goes on.
         if (!loaded()) void this.reviveSession(chain.chainId, sessionId)
-        return { result: { id: group.id, launched: true, sessionId, worktree: tree } }
+        return { result: { id: group.id, launched: true, sessionId, ...(batches.length === 0 ? {} : { batches: 1 + batches.length }), worktree: tree } }
       }
       // Never briefed: closed and released as spawnWorker's own failure does.
       if (!lost) await this.closeOpenedSession(sessionId)
@@ -1901,7 +1929,7 @@ export const clusterMethods = {
   async lookAfterGroups(chain, store) {
     const open = result => result?.launched === true && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged'
     // #116 8.8: a branch said to be ahead is looked at again, so the notice goes once the workspace holds its commits.
-    const uncleaned = result => result?.merge?.status === 'merged' && (result.merge.cleaned !== true || aheadSaid(result))
+    const uncleaned = result => result?.merge?.status === 'merged' && (result.merge.cleaned !== true || aheadSaid(result) || typeof result.merge.leftover === 'string')
     if ((chain.launchPlan?.results ?? []).some(open)) await this.adoptMergedBranches(chain, store)
     const now = store.readChain(chain.chainId) ?? chain
     if (now.status !== 'done' && now.mergeCheck != null && !this.mergeChecks.has(chain.chainId)) this.startMergeCheck(chain.chainId)
@@ -1929,7 +1957,7 @@ export const clusterMethods = {
         const chain = store.readChain(entry.chainId)
         if (chain?.status !== 'done' || chain.mode !== 'cluster') continue
         if (!this.claims.claim(entry.chainId)) continue
-        if (!(chain.launchPlan?.results ?? []).some(result => result?.merge?.status === 'merged' && (result.merge.cleaned !== true || aheadSaid(result)))) continue
+        if (!(chain.launchPlan?.results ?? []).some(result => result?.merge?.status === 'merged' && (result.merge.cleaned !== true || aheadSaid(result) || typeof result.merge.leftover === 'string'))) continue
         await this.lookAfterGroups(chain, store)
       } catch (error) {
         this.warn(`could not look after the groups of ${entry.chainId}: ${error instanceof Error ? error.message : String(error)}`)
@@ -1971,7 +1999,7 @@ export const clusterMethods = {
     const results = Array.isArray(chain.launchPlan?.results) ? chain.launchPlan.results : []
     for (const result of results) {
       // K39: a folder an earlier pass could not delete is tried again.
-      if (result.merge?.cleaned === true && typeof result.merge.leftover === 'string') this.dropLeftover(chain.chainId, store, result.id, result.merge.leftover)
+      if (result.merge?.cleaned === true && typeof result.merge.leftover === 'string') await this.dropLeftover(chain.chainId, store, result.id, result.merge.leftover)
       // GitHub #82 C15: a branch `git branch -d` kept is still looked at: commits on it after the merge are said.
       const branchOnly = result.merge?.status === 'merged' && result.merge.cleaned === true && result.merge.branchKept === true && result.merge.branchGone !== true && typeof result.worktree?.branch === 'string'
       // #127: its check still runs: a feature it reopens is reworked in this worktree.
@@ -2619,26 +2647,60 @@ export const clusterMethods = {
       }
       return
     }
+    let createdGoalId
     try {
       // A goal the user already put on this session is theirs: never replace it.
       const existing = this.goalOf(child)
-      if (existing !== undefined && existing.phase !== 'complete') return
+      if (existing !== undefined && existing.phase !== 'complete') {
+        // F-06: the pending claim marker was written before goals.create; if recording goalId then failed, the next
+        // backfill recognises the goal it was about to own and claims it instead of leaving it unowned for ever.
+        const markerEntry = store.readChain(chain.chainId)?.sessions.find(session => session.sessionId === sessionId)
+        if (markerEntry?.goalClaiming === true && typeof existing.id === 'string') {
+          store.update(chain.chainId, record => {
+            const entry = record.sessions.find(session => session.sessionId === sessionId)
+            if (entry !== undefined) {
+              entry.goalId = existing.id
+              entry.goalSeeded = true
+              delete entry.goalClaiming
+            }
+          })
+          this.statsFor(sessionId).rearmChecked = true
+        }
+        return
+      }
       const owned = (store.readFeatures(chain.chainId)?.features ?? []).filter(feature => feature.assignedSessionId === sessionId).map(feature => feature.id)
+      store.update(chain.chainId, record => {
+        const entry = record.sessions.find(session => session.sessionId === sessionId)
+        if (entry !== undefined) entry.goalClaiming = true
+      })
       const view = goals.create(child, {
         objective: `${chain.objective} — ${group === undefined ? 'delegated work' : `cluster group ${group.title}`}: features ${(group?.features ?? owned).join(', ')}${group?.more === true ? ', and any batch the relay hands this session after them' : ''}. ${GOAL_KEEP_RULE}`,
         maxGoalRounds: this.config.goalRoundsPerHandoff,
       })
-      if (typeof view?.id !== 'string') return
+      if (typeof view?.id !== 'string') {
+        try { store.update(chain.chainId, record => { const entry = record.sessions.find(session => session.sessionId === sessionId); if (entry !== undefined) delete entry.goalClaiming }) } catch { /* best effort */ }
+        return
+      }
+      createdGoalId = view.id
       store.update(chain.chainId, record => {
         const entry = record.sessions.find(session => session.sessionId === sessionId)
         if (entry !== undefined) {
           entry.goalId = view.id
           entry.goalSeeded = true
+          delete entry.goalClaiming
         }
       })
       // The goal was just created armed in this process; a later disarm is somebody's decision (same as a handoff successor).
       this.statsFor(sessionId).rearmChecked = true
     } catch (error) {
+      if (createdGoalId === undefined) {
+        try {
+          store.update(chain.chainId, record => {
+            const entry = record.sessions.find(session => session.sessionId === sessionId)
+            if (entry !== undefined) delete entry.goalClaiming
+          })
+        } catch { /* best effort: the warning below reports the original failure */ }
+      }
       this.warn(`could not create a goal for ${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
     }
   },

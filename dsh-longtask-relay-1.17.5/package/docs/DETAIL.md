@@ -158,7 +158,7 @@
 ## 链完成触发跟进会话（aftercare）
 
 - 新增 `lib/aftercare.js::AftercareTrigger`：`lib/engine.js::completeChain` 在链真正变为 `done` 后 `enqueue` 该链，`lib/engine.js::dispose` 释放重试定时器。`aftercareEnabled` 默认关，`aftercarePromptFile` 在开启时必填，`aftercareCwd` 留空用刚结束链的工作区，`aftercareAgentPreset` 留空用宿主默认；设置面板「链结束后的跟进会话」可编辑。
-- 队列与已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（只保留最近 200 个已触发 chainId）。同一个 chainId 只触发一次；多个链串行，当前跟进会话 `turn/end`、`running→idle` 或 disposed 后才开下一个；创建会话或投递提示词失败保留 pending，默认每 60 秒重试一次、最多 3 次，3 次失败后放弃自动跟进并在链上留待人处理的待办，失败条目先退到队尾。单次跟进运行满 60 分钟仍未结束时让出队列、记超时待办，会话之后真正结束仍会归档。投递前持久化 requestId 与投递中状态；宿主重启打断的 active 跟进以幂等「继续」提示续问，不重发完整提示词。多个共享同一 `<DSH_HOME>` 的 DSH 进程通过 `engine.claims` 的 aftercare 职责认领，只有持有者驱动队列，状态文件用唯一临时名原子保存；`index.js` 把 `session/event`、`agent/status`、`session/disposed` 交给触发模块，插件启动时 `resume()` 恢复未完成任务。
+- 队列与已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（只保留最近 200 个已触发 chainId）。同一个 chainId 只触发一次；多个链串行，当前跟进会话 `turn/end`、`running→idle` 或 disposed 后才开下一个；创建会话或投递提示词失败保留 pending，默认每 60 秒重试一次、最多 3 次，3 次失败后放弃自动跟进并在链上留待人处理的待办，失败条目先退到队尾。单次跟进运行满 60 分钟仍未结束时让出队列、记超时待办，会话之后真正结束仍会归档。投递前持久化 requestId 与投递中状态；宿主重启打断的 active 跟进以幂等「继续」提示续问，不重发完整提示词。多个共享同一 `<DSH_HOME>` 的 DSH 进程通过 `engine.claims` 的 aftercare 职责认领，只有持有者驱动队列，状态文件用唯一临时名原子保存；`index.js` 把 `session/event`、`agent/status`、`session/disposed` 交给触发模块，插件启动时 `resume()` 恢复未完成任务。`AftercareTrigger.sweep` 在启动和周期扫描时还会把 `done` 且还没有任何 aftercare 记录的历史链（包括启用 aftercare 之前就结束的旧链）各补排一次跟进；已在队列/已触发/进行中/超时或已放弃的链不重复触发。
 
 ## DSH 原生适配补充（对齐 Claude 版 0.2.145–0.2.147）
 

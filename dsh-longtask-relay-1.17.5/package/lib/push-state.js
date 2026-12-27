@@ -20,12 +20,19 @@ const run = (cwd, args, timeoutMs, start) => new Promise((done) => {
     clearTimeout(timer)
     done(result)
   }
-  const child = start(args, { cwd, encoding: 'utf8', timeout: timeoutMs }, (error, stdout, stderr) => finish({
-    ok: error === null || error === undefined,
-    stdout: String(stdout ?? '').trim(),
-    error,
-    stderr: String(stderr ?? ''),
-  }))
+  let child
+  try {
+    child = start(args, { cwd, encoding: 'utf8', timeout: timeoutMs }, (error, stdout, stderr) => finish({
+      ok: error === null || error === undefined,
+      stdout: String(stdout ?? '').trim(),
+      error,
+      stderr: String(stderr ?? ''),
+    }))
+  } catch (error) {
+    // P34: a guarded git starter can refuse synchronously (an unresolvable include path, say): it is unknown, not a throw.
+    finish({ ok: false, stdout: '', error, stderr: String(error?.message ?? '') })
+    return
+  }
   // A query that has not answered in time is unknown; kill it and answer the caller instead of hanging on it.
   // F28: a start seam (or a callback called synchronously) may already have finished above: no timer is armed then,
   // so nothing stays scheduled to kill a child that has ended (which held the test process open for the whole timeout).

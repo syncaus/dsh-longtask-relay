@@ -8322,8 +8322,6 @@ export class RelayEngine {
         })
         // F20: the live successor must be locatable before the native tool policy runs. Creating it registered a miss
         // (agent/created called locate before its session record existed); publish the membership and clear that miss.
-        const policyChain = store.readChain(chain.chainId)
-        if (policyChain !== undefined) this.remember(policyChain, store)
         this.members.set(createdSessionId, { chainId: chain.chainId, truthDir: store.truthDir })
         this.misses.delete(createdSessionId)
         this.applyWorkerPolicy(newAgent, successorRole, store, chain.chainId)
@@ -8506,12 +8504,16 @@ export class RelayEngine {
       // handoff fails; drop it again (unless the final write already made it the head), or a later reconcile would
       // mistake the stopped successor for the recovered head.
       if (provisionalSuccessor && createdSessionId !== undefined) {
+        let dropped = false
         try {
           store.update(chain.chainId, record => {
-            if (record.currentSessionId !== createdSessionId) record.sessions = record.sessions.filter(session => session.sessionId !== createdSessionId)
+            if (record.currentSessionId !== createdSessionId) {
+              record.sessions = record.sessions.filter(session => session.sessionId !== createdSessionId)
+              dropped = true
+            }
           })
         } catch { /* the failure record below reports the write problem */ }
-        this.members.delete(createdSessionId)
+        if (dropped) this.members.delete(createdSessionId)
       }
       // GitHub #85: every session place taken is a wait, not a failure: the chain stays as it is (no pause, no error
       // card) and the handoff is tried again each slotRetryMs until a place frees; feature reviews let it go first.
