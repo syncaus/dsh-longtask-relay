@@ -271,7 +271,7 @@ export class AloneCommands {
 
   /** @private H15-style shared file: each add is a change applied to what is on disk under the cross-process writer lock. */
   get shared() {
-    return sharedFile(this.path, { load: () => this.load(), store: document => this.write(document) })
+    return sharedFile(this.path, { load: () => this.load(), store: document => this.write(document), warn: this.warn })
   }
 
   /**
