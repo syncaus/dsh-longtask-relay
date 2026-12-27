@@ -111,7 +111,16 @@ export const sourcesMethods = {
       return { refusal: { ok: false, code: SOURCE_CODES.unknown, message: `not in the baseline ${chain.sources.file}: ${unknown.slice(0, 20).map(entry => `${entry.id} (${entry.where})`).join(', ')}. Use only the ids the baseline lists.` } }
     }
     if (!freezing) return {}
-    const pending = this.sourcesConfirmation(chain, baseline, document)
+    // F02: judged on the list as this checkpoint would leave it (the exclusions it adds included), not the file as it
+    // was before the write; an exclusion added here is written, and the list is frozen only once a human confirms it.
+    const pending = this.sourcesConfirmation(chain, baseline, { ...document, excludedSources: excluded })
+    if (pending === 'exclusions') {
+      return {
+        defer: true,
+        pending,
+        message: `the items this chain does not deliver (${list(excluded.map(entry => entry.id))}) wait for a human to confirm the list in the relay panel; the list is frozen only after that. Keep preparing the list (features.json may still be edited) and checkpoint again when you are told the list is confirmed.`,
+      }
+    }
     if (pending === 'start' || pending === 'baseline') {
       if (!aboutFeatures) return { defer: true }
       return { refusal: { ok: false, code: SOURCE_CODES.unconfirmed, message: `the source baseline ${chain.sources.file} (set ${baseline.set}, ${baseline.items.length} items) waits for a human to confirm it in the relay panel; the list is frozen only after that. Keep preparing the list (features.json may still be edited) and checkpoint again when you are told the baseline is confirmed.` } }

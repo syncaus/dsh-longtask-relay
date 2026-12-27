@@ -3954,7 +3954,11 @@ export class RelayEngine {
       if (held !== undefined) { deferFreeze = true; freezeHeld = held.message }
       const gate = this.sourcesCheckpoint(chain, store, { patches, addFeatures, excludeSources: exclusions, freezing, aboutFeatures })
       if (gate.refusal !== undefined) return gate.refusal
-      if (gate.defer === true) deferFreeze = true
+      if (gate.defer === true) {
+        deferFreeze = true
+        // F02: say why the list is not frozen (the exclusions added here wait for a human to confirm the list).
+        if (typeof gate.message === 'string' && gate.message.length > 0) freezeHeld = gate.message
+      }
     }
     // GitHub #27: a list ready to freeze waits for the mapping review to pass it; the review opens once this
     // checkpoint's changes are written.
@@ -7750,8 +7754,9 @@ export class RelayEngine {
         // GitHub #95/#96: a feature waiting in the delegation queue is a worker's, and a held pass is the plugin's to run again.
         && !(chain.delegationQueue ?? []).some(entry => entry.features.includes(feature.id)) && chain.heldPasses?.[feature.id] === undefined
         && (feature.dependsOn ?? []).every(id => passing.has(id) || never(feature.id, id))
-        // GitHub #123: nor one whose code is still on a group's branch: it is told once that is merged.
-        && (this.config.autoMergeOnFinish === false || this.unmergedGroupsOf(chain, feature).length === 0))
+        // GitHub #123: nor one whose code is still on a group's branch: it is told once that is merged. F08: waited
+        // for even with autoMergeOnFinish off (only the automatic merge is off then; a human merges in the panel).
+        && this.unmergedGroupsOf(chain, feature).length === 0)
       .sort((a, b) => Number(a.priority ?? 0) - Number(b.priority ?? 0))[0]
   }
 
@@ -7783,7 +7788,10 @@ export class RelayEngine {
     const waitingGroups = new Set((chain.launchPlan?.results ?? []).filter(result => result.waiting === true)
       .flatMap(result => chain.launchPlan.groups?.find(group => group.id === result.id)?.features ?? []))
     const brought = open.some(feature => live.has(feature.assignedSessionId) || waitingGroups.has(feature.id)
-      || (chain.delegationQueue ?? []).some(entry => entry.features.includes(feature.id)) || chain.heldPasses?.[feature.id] !== undefined || chain.holds?.[feature.id] !== undefined)
+      || (chain.delegationQueue ?? []).some(entry => entry.features.includes(feature.id)) || chain.heldPasses?.[feature.id] !== undefined || chain.holds?.[feature.id] !== undefined
+      // F08: code still on an unmerged worktree group's branch is brought by the merge (automatic, or a human's in the
+      // panel when autoMergeOnFinish is off): the idle head waits for it rather than spending goal rounds on it.
+      || this.unmergedGroupsOf(chain, feature).length > 0)
     return brought ? 'workers' : null
   }
 

@@ -8,6 +8,7 @@
 import { continuityLines, verificationGapLines } from './continuity.js'
 import { changesPages, standInLines } from './journeys.js'
 import { COVERAGE_ACCEPT_RULE, acceptanceFloorChecks, acceptanceFloorRule, clusterGroupRules, featureSizeRule, deliveryFloorChecks, HEAD_PROBLEMS_RULE, journeyRules, REVIEW_PROBLEMS_RULE, reviewRules, reviewVerdicts, WORKER_PROBLEMS_RULE, wrapupSteps } from './rules.js'
+import { exclusionHash } from './sources.js'
 import { join } from 'node:path'
 
 /**
@@ -970,6 +971,22 @@ function exclusionText(entry, max) {
   return `${entry.id}${kind} — ${clipFeatureText(entry.reason, max)}`
 }
 
+/**
+ * F02: whether a human confirmed the "not in this chain" list as it stands; only then may a review prompt say so.
+ * @param {{ chain?: object, excludedSources?: Array<{ id: string, reason: string }> }} input - review prompt input.
+ * @returns {boolean} whether the list is confirmed (an empty list needs no confirmation).
+ */
+function exclusionsConfirmed(input) {
+  const excluded = input.excludedSources ?? []
+  if (excluded.length === 0) return true
+  return input.chain?.sources?.confirmed?.excludedHash === exclusionHash(excluded)
+}
+
+/** F02: how a review prompt names the "not in this chain" list: confirmed by a human only once it really is. */
+function exclusionsLabel(input) {
+  return exclusionsConfirmed(input) ? 'a human confirmed the list' : 'proposed by the session; not yet confirmed by a human'
+}
+
 function reviewSourceLines(input) {
   if (input.sources === undefined) return []
   const { baseline } = input.sources
@@ -979,7 +996,7 @@ function reviewSourceLines(input) {
     `Source baseline: ${baseline.file} (set ${baseline.set}, ${baseline.items.length} items): each item's original text and pass bar. Read the items each feature lists under "sources" there.`,
     SOURCE_RULE,
     ...(excluded.length === 0 ? [] : [
-      `Not in this chain (a human confirmed the list): ${excluded.slice(0, 30).map(entry => exclusionText(entry, 160)).join('; ')}${excluded.length > 30 ? `; ${excluded.length - 30} more in features.json` : ''}. Judge each in relay_review "exclusions", one entry per excluded id: ok when its reason (and where a deferred item goes) holds up, questionable with why when it does not; a human decides on the questionable ones.`,
+      `Not in this chain (${exclusionsLabel(input)}): ${excluded.slice(0, 30).map(entry => exclusionText(entry, 160)).join('; ')}${excluded.length > 30 ? `; ${excluded.length - 30} more in features.json` : ''}. Judge each in relay_review "exclusions", one entry per excluded id: ok when its reason (and where a deferred item goes) holds up, questionable with why when it does not; a human decides on the questionable ones.`,
     ]),
     ...(input.mappingGaps?.length ? [
       'The mapping review before coding still found these acceptance items short of their source when the list was frozen; check these features against the source first:',
@@ -1042,7 +1059,7 @@ export function renderMappingReviewPrompt(input) {
       '',
     ]),
     ...(input.excludedSources.length === 0 ? [] : [
-      `Not in this chain (a human confirmed the list): ${input.excludedSources.map(entry => exclusionText(entry, 200)).join('; ')}.`,
+      `Not in this chain (${exclusionsLabel(input)}): ${input.excludedSources.map(entry => exclusionText(entry, 200)).join('; ')}.`,
       '',
     ]),
     ...(baseline === undefined ? [] : baseline.items.filter(item => !covered.has(item.id) && !input.excludedSources.some(entry => entry.id === item.id)).length === 0 ? [] : [
