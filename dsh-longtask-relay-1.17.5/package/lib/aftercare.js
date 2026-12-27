@@ -375,15 +375,11 @@ export class AftercareTrigger {
         if (typeof sessionId !== 'string' || sessionId.length === 0) throw new Error('sessionController.create returned no sessionId')
         if (this.unloaded) {
           // F09: unloaded right after the create: record the session without prompting, so a later start asks that
-          // session to continue instead of opening another one.
-          const kept = this.cloneState()
-          const item = kept.pending.find(entry => entry.chainId === chainId)
-          if (item !== undefined) {
-            item.sessionId = sessionId
-            this.commit(kept)
-          }
+          // session to continue instead of opening another one. A disposed trigger has already handed the duty to
+          // the next relayd: it must not write its old snapshot over that holder's state; the new holder owns it.
           return
         }
+        if (!this.held()) return
       }
       const requestId = prior === null ? `relay-aftercare-${chainId}-${randomUUID().slice(0, 8)}` : storedRequestId ?? `relay-aftercare-${chainId}-resume-${randomUUID().slice(0, 8)}`
       const now = new Date().toISOString()
@@ -428,7 +424,9 @@ export class AftercareTrigger {
       this.engine.noteAftercare?.(chainId, { sessionId, startedAt: this.state.active.startedAt, outcome: 'running' }, true)
       this.armOverdue()
     } catch (error) {
-      next = this.failTrigger(chainId, error)
+      // F09: a disposed/lost-duty engine must not consume an attempt or overwrite the new holder's state with its
+      // stale snapshot when a create/prompt it started is aborted by the unload.
+      if (!this.unloaded && this.held()) next = this.failTrigger(chainId, error)
     } finally {
       this.pumping = false
     }
@@ -442,6 +440,7 @@ export class AftercareTrigger {
    * @returns {boolean} whether the next queued chain may start now.
    */
   failTrigger(chainId, error) {
+    if (this.unloaded || !this.held()) return false
     const reason = error instanceof Error ? error.message : String(error)
     this.engine.warn(`could not trigger aftercare for ${chainId}: ${reason}`)
     const failed = this.cloneState()
