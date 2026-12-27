@@ -890,11 +890,16 @@ export const clusterMethods = {
     else if (sources?.baseline !== undefined) {
       const pending = this.sourcesConfirmation(chain, sources.baseline, store.readFeatures(chain.chainId))
       if (pending === 'start' || pending === 'baseline') issues.push({ code: 'sources-unconfirmed', message: `confirm the source baseline ${chain.sources.file} (${sources.baseline.items.length} items) first` })
+      // F-02/F-11: the launch freezes the list, so a changed "not in this chain" list waits for a human as the baseline does.
+      else if (pending === 'exclusions') {
+        const excluded = (store.readFeatures(chain.chainId)?.excludedSources ?? []).map(entry => entry.id)
+        issues.push({ code: 'sources-unconfirmed', message: `confirm the excluded source items (${excluded.slice(0, 20).join(', ')}) with a human in the relay panel first: the "not in this chain" list changed since it was confirmed` })
+      }
       // The list may still change between the proposal and the launch, which freezes it: map again here.
       const current = store.readFeatures(chain.chainId)
       if (current !== undefined) {
         const { unmapped, unknown } = mappingIssues(sources.baseline, current.features, current.excludedSources ?? [])
-        if (unmapped.length === 0 && unknown.length === 0 && pending !== 'start' && pending !== 'baseline' && !this.mappingAllowsFreeze(chain, store)) {
+        if (unmapped.length === 0 && unknown.length === 0 && pending === null && !this.mappingAllowsFreeze(chain, store)) {
           const state = chain.mappingReview ?? null
           issues.push({ code: 'mapping-review', message: state?.status === 'running' && this.mappingRuns.has(chain.chainId) ? 'the mapping review is checking the acceptance items against the source; the launch waits for it' : state?.status === 'failed' ? `the mapping review (round ${state.round}) found acceptance items short of their source; the planning session revises them and calls relay_propose again` : 'the list changed since its mapping review; the planning session calls relay_propose again to have it judged' })
         }
