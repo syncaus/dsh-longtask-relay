@@ -401,10 +401,17 @@ export class AftercareTrigger {
               item.sessionId = sessionId
               this.commit(kept)
             }
+          } else {
+            try { void this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
           }
           return
         }
-        if (!this.held()) return
+        if (!this.held()) {
+          // P47: created but another relayd took the duty before we could record it: close the orphan instead of
+          // leaving an unprompted session behind.
+          try { void this.engine.archiveSession?.(sessionId) } catch { /* best effort orphan cleanup */ }
+          return
+        }
       }
       const requestId = prior === null ? `relay-aftercare-${chainId}-${randomUUID().slice(0, 8)}` : storedRequestId ?? `relay-aftercare-${chainId}-resume-${randomUUID().slice(0, 8)}`
       const now = new Date().toISOString()
@@ -417,6 +424,10 @@ export class AftercareTrigger {
       marked.requestId = requestId
       marked.deliveringAt = now
       if (!this.commit(delivering)) {
+        // P47: the session was already created; keep it in the in-memory pending entry so the next retry records and
+        // prompts this same session instead of creating a second orphan (the disk still has the old state until a save succeeds).
+        const remembered = this.state.pending.find(entry => entry.chainId === chainId)
+        if (remembered !== undefined && !(typeof remembered.sessionId === 'string' && remembered.sessionId.length > 0)) remembered.sessionId = sessionId
         this.scheduleRetry()
         return
       }

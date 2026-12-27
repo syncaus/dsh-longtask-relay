@@ -2010,6 +2010,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpFirstRunNeedsApproval": "第一次运行前需要你在待办里批准；命令在会话沙箱之外执行。",
           "rpVerifyHint": "退出码为 0 才算通过；模型写的 evidence 只作备注。",
           "rpVerifyTextOnlyHint": "只读了文件文本，未证明代码能运行。",
+          "rpTextOnlyAcceptanceBanner": "注意：以下功能的通过只来自只读文本校验（不执行代码或测试），只能证明文件这么写，不能证明能运行：{features}",
           "rpVerifyWay": "验证方式",
           "rpVerifyFull": "整体校验",
           "rpLastRun": "插件最近一次运行结果",
@@ -2760,6 +2761,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpFirstRunNeedsApproval": "First run needs your approval in the inbox; commands run outside the session sandbox.",
           "rpVerifyHint": "Exit code 0 counts as passed; model-written evidence is only a note.",
           "rpVerifyTextOnlyHint": "Only reads file text; does not prove the code runs.",
+          "rpTextOnlyAcceptanceBanner": "Warning: these features passed only on a text-only verify (no code or tests ran): it proves what the file says, not that it works: {features}",
           "rpVerifyWay": "Verification",
           "rpVerifyFull": "full verification",
           "rpLastRun": "Last plugin run",
@@ -4563,10 +4565,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          */
         const pendingDecisions = new Map()
         const decisionListeners = new Set()
+        // F24: one canonical published snapshot, shared by every hook caller (badge, bubble, page) until the next change.
+        let decisionsSnapshot = Object.freeze([])
 
         /** Push the current decision list to every mounted listener. */
         function publishDecisions() {
-          const snapshot = [...pendingDecisions.values()]
+          const snapshot = Object.freeze([...pendingDecisions.values()])
+          decisionsSnapshot = snapshot
           for (const listener of decisionListeners) {
             try {
               listener(snapshot)
@@ -4695,11 +4700,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** Subscribe a component to the pending decision list. */
         function usePendingDecisions() {
-          const [list, setList] = useState([])
+          const [list, setList] = useState(decisionsSnapshot)
           useEffect(() => {
             const listener = snapshot => setList(snapshot)
             decisionListeners.add(listener)
-            listener([...pendingDecisions.values()])
             return () => { decisionListeners.delete(listener) }
           }, [])
           return list
@@ -10562,6 +10566,10 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           if (ciGaps.length > 0) riskItems.push(h('div', { key: 'ci', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('ciGapsTitle')), `：${ciGaps.map(gap => `${gap.workflow} · ${gap.job} · ${gap.step}`).join('；')}`)))
           const textOnly = features.filter(feature => feature.passes === true && feature.verifyTextOnly === true)
           if (textOnly.length > 0) riskItems.push(h('div', { key: 'textonly', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('textOnlyVerifyTitle')), `：${textOnly.map(feature => feature.id).join(t('sep'))}`)))
+          // O-6 / F49: make text-only verification prominent at the top of the acceptance page, not only in the risk list.
+          const textOnlyNotice = textOnly.length > 0
+            ? h('div', { className: 'rp-card rp-notice rp-amber rp-textonly-banner', role: 'alert', style: { margin: '8px 0' } }, rpIcon('alert'), h('span', { className: 'rp-grow' }, t('rpTextOnlyAcceptanceBanner').replace('{features}', textOnly.map(feature => feature.id).join(t('sep')))))
+            : null
           const loose = detail.uncommittedDelivery ?? null
           if (awaiting && loose !== null) riskItems.push(h('div', { key: 'uncommitted', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('uncommittedTitle').replace('{n}', String(loose.count ?? loose.files.length))), `：${loose.files.slice(0, 10).join(t('sep'))}${(loose.count ?? 0) > 10 ? '…' : ''}。${t('uncommittedReason').replace('{reason}', () => String(loose.reason ?? ''))}`)))
           if (awaiting && openProblems.length > 0) riskItems.push(h('div', { key: 'problems', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('openProblemsTitle')), `：${openProblems.map(problem => `${problem.id} ${problem.what ?? ''}`).join('；')}`)))
@@ -10608,6 +10616,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           return h(React.Fragment, null,
             h('div', { className: 'rp-card rp-acc-card' },
               head,
+              textOnlyNotice,
               h('div', { className: 'rp-gate-list' },
                 gate('g1', gate1State, t('rpGateDone'), `${done} / ${total}`, gate1Result, gate1Desc,
                   allPass && pendingCoverage.length === 0 ? null : h('div', { key: 'g1-go', className: 'rp-gate-actions' }, rpLink(`${t('rpGoFeatures')} ▸`, () => ctx.openTab('features')))),

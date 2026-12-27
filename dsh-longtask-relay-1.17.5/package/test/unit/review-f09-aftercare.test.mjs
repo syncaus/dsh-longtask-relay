@@ -573,3 +573,33 @@ test('F09 rework: dispose aborts an in-flight prompt, keeps the delivering entry
     cleanup(first, second)
   }
 })
+
+test('F50 a failed delivering save after controller.create keeps that session for the retry, never creating a second one', async () => {
+  const { home, promptFile } = makeHome()
+  const claimsDir = join(home, 'owners')
+  const controller = controllerStub()
+  const built = makeTrigger({ home, promptFile, controller, claimsDir, retryMs: 20, claimMs: 60000 })
+  try {
+    let failDelivering = 1
+    const realCommit = built.trigger.commit.bind(built.trigger)
+    built.trigger.commit = function (next) {
+      if (failDelivering > 0 && next.pending.some(entry => entry.chainId === 'chain-a' && typeof entry.requestId === 'string')) {
+        failDelivering -= 1
+        return false
+      }
+      return realCommit(next)
+    }
+    assert.equal(built.trigger.enqueue(chainRecord('chain-a', home), storeLike(home), 'evidence'), true)
+    await until(() => controller.calls.prompts.length === 1, 'the retry prompts the created session')
+    assert.equal(controller.calls.creates.length, 1, 'the create that succeeded before the failed save is reused, not duplicated')
+    const prompt = controller.calls.prompts[0]
+    assert.equal(prompt.sessionId, 'aftercare-1')
+    assert.match(prompt.text, /继续/, 'the retry asks the already-created session to continue')
+    const state = readState(home)
+    assert.equal(state.pending.length, 0)
+    assert.equal(state.active.sessionId, 'aftercare-1')
+    assert.equal(state.triggered['chain-a'].sessionId, 'aftercare-1')
+  } finally {
+    cleanup(built)
+  }
+})
