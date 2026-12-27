@@ -67,10 +67,10 @@ export function attentionItems(engine, items) {
  * @param {object} ctx - plugin context.
  * @param {import('./engine.js').RelayEngine} engine - relay engine.
  * @param {string} home - relay host home (where notified.json lives).
- * @param {{ now?: () => number, notifier?: object }} [deps] - the clock and the sender, for tests.
+ * @param {{ now?: () => number, notifier?: object, claimRetryFirstMs?: number, claimRetryMaxMs?: number }} [deps] - the clock, the sender and the claim retry pace, for tests.
  * @returns {(() => void) & { run: () => void }} stop function; `run` scans now.
  */
-export function startNotificationWatch(ctx, engine, home, { now = Date.now, notifier: given } = {}) {
+export function startNotificationWatch(ctx, engine, home, { now = Date.now, notifier: given, claimRetryFirstMs = 5_000, claimRetryMaxMs = 5 * 60_000 } = {}) {
   const enabled = () => engine.config.notifyEnabled !== false
     && ((engine.config.notifyWebhook ?? '') !== '' || (engine.config.notifyCommand ?? '') !== '')
   const notifier = given ?? createNotifier({
@@ -113,14 +113,51 @@ export function startNotificationWatch(ctx, engine, home, { now = Date.now, noti
   const duty = `notify-${createHash('sha256').update(resolve(home)).digest('hex').slice(0, 12)}`
   let onDuty = false
   let wasOn
+  let retryTimer
+  let claimFailures = 0
+  let lastClaimWarning
+  const claimFailed = (error) => {
+    claimFailures += 1
+    const reason = `notify: could not claim the notification duty: ${error instanceof Error ? error.message : String(error)}`
+    const delay = Math.min(claimRetryFirstMs * 2 ** (claimFailures - 1), claimRetryMaxMs)
+    // The same failure scanned again and again is warned once; a new one is said again.
+    if (reason !== lastClaimWarning) {
+      lastClaimWarning = reason
+      engine.warn(`${reason} (attempt ${claimFailures}; trying again in ${Math.round(delay / 1000 * 10) / 10} s)`)
+    }
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => { retryTimer = undefined; run() }, delay)
+    retryTimer.unref?.()
+  }
   const run = () => {
     if (disposed) return
     // X04: why nothing goes out is in the log too, once each time it changes.
     const on = enabled()
     if (on !== wasOn) engine.info?.(on ? 'notify: on (webhook or command set)' : 'notify: off (notifyEnabled is false, or no notifyWebhook / notifyCommand)')
     wasOn = on
-    if (!on) return
-    const held = engine.claims.claim(duty)
+    if (!on) {
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer)
+        retryTimer = undefined
+      }
+      claimFailures = 0
+      lastClaimWarning = undefined
+      return
+    }
+    let held
+    try {
+      held = engine.claims.claim(duty)
+    } catch (error) {
+      // A write failure (read-only home, full disk) is a warning and a later retry, never an exception out of the timer.
+      claimFailed(error)
+      return
+    }
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
+    claimFailures = 0
+    lastClaimWarning = undefined
     if (held && !onDuty) watch = makeWatch()
     onDuty = held
     if (!held) return
@@ -146,8 +183,13 @@ export function startNotificationWatch(ctx, engine, home, { now = Date.now, noti
     clearInterval(interval)
     clearTimeout(initial)
     if (timer !== undefined) clearTimeout(timer)
+    if (retryTimer !== undefined) clearTimeout(retryTimer)
     engine.onNotice = oldNotice
-    engine.claims.release(duty)
+    try {
+      engine.claims.release(duty)
+    } catch (error) {
+      engine.warn(`notify: could not release the notification duty: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
   stop.run = run
   return stop

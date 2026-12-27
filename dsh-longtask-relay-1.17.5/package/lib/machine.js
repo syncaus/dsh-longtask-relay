@@ -4,10 +4,11 @@
  * time a verify command wants to start. Several DSH processes may run on one computer, each with a gate of its own: each
  * may start its first commands, and what the others run shows in the load and the memory this one looks at.
  */
-import { execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { availableParallelism, cpus, freemem, totalmem } from 'node:os'
 import { dirname } from 'node:path'
+import { sharedFile } from './shared-file.js'
 
 const GB = 2 ** 30
 /** CPU use of the whole machine below which one more command than the first few may start. */
@@ -28,14 +29,49 @@ export function parseVmStat(text) {
   return Number.isFinite(bytes) ? bytes / GB : null
 }
 
+/** How long a macOS vm_stat reading is reused before another asynchronous look. */
+const DARWIN_MEMORY_TTL_MS = 1000
+
+/**
+ * A memory reading cached for a short time: on macOS vm_stat is asked asynchronously, never on the hot path that
+ * decides whether a waiter or a command may start.
+ * @param {{ platform?: string, execFileImpl?: (file: string, options: object, callback: (error: Error|null, stdout: string) => void) => unknown, fallback?: () => number, now?: () => number, ttlMs?: number }} [options]
+ * @returns {() => number} GiB of memory a new process can get now.
+ */
+export function freeMemorySampler({ platform = process.platform, execFileImpl, fallback = () => freemem() / GB, now = Date.now, ttlMs = DARWIN_MEMORY_TTL_MS } = {}) {
+  let sample
+  let pending = false
+  let askedAt = -Infinity
+  const run = execFileImpl ?? ((file, options, callback) => execFile(file, options, callback))
+  const refresh = () => {
+    pending = true
+    try {
+      run('vm_stat', { encoding: 'utf8', timeout: 5000 }, (error, stdout) => {
+        pending = false
+        if (error) return
+        const free = parseVmStat(stdout)
+        if (free !== null) sample = free
+      })
+    } catch {
+      pending = false
+    }
+  }
+  return () => {
+    if (platform !== 'darwin') return fallback()
+    const at = now()
+    if (!pending && at - askedAt >= ttlMs) {
+      askedAt = at
+      refresh()
+    }
+    return sample ?? fallback()
+  }
+}
+
+let darwinFreeMemory
+
 /** @returns {number} GiB of memory a new process can get now. */
 export function freeMemoryGb() {
-  if (process.platform === 'darwin') {
-    try {
-      const free = parseVmStat(execFileSync('vm_stat', { encoding: 'utf8', timeout: 5000 }))
-      if (free !== null) return free
-    } catch { /* fall back to what node says */ }
-  }
+  if (process.platform === 'darwin') return (darwinFreeMemory ??= freeMemorySampler({ platform: 'darwin' }))()
   return freemem() / GB
 }
 
@@ -231,32 +267,62 @@ export class AloneCommands {
     this.now = now
     this.warn = warn
     this.items = []
-    if (path === undefined) return
+  }
+
+  /** @private H15-style shared file: each add is a change applied to what is on disk under the cross-process writer lock. */
+  get shared() {
+    return sharedFile(this.path, { load: () => this.load(), store: document => this.write(document) })
+  }
+
+  /** @private The commands on disk (never throws: an unreadable list is warned about and taken as empty). */
+  load() {
+    let text
     try {
-      const saved = JSON.parse(readFileSync(path, 'utf8'))
-      if (Array.isArray(saved?.commands)) this.items = saved.commands.filter(item => typeof item?.command === 'string' && typeof item.project === 'string' && Number.isFinite(item.at) && ['project', 'machine'].includes(item.scope))
+      text = readFileSync(this.path, 'utf8')
     } catch (error) {
-      if (error?.code !== 'ENOENT') warn(`could not read ${path}, starting without it: ${error instanceof Error ? error.message : String(error)}`)
+      if (error?.code !== 'ENOENT') this.warn(`could not read ${this.path}, starting without it: ${error instanceof Error ? error.message : String(error)}`)
+      return { version: 1, commands: [] }
     }
+    try {
+      const saved = JSON.parse(text)
+      if (!Array.isArray(saved?.commands)) return { version: 1, commands: [] }
+      return { version: 1, commands: saved.commands.filter(item => typeof item?.command === 'string' && typeof item.project === 'string' && Number.isFinite(item.at) && ['project', 'machine'].includes(item.scope)) }
+    } catch (error) {
+      this.warn(`could not read ${this.path}, starting without it: ${error instanceof Error ? error.message : String(error)}`)
+      return { version: 1, commands: [] }
+    }
+  }
+
+  /** @private Persist the document atomically (under the file lock, from the queue). */
+  write(document) {
+    mkdirSync(dirname(this.path), { recursive: true })
+    const temporary = `${this.path}.${process.pid}.${Date.now()}.tmp`
+    writeFileSync(temporary, `${JSON.stringify({ version: 1, commands: document.commands ?? [] })}\n`)
+    renameSync(temporary, this.path)
+  }
+
+  /** @private The commands as this process will leave them. */
+  read() {
+    return this.path === undefined ? { version: 1, commands: this.items } : this.shared.view()
   }
 
   /** @returns {'project'|'machine'|null} what the command must not run beside. */
   scopeOf(project, command) {
-    return this.items.find(item => item.project === project && item.command === command && this.now() - item.at < ALONE_MS)?.scope ?? null
+    const at = this.now()
+    return (this.read().commands ?? []).find(item => item.project === project && item.command === command && at - item.at < ALONE_MS)?.scope ?? null
   }
 
   add(project, command, scope) {
-    const others = this.items.filter(item => (item.project !== project || item.command !== command) && this.now() - item.at < ALONE_MS)
-    this.items = [...others, { project, command, scope, at: this.now() }].slice(-ALONE_MAX)
-    if (this.path === undefined) return
-    try {
-      mkdirSync(dirname(this.path), { recursive: true })
-      // Another DSH process may write its own at the same moment.
-      writeFileSync(`${this.path}.${process.pid}.tmp`, `${JSON.stringify({ version: 1, commands: this.items })}\n`)
-      renameSync(`${this.path}.${process.pid}.tmp`, this.path)
-    } catch (error) {
-      this.warn(`could not write ${this.path}: ${error instanceof Error ? error.message : String(error)}`)
+    const at = this.now()
+    const merge = (items) => {
+      const others = (Array.isArray(items) ? items : []).filter(item => (item.project !== project || item.command !== command) && at - item.at < ALONE_MS)
+      return [...others, { project, command, scope, at }].slice(-ALONE_MAX)
     }
+    if (this.path === undefined) {
+      this.items = merge(this.items)
+      return
+    }
+    this.shared.change(document => ({ version: 1, commands: merge(document?.commands) }))
   }
 }
 

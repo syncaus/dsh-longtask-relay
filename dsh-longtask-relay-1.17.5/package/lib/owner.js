@@ -8,7 +8,7 @@
  * instance is live (tests run two hosts in one process), and reclaimable once it is not.
  */
 import { randomBytes } from 'node:crypto'
-import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Instances of the relayd live in this process. */
@@ -89,20 +89,39 @@ export class ChainClaims {
   claim(chainId) {
     if (!liveInstances.has(this.instance)) return false
     const path = this.path(chainId)
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 4; attempt += 1) {
       const current = readRecord(path)
       if (current !== undefined) {
         const record = parse(current)
         if (record?.instance === this.instance) return true
         if (holderLive(record)) return false
-        // Gone (or unreadable): removed unless another relayd published a record of its own meanwhile.
-        if (readRecord(path) === current) {
-          try { unlinkSync(path) } catch { /* another DSH removed it first */ }
+        // Gone (or unreadable): move it aside atomically, then check what was moved is the record judged dead.
+        // Another relayd that published a fresh record meanwhile keeps it: it is put back and this one yields.
+        const grave = `${path}.${this.instance}.${randomBytes(4).toString('hex')}.stale`
+        try {
+          renameSync(path, grave)
+        } catch (error) {
+          if (error?.code === 'ENOENT') continue
+          throw error
         }
+        const taken = readRecord(grave)
+        if (taken !== current) {
+          try {
+            linkSync(grave, path)
+          } catch (error) {
+            if (error?.code !== 'EEXIST') {
+              rmSync(grave, { force: true })
+              throw error
+            }
+          }
+          rmSync(grave, { force: true })
+          return false
+        }
+        rmSync(grave, { force: true })
         continue
       }
       mkdirSync(this.dir, { recursive: true })
-      const staged = `${path}.${this.instance}.tmp`
+      const staged = `${path}.${this.instance}.${randomBytes(4).toString('hex')}.tmp`
       writeFileSync(staged, this.record)
       try {
         linkSync(staged, path)
