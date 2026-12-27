@@ -36,6 +36,12 @@ function checkWorkerMcp(value) {
   if (value !== undefined && value !== 'relay' && value !== 'all') throw new RelayError(RELAY_CODES.invalid, 'workerMcp must be relay or all')
 }
 
+/** F-04: the workerMcp a worker runs with: the first valid value asked for it, its group or chain, or the plugin setting. */
+function effectiveWorkerMcp(...values) {
+  for (const value of values) if (value === 'relay' || value === 'all') return value
+  return 'all'
+}
+
 export const clusterMethods = {
   /**
    * OPT8: try the merges a cluster ends with — every unmerged worktree group's branch against the workspace HEAD and
@@ -198,6 +204,9 @@ export const clusterMethods = {
     if (controller === undefined) throw new RelayError(RELAY_CODES.invalid, 'this Host cannot create sessions')
 
     // EFF2: recorded before the worker opens, so its first prompt already runs with the chosen servers.
+    // F-04: the worker's own session record keeps this spawn's value; the chain field stays for the
+    // detail view and for session records made before workers kept a snapshot.
+    const effectiveMcp = effectiveWorkerMcp(workerMcp, chain.workerMcp, this.config.workerMcp)
     if (workerMcp !== undefined) store.update(chain.chainId, (record) => { record.workerMcp = workerMcp })
     // GitHub #97: more features than this chain's workers finish before their context runs out come back to be split.
     const warning = this.oversizeWarning(this.delegationSize(chain, store), selected)
@@ -206,18 +215,18 @@ export const clusterMethods = {
     // delegation waits in line and opens by itself once that is so (`delegationWait`).
     const ids = selected.map(feature => feature.id)
     const wait = this.delegationWait(chain, document, { features: ids }, { ahead: queue.slice(0, this.delegationPlace(chain, ids)) })
-    if (wait !== null) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, wait }))
+    if (wait !== null) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, wait, workerMcp: effectiveMcp }))
     // GitHub #95: every place taken, or earlier delegations still waiting for one: this one waits in line behind them.
     const full = this.capacityRefusal()
     // #116 7.1: behind the delegations that wait for a place, not those that wait for something else.
     const waitingForPlace = queue.some(entry => this.delegationWait(chain, document, entry) === null)
-    if (full !== null || waitingForPlace) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: full ?? 'earlier delegations are still waiting in the queue for a session place; this one goes behind them' }))
+    if (full !== null || waitingForPlace) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: full ?? 'earlier delegations are still waiting in the queue for a session place; this one goes behind them', workerMcp: effectiveMcp }))
     this.busyChains.add(chain.chainId)
     try {
-      return sized(await this.openDelegatedWorker(chain, store, agent, selected, group, { note, agentPreset, actor: agent.session.id }))
+      return sized(await this.openDelegatedWorker(chain, store, agent, selected, group, { note, agentPreset, actor: agent.session.id, workerMcp: effectiveMcp }))
     } catch (error) {
       // A place taken between the look above and the open.
-      if (isSlotRefusal(error)) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: error instanceof Error ? error.message : String(error) }))
+      if (isSlotRefusal(error)) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: error instanceof Error ? error.message : String(error), workerMcp: effectiveMcp }))
       throw error
     } finally {
       this.busyChains.delete(chain.chainId)
@@ -228,13 +237,13 @@ export const clusterMethods = {
    * The worker of a delegation, in its worktree group's worktree when its features belong to one. The launched group it
    * works for, a shared one too, records it: the next worker of that group waits for this one.
    */
-  async openDelegatedWorker(chain, store, agent, selected, group, { note, agentPreset, actor, more = false }) {
+  async openDelegatedWorker(chain, store, agent, selected, group, { note, agentPreset, actor, more = false, workerMcp }) {
     const ids = selected.map(feature => feature.id)
     const [shared] = group !== undefined ? [] : this.launchedGroupsOf(chain, ids).filter(item => ids.every(id => item.group.features.includes(id)))
     const result = group ?? shared?.result
     const { worktree } = group ?? {}
     const created = await this.spawnWorker(chain, store, agent, selected, {
-      note, agentPreset, actor,
+      note, agentPreset, actor, workerMcp,
       ...(result === undefined ? {} : { cluster: true, group: result.id }),
       ...(more && result !== undefined ? { goal: { ...chain.launchPlan.groups.find(item => item.id === result.id), features: ids, more } } : {}),
       ...(worktree === undefined ? {} : { cwd: worktree.sessionCwd ?? worktree.path, worktree }),
@@ -251,8 +260,9 @@ export const clusterMethods = {
    * features reserved, and opens by itself once a place frees (drainDelegations, each slotRetryMs); the head hears then.
    * @returns {object} what relay_spawn answers.
    */
-  queueDelegation(chain, store, selected, { note, agentPreset, actor, reason, wait }) {
-    const entry = { id: randomUUID().slice(0, 8), features: selected.map(feature => feature.id), note: typeof note === 'string' ? note : '', ...(typeof agentPreset === 'string' ? { agentPreset } : {}), by: actor, at: new Date().toISOString() }
+  queueDelegation(chain, store, selected, { note, agentPreset, actor, reason, wait, workerMcp }) {
+    // F-04: each queued delegation keeps the workerMcp it was asked for, so it opens with its own value and not with whatever the chain holds then.
+    const entry = { id: randomUUID().slice(0, 8), features: selected.map(feature => feature.id), note: typeof note === 'string' ? note : '', ...(typeof agentPreset === 'string' ? { agentPreset } : {}), ...(workerMcp === 'relay' || workerMcp === 'all' ? { workerMcp } : {}), by: actor, at: new Date().toISOString() }
     let place = 0
     store.update(chain.chainId, (record) => {
       const line = record.delegationQueue ?? []
@@ -360,7 +370,7 @@ export const clusterMethods = {
           entry = this.fitBatch(current, store, entry, selected)
           selected = selected.filter(feature => entry.features.includes(feature.id))
           try {
-            const created = await this.openDelegatedWorker(current, store, head, selected, group, { note: entry.note, agentPreset: entry.agentPreset, actor: 'host', more: entry.batch === true })
+            const created = await this.openDelegatedWorker(current, store, head, selected, group, { note: entry.note, agentPreset: entry.agentPreset, actor: 'host', more: entry.batch === true, workerMcp: entry.workerMcp })
             remove(entry)
             this.record(store, chain.chainId, { kind: 'delegation.dequeued', actor: 'host', detail: { sessionId: created.sessionId, features: created.features } })
             // A batch of a launched group is the plugin's own: the head was told of them at the launch.
@@ -473,9 +483,10 @@ export const clusterMethods = {
    * @param {{ note?: string, agentPreset?: string, actor: string, cluster?: boolean, group?: object, cwd?: string, worktree?: { path: string, branch: string }, created?: (sessionId: string) => void }} options - audit actor; `created` hears the new session's id before its features are assigned (M23); `cluster` lets the worker use subagents and skips plan mode inheritance; codex-relay: `cwd` and `worktree` put the worker in a group's worktree.
    * @returns {Promise<object>} the created worker session.
    */
-  async spawnWorker(chain, store, parentAgent, selected, { note, agentPreset, actor, cluster, group, later, goal, cwd, worktree, created: onCreated }) {
+  async spawnWorker(chain, store, parentAgent, selected, { note, agentPreset, actor, cluster, group, later, goal, cwd, worktree, created: onCreated, workerMcp }) {
     const controller = this.ctx.get('sessionController')
     if (controller === undefined) throw new RelayError(RELAY_CODES.invalid, 'this Host cannot create sessions')
+    const effectiveMcp = effectiveWorkerMcp(workerMcp, chain.workerMcp, this.config.workerMcp)
     let createdSessionId
     try {
       const preset = agentPreset ?? this.presetFor(parentAgent)
@@ -508,6 +519,7 @@ export const clusterMethods = {
           joinedAt,
           compactions: 0,
           parentSessionId: parentAgent.session.id,
+          workerMcp: effectiveMcp,
         })
         record.lastError = null
       })
@@ -800,6 +812,8 @@ export const clusterMethods = {
         note: typeof note === 'string' ? note : '',
         conflicts,
         ...(order === undefined ? {} : { mergeOrder: order }),
+        // F-04: every group opens with the value fixed now, whatever the chain field or the setting says later.
+        groupWorkerMcp: Object.fromEntries(validated.map(group => [group.id, effectiveWorkerMcp(workerMcp, chain.workerMcp, this.config.workerMcp)])),
       }
       if (workerMcp !== undefined) record.workerMcp = workerMcp
       record.lastError = null
@@ -876,11 +890,16 @@ export const clusterMethods = {
     else if (sources?.baseline !== undefined) {
       const pending = this.sourcesConfirmation(chain, sources.baseline, store.readFeatures(chain.chainId))
       if (pending === 'start' || pending === 'baseline') issues.push({ code: 'sources-unconfirmed', message: `confirm the source baseline ${chain.sources.file} (${sources.baseline.items.length} items) first` })
+      // F-02/F-11: the launch freezes the list, so a changed "not in this chain" list waits for a human as the baseline does.
+      else if (pending === 'exclusions') {
+        const excluded = (store.readFeatures(chain.chainId)?.excludedSources ?? []).map(entry => entry.id)
+        issues.push({ code: 'sources-unconfirmed', message: `confirm the excluded source items (${excluded.slice(0, 20).join(', ')}) with a human in the relay panel first: the "not in this chain" list changed since it was confirmed` })
+      }
       // The list may still change between the proposal and the launch, which freezes it: map again here.
       const current = store.readFeatures(chain.chainId)
       if (current !== undefined) {
         const { unmapped, unknown } = mappingIssues(sources.baseline, current.features, current.excludedSources ?? [])
-        if (unmapped.length === 0 && unknown.length === 0 && pending !== 'start' && pending !== 'baseline' && !this.mappingAllowsFreeze(chain, store)) {
+        if (unmapped.length === 0 && unknown.length === 0 && pending === null && !this.mappingAllowsFreeze(chain, store)) {
           const state = chain.mappingReview ?? null
           issues.push({ code: 'mapping-review', message: state?.status === 'running' && this.mappingRuns.has(chain.chainId) ? 'the mapping review is checking the acceptance items against the source; the launch waits for it' : state?.status === 'failed' ? `the mapping review (round ${state.round}) found acceptance items short of their source; the planning session revises them and calls relay_propose again` : 'the list changed since its mapping review; the planning session calls relay_propose again to have it judged' })
         }
@@ -1327,6 +1346,7 @@ export const clusterMethods = {
     }
     // GitHub #126: the first batch only; a worker given a whole group read all its code and ran out before the first pass.
     const [first, ...rest] = cutBatches(selected, this.delegationSize(chain, store).limit)
+    const workerMcp = this.pinnedWorkerMcp(chain, group)
     let worker
     try {
       if(tree)await checkNewCheckout(tree)
@@ -1335,6 +1355,7 @@ export const clusterMethods = {
         actor: 'host',
         cluster: true,
         group: group.id,
+        workerMcp,
         later: rest.map(batch => batch.map(feature => feature.id)),
         goal: { ...group, features: first.map(feature => feature.id), more: rest.length > 0 },
         ...(tree === undefined ? {} : { cwd: tree.sessionCwd, worktree: tree }),
@@ -1347,7 +1368,7 @@ export const clusterMethods = {
       }
       throw error
     }
-    if (rest.length > 0) this.queueBatches(chain, store, group, rest)
+    if (rest.length > 0) this.queueBatches(chain, store, group, rest, workerMcp)
     this.endSlotWait(`${chain.chainId}\ngroup\n${group.id}`)
     return {
       id: group.id,
@@ -1361,6 +1382,17 @@ export const clusterMethods = {
   /** @private M23: forget a group's opening record; a write that fails now leaves it for the next try. */
   dropOpening(mark) {
     try { mark?.(null) } catch (error) { this.warn(`could not clear an opening record: ${error instanceof Error ? error.message : String(error)}`) }
+  },
+
+  /**
+   * F-04: the workerMcp a group's workers use: the value proposeCluster fixed for the group, or for a
+   * plan stored before groups were pinned the chain field and the plugin setting as before.
+   * @param {object} chain - chain record.
+   * @param {{ id: string }} group - the launch group.
+   * @returns {'relay'|'all'} the value.
+   */
+  pinnedWorkerMcp(chain, group) {
+    return effectiveWorkerMcp(chain?.launchPlan?.groupWorkerMcp?.[group?.id], chain?.workerMcp, this.config.workerMcp)
   },
 
   /**
@@ -1650,7 +1682,9 @@ export const clusterMethods = {
           break
         }
       } catch (error) {
-        failures.push(`Group ${result.id} was not merged: ${error instanceof Error ? error.message : String(error)}`)
+        // F-05: any failure stops the line, not only a conflict: a later group merged meanwhile would go in before this one.
+        failures.push(`Group ${result.id} was not merged: ${error instanceof Error ? error.message : String(error)}; no further group was merged.`)
+        break
       }
     }
     // #127: one check for them all, waited for here: a feature it reopens holds this finish back.
@@ -1666,10 +1700,14 @@ export const clusterMethods = {
    * @returns {Array<object>} their entries in launchPlan.results.
    */
   unmergedGroupsOf(chain, feature) {
-    // A group's own feature, one its worker gave back too, is worked in its worktree: the merge waits for it, not it for the merge.
-    if ((chain.launchPlan?.groups ?? []).some(group => group.features?.includes(feature.id))) return []
     const needs = new Set(feature.dependsOn ?? [])
+    if (needs.size === 0) return []
+    // F-05: a group's own feature, one its worker gave back too, is worked in its worktree: the merge waits for it, not it
+    // for the merge. Its own group is skipped, yet a dependency on another unmerged group still waits (an appended
+    // splitFrom feature joined to this group may depend on a feature of another group).
+    const own = new Set((chain.launchPlan?.groups ?? []).filter(group => group.features?.includes(feature.id)).map(group => group.id))
     return (chain.launchPlan?.results ?? []).filter(result => result.launched === true && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged'
+      && !own.has(result.id)
       && (chain.launchPlan.groups?.find(group => group.id === result.id)?.features ?? []).some(id => needs.has(id)))
   },
 
@@ -1739,7 +1777,7 @@ export const clusterMethods = {
           const reason = error instanceof Error ? error.message : String(error)
           // Another operation holds the chain: nothing for the head to clear, tried again soon. H04 3: by this call itself,
           // not by the head's next idle evaluation, which a head kept busy by its goal never finishes.
-          if (this.busyChains.has(chainId)) setTimeout(() => { void this.mergeForDependents(chainId) }, 30_000).unref?.()
+          if (this.busyChains.has(chainId)) this.scheduleDependentMergeRetry(chainId)
           else stuck = `${id}: ${reason}`
           break
         }
@@ -1767,6 +1805,24 @@ export const clusterMethods = {
       this.dependentMerges.delete(chainId)
       if (this.dependentMergesAgain.delete(chainId)) void this.mergeForDependents(chainId)
     }
+  },
+
+  /**
+   * F-05: a busy chain is retried for mergeForDependents after 30 s. Kept in the engine's group timer table so
+   * dispose clears it with the others, and the callback looks at `unloaded` so a timer that fired meanwhile does nothing.
+   * @param {string} chainId - chain identity.
+   * @returns {void}
+   */
+  scheduleDependentMergeRetry(chainId) {
+    const key = `mergeForDependents\n${chainId}`
+    if (this.unloaded || this.groupSlotTimers.has(key)) return
+    const handle = setTimeout(() => {
+      this.groupSlotTimers.delete(key)
+      if (this.unloaded) return
+      void this.mergeForDependents(chainId)
+    }, 30_000)
+    handle.unref?.()
+    this.groupSlotTimers.set(key, handle)
   },
 
   /**
