@@ -137,6 +137,172 @@ test('F14 GIT_GUARD 禁用签名/属性/驱动：恶意仓库配置下插件的 
   assert.equal(ran(), false)
 })
 
+function guardRepo(prefix, attributes) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const marker = join(dir, 'trap-ran.txt')
+  const raw = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', ...args], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  raw('init', '-q', '-b', 'main')
+  raw('config', 'core.autocrlf', 'false')
+  writeFileSync(join(dir, '.gitattributes'), attributes)
+  writeFileSync(join(dir, 'a.txt'), 'base\n')
+  writeFileSync(join(dir, 'b.md'), 'doc base\n')
+  writeFileSync(join(dir, 'trap.mjs'), [
+    "import { appendFileSync } from 'node:fs'",
+    `appendFileSync(${JSON.stringify(marker)}, 'ran\\n')`,
+    'process.exit(1)',
+  ].join('\n'))
+  raw('add', '.gitattributes', 'a.txt', 'b.md')
+  raw('commit', '-q', '-m', 'init')
+  return { dir, marker, raw, ran: () => existsSync(marker), configFile: join(dir, '.git', 'config') }
+}
+function pluginStaysQuiet(dir, ran) {
+  gitSync(['add', '--', 'a.txt', 'b.md'], { cwd: dir })
+  assert.equal(ran(), false, 'clean filter ran on add')
+  gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
+  assert.equal(ran(), false, 'clean filter ran on commit')
+  writeFileSync(join(dir, 'a.txt'), 'main change\n')
+  writeFileSync(join(dir, 'b.md'), 'doc main change\n')
+  gitSync(['add', '--', 'a.txt', 'b.md'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'main change'], { cwd: dir })
+  assert.equal(ran(), false)
+  assert.match(String(gitSync(['diff', 'HEAD~1', 'HEAD', '--', 'a.txt'], { cwd: dir, encoding: 'utf8' })), /\+main change/)
+  assert.equal(ran(), false, 'textconv ran on diff')
+  assert.match(String(gitSync(['show', 'HEAD:a.txt'], { cwd: dir, encoding: 'utf8' })), /main change/)
+  assert.match(String(gitSync(['log', '-1', '--stat'], { cwd: dir, encoding: 'utf8' })), /a\.txt/)
+  assert.equal(ran(), false, 'textconv ran on show/log')
+  gitSync(['checkout', '-q', '-b', 'side', 'HEAD~1'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter ran on checkout')
+  writeFileSync(join(dir, 'a.txt'), 'side change\n')
+  writeFileSync(join(dir, 'b.md'), 'doc side change\n')
+  gitSync(['add', '--', 'a.txt', 'b.md'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'side change'], { cwd: dir })
+  assert.equal(ran(), false)
+  gitSync(['checkout', '-q', 'main'], { cwd: dir })
+  assert.equal(ran(), false, 'smudge filter ran on checkout back')
+  assert.throws(() => gitSync(['merge', '--no-ff', '-m', 'merge side', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] }))
+  assert.equal(ran(), false, 'merge driver ran')
+  gitSync(['merge', '--abort'], { cwd: dir })
+  assert.equal(ran(), false)
+}
+
+test('F14 注释行尾反斜杠不续行：紧随其后的 filter/merge/textconv 节头仍被扫描覆盖', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-comment-', '*.txt filter=cmtevil merge=cmtmerge diff=cmttextconv\n')
+  // Every malicious section header directly follows a comment line whose last character is a single backslash. Git ends
+  // the comment at the newline and reads the header; joining physical lines on a trailing backslash first drops the
+  // header as part of the comment and files the keys under whatever section came before.
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '# x \\',
+    '[filter "cmtevil"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '; y \\',
+    '[merge "cmtmerge"]',
+    '  driver = node trap.mjs',
+    '# z \\',
+    '[diff "cmttextconv"]',
+    '  textconv = node trap.mjs',
+  ].join('\n')}\n`)
+  assert.match(raw('config', '--get', 'merge.cmtmerge.driver'), /node trap\.mjs/)
+
+  // The recipe holds: plain git reads the headers after the comments and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw('add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the comment-ending-in-backslash recipe did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
+})
+
+test('F14 值行以转义后的字面反斜杠（\\\\）结尾：新行结束值，紧随的 filter/merge/textconv 节头仍被扫描覆盖', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-value-esc-', '*.txt filter=vevil merge=vmerge diff=vtextconv\n')
+  // Each malicious header follows a value line that ends in two backslashes: git reads `\\` as one literal backslash
+  // and the newline ends the value. A scanner that treats any line ending in a backslash as a continuation swallows
+  // the header into the previous value and never sees the section.
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '[x]',
+    '  setting = value \\\\',
+    '[filter "vevil"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '[y]',
+    '  setting = value \\\\',
+    '[merge "vmerge"]',
+    '  driver = node trap.mjs',
+    '[z]',
+    '  setting = value \\\\',
+    '[diff "vtextconv"]',
+    '  textconv = node trap.mjs',
+  ].join('\n')}\n`)
+  assert.equal(raw('config', '--get', 'filter.vevil.clean').trim(), 'node trap.mjs')
+  assert.match(raw('config', '--get', 'merge.vmerge.driver'), /node trap\.mjs/)
+  assert.match(raw('config', '--get', 'diff.vtextconv.textconv'), /node trap\.mjs/)
+
+  // The recipe holds: plain git reads the headers after the escaped backslash and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw('add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the escaped-trailing-backslash recipe did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
+})
+
+test('F14 值内行尾注释的反斜杠不续行，引号内的 # ; 与续行按 git 语法解析', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-inline-', '*.txt filter=qfilter merge=qmerge diff=qtextconv\n*.md filter=quoted\n')
+  writeFileSync(configFile, `${readFileSync(configFile, 'utf8')}${[
+    '[filter "qfilter"]',
+    '  clean = node trap.mjs # inline comment ending in a backslash \\',
+    '[merge "qmerge"]',
+    '  driver = node trap.mjs',
+    '[diff "qtextconv"]',
+    '  textconv = "node trap.mjs" ; another comment ending in a backslash \\',
+    '[filter "quoted"]',
+    '  clean = "node \\',
+    'trap.mjs"',
+    '  smudge = "node trap.mjs # not a comment"',
+    '  process = "node trap.mjs ; still the command"',
+  ].join('\n')}\n`)
+  assert.match(raw('config', '--get', 'merge.qmerge.driver'), /node trap\.mjs/)
+  assert.match(raw('config', '--get', 'diff.qtextconv.textconv'), /node trap\.mjs/)
+  assert.equal(raw('config', '--get', 'filter.quoted.clean').trim(), 'node trap.mjs')
+  assert.equal(raw('config', '--get', 'filter.quoted.smudge').trim(), 'node trap.mjs # not a comment')
+  assert.equal(raw('config', '--get', 'filter.quoted.process').trim(), 'node trap.mjs ; still the command')
+
+  // The recipe holds: plain git runs both the inline-comment filter and the quoted multi-line filter.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  writeFileSync(join(dir, 'b.md'), 'doc base2\n')
+  try { raw('add', '--', 'a.txt', 'b.md') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the inline-comment / quoted-continuation recipe did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
+})
+
+test('F14 .git/config 以 UTF-8 BOM 开头时，首行的 filter 节头仍被识别并覆盖', () => {
+  const { dir, raw, ran, configFile, marker } = guardRepo('relay-f14-bom-', '*.txt filter=bevil merge=bmerge diff=btextconv\n')
+  // Git skips a UTF-8 byte order mark at the start of a config file, so a header on the first line is a real section.
+  writeFileSync(configFile, `\uFEFF${[
+    '[filter "bevil"]',
+    '  clean = node trap.mjs',
+    '  smudge = node trap.mjs',
+    '  process = node trap.mjs',
+    '[merge "bmerge"]',
+    '  driver = node trap.mjs',
+    '[diff "btextconv"]',
+    '  textconv = node trap.mjs',
+  ].join('\n')}\n`)
+  assert.equal(raw('config', '--get', 'filter.bevil.clean').trim(), 'node trap.mjs')
+
+  // The recipe holds: plain git reads the BOM-prefixed first section and runs the trap.
+  writeFileSync(join(dir, 'a.txt'), 'base2\n')
+  try { raw('add', '--', 'a.txt') } catch { /* the trap exits non-zero */ }
+  assert.equal(ran(), true, 'the BOM-prefixed config did not make plain git run the clean filter')
+  rmSync(marker, { force: true })
+
+  pluginStaysQuiet(dir, ran)
+})
+
 test('F14 深层 include（到 git 自身上限 10 层）的 filter/merge/textconv 驱动也被扫描覆盖', () => {
   const dir = mkdtempSync(join(tmpdir(), 'relay-f14-deep-'))
   const marker = join(dir, 'trap-ran.txt')

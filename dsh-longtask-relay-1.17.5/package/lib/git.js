@@ -66,75 +66,160 @@ function started(options, overrides = []) {
   return { windowsHide: true, ...options, env }
 }
 
-/** A git config line without its comment (a `#` or `;` outside quotes starts one). */
-function withoutComment(line) {
-  let quoted = false
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index]
-    if (char === '\\') {
+const isKeyChar = char => (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char === '-'
+const isLetter = char => (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z')
+
+/**
+ * The entries of one git config text as `{ section, subsection, key, value }` (lower-case names, unescaped values).
+ * Read character by character as git's config.c does: a `#`/`;` comment outside quotes runs to the end of its line and
+ * is never continued by a trailing backslash; only an unescaped backslash as the last character of a value line
+ * continues that value (inside or outside double quotes), while `\\` is an escaped literal backslash after which the
+ * newline ends the value. Splitting physical lines before deciding continuation lets a crafted config hide a
+ * `[filter ...]` / `[merge ...]` / `[diff ...]` header from the scan while git still reads and runs what it configures.
+ */
+function parseGitConfig(text) {
+  const entries = []
+  // Git skips a UTF-8 byte order mark at the start of the file; without that the first header would be lost.
+  // It reads CRLF, and on DOS-like systems a lone CR, as line endings (treating a lone CR as one too scans more),
+  // and a NUL ends a C string rather than naming anything runnable, so it also breaks the line for the scan.
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '\n')
+  let index = 0
+  let section = ''
+  let subsection
+
+  const skipInlineSpace = () => {
+    while (source[index] === ' ' || source[index] === '\t') index += 1
+  }
+  const skipToLineEnd = () => {
+    while (index < source.length && source[index] !== '\n') index += 1
+  }
+
+  /** The value after `=`: quotes, escapes, inline comments and backslash-newline continuations, as git reads them. */
+  const parseValue = () => {
+    let quote = false
+    let out = ''
+    let pendingSpace = ''
+    let started = false
+    const emit = (text, quoted) => {
+      if (!quoted && (text === ' ' || text === '\t')) {
+        if (started) pendingSpace += text
+        return
+      }
+      out += pendingSpace + text
+      pendingSpace = ''
+      started = true
+    }
+    for (;;) {
+      const char = source[index]
+      if (char === undefined || char === '\n') {
+        // The newline ends the value. An unterminated quote is a config error git rejects; the scan ends here too.
+        if (char === '\n') index += 1
+        break
+      }
+      index += 1
+      if (char === '\\') {
+        const next = source[index]
+        if (next === undefined) break // a trailing backslash at end of file is dropped
+        if (next === '\n') {
+          // Line continuation: the backslash and the newline are stripped, the quote state stays as it was.
+          index += 1
+          continue
+        }
+        index += 1
+        // Escapes work inside and outside quotes; an unknown escape is a config error git rejects, kept literally here.
+        emit(next === 'n' ? '\n' : next === 't' ? '\t' : next === 'b' ? '\b' : next, quote)
+      } else if (char === '"') {
+        quote = !quote
+      } else if (!quote && (char === '#' || char === ';')) {
+        // A comment runs to the end of its line, whatever its last character is, and never continues the value.
+        skipToLineEnd()
+      } else {
+        emit(char, quote)
+      }
+    }
+    return out
+  }
+
+  const parseHeader = () => {
+    index += 1 // '['
+    skipInlineSpace()
+    let name = ''
+    while (index < source.length && (isKeyChar(source[index]) || source[index] === '.')) {
+      name += source[index]
+      index += 1
+    }
+    skipInlineSpace()
+    if (source[index] === '"') {
+      index += 1
+      let quoted = ''
+      while (index < source.length && source[index] !== '"' && source[index] !== '\n') {
+        if (source[index] === '\\' && index + 1 < source.length && source[index + 1] !== '\n') {
+          quoted += source[index + 1]
+          index += 2
+        } else {
+          quoted += source[index]
+          index += 1
+        }
+      }
+      if (source[index] === '"') index += 1
+      skipInlineSpace()
+      if (source[index] === ']') index += 1
+      section = name.toLowerCase()
+      subsection = quoted
+      return
+    }
+    // `[section]` or the deprecated `[section.subsection]`, whose subsection git lower-cases like the section.
+    if (source[index] === ']') index += 1
+    const plain = name.toLowerCase()
+    const dot = plain.indexOf('.')
+    if (dot > 0) {
+      section = plain.slice(0, dot)
+      subsection = plain.slice(dot + 1)
+    } else {
+      section = plain
+      subsection = undefined
+    }
+  }
+
+  while (index < source.length) {
+    const char = source[index]
+    if (char === ' ' || char === '\t' || char === '\n') {
       index += 1
       continue
     }
-    if (char === '"') {
-      quoted = !quoted
+    if (char === '#' || char === ';') {
+      skipToLineEnd()
       continue
     }
-    if (!quoted && (char === '#' || char === ';')) return line.slice(0, index)
-  }
-  return line
-}
-
-/** The entries of one git config text as `{ section, subsection, key, value }` (lower-case names, unescaped values). */
-function parseGitConfig(text) {
-  const entries = []
-  let section = ''
-  let subsection
-  let carry = ''
-  const takeLine = (raw) => {
-    const trimmed = withoutComment(raw).trim()
-    if (trimmed === '') return
-    if (trimmed.startsWith('[')) {
-      const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:\\.|[^"\\])*)")?\s*\]/.exec(trimmed)
-      if (header === null) return
-      const name = header[1].toLowerCase()
-      const dot = name.indexOf('.')
-      if (header[2] !== undefined) {
-        section = name
-        subsection = header[2].replace(/\\(.)/g, '$1')
-      } else if (dot > 0) {
-        section = name.slice(0, dot)
-        subsection = name.slice(dot + 1)
-      } else {
-        section = name
-        subsection = undefined
-      }
-      const rest = trimmed.slice(header[0].length).trim()
-      if (rest !== '') {
-        const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(rest)
-        if (pair !== null) entries.push({ section, subsection, key: pair[1].toLowerCase(), value: unquoteConfig(pair[2] ?? 'true') })
-      }
-      return
-    }
-    const pair = /^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$/.exec(trimmed)
-    if (pair !== null) entries.push({ section, subsection, key: pair[1].toLowerCase(), value: unquoteConfig(pair[2] ?? 'true') })
-  }
-  // Git reads a lone CR as a line ending too (config.c), so a config written with CR-only breaks must split the same way.
-  for (const line of text.split(/\r\n|\r|\n/)) {
-    if (line.endsWith('\\')) {
-      carry += line.slice(0, -1)
+    if (char === '[') {
+      parseHeader()
       continue
     }
-    takeLine(carry + line)
-    carry = ''
+    if (isLetter(char)) {
+      let key = ''
+      while (index < source.length && isKeyChar(source[index])) {
+        key += source[index]
+        index += 1
+      }
+      skipInlineSpace()
+      let value = 'true'
+      if (source[index] === '=') {
+        index += 1
+        value = parseValue()
+      } else if (source[index] === '\n') {
+        index += 1
+      } else if (source[index] !== undefined) {
+        // Git rejects a file with such a line; skipping it here keeps the rest of the file scanned.
+        skipToLineEnd()
+        continue
+      }
+      entries.push({ section, subsection, key: key.toLowerCase(), value })
+      continue
+    }
+    // Anything else is a line git rejects; skip it rather than letting one bad line stop the scan.
+    skipToLineEnd()
   }
-  if (carry !== '') takeLine(carry)
   return entries
-}
-
-function unquoteConfig(value) {
-  let text = value.trim()
-  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) text = text.slice(1, -1).replace(/\\(.)/g, '$1')
-  return text
 }
 
 /** Git reads includes up to its own CONFIG_MAX_INCLUDE_DEPTH (10, the main config at depth 0); scan deeper than that. */
