@@ -401,6 +401,7 @@ const PLUGIN_VERSION = '1.17.5'
       confirmDelete: '移入最近删除',
       deleteBlocked: '先暂停这条链才能删除',
       deleteRunning: '有会话正在运行，等它这一轮结束再删除',
+      deleteBusy: '正在收尾或处理其他操作，结束后再删除',
       deleteConfirmTitle: '删除这条任务链？',
       deleteKeepsSessions: '保留 {count} 个会话：{ids}。会话和目标不会被删除；目标会先暂停。',
       deleteGoalNote: '删除后这些会话不再受接力监管；恢复链后目标仍是暂停的。',
@@ -907,6 +908,7 @@ const PLUGIN_VERSION = '1.17.5'
       confirmDelete: 'Move to deleted',
       deleteBlocked: 'Pause the chain before deleting it',
       deleteRunning: 'A session is running; wait for its turn to end before deleting',
+      deleteBusy: 'A finish or another action is in progress; delete once it settles',
       deleteConfirmTitle: 'Delete this relay chain?',
       deleteKeepsSessions: 'Keep {count} sessions: {ids}. The sessions and their goals stay; the goals are paused first.',
       deleteGoalNote: 'After this, those sessions are no longer supervised; a restored chain still has its goals paused.',
@@ -1859,6 +1861,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReadyFinish": "全部功能已通过，可以发起收尾",
           "rpNeedYou": "等你",
           "rpFinishing": "正在收尾复验",
+          "rpBlockedTamper": "真源被外部改动，先恢复或采纳后才能操作",
+          "rpCoverageLocked": "评审中、待验收或已完成时不能接受或撤销部分验证",
+          "rpGroupNeedsPass": "组内功能全部通过后才能合并",
+          "rpGroupNeedsOpen": "只在链进行中或已暂停、且没有收尾或其他操作占用时可操作",
+          "rpRelaunchTaken": "组内功能已通过或已委派，不能重开",
           "rpTagApproveCommands": "批准验证命令",
           "rpCommandsQuestion": "允许这 {n} 条验证命令在这台电脑上运行吗？",
           "rpCommandsWhy": "插件会在会话之外执行它们，用退出码判定对应功能是否做完。命令能读写你的文件、运行测试。",
@@ -2165,7 +2172,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpNeedKnow": "需要你知道的情况",
           "rpNoRisks": "没有需要特别说明的未验证部分或风险。",
           "rpVerifySettings": "验证设置（高级）",
-          "rpVerifyLocked": "评审中、待验收、已完成或失败时不能修改验证命令。",
+          "rpVerifyLocked": "评审中、待验收、已完成或真源被篡改时不能修改验证命令。",
           "rpAcceptFootNote": "验收是最后一道关：确认后链进入已完成，记录不可改写",
           "rpRemainFeatures": "还有 {n} 项功能未通过，全部通过后才会进入独立评审。",
           "rpPendingCoverageGate": "有 {n} 项部分验证待你接受，可以在待办里或功能页里确认。",
@@ -2604,6 +2611,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReadyFinish": "All features pass — ready to finish",
           "rpNeedYou": "Needs you",
           "rpFinishing": "Final verification running",
+          "rpBlockedTamper": "The truth source was changed outside the plugin; restore or adopt it before acting",
+          "rpCoverageLocked": "Partial coverage cannot be accepted or revoked while reviewing, awaiting acceptance or done",
+          "rpGroupNeedsPass": "The group can be merged once all its features pass",
+          "rpGroupNeedsOpen": "Available only while the chain is active or paused and no finish or other action holds it",
+          "rpRelaunchTaken": "The group cannot be reopened: a feature already passed or is delegated",
           "rpTagApproveCommands": "Approve verify commands",
           "rpCommandsQuestion": "Allow these {n} verify commands to run on this machine?",
           "rpCommandsWhy": "The plugin runs them outside the session and uses the exit code to decide whether a feature is done. Commands can read and write your files and run tests.",
@@ -2910,7 +2922,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpNeedKnow": "What you should know",
           "rpNoRisks": "No extra notes on untested parts or risks.",
           "rpVerifySettings": "Verify settings (advanced)",
-          "rpVerifyLocked": "Verify commands cannot change while reviewing, awaiting acceptance, done or failed.",
+          "rpVerifyLocked": "Verify commands cannot change while reviewing, awaiting acceptance, done, or while the truth source is tampered.",
           "rpAcceptFootNote": "Acceptance is the last gate: confirming finishes the chain and makes the record final",
           "rpRemainFeatures": "{n} features have not passed yet; the independent review starts once all pass.",
           "rpPendingCoverageGate": "{n} partial-coverage features need your acceptance, from the inbox or the features tab.",
@@ -5065,15 +5077,16 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           && typeof feature.acceptedAt === 'string'
 
         /** Inline editor for one verify command; the Host approves a command a human typed here. */
-        function VerifyEdit({ chainId, featureId, label, value, busy, onAct, submitLabel, clearLabel, allowEmpty = false }) {
+        function VerifyEdit({ chainId, featureId, label, value, busy, onAct, submitLabel, clearLabel, allowEmpty = false, disabled = false }) {
           const [text, setText] = useState(typeof value === 'string' ? value : '')
           useEffect(() => { setText(typeof value === 'string' ? value : '') }, [value])
           const trimmed = text.trim()
+          const locked = disabled === true
           return h('form', {
             className: 'relay-finish',
             onSubmit: (event) => {
               event.preventDefault()
-              if (busy || (!allowEmpty && trimmed.length === 0)) return
+              if (locked || busy || (!allowEmpty && trimmed.length === 0)) return
               void onAct('relay/setVerify', { chainId, featureId, command: trimmed })
             },
           },
@@ -5083,16 +5096,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               rows: 1,
               value: text,
               'aria-label': label ?? featureId,
+              disabled: locked || busy === true,
+              title: locked ? t('rpVerifyLocked') : undefined,
               onChange: event => setText(event.target.value),
             }),
             h('div', { className: 'relay-actions' },
-              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: busy || (!allowEmpty && trimmed.length === 0) }, submitLabel ?? t('verifySave')),
+              h('button', { type: 'submit', className: 'relay-btn is-small', disabled: locked || busy || (!allowEmpty && trimmed.length === 0), title: locked ? t('rpVerifyLocked') : undefined }, submitLabel ?? t('verifySave')),
               clearLabel === undefined
                 ? null
                 : h('button', {
                   type: 'button',
                   className: 'relay-btn is-small',
-                  disabled: busy,
+                  disabled: locked || busy,
+                  title: locked ? t('rpVerifyLocked') : undefined,
                   onClick: () => { void onAct('relay/setVerify', { chainId, featureId, command: '' }) },
                 }, clearLabel),
             ),
@@ -5556,6 +5572,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (results.length === 0) return null
           const groups = Array.isArray(plan.groups) ? plan.groups : []
           const features = Array.isArray(detail.features) ? detail.features : []
+          const caps = rpCaps(chain, detail)
           return h('div', { className: 'rp-group-grid' },
             results.map((result) => {
               const group = groups.find(candidate => candidate.id === result.id)
@@ -5611,10 +5628,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 (() => {
                   const actions = []
                   if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
-                    actions.push(h(RpConfirmButton, { key: 'merge', label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true, onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } }))
+                    actions.push(h(RpConfirmButton, { key: 'merge', label: t('mergeGroup'), confirmLabel: t('confirm'), disabled: busy === true || caps.canMergeGroups[result.id] !== true, title: rpGroupBlockedReason(chain, detail, result, caps, 'merge'), onConfirm: () => { void onAct('relay/mergeGroup', { chainId: chain.chainId, groupId: result.id }) } }))
                   }
                   if (result.launched === false && result.waiting !== true && !taken && typeof onAct === 'function') {
-                    actions.push(h('button', { key: 'relaunch', type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true, onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup')))
+                    actions.push(h('button', { key: 'relaunch', type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: busy === true || caps.canRelaunchGroups[result.id] !== true, title: rpGroupBlockedReason(chain, detail, result, caps, 'relaunch'), onClick: () => { void onAct('relay/relaunchGroup', { chainId: chain.chainId, groupId: result.id }) } }, t('relaunchGroup')))
                   }
                   if (worktree && result.launched === true && !merged && typeof onAct === 'function') {
                     actions.push(h(CandidateControl, { key: 'candidate', chain, result, onAct, busy }))
@@ -7147,6 +7164,61 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** X02: a person's pause from the panel is written `manual` (lib/engine.js setPaused); older records said human, panel or nothing. */
         const rpPausedByPerson = chain => ['manual', 'human', 'panel'].includes(chain.pausedBy) || chain.pausedBy == null
 
+        /**
+         * F17: what a human may do to this chain now. The Host projects these on every status row and detail chain
+         * (lib/engine-views.js chainCapabilities); when a fixture carries no projection, the very same conditions are
+         * worked out here, so every button reads one predicate.
+         */
+        function rpCaps(chain, detail) {
+          const status = String(chain?.status ?? '')
+          const tamper = chain?.tamper !== null && chain?.tamper !== undefined
+          const finishing = chain?.finishing === true
+          const busy = chain?.busy !== null && chain?.busy !== undefined && chain?.busy !== false
+          const features = Array.isArray(detail?.features) ? detail.features : []
+          const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (Array.isArray(chain?.sessionsDetail) ? chain.sessionsDetail : [])
+          const running = sessions.some(session => session?.running === true)
+          const projected = key => (typeof chain?.[key] === 'boolean' ? chain[key] : null)
+          const plan = detail?.launchPlan ?? chain?.launchPlan ?? null
+          const groups = Array.isArray(plan?.groups) ? plan.groups : []
+          const open = (status === 'active' || status === 'paused') && !tamper && !finishing && !busy
+          const passing = id => features.some(feature => feature.id === id && feature.passes === true)
+          const canMergeGroups = {}
+          const canRelaunchGroups = {}
+          for (const result of Array.isArray(plan?.results) ? plan.results : []) {
+            const group = groups.find(entry => entry.id === result.id)
+            const ids = Array.isArray(group?.features) ? group.features : []
+            canMergeGroups[result.id] = open && group?.isolation === 'worktree' && result.launched === true
+              && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged' && ids.every(passing)
+            const taken = ids.some((id) => {
+              const feature = features.find(entry => entry.id === id)
+              return feature === undefined || feature.passes === true
+                || (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0)
+            })
+            canRelaunchGroups[result.id] = open && chain?.mode === 'cluster' && group !== undefined
+              && result.launched === false && result.waiting !== true && !taken
+          }
+          const editable = !tamper && !['reviewing', 'awaiting_acceptance', 'done'].includes(status)
+          const projectedMerge = chain?.canMergeGroups !== null && typeof chain?.canMergeGroups === 'object' && !Array.isArray(chain.canMergeGroups) ? chain.canMergeGroups : null
+          const projectedRelaunch = chain?.canRelaunchGroups !== null && typeof chain?.canRelaunchGroups === 'object' && !Array.isArray(chain.canRelaunchGroups) ? chain.canRelaunchGroups : null
+          return {
+            canPause: projected('canPause') ?? (!tamper && !finishing && ['active', 'initializing', 'paused', 'reviewing'].includes(status)),
+            canDelete: projected('canDelete') ?? (!finishing && !busy && !running && (tamper || chain?.truthMissing === true || !['active', 'initializing', 'reviewing'].includes(status))),
+            canMergeGroups: projectedMerge ?? canMergeGroups,
+            canRelaunchGroups: projectedRelaunch ?? canRelaunchGroups,
+            coverageEditable: projected('coverageEditable') ?? editable,
+            verifyEditable: projected('verifyEditable') ?? editable,
+          }
+        }
+
+        /** F17: why a group's merge or reopen button is off, in the reader's words. */
+        function rpGroupBlockedReason(chain, detail, result, caps, action) {
+          if (action === 'merge' ? caps.canMergeGroups[result.id] === true : caps.canRelaunchGroups[result.id] === true) return undefined
+          if (chain?.tamper !== null && chain?.tamper !== undefined) return t('rpBlockedTamper')
+          if (!['active', 'paused'].includes(String(chain?.status ?? '')) || chain?.finishing === true || (chain?.busy !== null && chain?.busy !== undefined && chain?.busy !== false)) return t('rpGroupNeedsOpen')
+          if (action === 'merge') return t('rpGroupNeedsPass')
+          return t('rpRelaunchTaken')
+        }
+
         /** The chain's state in plain words, derived from the list summary, its detail and its pending items. */
         function rpChainStatus(chain, detail, chainItems) {
           const pendingAct = chainItems.filter(item => item.tier === 'act')
@@ -7601,6 +7673,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         function rpCoverageCard(item, ctx) {
+          const chain = ctx.chainsById?.get?.(item.chainId) ?? null
+          const detail = ctx.details?.[item.chainId] ?? null
+          const caps = rpCaps(chain, detail)
+          const locked = caps.coverageEditable !== true
           return h('article', { key: item.id, className: 'rp-card' },
             rpCardHead(item, t('rpTagAcceptCoverage'), 'amber'),
             h('h3', { className: 'rp-card-title' }, t('rpCoverageQuestion').replace('{n}', String(item.features.length))),
@@ -7623,7 +7699,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-card-actions' },
                 rpBtn(t('rpAcceptN').replace('{n}', String(item.features.length)), () => {
                   void ctx.act('relay/acceptCoverageMany', { chainId: item.chainId, featureIds: item.features.map(feature => feature.id) })
-                }, 'rp-btn-primary', { disabled: ctx.busy || item.features.length === 0 }),
+                }, 'rp-btn-primary', { disabled: ctx.busy || item.features.length === 0 || locked, title: locked ? t(chain?.tamper != null ? 'rpBlockedTamper' : 'rpCoverageLocked') : undefined }),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpCoverageNote')),
             ),
@@ -7787,7 +7863,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-card-actions' },
                 rpBtn(t('rpGoSession'), () => ctx.openSession(session.sessionId), 'rp-btn-secondary rp-btn-sm'),
                 rpBtn(t('rpContinueWorker'), () => { void ctx.act('relay/continueWorker', { chainId: item.chainId, sessionId: session.sessionId }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
-                rpBtn(t('rpReclaimWorker'), () => { void ctx.act('relay/reclaimWorker', { chainId: item.chainId, sessionId: session.sessionId }) }, 'rp-btn-ghost rp-btn-sm', { disabled: ctx.busy }),
+                h(RpConfirmButton, { key: 'reclaim', label: t('rpReclaimWorker'), confirmLabel: t('confirm'), disabled: ctx.busy, onConfirm: () => { void ctx.act('relay/reclaimWorker', { chainId: item.chainId, sessionId: session.sessionId }) } }),
               ),
             ),
           )
@@ -8008,13 +8084,18 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpMergeCard(item, ctx) {
           const group = item.group ?? {}
           const groupId = typeof item.result?.id === 'string' ? item.result.id : ''
+          const chain = ctx.chainsById?.get?.(item.chainId) ?? null
+          const detail = ctx.details?.[item.chainId] ?? null
+          const caps = rpCaps(chain, detail)
+          const allowed = groupId !== '' && caps.canMergeGroups[groupId] === true
+          const reason = groupId === '' ? undefined : rpGroupBlockedReason(chain ?? {}, detail, { id: groupId }, caps, 'merge')
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
             rpCardHead(item, t('rpTagMerge'), ''),
             h('h3', { className: 'rp-card-title' }, t('rpMergeQuestion').replace('{id}', groupId !== '' ? groupId : '?')),
             h('p', { className: 'rp-card-why' }, t('rpMergeWhy').replace('{title}', group.title ?? (groupId !== '' ? groupId : '?'))),
             h('div', { className: 'rp-card-foot' },
               h('div', { className: 'rp-card-actions' },
-                rpBtn(t('rpMergeNow'), () => { if (groupId !== '') void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId }) }, 'rp-btn-primary', { disabled: ctx.busy || groupId === '' }),
+                h(RpConfirmButton, { key: 'merge', label: t('rpMergeNow'), confirmLabel: t('confirm'), primary: true, disabled: ctx.busy || groupId === '' || !allowed, title: reason, onConfirm: () => { if (groupId !== '') void ctx.act('relay/mergeGroup', { chainId: item.chainId, groupId }) } }),
                 rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost'),
               ),
               h('span', { className: 'rp-wait-meta' }, t('rpMergeMeta')),
@@ -8054,7 +8135,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** Small two-step confirmation in the new button style, for low-frequency group actions. */
-        function RpConfirmButton({ label, confirmLabel, onConfirm, disabled = false, primary = false }) {
+        function RpConfirmButton({ label, confirmLabel, onConfirm, disabled = false, primary = false, title }) {
           const [armed, setArmed] = useState(false)
           useEffect(() => {
             if (!armed) return undefined
@@ -8062,9 +8143,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return () => clearTimeout(timer)
           }, [armed])
           const cls = primary ? 'rp-btn rp-btn-primary rp-btn-sm' : 'rp-btn rp-btn-secondary rp-btn-sm'
-          if (!armed) return h('button', { type: 'button', className: cls, disabled, onClick: () => setArmed(true) }, label)
+          if (!armed) return h('button', { type: 'button', className: cls, disabled, title, onClick: () => setArmed(true) }, label)
           return h(React.Fragment, null,
-            h('button', { type: 'button', className: cls, disabled, onClick: () => { setArmed(false); onConfirm() } }, confirmLabel),
+            h('button', { type: 'button', className: cls, disabled, title, onClick: () => { setArmed(false); onConfirm() } }, confirmLabel),
             h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm', disabled, onClick: () => setArmed(false) }, t('cancel')),
           )
         }
@@ -9270,6 +9351,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const pendingCommandIds = new Set((Array.isArray(detail.commands) ? detail.commands : [])
             .filter(entry => entry.approved !== true && entry.deferred !== true)
             .flatMap(entry => Array.isArray(entry.features) ? entry.features : []))
+          const caps = rpCaps(chain, detail)
           return h(React.Fragment, null,
             h('div', { className: 'rp-filter-bar' },
               h('div', { className: 'rp-filters', role: 'tablist' },
@@ -9326,7 +9408,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                       h('span', { className: 'rp-fchevron' }, rpIcon('chevR', 'sm')),
                     ),
                     feature.passes === true && partial && !accepted
-                      ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-finline-accept', disabled: ctx.busy, onClick: () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) } }, t('acceptCoverage'))
+                      ? h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm rp-finline-accept', disabled: ctx.busy || caps.coverageEditable !== true, title: caps.coverageEditable === true ? undefined : t(chain?.tamper != null ? 'rpBlockedTamper' : 'rpCoverageLocked'), onClick: () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) } }, t('acceptCoverage'))
                       : null,
                   )
                 }))
@@ -9883,6 +9965,29 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const feature = detail === null ? null : (detail.features ?? []).find(item => item.id === target.featureId) ?? null
           if (chain === undefined || detail === null || feature === null) return null
           const key = rpFeatureKey(feature)
+          const caps = rpCaps(chain, detail)
+          const coverageLocked = caps.coverageEditable !== true
+          const verifyLocked = caps.verifyEditable !== true
+          const tampered = chain.tamper !== null && chain.tamper !== undefined
+          const coverageReason = coverageLocked ? t(tampered ? 'rpBlockedTamper' : 'rpCoverageLocked') : undefined
+          const verifyReason = verifyLocked ? t(tampered ? 'rpBlockedTamper' : 'rpVerifyLocked') : undefined
+          const drawerError = typeof target.error === 'string' && target.error.length > 0 ? target.error : null
+          const updateDrawer = (patch) => {
+            if (typeof ctx.setDrawer !== 'function') return
+            ctx.setDrawer(prev => (prev === null || prev === undefined || prev.chainId !== target.chainId || prev.featureId !== target.featureId ? prev : { ...prev, ...patch }))
+          }
+          // F17: a drawer action's failure is shown inside the drawer; the page banner sits behind the drawer scrim.
+          const inDrawer = async (endpoint, args) => {
+            if (typeof target.error === 'string' && target.error.length > 0) updateDrawer({ error: null })
+            let outcome
+            try {
+              outcome = await ctx.act(endpoint, args)
+            } catch (failure) {
+              outcome = { ok: false, failure: messageOf(failure) }
+            }
+            if (outcome?.ok !== true) updateDrawer({ error: outcome?.failure || t('actionFailed') })
+            return outcome
+          }
           const partial = typeof feature.coverage === 'string' && feature.coverage !== 'full'
           const accepted = coverageAccepted(feature)
           const humanAccepted = feature.acceptedBy === 'human' && typeof feature.acceptedAt === 'string'
@@ -9978,9 +10083,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const actions = []
           if (feature.passes === true && partial) {
             if (humanAccepted) {
-              actions.push(rpBtn(t('revokeCoverage'), () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: false }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }))
+              actions.push(rpBtn(t('revokeCoverage'), () => { void inDrawer('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: false }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy || coverageLocked, title: coverageReason }))
             } else {
-              actions.push(rpBtn(t('acceptCoverage'), () => { void ctx.act('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy }))
+              actions.push(rpBtn(t('acceptCoverage'), () => { void inDrawer('relay/acceptCoverage', { chainId: chain.chainId, featureId: feature.id, accepted: true }) }, 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy || coverageLocked, title: coverageReason }))
             }
           }
           if (typeof feature.assignedSessionId === 'string' && feature.assignedSessionId.length > 0) actions.push(rpBtn(t('rpGoSession'), () => ctx.openSession(feature.assignedSessionId), 'rp-btn-secondary rp-btn-sm'))
@@ -9989,7 +10094,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('summary', {}, rpIcon('chevR', 'sm'), h('span', {}, t('rpEditVerify'))),
               h('div', { className: 'rp-adv-box' },
                 h('div', { className: 'rp-hint', style: { marginBottom: '6px' } }, t('rpEditVerifyHint')),
-                h('div', { className: 'rp-compat' }, h(VerifyEdit, { chainId: chain.chainId, featureId: feature.id, label: undefined, value: verify, busy: ctx.busy, onAct: ctx.actRaw })),
+                h('div', { className: 'rp-compat' }, h(VerifyEdit, { chainId: chain.chainId, featureId: feature.id, label: undefined, value: verify, busy: ctx.busy, onAct: inDrawer, disabled: verifyLocked })),
+                verifyLocked ? h('div', { className: 'rp-hint', style: { marginTop: '6px' } }, verifyReason) : null,
               ),
             )))
           return h(React.Fragment, null,
@@ -10011,7 +10117,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 ),
                 h('button', { type: 'button', className: 'rp-icon-btn rp-drawer-close', 'aria-label': t('rpClose'), onClick: () => ctx.setDrawer(null) }, rpIcon('x')),
               ),
-              h('div', { className: 'rp-drawer-body' }, ...sections),
+              h('div', { className: 'rp-drawer-body' },
+                drawerError === null ? null : h('div', { key: 'drawer-error', className: 'rp-notice rp-amber', role: 'alert' }, rpIcon('alert'), h('div', { className: 'rp-grow' }, `${t('actionFailed')}: ${drawerError}`)),
+                ...sections),
             ),
           )
         }
@@ -10033,11 +10141,21 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const features = Array.isArray(detail.features) ? detail.features : []
           const activeTab = ctx.tab
           const paused = chain.status === 'paused'
-          const pauseDisabled = ctx.busy || ['done', 'failed', 'planning', 'awaiting_acceptance'].includes(chain.status) || chain.finishing === true
+          // F17: pause/resume and delete follow the Host's own conditions (lib/engine-views.js chainCapabilities).
+          const caps = rpCaps(chain, detail)
+          const tampered = chain.tamper !== null && chain.tamper !== undefined
+          const pauseDisabled = ctx.busy || caps.canPause !== true
+          const pauseTitle = pauseDisabled
+            ? (tampered ? t('rpBlockedTamper') : (chain.finishing === true ? t('rpFinishing') : undefined))
+            : (chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined)
           const sessions = Array.isArray(detail.sessions) ? detail.sessions : (chain.sessionsDetail ?? [])
           const partialPendingCount = features.filter(feature => rpPartialPending(feature)).length
           const runningSessions = sessions.filter(session => session.running === true).length
-          const deleteBlocked = ['active', 'initializing', 'reviewing'].includes(chain.status) ? 'deleteBlocked' : (runningSessions > 0 ? 'deleteRunning' : null)
+          const deleteBlocked = caps.canDelete === true
+            ? null
+            : runningSessions > 0
+              ? 'deleteRunning'
+              : (chain.finishing === true || (chain.busy !== null && chain.busy !== undefined && chain.busy !== false) ? 'deleteBusy' : 'deleteBlocked')
           const currentSession = sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
           const closeMenu = (event) => { const menu = event?.currentTarget?.closest?.('details'); if (menu) menu.open = false }
 
@@ -10045,7 +10163,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           if (status.canPause || paused) {
             controls.push(h('button', {
               key: 'pause', type: 'button', className: 'rp-btn rp-btn-secondary', disabled: pauseDisabled,
-              title: chain.status === 'reviewing' ? t('rpPauseCancelsReview') : undefined,
+              title: pauseTitle,
               // P52: pausing a review cancels it; the person reads that, and that a resume reviews again, before it happens.
               onClick: () => {
                 if (chain.status === 'reviewing') ctx.setModal({ type: 'pause-review', chainId: chain.chainId })
@@ -10232,7 +10350,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         }
 
         function RpVerifySettings({ ctx, chain, detail }) {
-          const editable = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(chain.status)
+          const editable = rpCaps(chain, detail).verifyEditable === true
           const fields = [
             ['@full', 'verifyFullLabel', detail.verifyFull],
             ['@fast', 'verifyFastLabel', detail.verifyFast],
@@ -10278,7 +10396,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           // GitHub #124 5.10: a chain paused by a human, a handoff limit or a blocker cannot be finished from here until resumed.
           const finishBlocked = status === 'paused' && !['session', 'blocked'].includes(chain.pausedBy ?? '')
           const finishable = allPass && pendingCoverage.length === 0 && !doneStatus && !awaiting && !reviewing && !failedStart && !failed && chain.tamper == null && !finishBlocked
-          const editableVerify = !['reviewing', 'awaiting_acceptance', 'done', 'failed'].includes(status)
+          const editableVerify = rpCaps(chain, detail).verifyEditable === true
 
           const gate1State = allPass && pendingCoverage.length === 0 ? 'done' : (failed ? 'fail' : (allPass ? 'doing' : 'doing'))
           const gate1Result = allPass && pendingCoverage.length === 0 ? '✓' : `${done} / ${total}`
@@ -10568,8 +10686,15 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 rpBtn(t('cancel'), close, 'rp-btn-secondary'),
                 rpBtn(t('confirmDelete'), () => {
                   void (async () => {
-                    const outcome = await ctx.act('relay/deleteChain', { chainId: modal.chainId })
+                    let outcome
+                    try {
+                      outcome = await ctx.act('relay/deleteChain', { chainId: modal.chainId })
+                    } catch (failure) {
+                      outcome = { ok: false, failure: messageOf(failure) }
+                    }
+                    // F17: a refused delete says why inside the confirmation; the page banner is behind the scrim.
                     if (outcome?.ok === true) { ctx.setModal(null); ctx.afterDelete() }
+                    else ctx.setModal(prev => (prev === null || prev === undefined ? null : { ...prev, error: outcome?.failure || t('actionFailed') }))
                   })()
                 }, 'rp-btn-danger', { disabled: ctx.busy }),
               ),
