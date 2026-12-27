@@ -5105,7 +5105,15 @@ export class RelayEngine {
   async fullFailureStandsAsync(chain, store) {
     const failed = this.fullFailureRecord(chain, store)
     if (failed === undefined) return null
-    return (await this.workFingerprintAsync(chain, store)) === failed.fingerprint ? failed : null
+    // F26: finishVerified remembers the complete workspace fingerprint (tracked, untracked and ignored inputs / run
+    // products), not the delivered-code work fingerprint; compare with the same complete fingerprint.
+    // F26: and the same execution environment digest finishVerified used for its gate command list.
+    const document = store.readFeatures(chain.chainId)
+    const { commands } = this.commandsOf(chain.chainId, document, undefined)
+    const wanted = this.config.pluginVerify ? commands.filter(isGateCommand).map(entry => entry.command) : []
+    if (failed.environment !== this.verifyEnvironmentDigest(chain, wanted)) return null
+    const complete = await completeContentMapAsync(chain.cwd, store.truthDir)
+    return fingerprintOf(complete) === failed.fingerprint ? failed : null
   }
 
   restartSupervision(chainId, store) {
@@ -6236,7 +6244,7 @@ export class RelayEngine {
             }
           }
         }
-        if (finalRun.full != null && finalRun.full.exitCode !== 0 && !notApproved(finalRun.full)) this.fullFailures.set(gate.chain.chainId, { command: full, fingerprint, timeoutSeconds: this.timeoutOf(gate.chain), timedOut: finalRun.full.timedOut === true, at: Date.now() })
+        if (finalRun.full != null && finalRun.full.exitCode !== 0 && !notApproved(finalRun.full)) this.fullFailures.set(gate.chain.chainId, { command: full, fingerprint, environment, timeoutSeconds: this.timeoutOf(gate.chain), timedOut: finalRun.full.timedOut === true, at: Date.now() })
         else this.fullFailures.delete(gate.chain.chainId)
         this.record(gate.store, gate.chain.chainId, {
           kind: 'verify.final',
@@ -8286,7 +8294,38 @@ export class RelayEngine {
       this.inheritModel(chain, store, oldAgent, newAgent)
       this.inheritPlanMode(chain, store, oldAgent, newAgent)
       // A delegated worker's successor continues the delegation: it is still a worker for head approval.
-      if (newAgent !== undefined) this.applyWorkerPolicy(newAgent, this.createdRole(chain, oldAgent.session.id) === 'worker' ? 'worker' : 'head', store, chain.chainId)
+      const successorRole = this.createdRole(chain, oldAgent.session.id) === 'worker' ? 'worker' : 'head'
+      const currentForPolicy = store.readChain(chain.chainId) ?? chain
+      const oldEntry = currentForPolicy.sessions?.find(entry => entry.sessionId === oldAgent.session.id)
+      // F20: a worker's MCP snapshot belongs to the delegation, so its successor keeps the same value. A session record
+      // made before workers kept a snapshot fixes it now from the chain / plugin value in force.
+      const validMcp = value => value === 'relay' || value === 'all'
+      const carriedWorkerMcp = validMcp(oldEntry?.workerMcp) ? oldEntry.workerMcp : validMcp(currentForPolicy.workerMcp) ? currentForPolicy.workerMcp : validMcp(this.config.workerMcp) ? this.config.workerMcp : 'all'
+      if (newAgent !== undefined) {
+        // The policy reads the session's own record: publish the successor's entry with its snapshot before applying it.
+        store.update(chain.chainId, record => {
+          let entry = record.sessions.find(session => session.sessionId === createdSessionId)
+          if (entry === undefined) {
+            entry = {
+              sessionId: createdSessionId,
+              role: 'worker',
+              index: handoffNo,
+              joinedAt: new Date().toISOString(),
+              compactions: 0,
+              parentSessionId: oldEntry?.parentSessionId ?? null,
+            }
+            record.sessions.push(entry)
+          }
+          if (successorRole === 'worker') entry.workerMcp = carriedWorkerMcp
+        })
+        // F20: the live successor must be locatable before the native tool policy runs. Creating it registered a miss
+        // (agent/created called locate before its session record existed); publish the membership and clear that miss.
+        const policyChain = store.readChain(chain.chainId)
+        if (policyChain !== undefined) this.remember(policyChain, store)
+        this.members.set(createdSessionId, { chainId: chain.chainId, truthDir: store.truthDir })
+        this.misses.delete(createdSessionId)
+        this.applyWorkerPolicy(newAgent, successorRole, store, chain.chainId)
+      }
 
       store.update(chain.chainId, record => {
         record.pendingHandoff = { sessionId: createdSessionId, createdAt: new Date().toISOString(), reason }
@@ -8371,24 +8410,24 @@ export class RelayEngine {
             this.stats.get(oldAgent.session.id)?.compactions ?? 0,
           )
         }
-        const alreadyJoined = record.sessions.some(session => session.sessionId === createdSessionId)
-        if (!alreadyJoined) {
-          record.sessions.push({
-            sessionId: createdSessionId,
-            role: 'worker',
-            index: handoffNo,
-            joinedAt: retiredAt,
-            compactions: 0,
-            // A handoff continues the same delegation, so the next session keeps
-            // the previous session's parent rather than becoming a child of it.
-            parentSessionId: previous?.parentSessionId ?? null,
-            ...(inheritedPreset === undefined ? {} : { permissionPreset: inheritedPreset }),
-            ...(typeof continued.goalId === 'string' ? { goalId: continued.goalId } : {}),
-            ...(continued.seeded === true ? { goalSeeded: true } : {}),
-            // The brief this session received: rewriting it is what makes its own brief fresh.
-            handoffHashAtJoin: handoffHash(previousHandoff),
-          })
+        const successorFields = {
+          role: 'worker',
+          index: handoffNo,
+          joinedAt: retiredAt,
+          compactions: 0,
+          // A handoff continues the same delegation, so the next session keeps
+          // the previous session's parent rather than becoming a child of it.
+          parentSessionId: previous?.parentSessionId ?? null,
+          ...(successorRole === 'worker' ? { workerMcp: carriedWorkerMcp } : {}),
+          ...(inheritedPreset === undefined ? {} : { permissionPreset: inheritedPreset }),
+          ...(typeof continued.goalId === 'string' ? { goalId: continued.goalId } : {}),
+          ...(continued.seeded === true ? { goalSeeded: true } : {}),
+          // The brief this session received: rewriting it is what makes its own brief fresh.
+          handoffHashAtJoin: handoffHash(previousHandoff),
         }
+        const joined = record.sessions.find(session => session.sessionId === createdSessionId)
+        if (joined === undefined) record.sessions.push({ sessionId: createdSessionId, ...successorFields })
+        else Object.assign(joined, successorFields)
         record.currentSessionId = createdSessionId
         record.handoffCount = handoffNo
         // A pause or a blocker that landed while the successor was being opened stands: the chain is paused under
@@ -9174,7 +9213,9 @@ export class RelayEngine {
     this.keepHeldNotices()
     this.unloaded = true
     this.gate.close()
-    this.aftercare?.dispose()
+    // F09: an in-flight aftercare create keeps its duty claim until it settles and records the created session under
+    // that claim; releaseAll must not delete the duty file early (the next relayd would open a second session).
+    const aftercareDeferred = this.aftercare?.dispose() === true
     this.flushPendingUsage()
     try {
       this.jobsCleanup?.()
@@ -9206,7 +9247,7 @@ export class RelayEngine {
     this.freshSessions.clear()
     this.stores.clear()
     clearInterval(this.claimWatch)
-    this.claims.releaseAll()
+    this.claims.releaseAll({ keep: aftercareDeferred && typeof this.aftercare?.duty === 'string' ? [this.aftercare.duty] : [] })
     releaseAllToolPolicies(this)
     // K11: a verify outliving its relayd keeps files and ports busy and reports to nobody.
     stopVerifyRuns()

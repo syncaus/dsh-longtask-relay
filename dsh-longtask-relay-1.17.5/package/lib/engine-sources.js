@@ -111,14 +111,20 @@ export const sourcesMethods = {
       return { refusal: { ok: false, code: SOURCE_CODES.unknown, message: `not in the baseline ${chain.sources.file}: ${unknown.slice(0, 20).map(entry => `${entry.id} (${entry.where})`).join(', ')}. Use only the ids the baseline lists.` } }
     }
     if (!freezing) return {}
+    // F27: a note/ready-only checkpoint writes no features file, so entries in the file that are already covered by a
+    // feature's sources stay listed there until some checkpoint rewrites the document. The freeze must judge the list
+    // as it is actually on disk then (not the normalised copy above), otherwise an old unconfirmed exclusion would be
+    // silently sealed. When this checkpoint writes features/exclusions, `excluded` is exactly the list that is written.
+    const writesList = (Array.isArray(patches) && patches.length > 0) || added.length > 0 || exclusions.length > 0
+    const persistedExcluded = writesList ? excluded : (Array.isArray(document.excludedSources) ? document.excludedSources : [])
     // F02: judged on the list as this checkpoint would leave it (the exclusions it adds included), not the file as it
     // was before the write; an exclusion added here is written, and the list is frozen only once a human confirms it.
-    const pending = this.sourcesConfirmation(chain, baseline, { ...document, excludedSources: excluded })
+    const pending = this.sourcesConfirmation(chain, baseline, { ...document, excludedSources: persistedExcluded })
     if (pending === 'exclusions') {
       return {
         defer: true,
         pending,
-        message: `the items this chain does not deliver (${list(excluded.map(entry => entry.id))}) wait for a human to confirm the list in the relay panel; the list is frozen only after that. Keep preparing the list (features.json may still be edited) and checkpoint again when you are told the list is confirmed.`,
+        message: `the items this chain does not deliver (${list(persistedExcluded.map(entry => entry.id))}) wait for a human to confirm the list in the relay panel; the list is frozen only after that. Keep preparing the list (features.json may still be edited) and checkpoint again when you are told the list is confirmed.`,
       }
     }
     if (pending === 'start' || pending === 'baseline') {
@@ -130,7 +136,7 @@ export const sourcesMethods = {
       return { refusal: { ok: false, code: SOURCE_CODES.unmapped, message: `every baseline item needs a feature that lists it in "sources", or an entry in "excludedSources" with a reason; unmapped: ${list(unmapped)}. Map them in features.json and checkpoint again.` } }
     }
     // S2-2: the frozen list's exclusions, written by hand in features.json too, follow the same rule.
-    const listed = exclusionIssues(excluded)
+    const listed = exclusionIssues(persistedExcluded)
     if (listed.length > 0) {
       if (!aboutFeatures) return { defer: true }
       return { refusal: { ok: false, code: RELAY_CODES.invalid, message: `excludedSources: ${listed.join('; ')}. Fix them in features.json and checkpoint again.` } }
@@ -249,17 +255,26 @@ export const sourcesMethods = {
     const entry = chain.sourceReleases?.[key]
     if (entry === undefined || entry === null) throw new RelayError(RELAY_CODES.notFound, `no source release ${key}`)
     const exclusion = { id: entry.id, reason: entry.reason, ...exclusionExtras(entry) }
+    let excluded = false
+    let coveredByOthers = []
     if (approve) {
       const document = store.readFeatures(chain.chainId)
       if (document === undefined) throw new RelayError(RELAY_CODES.notFound, `chain ${chain.chainId} has no features.json`)
       const before = document.excludedSources ?? []
       const wasConfirmed = chain.sources?.confirmed != null && (before.length === 0 || chain.sources.confirmed.excludedHash === exclusionHash(before))
-      store.writeFeatures(chain.chainId, { ...document, features: document.features.map(feature => (feature.id === entry.feature ? { ...feature, sources: (feature.sources ?? []).filter(id => id !== entry.id) } : feature)) })
-      const after = store.excludeSources(chain.chainId, [exclusion])
-      if (wasConfirmed) {
-        store.update(chain.chainId, (record) => {
-          record.sources = { ...record.sources, confirmed: { ...record.sources.confirmed, excludedHash: exclusionHash(after), excluded: after.map(item => item.id) } }
-        })
+      const remaining = document.features.map(feature => (feature.id === entry.feature ? { ...feature, sources: (feature.sources ?? []).filter(id => id !== entry.id) } : feature))
+      store.writeFeatures(chain.chainId, { ...document, features: remaining })
+      coveredByOthers = remaining.filter(feature => (feature.sources ?? []).includes(entry.id)).map(feature => feature.id)
+      // P27: another feature still delivers this item, so taking it off one feature does not exclude it. Only an item
+      // nobody delivers any more joins excludedSources (and the confirmed exclusions count is updated only then).
+      if (coveredByOthers.length === 0) {
+        const after = store.excludeSources(chain.chainId, [exclusion])
+        excluded = true
+        if (wasConfirmed) {
+          store.update(chain.chainId, (record) => {
+            record.sources = { ...record.sources, confirmed: { ...record.sources.confirmed, excludedHash: exclusionHash(after), excluded: after.map(item => item.id) } }
+          })
+        }
       }
     }
     store.update(chain.chainId, (record) => {
@@ -269,15 +284,19 @@ export const sourcesMethods = {
     const now = new Date().toISOString()
     const where = exclusion.kind === 'deferred' ? ` (deferred to ${exclusion.ref})` : exclusion.kind === 'dropped' ? ' (dropped from the set)' : ''
     const line = approve
-      ? `a human took ${entry.id} off ${entry.feature} and excluded it${where}: ${entry.reason}`
+      ? excluded
+        ? `a human took ${entry.id} off ${entry.feature} and excluded it${where}: ${entry.reason}`
+        : `a human took ${entry.id} off ${entry.feature}; ${coveredByOthers.join(', ')} still delivers it, so it stays in this chain and is not excluded`
       : `a human kept ${entry.id} on ${entry.feature} (declined to exclude it${where})`
-    this.record(store, chain.chainId, { kind: approve ? 'sources.released' : 'sources.release-declined', actor: 'human', detail: { ...exclusion, feature: entry.feature } })
+    this.record(store, chain.chainId, { kind: approve ? 'sources.released' : 'sources.release-declined', actor: 'human', detail: { ...exclusion, feature: entry.feature, ...(approve ? { excluded, ...(excluded ? {} : { coveredBy: coveredByOthers }) } : {}) } })
     store.appendLedger(chain.chainId, 'decisions', `- [${now}] ${line}`)
     store.appendProgress(chain.chainId, `- [${now}] ${line}\n`)
     const current = store.readChain(chain.chainId)
     if (current !== undefined) this.refreshSources(current, store)
     const text = approve
-      ? `The human approved: ${entry.id} is no longer a source of ${entry.feature} and is excluded${where}. ${entry.feature} is judged without it now.`
+      ? excluded
+        ? `The human approved: ${entry.id} is no longer a source of ${entry.feature} and is excluded${where}. ${entry.feature} is judged without it now.`
+        : `The human approved: ${entry.id} is no longer a source of ${entry.feature}; ${coveredByOthers.join(', ')} still delivers it, so it is not excluded. ${entry.feature} is judged without it now.`
       : `The human turned down taking ${entry.id} off ${entry.feature}${where}: ${entry.feature} still delivers it.`
     for (const sessionId of new Set([chain.currentSessionId, entry.by])) {
       try {

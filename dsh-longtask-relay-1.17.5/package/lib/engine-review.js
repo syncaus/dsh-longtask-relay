@@ -381,7 +381,7 @@ export const reviewMethods = {
       if (typeof shouldPrompt === 'function' && shouldPrompt() === false) return { sessionId: null, native: true, skipped: true }
       const sessionId = `session-${randomUUID()}`
       const abort = new AbortController()
-      register(sessionId)
+      await register(sessionId)
       try {
         const activation = await subagents.startActivation({
           provider: 'spawn',
@@ -420,7 +420,7 @@ export const reviewMethods = {
     // L03: the session is named and joined to the chain before it is created, so its agent/created listener installs
     // the read-only policy before its first request (created first, its first request carried every tool).
     const sessionId = `session-${randomUUID()}`
-    register(sessionId)
+    await register(sessionId)
     try {
       await this.createSession(controller, { sessionId, cwd, agentPreset: REVIEWER_PRESET })
       // M15: the reviewer's first request runs on the head's model.
@@ -485,7 +485,7 @@ export const reviewMethods = {
   queueFeatureReview(chainId, featureId, { passedIn } = {}) {
     const pendingKey = `${chainId}\n${featureId}`
     this.featureReviewPending.set(pendingKey, (this.featureReviewPending.get(pendingKey) ?? 0) + 1)
-    this.oweFeatureReview(chainId, featureId, true)
+    this.oweFeatureReview(chainId, featureId, true, passedIn)
     let lane = this.featureReviewLanes.get(chainId)
     if (lane === undefined) {
       let announce
@@ -710,16 +710,29 @@ export const reviewMethods = {
    * queue) opens them again; see requeueOwedReviews.
    * @private
    */
-  oweFeatureReview(chainId, featureId, owed) {
+  oweFeatureReview(chainId, featureId, owed, passedIn) {
     try {
       const { store } = this.findChain(chainId)
-      const listed = store.readChain(chainId)?.reviewsOwed ?? []
-      if (listed.includes(featureId) === owed) return
+      const record = store.readChain(chainId)
+      const listed = record?.reviewsOwed ?? []
+      const contexts = record?.reviewsOwedPassedIn ?? {}
+      if (listed.includes(featureId) === owed && (!owed || typeof passedIn !== 'string' || contexts[featureId] === passedIn)) return
       store.update(chainId, (record) => {
         const rest = (record.reviewsOwed ?? []).filter(id => id !== featureId)
-        if (owed) record.reviewsOwed = [...rest, featureId]
-        else if (rest.length > 0) record.reviewsOwed = rest
-        else delete record.reviewsOwed
+        const kept = { ...(record.reviewsOwedPassedIn ?? {}) }
+        if (owed) {
+          record.reviewsOwed = [...rest, featureId]
+          // P28: a queued review that has not opened yet must remember which workspace it was passed from, so a
+          // relayd restart requeues it against that same workspace instead of the group worktree.
+          if (typeof passedIn === 'string') kept[featureId] = passedIn
+        }
+        else {
+          delete kept[featureId]
+          if (rest.length > 0) record.reviewsOwed = rest
+          else delete record.reviewsOwed
+        }
+        if (Object.keys(kept).length > 0) record.reviewsOwedPassedIn = kept
+        else delete record.reviewsOwedPassedIn
       })
     } catch { /* the chain is gone, or its truth source is held: the review itself goes on */ }
   },
@@ -734,7 +747,8 @@ export const reviewMethods = {
     for (const id of chain.reviewsOwed ?? []) {
       if (this.featureReviewPending.has(`${chain.chainId}\n${id}`)) continue
       if (chain.sessions.some(entry => entry.featureReview === id && (entry.retiredAt === null || entry.retiredAt === undefined))) continue
-      if (document?.features.find(feature => feature.id === id)?.passes === true) void this.queueFeatureReview(chain.chainId, id)
+      const passedIn = chain.reviewsOwedPassedIn?.[id]
+      if (document?.features.find(feature => feature.id === id)?.passes === true) void this.queueFeatureReview(chain.chainId, id, typeof passedIn === 'string' ? { passedIn } : {})
       else this.oweFeatureReview(chain.chainId, id, false)
     }
   },
@@ -815,18 +829,19 @@ export const reviewMethods = {
     // orphaned feature reviews (a head's checkpoint meanwhile) must not let a reviewer go while it is still opening. A
     // verdict (or a stop) arriving before the wait below starts is kept here and ends that wait at once.
     let answeredEarly = false
-    // F04: the code as the reviewer reads it (its match accepts partial coverage for these files), fingerprinted without
-    // holding the event loop before the session opens; register stays synchronous and writes these values.
     const reviewScopeCwd = reviewCwd ?? chain.cwd
-    const reviewCode = await codeFingerprintAsync(reviewScopeCwd, store.truthDir)
-    const reviewScope = await scopedFingerprintAsync(reviewScopeCwd, store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)?.files)
-    // F04: what the review opened on is read without holding the event loop before the session opens; register writes it.
-    const openedOn = await reviewedAtAsync(reviewScopeCwd, store.truthDir)
-    const register = (sessionId) => {
+    // F35: the fingerprints belong to the moment the reviewer session is actually registered (after any wait for a
+    // session place): a file changed while the review waited for a place is then part of what it opens on.
+    const register = async (sessionId) => {
+      const currentFeature = store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)
+      const reviewNamesFiles = Array.isArray(currentFeature?.files) && currentFeature.files.length > 0
+      const reviewCode = await codeFingerprintAsync(reviewScopeCwd, store.truthDir)
+      const reviewScope = await scopedFingerprintAsync(reviewScopeCwd, currentFeature?.files)
+      const openedOn = await reviewedAtAsync(reviewScopeCwd, store.truthDir)
       this.featureReviewWaits.set(sessionId, () => { answeredEarly = true })
       const now = new Date().toISOString()
       store.update(chain.chainId, (record) => {
-        record.sessions.push({ sessionId, role: 'reviewer', featureReview: featureId, setupAsked: true, ...(group === undefined || elsewhere ? {} : { reviewCwd: group.worktree.path }), reviewScopeCwd, ...(reviewCode === null ? {} : { reviewCode }), ...(reviewScope === null ? {} : { reviewScope }), ...openedOn, index: record.sessions.length, joinedAt: now, compactions: 0, parentSessionId: null })
+        record.sessions.push({ sessionId, role: 'reviewer', featureReview: featureId, setupAsked: true, ...(group === undefined || elsewhere ? {} : { reviewCwd: group.worktree.path }), reviewScopeCwd, reviewNamesFiles, ...(typeof passedIn === 'string' ? { reviewPassedIn: passedIn } : {}), ...(reviewCode === null ? {} : { reviewCode }), ...(reviewScope === null ? {} : { reviewScope }), ...openedOn, index: record.sessions.length, joinedAt: now, compactions: 0, parentSessionId: null })
       })
       const settledNow = store.readChain(chain.chainId)
       if (settledNow !== undefined) this.remember(settledNow, store)
@@ -952,24 +967,27 @@ export const reviewMethods = {
     }
     // A match is a verdict on the code the reviewer read: if a feature file changed while the review ran, the verdict is
     // stale. Drop it and review the code as it is now; it does not count as a failed round.
-    const namesFiles = Array.isArray(feature.files) && feature.files.length > 0
-    if (item.verdict === 'match' && namesFiles && typeof entry.reviewScope === 'string') {
+    // F34: choose the stale check from what was recorded when the review opened, not from files added or removed while
+    // it ran; and keep the workspace context the review was opened for when it is queued again.
+    const scopedAtStart = entry.reviewNamesFiles === true || (entry.reviewNamesFiles === undefined && typeof entry.reviewScope === 'string')
+    const passedIn = typeof entry.reviewPassedIn === 'string' ? entry.reviewPassedIn : undefined
+    if (item.verdict === 'match' && scopedAtStart && typeof entry.reviewScope === 'string') {
       const scopeNow = await scopedFingerprintAsync(entry.reviewScopeCwd ?? entry.reviewCwd ?? chain.cwd, feature.files)
       if (scopeNow !== entry.reviewScope) {
         this.record(store, chain.chainId, { kind: 'feature-review.stale', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, reason: 'files-changed-during-review', recorded: entry.reviewScope, current: scopeNow } })
         retire()
-        void this.queueFeatureReview(chain.chainId, featureId)
+        void this.queueFeatureReview(chain.chainId, featureId, { passedIn })
         return { chainId: chain.chainId, featureId, outcome: 'stale' }
       }
     }
     // F05: a feature that names no files cannot be told apart by its own files: a match is stale when the workspace's
     // code changed since the review opened (the whole fingerprint the reviewer's session recorded).
-    if (item.verdict === 'match' && !namesFiles && typeof entry.reviewCode === 'string') {
+    if (item.verdict === 'match' && (!scopedAtStart || typeof entry.reviewScope !== 'string') && typeof entry.reviewCode === 'string') {
       const codeNow = await codeFingerprintAsync(entry.reviewScopeCwd ?? entry.reviewCwd ?? chain.cwd, store.truthDir)
       if (codeNow !== entry.reviewCode) {
         this.record(store, chain.chainId, { kind: 'feature-review.stale', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, reason: 'code-changed-during-review', recorded: entry.reviewCode, current: codeNow } })
         retire()
-        void this.queueFeatureReview(chain.chainId, featureId)
+        void this.queueFeatureReview(chain.chainId, featureId, { passedIn })
         return { chainId: chain.chainId, featureId, outcome: 'stale' }
       }
     }
@@ -1286,7 +1304,6 @@ export const reviewMethods = {
       else this.settleReviewed(store.readChain(chain.chainId) ?? chain, store, 'skipped', 'system', chain.review?.evidence)
       return { started: false, reason: 'unavailable' }
     }
-    const now = new Date().toISOString()
     let createdSessionId
     try {
       const head = typeof chain.currentSessionId === 'string' ? this.ctx.get('agents')?.get(chain.currentSessionId) : undefined
@@ -1322,9 +1339,10 @@ export const reviewMethods = {
       })
       const reviewBefore = store.readChain(chain.chainId)?.review
       // #121 M1: what the final review opened on, so a changed shared file sends the feature to a new review.
-      // F04: what the final review opened on, read without holding the event loop before any session opens.
-      const openedOn = await reviewedAtAsync(chain.cwd, store.truthDir)
-      const register = (sessionId) => {
+      // F35: read at registration (after any wait for a session place), not before the wait.
+      const register = async (sessionId) => {
+        const now = new Date().toISOString()
+        const openedOn = await reviewedAtAsync(chain.cwd, store.truthDir)
         const replaced = (store.readChain(chain.chainId)?.sessions ?? [])
           .filter(session => session.role === 'reviewer' && session.sessionId !== sessionId && (session.retiredAt === null || session.retiredAt === undefined))
           .map(session => session.sessionId)
@@ -2064,10 +2082,10 @@ export const reviewMethods = {
         sources: this.sourcesForPrompt(opening),
       })
       const partBefore = opening.review.parts[index]
-      // F04: what the part review opened on, read without holding the event loop before its session opens.
-      const partCwd = store.readChain(chainId)?.cwd
-      const openedOn = typeof partCwd === 'string' && partCwd.length > 0 ? await reviewedAtAsync(partCwd, store.truthDir) : {}
-      const register = (sessionId) => {
+      // F35: read at registration (after any wait for a session place), not before the wait.
+      const register = async (sessionId) => {
+        const partCwd = store.readChain(chainId)?.cwd
+        const openedOn = typeof partCwd === 'string' && partCwd.length > 0 ? await reviewedAtAsync(partCwd, store.truthDir) : {}
         const now = new Date().toISOString()
         store.update(chainId, (record) => {
           record.sessions.push({ sessionId, role: 'reviewer', index: record.sessions.length, joinedAt: now, compactions: 0, parentSessionId: null, reviewRound: round, reviewPart: index, ...openedOn })

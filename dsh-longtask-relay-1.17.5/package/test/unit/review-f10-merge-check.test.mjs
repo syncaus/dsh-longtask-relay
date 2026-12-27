@@ -391,3 +391,32 @@ if (F01) {
     }
   })
 }
+
+test('F10 rework: merge-check passes from two commands bind to the full gate environment finish uses and are reused without rerunning', async () => {
+  const w = await launched({
+    features: [feature('F1', file('F1.js', check('one'))), feature('F2', file('F2.js', check('two')))],
+    groups: [['F1', 'F2']],
+  })
+  try {
+    assert.equal((await w.merge('G1')).merged, true)
+    assert.ok(await until(() => w.ran().includes('one') && w.ran().includes('two')), `both merge-check commands ran: ${JSON.stringify(w.ran())}`)
+    assert.ok(await w.over(), JSON.stringify(w.chain().mergeCheck))
+    assert.ok(await w.settled())
+    assert.ok(await until(() => !w.engine.busyChains.has(w.chainId)), 'the merge operation released the chain before finishing')
+    const document = w.store.readFeatures(w.chainId)
+    const wanted = document.features.map(entry => entry.verify)
+    assert.equal(wanted.length, 2, 'two gate commands make the environment digest differ from any single-command list')
+    const environment = w.engine.verifyEnvironmentDigest(w.chain(), wanted)
+    const kept = w.engine.finalPassesOf(w.chainId, w.store)
+    assert.ok(kept !== undefined, 'the merge check left finalPasses behind')
+    assert.equal(kept.environment, environment, 'the recorded environment digest is finishVerified\'s digest over all gate commands')
+    assert.deepEqual([...kept.runs.keys()].sort(), [...wanted].sort(), 'both merge-check passes are kept in the same finalPasses record')
+    const ranBeforeFinish = w.ran().length
+    const finished = await w.finish()
+    assert.equal(finished.ok, true, JSON.stringify(finished))
+    assert.equal(w.ran().length, ranBeforeFinish, 'the final run reused the merge-check passes instead of running the commands again')
+    assert.deepEqual([...(w.engine.finalPassesOf(w.chainId, w.store)?.runs ?? new Map()).keys()].sort(), [...wanted].sort())
+  } finally {
+    w.engine.dispose()
+  }
+})

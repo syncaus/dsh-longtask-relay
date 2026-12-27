@@ -19,7 +19,7 @@
  */
 import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { clipTail, releaseIfOwnerGone, runSummary } from './engine.js'
+import { clipTail, isGateCommand, releaseIfOwnerGone, runSummary } from './engine.js'
 import { contentMapAsync, fingerprintOf, isDeliveredCode, preconditionFailed, preconditionReasons, resolveVerify, uncommittedFilesAsync } from './verify.js'
 import * as verifyModule from './verify.js'
 import { fastForwardGroup } from './delivery.js'
@@ -361,7 +361,18 @@ export const mergeCheckMethods = {
     if (run.exitCode === 0 && before.fingerprint !== null && after.fingerprint === before.fingerprint && !this.unloaded) {
       const earlier = this.finalPassesOf(chain.chainId, store)
       // F-07/P9: finish's digest for this command; a tree without F01 has no digest to bind the pass to.
-      const environment = typeof this.verifyEnvironmentDigest === 'function' ? this.verifyEnvironmentDigest(chain, [command]) : undefined
+      // F10: finishVerified digests the whole gate command list (`wanted`), not only the command that just ran; use
+      // the same list so the final run reuses this recorded pass, and a record from another environment is not reused.
+      let wanted = [command]
+      if (typeof this.verifyEnvironmentDigest === 'function') {
+        try {
+          const document = store.readFeatures(chain.chainId)
+          const { commands } = this.commandsOf(chain.chainId, document, undefined)
+          const gates = this.config.pluginVerify ? commands.filter(isGateCommand).map(entry => entry.command) : []
+          if (gates.length > 0) wanted = gates
+        } catch { /* keep this command as the fallback */ }
+      }
+      const environment = typeof this.verifyEnvironmentDigest === 'function' ? this.verifyEnvironmentDigest(chain, wanted) : undefined
       // F-07/P9: an earlier record (a finish pass, say) is only continued when both the complete fingerprint and the
       // execution environment match, so its clean/rewrote/parts are kept and a pass from another environment never is.
       const same = earlier?.fingerprint === after.fingerprint && earlier?.environment === environment

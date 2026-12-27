@@ -31,7 +31,7 @@ async function namelessFeatureWorld(config = {}) {
   world.reviewers = []
   world.host.engine.startReviewerSession = async ({ register }) => {
     const sessionId = `fr${world.reviewers.length + 1}`
-    register(sessionId)
+    await register(sessionId)
     world.host.open({ id: sessionId, cwd: world.cwd })
     world.reviewers.push(sessionId)
     return { sessionId, native: false }

@@ -249,7 +249,10 @@ test('L17 设置页「发送测试卡片」：Remote feishuTest 经飞书侧挂�
   t.after(() => { for (const dispose of disposers) dispose?.() })
   host.engine.config.feishuAppId = ''
   const answer = await host.remote.feishuTest()
-  assert.deepEqual(answer, { ok: false, message: '先在设置里填 feishuAppId 和 feishuAppSecret' }, 'the reason comes from the sidecar sendTest')
+  assert.equal(answer.ok, false, 'the sidecar sendTest refuses without appId/secret')
+  assert.equal(answer.message, '先在设置里填 feishuAppId 和 feishuAppSecret', 'the reason comes from the sidecar sendTest')
+  assert.equal(typeof answer.state, 'object', 'F30: the answer carries the connection state, as F15B documents')
+  assert.ok(answer.state !== null && answer.state.connection !== undefined, 'state says how the connection stands')
   for (const dispose of disposers.splice(0)) dispose?.()
   assert.match((await host.remote.feishuTest()).message, /飞书侧挂/, 'gone with the sidecar')
 })

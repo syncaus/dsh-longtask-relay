@@ -6415,6 +6415,8 @@ await checkAsync('GitHub #57: a verifyFull that timed out says so, is not run ag
   world.oldAgent.followup = message => followups.push(JSON.stringify(message))
   world.engine.recordBlocker(world.local, chainId, { kind: 'external', who: 'human', action: 'waive verifyFull' })
   world.engine.clearBlocker({ chainId })
+  // F33/P23: the nudge judges the remembered failure on the async complete fingerprint, so its audit lands a tick later.
+  await until(() => world.engine.audit(chainId).some(record => record.kind === 'chain.finish-held'))
   assert.equal(followups.filter(text => text.includes('relay_finish_ready')).length, 0, followups.join('\n'))
   assert.ok(world.engine.audit(chainId).some(record => record.kind === 'chain.finish-held'))
   // A raised limit runs it again.
@@ -7968,7 +7970,8 @@ await checkAsync('kadda F004: a feature review a relayd restart carried over and
   assert.equal(sessions.find(session => session.sessionId === 'session-idle').retireReason, 'feature-review-orphaned')
   assert.deepEqual(closed, ['session-idle'], 'the one that runs nothing is closed; the kept one is not')
   assert.ok(world.engine.audit(world.chain.chainId, 50).some(record => record.kind === 'feature-review.adopted' && record.detail.id === 'F001'))
-  await new Promise(resolve => setTimeout(resolve, 100))
+  // F33/P19: opening a reviewer now computes async fingerprints; wait for the reviewer to open instead of a fixed sleep.
+  for (let at = Date.now(); opened.length === 0 && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20))
   assert.equal(opened.length, 1, 'only F002 is reviewed again, not F001')
   assert.equal(opened[0].cwd, world.chain.cwd)
   const result = await world.tool('relay_review').execute({ verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }], summary: 'fine', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file' }, { agent: world.newAgent })
@@ -11225,7 +11228,8 @@ check('no-baseline hold: instruction files are not design documents; documents a
       writeFileSync(join(dir, file), '# doc\n')
     }
     const text = '参照 docs/open-issues-backlog.md、docs/design.md、PRD.md、README.zh.md、docs/todo.md、docs/progress.md、CLAUDE.md、README.md 完成'
-    assert.deepEqual(namedDocuments(dir, text), ['docs/open-issues-backlog.md', 'docs/design.md', 'PRD.md', 'README.zh.md', 'docs/todo.md', 'docs/progress.md'])
+    // F06/F33/P20: whole working-document words (backlog/todo/progress/readme) are excluded; design words win in design.md/PRD.md.
+    assert.deepEqual(namedDocuments(dir, text), ['docs/design.md', 'PRD.md'])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -11472,7 +11476,8 @@ await checkAsync('aftercare: a failed session create stays pending, retries, and
   const home = mkdtempSync(join(tmpdir(), 'relay-aftercare-retry-'))
   const promptFile = join(home, 'prompt.md')
   writeFileSync(promptFile, '失败重试提示\n')
-  const world = fakeWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile }, { aftercare: { home, retryMs: 10 } })
+  // F33/P25: 200 ms retry window so a loaded four-shard run observes the pending failure before the next retry.
+  const world = fakeWorld({ aftercareEnabled: true, aftercarePromptFile: promptFile }, { aftercare: { home, retryMs: 200 } })
   const stateFile = join(home, 'trigger.json')
   const controller = world.engine.ctx.get('sessionController')
   let attempts = 0

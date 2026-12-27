@@ -274,23 +274,21 @@ export class AloneCommands {
     return sharedFile(this.path, { load: () => this.load(), store: document => this.write(document) })
   }
 
-  /** @private The commands on disk (never throws: an unreadable list is warned about and taken as empty). */
+  /**
+   * @private The commands on disk (F21: strict, so a read error or a damaged file is never mistaken for an empty list
+   * and written back over the other commands; ENOENT is the only "empty" answer).
+   */
   load() {
     let text
     try {
       text = readFileSync(this.path, 'utf8')
     } catch (error) {
-      if (error?.code !== 'ENOENT') this.warn(`could not read ${this.path}, starting without it: ${error instanceof Error ? error.message : String(error)}`)
-      return { version: 1, commands: [] }
+      if (error?.code === 'ENOENT') return { version: 1, commands: [] }
+      throw error
     }
-    try {
-      const saved = JSON.parse(text)
-      if (!Array.isArray(saved?.commands)) return { version: 1, commands: [] }
-      return { version: 1, commands: saved.commands.filter(item => typeof item?.command === 'string' && typeof item.project === 'string' && Number.isFinite(item.at) && ['project', 'machine'].includes(item.scope)) }
-    } catch (error) {
-      this.warn(`could not read ${this.path}, starting without it: ${error instanceof Error ? error.message : String(error)}`)
-      return { version: 1, commands: [] }
-    }
+    const saved = JSON.parse(text)
+    if (!Array.isArray(saved?.commands)) throw new Error(`${this.path} has no commands list`)
+    return { version: 1, commands: saved.commands.filter(item => typeof item?.command === 'string' && typeof item.project === 'string' && Number.isFinite(item.at) && ['project', 'machine'].includes(item.scope)) }
   }
 
   /** @private Persist the document atomically (under the file lock, from the queue). */
@@ -303,13 +301,23 @@ export class AloneCommands {
 
   /** @private The commands as this process will leave them. */
   read() {
-    return this.path === undefined ? { version: 1, commands: this.items } : this.shared.view()
+    if (this.path === undefined) return { version: 1, commands: this.items }
+    try {
+      return this.shared.view()
+    } catch (error) {
+      // F21: an unreadable list is unknown, not empty: callers fall back to the safe side (run alone) and a later
+      // add keeps its change pending until the file can be read, instead of overwriting what is there.
+      this.warn(`could not read ${this.path}, treating its commands as unknown: ${error instanceof Error ? error.message : String(error)}`)
+      return { version: 1, commands: [], unreadable: true }
+    }
   }
 
   /** @returns {'project'|'machine'|null} what the command must not run beside. */
   scopeOf(project, command) {
     const at = this.now()
-    return (this.read().commands ?? []).find(item => item.project === project && item.command === command && at - item.at < ALONE_MS)?.scope ?? null
+    const document = this.read()
+    if (document.unreadable === true) return 'machine'
+    return (document.commands ?? []).find(item => item.project === project && item.command === command && at - item.at < ALONE_MS)?.scope ?? null
   }
 
   add(project, command, scope) {

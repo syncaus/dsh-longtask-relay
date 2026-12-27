@@ -335,7 +335,8 @@ const PLUGIN_VERSION = '1.17.5'
       queueBatchesLeft: '还有 {n} 批没开，前一批做完自动开',
       mergeCheckRunning: '{groups} 合进来后正在复验',
       mergeCheckDependencies: '{groups} 合进来后 {files} 变了：在工作区装好依赖，会自动接着复验',
-      mergeCheckUncommitted: '{groups} 合进来后 {features} 没过，但当时有未提交的改动（{files}）：提交或撤掉后自动再验一次',
+      mergeCheckUncommitted: '{groups} 合进来后的复验在未提交的改动（{files}）上未能确认 {features}：提交或撤掉后自动再验一次',
+      mergeCheckApproval: '{groups} 合进来后的复验在等验证命令批准：{commands}（涉及 {features}），批准后自动接着复验',
       holdFeature: '链头先放着：等 {id} 通过',
       holdGroup: '链头先放着：等组 {id} 合进工作区',
       holdShort: '先放着',
@@ -844,7 +845,8 @@ const PLUGIN_VERSION = '1.17.5'
       queueBatchesLeft: '{n} more batches, each opened once the one before it is done',
       mergeCheckRunning: 'Checking the workspace after merging {groups}',
       mergeCheckDependencies: 'Merging {groups} changed {files}: install the dependencies in the workspace, the check then goes on by itself',
-      mergeCheckUncommitted: 'After merging {groups}, {features} failed while the workspace had uncommitted changes ({files}): commit or undo them, they are run again then',
+      mergeCheckUncommitted: 'After merging {groups}, the check could not confirm {features} while the workspace had uncommitted changes ({files}): commit or undo them, then it runs again',
+      mergeCheckApproval: 'After merging {groups}, the check waits for approval of the verify commands {commands} (features {features}); it goes on by itself once they are approved',
       holdFeature: 'Put off by the head until {id} passes',
       holdGroup: 'Put off by the head until group {id} is merged',
       holdShort: 'Put off',
@@ -4710,7 +4712,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * page but not counted. `signature` changes whenever the pending items change, letting a dismissed reminder
          * return when something new arrives; a host item is told by its key (its text may carry a running time).
          */
-        function attentionStateOf(chains, decisions, inbox, details = {}) {
+        // F24: one stable empty details object for the sidebar badge and the bubble (and any other caller without
+        // details), so the items memo sees the same key on every poll instead of a fresh object each call.
+        const RP_NO_DETAILS = Object.freeze({})
+        function attentionStateOf(chains, decisions, inbox, details = RP_NO_DETAILS) {
           const onPage = rpBuildItems(Array.isArray(chains) ? chains : [], details, Array.isArray(decisions) ? decisions : [], inbox)
           const items = onPage.filter(item => item.tier !== 'info')
           const asked = items.filter(item => item.kind === 'decision').map(({ decision }) => ({
@@ -5016,18 +5021,25 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function CopyButton({ text, children, small = true }) {
           const [copied, setCopied] = useState(false)
           const timerRef = useRef(null)
-          // F16: the reset timer goes with the component (or with the next copy), not on after it is gone.
-          useEffect(() => () => {
-            if (timerRef.current !== null) clearTimeout(timerRef.current)
-            timerRef.current = null
+          const aliveRef = useRef(true)
+          // F16/F25: the reset timer and the clipboard callback go with the component: a promise that resolves
+          // after unmount neither sets state nor schedules a fresh timer.
+          useEffect(() => {
+            aliveRef.current = true
+            return () => {
+              aliveRef.current = false
+              if (timerRef.current !== null) clearTimeout(timerRef.current)
+              timerRef.current = null
+            }
           }, [timerRef])
           const copy = () => {
             try {
               void Promise.resolve(navigator.clipboard?.writeText(text))
                 .then(() => {
+                  if (!aliveRef.current) return
                   setCopied(true)
                   if (timerRef.current !== null) clearTimeout(timerRef.current)
-                  timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false) }, 1600)
+                  timerRef.current = setTimeout(() => { timerRef.current = null; if (aliveRef.current) setCopied(false) }, 1600)
                 })
                 .catch(() => undefined)
             } catch {
@@ -5544,9 +5556,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** #127: how far the check after a merge is, or what it waits for (lib/engine-merge-check.js mergeCheckView). */
         function mergeCheckText(check) {
-          const key = check.waiting === 'dependencies' ? 'mergeCheckDependencies' : check.waiting === 'uncommitted' ? 'mergeCheckUncommitted' : 'mergeCheckRunning'
+          const key = check.waiting === 'dependencies' ? 'mergeCheckDependencies' : check.waiting === 'uncommitted' ? 'mergeCheckUncommitted' : check.waiting === 'approval' ? 'mergeCheckApproval' : 'mergeCheckRunning'
           const files = (check.files ?? []).map(file => (check.waiting === 'dependencies' ? file.split(/[\\/]/).pop() : file))
-          const text = t(key).replace('{groups}', firstOf(check.groups ?? [])).replace('{features}', firstOf(check.features ?? [])).replace('{files}', firstOf(files))
+          const text = t(key).replace('{groups}', firstOf(check.groups ?? [])).replace('{features}', firstOf(check.features ?? [])).replace('{files}', firstOf(files)).replace('{commands}', firstOf(check.commands ?? []))
           return key === 'mergeCheckRunning' && check.total > 0 ? `${text} · ${check.done ?? 0}/${check.total}` : text
         }
 
@@ -7404,9 +7416,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
          * card; any other comes as a generic card with the item's text and buttons.
          */
         /** F16: rpBuildItems is pure over its four inputs; the page, the sidebar badge and the bubble share one result until an input changes. */
-        const rpItemsMemo = { chains: null, details: null, decisions: null, inbox: null, items: null }
+        // F24: one memo per details object. The sidebar badge and bubble call without details (the shared
+        // RP_NO_DETAILS); the page passes its live details object. They no longer evict each other's entry.
+        const rpItemsMemos = new WeakMap()
         function rpBuildItems(chains, details, decisions, inbox) {
-          if (rpItemsMemo.items !== null && rpItemsMemo.chains === chains && rpItemsMemo.details === details && rpItemsMemo.decisions === decisions && rpItemsMemo.inbox === inbox) return rpItemsMemo.items
+          const memoKey = details !== null && typeof details === 'object' ? details : RP_NO_DETAILS
+          const memo = rpItemsMemos.get(memoKey)
+          if (memo !== undefined && memo.chains === chains && memo.decisions === decisions && memo.inbox === inbox) return memo.items
           const items = []
           for (const decision of decisions) {
             if (decision === null || decision === undefined) continue
@@ -7540,11 +7556,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           const order = { act: 0, accept: 1, info: 2 }
           items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
-          rpItemsMemo.chains = chains
-          rpItemsMemo.details = details
-          rpItemsMemo.decisions = decisions
-          rpItemsMemo.inbox = inbox
-          rpItemsMemo.items = items
+          rpItemsMemos.set(memoKey, { chains, decisions, inbox, items })
           return items
         }
 
@@ -9567,18 +9579,25 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         function RpCopyPath({ text, labelKey = 'rpCopyPath' }) {
           const [copied, setCopied] = useState(false)
           const timerRef = useRef(null)
-          // F16: the reset timer goes with the component (or with the next copy), not on after it is gone.
-          useEffect(() => () => {
-            if (timerRef.current !== null) clearTimeout(timerRef.current)
-            timerRef.current = null
+          const aliveRef = useRef(true)
+          // F16/F25: the reset timer and the clipboard callback go with the component: a promise that resolves
+          // after unmount neither sets state nor schedules a fresh timer.
+          useEffect(() => {
+            aliveRef.current = true
+            return () => {
+              aliveRef.current = false
+              if (timerRef.current !== null) clearTimeout(timerRef.current)
+              timerRef.current = null
+            }
           }, [timerRef])
           const copy = () => {
             try {
               void Promise.resolve(navigator.clipboard?.writeText(text))
                 .then(() => {
+                  if (!aliveRef.current) return
                   setCopied(true)
                   if (timerRef.current !== null) clearTimeout(timerRef.current)
-                  timerRef.current = setTimeout(() => { timerRef.current = null; setCopied(false) }, 1600)
+                  timerRef.current = setTimeout(() => { timerRef.current = null; if (aliveRef.current) setCopied(false) }, 1600)
                 })
                 .catch(() => undefined)
             } catch { /* clipboard unavailable */ }

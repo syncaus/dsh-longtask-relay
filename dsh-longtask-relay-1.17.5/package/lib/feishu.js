@@ -169,7 +169,7 @@ const ids = text => String(text ?? '').split(/[\s,，]+/).map(entry => entry.tri
  *   loadSdk?: () => Promise<any>,
  *   answerMs?: number,
  * }} options - `current` gives the item now waiting under a key; `act` does a press and says what came of it.
- * @returns {{ ready: () => boolean, sync: () => Promise<void>, send: (item: object, title: string) => Promise<{ messageId: string, title: string, text: string }|null>, sendTest: () => Promise<{ ok: boolean, message: string }>, settle: (kept: object, outcome: string) => Promise<void>, onCardAction: (data: object) => Promise<object>, state: () => object, close: () => void }} the bridge.
+ * @returns {{ ready: () => boolean, sync: () => Promise<void>, send: (item: object, title: string) => Promise<{ messageId: string, title: string, text: string }|null>, sendTest: () => Promise<{ ok: boolean, message: string, state: { configured: boolean, off?: boolean, connected: boolean, connection: string, chat: string|null, error: string|null } }>, settle: (kept: object, outcome: string) => Promise<void>, onCardAction: (data: object) => Promise<object>, state: () => object, close: () => void }} the bridge.
  */
 export function createFeishu({ config, host, current, latest = () => [], scanned = () => true, act, audit, warn, info = () => {}, loadSdk = () => import('@larksuiteoapi/node-sdk'), answerMs = ANSWER_MS }) {
   let running = null // { appId, secret, client, ws, notReadySince, readyEvent, announced }

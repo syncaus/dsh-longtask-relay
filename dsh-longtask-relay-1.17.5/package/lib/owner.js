@@ -7,9 +7,9 @@
  * Within one process every relayd keeps its instance in `liveInstances`: a record naming this pid is held while that
  * instance is live (tests run two hosts in one process), and reclaimable once it is not.
  */
-import { createHash, randomBytes } from 'node:crypto'
-import { closeSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, writeSync } from 'node:fs'
-import { join } from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 /** Instances of the relayd live in this process. */
 const liveInstances = new Set()
@@ -51,96 +51,193 @@ export function holderLive(record) {
   return processAlive(record.pid)
 }
 
-/** How long a claim waits for the short cross-process claim lock before yielding (overridable in tests). */
-export const CLAIM_LOCK = { waitMs: 2_000 }
+/**
+ * How long a claim waits for the short cross-process claim lock before yielding, and how old a damaged lock (an empty
+ * or half-written pid from a crash) must be before it is taken as left behind. Overridable in tests.
+ */
+export const CLAIM_LOCK = {
+  waitMs: 2_000,
+  malformedMs: 5_000,
+  /** Test seam: publish one lock candidate (a complete pid record) under a fresh unique name. */
+  publish(path, content) { return publishExclusive(path, content) },
+  /** Test seam: called after this contender announced "choosing" and before it reads the tickets / publishes one. */
+  beforePublish: null,
+}
 const sleepCell = new Int32Array(new SharedArrayBuffer(4))
 const sleepSync = ms => { Atomics.wait(sleepCell, 0, 0, ms) }
 
-/** The record of a claim lock whose holder process is proven gone, or undefined (alive, this process, or cut short). */
-function deadLockRecord(lockPath) {
-  let record
+/** Publish a complete small file at `path` only when no file is there: a staged copy linked into place (atomic, no
+ *  empty or half-written window). returns false when `path` already exists. */
+function publishExclusive(path, content) {
+  const staged = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.stage`
   try {
-    record = readFileSync(lockPath, 'utf8')
-  } catch {
-    return undefined
+    writeFileSync(staged, content, { mode: 0o600 })
+    try {
+      linkSync(staged, path)
+      return true
+    } catch (error) {
+      if (error?.code === 'EEXIST') return false
+      if (error?.code === 'EPERM') {
+        try { readFileSync(path); return false } catch { /* not there: a real error */ }
+      }
+      throw error
+    }
+  } catch (error) {
+    throw error
+  } finally {
+    try { rmSync(staged, { force: true }) } catch { /* best effort */ }
   }
-  if (!/^\d+\n$/.test(record)) return undefined
-  const pid = Number(record.trim())
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff || pid === process.pid) return undefined
+}
+
+/**
+ * F22: Lamport's bakery algorithm over files, with its choosing phase. Each contender first publishes a "choosing"
+ * marker (a complete pid file via `publishExclusive`: staged copy + atomic link, never an empty file filled afterwards),
+ * then reads the live tickets, takes max+1 as its ticket and removes its choosing marker. It enters only when no other
+ * live choosing marker is visible and no live ticket is ordered before its own by (number, token). A contender paused
+ * before publishing its ticket is therefore visible as "choosing" and nobody enters past it; a newcomer always takes a
+ * number above every ticket it saw, so it cannot overtake a holder. `<file>.lock` is the legacy ticket number 0.
+ */
+const CANDIDATE = /^(\d+)-(\d+)-([0-9a-f]+)$/
+function lockCandidate(name, base) {
+  if (name === base) return { kind: 'ticket', number: 0, token: '' }
+  if (name.startsWith(`${base}.gen-`)) {
+    const match = CANDIDATE.exec(name.slice(base.length + 5))
+    if (match !== null) return { kind: 'ticket', number: Number(match[1]), token: `${match[2]}-${match[3]}` }
+  }
+  if (name.startsWith(`${base}.choosing-`)) return { kind: 'choosing', number: 0, token: name.slice(base.length + 10) }
+  return null
+}
+
+/** 'busy' (live pid or a damaged file younger than malformedMs), 'dead' (safe to clean), or 'missing' (read raced a cleanup). */
+function lockGenerationState(file) {
+  let mtimeMs
+  try { mtimeMs = statSync(file).mtimeMs } catch (error) { return error?.code === 'ENOENT' ? 'missing' : 'busy' }
+  let record
+  try { record = readFileSync(file, 'utf8') } catch (error) { return error?.code === 'ENOENT' ? 'missing' : 'busy' }
+  const match = /^(\d+)\n$/.exec(record)
+  const pid = match === null ? Number.NaN : Number(match[1])
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return Date.now() - mtimeMs < CLAIM_LOCK.malformedMs ? 'busy' : 'dead'
+  if (pid === process.pid) return 'busy'
   try {
     process.kill(pid, 0)
-    return undefined
+    return 'busy'
   } catch (error) {
-    return error?.code === 'ESRCH' ? record : undefined
+    return error?.code === 'ESRCH' ? 'dead' : 'busy'
   }
 }
 
 /**
- * Remove a claim lock left behind by a process that exited, serialized by a claim named after the dead record: only
- * one contender removes it, and only when the lock still holds that same dead record (never a fresh holder's).
- */
-function takeOverDeadLock(lockPath) {
-  const record = deadLockRecord(lockPath)
-  if (record === undefined) return false
-  const claim = `${lockPath}.takeover-${createHash('sha256').update(record).digest('hex').slice(0, 16)}`
-  try {
-    closeSync(openSync(claim, 'wx', 0o600))
-  } catch (error) {
-    if (error?.code === 'EEXIST' || error?.code === 'EPERM') return false
-    throw error
-  }
-  try {
-    if (deadLockRecord(lockPath) !== record) return false
-    try {
-      unlinkSync(lockPath)
-    } catch {
-      return false
-    }
-    return true
-  } finally {
-    try { unlinkSync(claim) } catch { /* already gone */ }
-  }
-}
-
-/**
- * The synchronous equivalent of the host's withFileLock for the short claim critical section: a lock file created
- * exclusively in the same folder serializes every relayd process. A lock whose holder exited is taken over safely.
+ * The synchronous equivalent of the host's withFileLock for the short claim critical section: the smallest live
+ * candidate serializes every relayd process. A candidate whose holder exited is ignored and cleaned.
  * @param {string} file - the claim file the lock protects.
  * @param {() => boolean} fn - read, check, take over and publish while holding the lock.
  * @returns {boolean} false when the lock could not be had within the wait; fn's result otherwise.
  */
-function withClaimLock(file, fn) {
+export function withClaimLock(file, fn) {
   const lockPath = `${file}.lock`
+  const dir = dirname(lockPath)
+  const base = basename(lockPath)
+  mkdirSync(dir, { recursive: true })
   const deadline = Date.now() + CLAIM_LOCK.waitMs
   let delay = 5
-  for (;;) {
-    let fd
+  /**
+   * A consistent view of the live choosing markers and tickets: the same directory names before and after reading
+   * every candidate, and no candidate vanished while it was read. A candidate created or removed during the read makes
+   * the attempt retry, so a marker removed between readdir and read is never silently dropped from the snapshot.
+   * Returns null when no stable view could be had before the deadline.
+   */
+  const look = () => {
+    for (;;) {
+      let names
+      try { names = readdirSync(dir).sort() } catch { names = [] }
+      const choosing = []
+      const tickets = []
+      const dead = []
+      let vanished = false
+      for (const name of names) {
+        const candidate = lockCandidate(name, base)
+        if (candidate === null) continue
+        const candidatePath = join(dir, name)
+        const state = lockGenerationState(candidatePath)
+        if (state === 'missing') { vanished = true; break }
+        if (state === 'dead') { dead.push(candidatePath); continue }
+        ;(candidate.kind === 'choosing' ? choosing : tickets).push({ ...candidate, file: candidatePath })
+      }
+      if (vanished) { if (Date.now() >= deadline) return null; sleepSync(1); continue }
+      let after
+      try { after = readdirSync(dir).sort() } catch { after = null }
+      if (after === null || after.length !== names.length || after.some((name, index) => name !== names[index])) {
+        if (Date.now() >= deadline) return null
+        sleepSync(1)
+        continue
+      }
+      for (const deadPath of dead) { try { unlinkSync(deadPath) } catch { /* already gone */ } }
+      return { choosing, tickets }
+    }
+  }
+
+  const token = `${String(process.pid).padStart(8, '0')}-${randomBytes(4).toString('hex')}`
+  const choosingPath = `${lockPath}.choosing-${token}`
+  let chosen = false
+  try {
+    chosen = CLAIM_LOCK.publish(choosingPath, `${process.pid}\n`)
+  } catch (error) {
+    try { unlinkSync(choosingPath) } catch { /* nothing of ours was left */ }
+    throw error
+  }
+  if (!chosen) {
+    try { unlinkSync(choosingPath) } catch { /* not ours */ }
+    return false
+  }
+  let ticketPath
+  let ticketNumber
+  try {
+    // Announced as choosing: others wait for us. A contender paused here is visible in the directory and cannot be
+    // overtaken by a newcomer; a crash leaves a dead choosing file that `look` cleans.
+    if (typeof CLAIM_LOCK.beforePublish === 'function') CLAIM_LOCK.beforePublish({ lockPath, token })
+    const before = look()
+    if (before === null) return false
+    ticketNumber = Math.max(1, ...before.tickets.map(ticket => ticket.number + 1))
+    ticketPath = `${lockPath}.gen-${String(ticketNumber).padStart(8, '0')}-${token}`
+    let published = false
     try {
-      fd = openSync(lockPath, 'wx', 0o600)
+      published = CLAIM_LOCK.publish(ticketPath, `${process.pid}\n`)
     } catch (error) {
-      if (error?.code !== 'EEXIST' && error?.code !== 'EPERM') throw error
-      if (error?.code === 'EPERM') {
-        // Windows may report a lock just released as EPERM; retry briefly, otherwise it is real contention.
-        if (deadLockRecord(lockPath) === undefined && !(() => { try { readFileSync(lockPath); return true } catch { return false } })()) throw error
-      }
-      if (takeOverDeadLock(lockPath)) continue
+      try { unlinkSync(ticketPath) } catch { /* publish left nothing of ours */ }
+      throw error
     }
-    if (fd !== undefined) {
-      try {
-        writeSync(fd, `${process.pid}\n`)
-      } finally {
-        closeSync(fd)
-      }
-      break
+    if (!published) {
+      try { unlinkSync(ticketPath) } catch { /* not ours */ }
+      return false
     }
-    if (Date.now() >= deadline) return false
-    sleepSync(delay)
-    delay = Math.min(delay * 2, 50)
+  } finally {
+    try { unlinkSync(choosingPath) } catch { /* already gone */ }
   }
   try {
-    return fn()
+    for (;;) {
+      const state = look()
+      if (state === null) {
+        if (Date.now() >= deadline) return false
+        sleepSync(Math.min(delay, 5))
+        continue
+      }
+      const othersChoosing = state.choosing.some(marker => marker.file !== choosingPath)
+      const earlierTicket = state.tickets.some(ticket => ticket.file !== ticketPath
+        && (ticket.number < ticketNumber || (ticket.number === ticketNumber && ticket.token < token)))
+      if (!othersChoosing && !earlierTicket) {
+        try {
+          for (const name of readdirSync(dir)) {
+            if (name.startsWith(`${base}.takeover-`)) { try { unlinkSync(join(dir, name)) } catch { /* already gone */ } }
+          }
+        } catch { /* best effort */ }
+        return fn()
+      }
+      if (Date.now() >= deadline) return false
+      sleepSync(delay)
+      delay = Math.min(delay * 2, 50)
+    }
   } finally {
-    try { unlinkSync(lockPath) } catch { /* already gone */ }
+    try { unlinkSync(ticketPath) } catch { /* already gone */ }
   }
 }
 
@@ -213,24 +310,57 @@ export class ChainClaims {
   /** Give up one claim, when this relayd holds it. */
   release(chainId) {
     const path = this.path(chainId)
-    if (parse(readRecord(path) ?? '')?.instance !== this.instance) return
+    if (parse(readRecord(path) ?? '')?.instance !== this.instance) {
+      this.finishDeferredRelease()
+      return
+    }
     try { unlinkSync(path) } catch { /* already gone */ }
+    this.finishDeferredRelease()
   }
 
-  /** Give up every claim this relayd holds (the process is closing the plugin). */
-  releaseAll() {
+  /**
+   * F09: after a deferred releaseAll kept a claim (an in-flight aftercare create settling under its claim), retire the
+   * instance only once its last kept claim is gone, so another relayd cannot take the duty meanwhile.
+   */
+  finishDeferredRelease() {
+    if (this.deferredRelease !== true) return
+    let names = []
+    try { names = readdirSync(this.dir).filter(name => name.endsWith('.json')) } catch { /* directory gone */ }
+    for (const name of names) {
+      if (parse(readRecord(join(this.dir, name)) ?? '')?.instance === this.instance) return
+    }
+    this.deferredRelease = false
     liveInstances.delete(this.instance)
+  }
+
+  /**
+   * Give up every claim this relayd holds (the process is closing the plugin).
+   * @param {{ keep?: string[] }} [options] - F09: claim ids to keep until their own release (aftercare duty settling).
+   */
+  releaseAll({ keep = [] } = {}) {
+    const kept = new Set(keep)
     let names = []
     try {
       names = readdirSync(this.dir).filter(name => name.endsWith('.json'))
     } catch {
+      liveInstances.delete(this.instance)
       return
     }
+    let deferred = false
     for (const name of names) {
       const path = join(this.dir, name)
       const current = readRecord(path)
       if (parse(current ?? '')?.instance !== this.instance) continue
+      if (kept.has(name.slice(0, -'.json'.length))) {
+        deferred = true
+        continue
+      }
       try { unlinkSync(path) } catch { /* already gone */ }
+    }
+    if (deferred) this.deferredRelease = true
+    else {
+      this.deferredRelease = false
+      liveInstances.delete(this.instance)
     }
   }
 

@@ -27,10 +27,14 @@ const run = (cwd, args, timeoutMs, start) => new Promise((done) => {
     stderr: String(stderr ?? ''),
   }))
   // A query that has not answered in time is unknown; kill it and answer the caller instead of hanging on it.
-  timer = setTimeout(() => {
-    try { child?.kill?.() } catch { /* already gone */ }
-    finish({ ok: false, stdout: '', error: Object.assign(new Error('git query timed out'), { code: 'ETIMEDOUT' }), stderr: '', timedOut: true })
-  }, timeoutMs)
+  // F28: a start seam (or a callback called synchronously) may already have finished above: no timer is armed then,
+  // so nothing stays scheduled to kill a child that has ended (which held the test process open for the whole timeout).
+  if (!settled) {
+    timer = setTimeout(() => {
+      try { child?.kill?.() } catch { /* already gone */ }
+      finish({ ok: false, stdout: '', error: Object.assign(new Error('git query timed out'), { code: 'ETIMEDOUT' }), stderr: '', timedOut: true })
+    }, timeoutMs)
+  }
 })
 
 /** The push state when git could not answer (failure or timeout): unknown, not "nothing to push" or "no upstream". */

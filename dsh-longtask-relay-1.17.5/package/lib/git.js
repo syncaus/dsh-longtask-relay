@@ -9,6 +9,7 @@
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { readFile as readFileAsync, stat as statAsync } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
@@ -258,6 +259,24 @@ function userHomeDirectory(user) {
   return existsSync(guess) ? guess : undefined
 }
 
+/** F36: userHomeDirectory without sync fs for the async guard path. */
+async function userHomeDirectoryAsync(user) {
+  try {
+    if (userInfo().username.toLowerCase() === user.toLowerCase()) return homedir()
+  } catch { /* no passwd entry for the current user */ }
+  if (process.platform !== 'win32') {
+    try {
+      for (const line of (await readFileAsync('/etc/passwd', 'utf8')).split('\n')) {
+        const fields = line.split(':')
+        if (fields[0] === user && fields[5]) return fields[5]
+      }
+    } catch { /* no passwd file */ }
+    return undefined
+  }
+  const guess = join(dirname(homedir()), user)
+  try { return (await statAsync(guess)).isDirectory() ? guess : undefined } catch { return undefined }
+}
+
 /**
  * The file an include.path names, as git expands it (`~/`, `~user/`, `~+/`); undefined when it cannot be resolved here.
  * A path that cannot be resolved is refused by the caller: running git without knowing what that include configures
@@ -271,6 +290,19 @@ export function expandIncludePath(value, baseDir, cwd) {
     if (user === '') return join(homedir(), rest)
     if (user === '+') return resolve(cwd ?? process.cwd(), rest.replace(/^[/\\]/, ''))
     const home = userHomeDirectory(user)
+    return home === undefined ? undefined : join(home, rest)
+  }
+  return isAbsolute(value) ? value : resolve(baseDir, value)
+}
+
+async function expandIncludePathAsync(value, baseDir, cwd) {
+  if (value === '~') return homedir()
+  const tilde = /^~([^/\\]*)([/\\][\s\S]*)?$/.exec(value)
+  if (tilde !== null) {
+    const [, user, rest = ''] = tilde
+    if (user === '') return join(homedir(), rest)
+    if (user === '+') return resolve(cwd ?? process.cwd(), rest.replace(/^[/\\]/, ''))
+    const home = await userHomeDirectoryAsync(user)
     return home === undefined ? undefined : join(home, rest)
   }
   return isAbsolute(value) ? value : resolve(baseDir, value)
@@ -294,6 +326,28 @@ function collectConfig(file, entries, seen, depth, cwd) {
       const target = expandIncludePath(entry.value, dirname(real), cwd)
       if (target === undefined) throw new Error(`relay git guard: cannot resolve the included config path ${JSON.stringify(entry.value)}`)
       collectConfig(target, entries, seen, depth + 1, cwd)
+    }
+  }
+}
+
+/** F36: collectConfig with fs/promises reads for gitAsync (no sync file access on the event loop). */
+async function collectConfigAsync(file, entries, seen, depth, cwd) {
+  if (depth > INCLUDE_SCAN_DEPTH) return
+  const real = resolve(file)
+  if (seen.has(real)) return
+  seen.add(real)
+  let text
+  try {
+    text = await readFileAsync(real, 'utf8')
+  } catch {
+    return
+  }
+  for (const entry of parseGitConfig(text)) {
+    entries.push(entry)
+    if ((entry.section === 'include' || entry.section === 'includeif') && entry.key === 'path' && entry.value !== '') {
+      const target = await expandIncludePathAsync(entry.value, dirname(real), cwd)
+      if (target === undefined) throw new Error(`relay git guard: cannot resolve the included config path ${JSON.stringify(entry.value)}`)
+      await collectConfigAsync(target, entries, seen, depth + 1, cwd)
     }
   }
 }
@@ -338,9 +392,61 @@ function localConfigFiles(cwd) {
 
 /** Driver names a repository's own config lets git run; each is overridden with an empty command below. */
 function localHazards(cwd) {
+  return hazardsFromFiles(localConfigFiles(cwd), cwd)
+}
+
+/** F04 integration: localConfigFiles without holding the event loop (fs/promises stats/reads) for gitAsync. */
+async function localConfigFilesAsync(cwd) {
+  let dir = resolve(cwd ?? process.cwd())
+  for (;;) {
+    const dotgit = join(dir, '.git')
+    let gitDir
+    try {
+      const info = await statAsync(dotgit)
+      if (info.isDirectory()) {
+        gitDir = dotgit
+      } else if (info.isFile()) {
+        const pointer = /^gitdir:\s*(.+?)\s*$/m.exec(await readFileAsync(dotgit, 'utf8'))
+        if (pointer !== null) gitDir = resolve(dir, pointer[1])
+      }
+    } catch { /* not here */ }
+    if (gitDir === undefined) {
+      try {
+        if ((await statAsync(join(dir, 'HEAD'))).isFile() && (await statAsync(join(dir, 'objects'))).isDirectory() && (await statAsync(join(dir, 'config'))).isFile()) gitDir = dir
+      } catch { /* not here */ }
+    }
+    if (gitDir !== undefined) {
+      let common = gitDir
+      try {
+        const pointer = (await readFileAsync(join(gitDir, 'commondir'), 'utf8')).trim()
+        if (pointer !== '') common = resolve(gitDir, pointer)
+      } catch { /* not a linked worktree */ }
+      const files = [join(common, 'config')]
+      if (resolve(gitDir) !== resolve(common)) files.push(join(gitDir, 'config'))
+      files.push(join(gitDir, 'config.worktree'))
+      return files
+    }
+    const parent = dirname(dir)
+    if (parent === dir) return []
+    dir = parent
+  }
+}
+
+function hazardsFromFiles(files, cwd) {
   const entries = []
   const seen = new Set()
-  for (const file of localConfigFiles(cwd)) collectConfig(file, entries, seen, 0, resolve(cwd ?? process.cwd()))
+  for (const file of files) collectConfig(file, entries, seen, 0, resolve(cwd ?? process.cwd()))
+  return hazardSets(entries)
+}
+
+async function hazardsFromFilesAsync(files, cwd) {
+  const entries = []
+  const seen = new Set()
+  for (const file of files) await collectConfigAsync(file, entries, seen, 0, resolve(cwd ?? process.cwd()))
+  return hazardSets(entries)
+}
+
+function hazardSets(entries) {
   const filters = new Set()
   const merges = new Set()
   const textconvs = new Set()
@@ -357,9 +463,7 @@ function localHazards(cwd) {
  * The command line after `git`. `keepHooksPath` leaves the repository's core.hooksPath readable for the two questions
  * that ask where its hooks are (`config --get core.hooksPath`, `rev-parse --git-path hooks/...`): neither runs one.
  */
-function guarded(args, keepHooksPath, options) {
-  if (keepHooksPath) return { args: ['-c', 'core.fsmonitor=false', ...args], overrides: [] }
-  const hazards = localHazards(options?.cwd)
+function guardWithHazards(args, hazards) {
   const overrides = []
   for (const name of hazards.filters) {
     overrides.push([`filter.${name}.clean`, ''], [`filter.${name}.smudge`, ''], [`filter.${name}.process`, ''])
@@ -391,6 +495,16 @@ function guarded(args, keepHooksPath, options) {
   return { args: [...GIT_GUARD, ...commandArgs], overrides }
 }
 
+function guarded(args, keepHooksPath, options) {
+  if (keepHooksPath) return { args: ['-c', 'core.fsmonitor=false', ...args], overrides: [] }
+  return guardWithHazards(args, localHazards(options?.cwd))
+}
+
+async function guardedAsync(args, keepHooksPath, options) {
+  if (keepHooksPath) return { args: ['-c', 'core.fsmonitor=false', ...args], overrides: [] }
+  return guardWithHazards(args, await hazardsFromFilesAsync(await localConfigFilesAsync(options?.cwd), options?.cwd))
+}
+
 /** execFileSync('git', ...), guarded. */
 export function gitSync(args, options = {}, { keepHooksPath = false } = {}) {
   gitCounts.sync += 1
@@ -417,11 +531,12 @@ export function gitFile(args, options, callback, { keepHooksPath = false } = {})
  * `stdout`, `stderr`) otherwise, as util.promisify(execFile) does.
  */
 export function gitAsync(args, options = {}, guard = {}) {
-  return new Promise((done, fail) => {
-    const child = gitFile(args, options, (error, stdout, stderr) => {
+  return guardedAsync(args, guard.keepHooksPath === true, options).then(call => new Promise((done, fail) => {
+    gitCounts.async += 1
+    const child = execFile('git', call.args, started(options, call.overrides), (error, stdout, stderr) => {
       if (error) fail(Object.assign(error, { stdout, stderr }))
       else done({ stdout, stderr })
-    }, guard)
+    })
     if (options.input !== undefined) child.stdin.end(options.input)
-  })
+  }))
 }

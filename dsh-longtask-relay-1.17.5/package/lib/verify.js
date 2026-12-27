@@ -1110,9 +1110,8 @@ function scopeSpec(prefixes) {
 export async function scopedFingerprintAsync(cwd, prefixes) {
   if (!Array.isArray(prefixes) || prefixes.length === 0) return null
   try {
-    const git = args => new Promise((done, fail) => {
-      gitFile(['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 }, (error, stdout) => (error ? fail(error) : done(stdout)))
-    })
+    // F04: gitAsync keeps the repository-config guard async too (gitFile's guard reads config with sync fs).
+    const git = args => gitAsync(['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], { cwd, encoding: 'buffer', windowsHide: true, timeout: 30_000, maxBuffer: 256 * 1024 * 1024 }).then(result => result.stdout)
     const spec = scopeSpec(prefixes)
     const [listed, diff, untracked] = await Promise.all([git(['ls-files', '-s', ...spec]), git(['diff', ...DIFF_CONTENT, ...spec]), git(['ls-files', '--others', '--exclude-standard', '-z', ...spec])])
     const hash = createHash('sha256').update(listed).update('\0').update(diff)
@@ -2187,6 +2186,10 @@ export async function runVerifyCommand(command, { cwd, timeoutMs, env: extra = {
         finish(null, '\n[relay] no exit reported; counted as failed')
       }, timeoutMs + 10_000)
       backstop.unref?.()
+      // F32: listen for the caller's abort during the startup window too. The backstop can finish this run before
+      // shell.execute resolves; without the listener attached here the stop would be recorded as a plain failure.
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (signal?.aborted === true) onAbort()
       void (async () => {
         let execution
         try {

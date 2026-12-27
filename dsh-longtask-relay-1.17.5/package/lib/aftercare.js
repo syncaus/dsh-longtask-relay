@@ -92,6 +92,8 @@ export class AftercareTrigger {
     this.state = emptyState()
     this.unloaded = false
     this.pumping = false
+    this.abort = null
+    this.releaseAfterPump = false
     this.sawRunning = false
     this.timer = null
     this.load()
@@ -180,6 +182,11 @@ export class AftercareTrigger {
   /** F09: whether this relayd still holds the duty; losing it stops every timer and touches no shared state. */
   held() {
     if (this.unloaded || !this.onDuty) return false
+    return this.ownsDuty()
+  }
+
+  /** Whether the duty file still names this instance, even while unloading (used to settle an in-flight start under the claim). */
+  ownsDuty() {
     let held = false
     try { held = this.engine.claims.holds(this.duty) } catch { held = false }
     if (held) return true
@@ -187,6 +194,13 @@ export class AftercareTrigger {
     this.stopTimers()
     this.scheduleClaim()
     return false
+  }
+
+  releaseDutyNow() {
+    if (this.onDuty) {
+      try { this.engine.claims.release(this.duty) } catch { /* already gone or unreachable */ }
+      this.onDuty = false
+    }
   }
 
   /** Stop the retry, timeout and sweep timers (losing the duty or unloading). */
@@ -354,6 +368,8 @@ export class AftercareTrigger {
     if (first === undefined) return
     const chainId = first.chainId
     this.pumping = true
+    const abort = new AbortController()
+    this.abort = abort
     let next = false
     try {
       const controller = this.engine.ctx.get('sessionController')
@@ -375,8 +391,17 @@ export class AftercareTrigger {
         if (typeof sessionId !== 'string' || sessionId.length === 0) throw new Error('sessionController.create returned no sessionId')
         if (this.unloaded) {
           // F09: unloaded right after the create: record the session without prompting, so a later start asks that
-          // session to continue instead of opening another one. A disposed trigger has already handed the duty to
-          // the next relayd: it must not write its old snapshot over that holder's state; the new holder owns it.
+          // session to continue instead of opening another one. Disposal keeps the duty until this in-flight start
+          // settles; re-read the latest state under that claim and merge only the created session into it.
+          if (this.ownsDuty()) {
+            this.load()
+            const kept = this.cloneState()
+            const item = kept.pending.find(entry => entry.chainId === chainId)
+            if (item !== undefined && !(typeof item.sessionId === 'string' && item.sessionId.length > 0)) {
+              item.sessionId = sessionId
+              this.commit(kept)
+            }
+          }
           return
         }
         if (!this.held()) return
@@ -403,7 +428,7 @@ export class AftercareTrigger {
         sessionId,
         mode: 'queue',
         content: [{ type: 'text', text }],
-      }, AbortSignal.timeout(60_000))
+      }, AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)]))
       if (this.unloaded || !this.held()) return
       // The prompt went out: move the entry to triggered/active, adopted in memory only when the write succeeded.
       const done = this.cloneState()
@@ -428,7 +453,12 @@ export class AftercareTrigger {
       // stale snapshot when a create/prompt it started is aborted by the unload.
       if (!this.unloaded && this.held()) next = this.failTrigger(chainId, error)
     } finally {
+      if (this.abort === abort) this.abort = null
       this.pumping = false
+      if (this.releaseAfterPump) {
+        this.releaseAfterPump = false
+        this.releaseDutyNow()
+      }
     }
     if (next) void this.pump()
   }
@@ -691,15 +721,22 @@ export class AftercareTrigger {
     void this.pump()
   }
 
-  /** Stop timers with the plugin and give up the duty; the durable state stays for the next holder. */
+  /**
+   * Stop timers with the plugin. An idle trigger gives up the duty at once; one with an in-flight create/prompt keeps
+   * it until that work settles (aborting a prompt), so the created session is recorded under the claim before the next
+   * holder can take over. The durable state stays for the next holder.
+   */
   dispose() {
     this.unloaded = true
     this.stopTimers()
     if (this.claimTimer !== null) clearTimeout(this.claimTimer)
     this.claimTimer = null
-    if (this.onDuty) {
-      try { this.engine.claims.release(this.duty) } catch { /* already gone or unreachable */ }
-      this.onDuty = false
+    if (this.pumping) {
+      this.releaseAfterPump = true
+      try { this.abort?.abort() } catch { /* already settled */ }
+      return true
     }
+    this.releaseDutyNow()
+    return false
   }
 }

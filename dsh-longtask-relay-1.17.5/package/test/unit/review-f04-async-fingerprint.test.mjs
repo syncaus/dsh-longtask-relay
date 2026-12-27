@@ -41,6 +41,10 @@ test('F04: the async ignored fingerprint path uses fs/promises only and never ca
   put('.env', 'A=1\n')
   for (let d = 0; d < 6; d += 1) put(`generated/d${d}/f.js`, `${d}\n`)
   const syncPrint = completeContentFingerprint(cwd, truth)
+  // The sync reference values are taken before the spies: gitSync's security guard reads repository config with
+  // statSync too, so calling a sync reference after an async assertion would count the control's calls as async ones.
+  const syncCode = codeFingerprint(cwd, truth)
+  const syncScoped = scopedFingerprint(cwd, ['src'])
   // Spy on the synchronous fs functions verify.js imported (ESM named exports of a builtin reflect the CJS object after
   // syncBuiltinESMExports). The async fingerprint must not call any of them while it walks the ignored tree and stats it.
   const fs = (await import('node:fs')).default
@@ -53,9 +57,9 @@ test('F04: the async ignored fingerprint path uses fs/promises only and never ca
   try {
     assert.equal(await completeContentFingerprintAsync(cwd, truth), syncPrint)
     assert.deepEqual(counts, { readdirSync: 0, lstatSync: 0, statSync: 0 }, 'completeContentFingerprintAsync uses fs/promises for the ignored walk and stats')
-    assert.equal(await codeFingerprintAsync(cwd, truth), codeFingerprint(cwd, truth))
+    assert.equal(await codeFingerprintAsync(cwd, truth), syncCode)
     assert.deepEqual(counts, { readdirSync: 0, lstatSync: 0, statSync: 0 }, 'codeFingerprintAsync uses fs/promises')
-    assert.equal(await scopedFingerprintAsync(cwd, ['src']), scopedFingerprint(cwd, ['src']))
+    assert.equal(await scopedFingerprintAsync(cwd, ['src']), syncScoped)
     assert.deepEqual(counts, { readdirSync: 0, lstatSync: 0, statSync: 0 }, 'scopedFingerprintAsync uses fs/promises')
     // Control: the spies work and the sync versions do call the synchronous functions.
     assert.equal(completeContentFingerprint(cwd, truth), syncPrint)
@@ -205,7 +209,11 @@ test('F04: the engine work-content and review fingerprints use the async version
   const printAtStart = fingerprintOf(contentSync.map)
   assert.equal(await world.engine.workFingerprintAsync(chain, store), printAtStart, 'workFingerprintAsync equals the fingerprint of the work content (no rewrites recorded)')
   // The fullFailure quick-refusal check reads the async fingerprint: it stands while the code is the same, not once it changed.
-  world.engine.fullFailures.set(world.chainId, { command: 'node full.js', fingerprint: printAtStart, timeoutSeconds: world.engine.timeoutOf(chain), timedOut: true, at: Date.now() })
+  // F26: finishVerified stores the complete fingerprint and the execution environment digest.
+  const completePrint = fingerprintOf(await completeContentMapAsync(world.cwd, store.truthDir))
+  const wanted = world.engine.commandsOf(world.chainId, store.readFeatures(world.chainId), undefined).commands.filter(entry => entry.features.length > 0 || entry.full === true).map(entry => entry.command)
+  const environment = world.engine.verifyEnvironmentDigest(chain, wanted)
+  world.engine.fullFailures.set(world.chainId, { command: 'node full.js', fingerprint: completePrint, environment, timeoutSeconds: world.engine.timeoutOf(chain), timedOut: true, at: Date.now() })
   const chainNow = world.local.readChain(world.chainId)
   const before = gitCounts.sync
   assert.equal((await world.engine.fullFailureStandsAsync(chainNow, store))?.command, 'node full.js', 'the remembered failure stands on the same code')
@@ -347,8 +355,11 @@ test('F04 rework: nudgeFinish judges a remembered verifyFull failure on the asyn
   engine.fingerprints.set(chainId, [{ id: 'F1', title: 'a' }])
   local.patchFeatures(chainId, [{ id: 'F1', passes: true, evidence: 'ran', coverage: 'full' }])
   const chain = local.readChain(chainId)
-  const fingerprint = await engine.workFingerprintAsync(chain, local)
-  engine.fullFailures.set(chainId, { command: 'node full.mjs', fingerprint, timeoutSeconds: engine.timeoutOf(chain), timedOut: true, at: Date.now() })
+  // F26: finishVerified remembers the complete fingerprint and execution environment digest.
+  const fingerprint = fingerprintOf(await completeContentMapAsync(chain.cwd, local.truthDir))
+  const wanted = engine.commandsOf(chainId, local.readFeatures(chainId), undefined).commands.filter(entry => entry.features.length > 0 || entry.full === true).map(entry => entry.command)
+  const environment = engine.verifyEnvironmentDigest(chain, wanted)
+  engine.fullFailures.set(chainId, { command: 'node full.mjs', fingerprint, environment, timeoutSeconds: engine.timeoutOf(chain), timedOut: true, at: Date.now() })
   // Same code: the failure stands, the head is not told to finish, and the verdict is a Promise read without sync git.
   const before = gitCounts.sync
   const pending = engine.nudgeFinish(chainId, 'tested', 'the test')
@@ -459,7 +470,7 @@ test('F04 rework (P17): feature review and final review opening record what they
   let opened = null
   feature.engine.startReviewerSession = async ({ register }) => {
     const sessionId = 'fr-1'
-    register(sessionId)
+    await register(sessionId)
     opened = sessionId
     return { sessionId, native: false }
   }
@@ -488,7 +499,7 @@ test('F04 rework (P17): feature review and final review opening record what they
   let reviewer = null
   final.engine.startReviewerSession = async ({ register }) => {
     const sessionId = 'rev-final-1'
-    register(sessionId)
+    await register(sessionId)
     reviewer = sessionId
     return { sessionId, native: false }
   }

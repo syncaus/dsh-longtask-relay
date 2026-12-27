@@ -204,7 +204,7 @@ test('M12: a feature reviewer still opening is not let go as an orphan when the 
   store.update(chainId, (record) => { record.status = 'active' })
   let swept
   host.engine.startReviewerSession = async ({ register }) => {
-    register('fr2')
+    await register('fr2')
     // The head checkpoints while the reviewer opens: the sweep for orphaned feature reviews runs.
     host.engine.syncWorkerGoals(store.readChain(chainId), store)
     swept = entryOf(store, chainId, 'fr2')
@@ -212,7 +212,8 @@ test('M12: a feature reviewer still opening is not let go as an orphan when the 
     return { sessionId: 'fr2', native: false }
   }
   const running = host.engine.runFeatureReview(chainId, 'F001')
-  await new Promise(resolve => setTimeout(resolve, 50))
+  for (let at = Date.now(); swept === undefined && Date.now() - at < 5000;) await new Promise(resolve => setTimeout(resolve, 20))
+  assert.ok(swept, 'the reviewer registered before the sweep')
   assert.equal(swept?.retiredAt ?? null, null, 'the opening reviewer was let go as an orphan')
   assert.equal(kinds(host, chainId).includes('feature-review.orphaned'), false)
   host.engine.featureReviewWaits.get('fr2')?.()

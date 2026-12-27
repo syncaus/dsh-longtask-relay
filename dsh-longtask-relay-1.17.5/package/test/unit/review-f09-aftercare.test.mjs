@@ -355,7 +355,7 @@ test('F09: a failed save after the prompt keeps the delivering entry; the retry 
   }
 })
 
-test('F09: unloading right after controller.create writes nothing from the disposed engine; the reload owns the pending entry and opens a fresh session', async () => {
+test('F09: unloading right after controller.create keeps the duty until create settles, records the session under the claim, and the reload continues it', async () => {
   const { home, promptFile } = makeHome()
   const claimsDir = join(home, 'owners')
   const firstController = controllerStub()
@@ -368,22 +368,24 @@ test('F09: unloading right after controller.create writes nothing from the dispo
     }
     firstController.calls.creates.push({ request: {} })
     first.trigger.enqueue(chainRecord('chain-created', home), storeLike(home), 'EVIDENCE_CREATED')
-    await until(() => first.trigger.pumping === false, 'the old engine finished its create')
+    await until(() => readState(home).pending[0]?.sessionId === 'aftercare-created' && first.trigger.onDuty === false, 'the old engine recorded the created session under the claim and released the duty')
     const kept = readState(home)
     assert.equal(firstController.calls.prompts.length, 0, 'no prompt is sent after the unload')
-    assert.equal(kept.pending[0].sessionId ?? null, null, 'the disposed engine did not write a stale snapshot after releasing its duty')
+    assert.equal(kept.pending[0].sessionId, 'aftercare-created', 'the created session is persisted before the duty is released')
     assert.equal(kept.pending[0].requestId ?? null, null, 'no delivery was attempted yet')
     assert.equal(kept.pending[0].deliveringAt ?? null, null)
 
     const secondController = controllerStub()
     second = makeTrigger({ home, promptFile, controller: secondController, claimsDir })
     await second.trigger.resume()
-    await until(() => secondController.calls.prompts.length === 1, 'the new holder prompts its own fresh session')
-    assert.equal(secondController.calls.creates.length, 1, 'the new holder creates the session because no session was persisted')
+    await until(() => secondController.calls.prompts.length === 1, 'the reload prompts the existing session')
+    assert.equal(secondController.calls.creates.length, 0, 'no other session is created')
     const prompt = secondController.calls.prompts[0]
-    assert.notEqual(prompt.sessionId, 'aftercare-created', 'the new holder cannot know the old, unrecorded session')
-    assert.match(prompt.text, new RegExp(MARKER), 'a fresh session gets the full prompt')
-    await until(() => readState(home).triggered['chain-created']?.sessionId === prompt.sessionId, 'the follow-up is recorded as triggered')
+    assert.equal(prompt.sessionId, 'aftercare-created')
+    assert.match(prompt.text, /继续/)
+    assert.equal(prompt.text.includes(MARKER), false, 'the full prompt is not resent')
+    assert.equal(prompt.text.includes('EVIDENCE_CREATED'), false)
+    await until(() => readState(home).triggered['chain-created']?.sessionId === 'aftercare-created', 'the follow-up is recorded as triggered')
     assert.deepEqual(readState(home).pending, [])
   } finally {
     cleanup(first, second)
@@ -488,7 +490,7 @@ test('F09: startup and periodic sweeps queue done chains that never reached afte
   }
 })
 
-test('F09 rework: a create that resolves after dispose does not overwrite the new duty holder state', async () => {
+test('F09 rework: a create in flight at dispose keeps the next holder waiting; it settles under the claim and the next holder continues the same session', async () => {
   const { home, promptFile } = makeHome()
   const claimsDir = join(home, 'owners')
   const firstController = controllerStub()
@@ -503,31 +505,43 @@ test('F09 rework: a create that resolves after dispose does not overwrite the ne
     const chain = chainRecord('chain-a', home)
     assert.equal(first.trigger.enqueue(chain, storeLike(home), 'evidence'), true)
     await until(() => createStarted, 'old engine create in flight')
-    first.trigger.dispose() // unload: releases the duty while create is still pending
+    first.trigger.dispose() // unload with create in flight: the duty stays until it settles
+    assert.equal(first.trigger.onDuty, true, 'the in-flight create keeps the duty')
     second = makeTrigger({ home, promptFile, controller: secondController, claimsDir, retryMs: 60000, claimMs: 60000 })
     await second.trigger.resume()
-    await until(() => secondController.calls.prompts.length === 1 && readState(home).active !== null, 'new holder prompts a session')
-    const held = readState(home)
-    assert.notEqual(held.active.sessionId, 'old-engine-created')
-    assert.equal(held.pending.length, 0)
-    releaseCreate()
+    assert.equal(second.trigger.onDuty, false, 'the next holder cannot take the duty while the create is unsettled')
     await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(secondController.calls.creates.length, 0, 'the next holder creates nothing while waiting')
+    assert.equal(firstController.calls.prompts.length, 0, 'the unloading engine sends no prompt')
+    releaseCreate()
+    await until(() => readState(home).pending[0]?.sessionId === 'old-engine-created' && first.trigger.onDuty === false, 'the discharged engine merged the created session under the claim and released the duty')
+    assert.equal(firstController.calls.prompts.length, 0, 'the unloading engine still sends no prompt')
+    await second.trigger.resume()
+    await until(() => secondController.calls.prompts.length === 1 && readState(home).active !== null, 'the new holder continues the same session')
+    assert.equal(secondController.calls.creates.length, 0, 'the new holder creates no second session')
+    const prompt = secondController.calls.prompts[0]
+    assert.equal(prompt.sessionId, 'old-engine-created')
+    assert.match(prompt.text, /继续/)
+    assert.equal(prompt.text.includes(MARKER), false, 'the new holder asks the idempotent follow-up, not the full prompt again')
     const after = readState(home)
-    assert.deepEqual(after, held, 'the disposed old engine did not write its stale snapshot over the new holder state')
-    assert.equal(after.active.sessionId, held.active.sessionId)
-    assert.equal(after.pending.some(entry => entry.chainId === 'chain-a'), false, 'the trigger stays delivered, not back in pending with the old session')
+    assert.equal(after.active.sessionId, 'old-engine-created')
+    assert.equal(after.pending.some(entry => entry.chainId === 'chain-a'), false, 'the trigger is delivered, not left in pending')
+    assert.equal(after.triggered['chain-a'].sessionId, 'old-engine-created')
   } finally {
     releaseCreate()
     cleanup(first, second)
   }
 })
 
-test('F09 rework: a prompt rejected after dispose neither consumes an attempt nor writes the old state', async () => {
+test('F09 rework: dispose aborts an in-flight prompt, keeps the delivering entry and releases the duty; the next holder asks the same session again', async () => {
   const { home, promptFile } = makeHome()
   const claimsDir = join(home, 'owners')
   const firstController = controllerStub()
   let rejectPrompt
-  firstController.promptImpl = () => new Promise((_resolve, reject) => { rejectPrompt = reject })
+  firstController.promptImpl = (_request, signal) => new Promise((_resolve, reject) => {
+    rejectPrompt = reject
+    signal?.addEventListener('abort', () => reject(new Error('prompt aborted by unload')), { once: true })
+  })
   const first = makeTrigger({ home, promptFile, controller: firstController, claimsDir, retryMs: 60000, claimMs: 60000 })
   const secondController = controllerStub()
   let second = null
@@ -535,17 +549,25 @@ test('F09 rework: a prompt rejected after dispose neither consumes an attempt no
     assert.equal(first.trigger.enqueue(chainRecord('chain-a', home), storeLike(home), 'evidence'), true)
     await until(() => firstController.calls.prompts.length === 1 && typeof rejectPrompt === 'function', 'old engine prompt in flight')
     first.trigger.dispose()
+    await until(() => first.trigger.pumping === false && first.trigger.onDuty === false, 'the aborted prompt settled and released the duty')
+    const kept = readState(home)
+    assert.equal(kept.pending.length, 1, 'the entry stays pending as delivering')
+    assert.equal(kept.pending[0].sessionId, firstController.calls.prompts[0].sessionId)
+    assert.equal(kept.pending[0].requestId, firstController.calls.prompts[0].requestId)
+    assert.equal(kept.pending[0].attempts ?? 0, 0, 'the unload aborted prompt consumed no attempt')
     second = makeTrigger({ home, promptFile, controller: secondController, claimsDir, retryMs: 60000, claimMs: 60000 })
     await second.trigger.resume()
     await until(() => secondController.calls.prompts.length === 1 && readState(home).active !== null, 'new holder continues the delivering entry')
-    const settled = readState(home)
-    assert.equal(settled.active.sessionId, secondController.calls.prompts[0].sessionId)
-    rejectPrompt(new Error('prompt aborted by unload'))
-    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(secondController.calls.creates.length, 0, 'the new holder creates no second session')
+    const prompt = secondController.calls.prompts[0]
+    assert.equal(prompt.sessionId, kept.pending[0].sessionId)
+    assert.equal(prompt.requestId, kept.pending[0].requestId, 'the idempotent follow-up keeps the requestId recorded before the prompt')
+    assert.match(prompt.text, /继续/)
+    assert.equal(prompt.text.includes(MARKER), false)
     const after = readState(home)
-    assert.deepEqual(after, settled, 'the disposed engine did not record the abort as a failed attempt')
-    assert.equal(after.pending.length, 0, 'the entry stayed triggered/active, not moved back to pending')
-    assert.equal(after.active.sessionId, settled.active.sessionId)
+    assert.equal(after.pending.length, 0)
+    assert.equal(after.active.sessionId, kept.pending[0].sessionId)
+    assert.equal(after.triggered['chain-a'].sessionId, kept.pending[0].sessionId)
   } finally {
     try { rejectPrompt?.(new Error('cleanup')) } catch { /* already settled */ }
     cleanup(first, second)
