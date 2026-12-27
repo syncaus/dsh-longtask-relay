@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.5'
+const PLUGIN_VERSION = '1.17.7'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -1781,6 +1781,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpMoreOptions": "更多选项",
           "rpHideOptions": "收起",
           "rpSecretSet": "已设置",
+          "rpSecretSetAction": "设置",
           "rpSecretNotSet": "未设置",
           "rpSecretChange": "更换",
           "rpSecretClear": "清除",
@@ -2532,6 +2533,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpMoreOptions": "More options",
           "rpHideOptions": "Collapse",
           "rpSecretSet": "Set",
+          "rpSecretSetAction": "Set",
           "rpSecretNotSet": "Not set",
           "rpSecretChange": "Change",
           "rpSecretClear": "Clear",
@@ -6895,7 +6897,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               if (!active) {
                 return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
                   h('span', { style: { fontSize: '12px', color: isSet ? 'var(--dsw-alias-state-success-primary, #22c55e)' : 'var(--dsw-alias-label-tertiary, #8a8f98)' } }, isSet ? t('rpSecretSet') : t('rpSecretNotSet')),
-                  h('button', { type: 'button', className: 'relay-btn', disabled: locked, onClick: () => setEditingSecret(field.key) }, isSet ? t('rpSecretChange') : t('rpSecretSet')),
+                  h('button', { type: 'button', className: 'relay-btn', disabled: locked, onClick: () => setEditingSecret(field.key) }, isSet ? t('rpSecretChange') : t('rpSecretSetAction')),
                   isSet ? h('button', { type: 'button', className: 'relay-btn is-danger', disabled: locked, onClick: () => { editor.setField(field.key, ''); setEditingSecret(null) } }, t('rpSecretClear')) : null)
               }
               return h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' } },
@@ -10920,7 +10922,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               if (!active) {
                 control = h('div', { className: 'rp-secret-ctl' },
                   h('span', { className: `rp-secret-value${isSet ? ' rp-set' : ''}` }, isSet ? t('rpSecretSet') : t('rpSecretNotSet')),
-                  h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: locked, onClick: () => setEditingSecret(field.key) }, isSet ? t('rpSecretChange') : t('rpSecretSet')),
+                  h('button', { type: 'button', className: 'rp-btn rp-btn-secondary rp-btn-sm', disabled: locked, onClick: () => setEditingSecret(field.key) }, isSet ? t('rpSecretChange') : t('rpSecretSetAction')),
                   isSet ? h('button', { type: 'button', className: 'rp-btn rp-btn-ghost rp-btn-sm rp-secret-clear', disabled: locked, onClick: () => { setEditingSecret(null); editor.setField(field.key, '') } }, t('rpSecretClear')) : null)
               } else {
                 control = h('div', { className: 'rp-secret-ctl' },

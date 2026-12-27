@@ -11,7 +11,9 @@ export const sources = ['H06', 'M20']
 // relay_start prompt (about 27k tokens right after the start): under a 50k window that alone passed the wrap-up line before
 // the refusal below was in place. At 80k the estimate stays under the line (40k) and the 44k answers pass it, under the
 // handoff line (56k).
-export const config = { requireCommandApproval: false, featureReview: false, compactTokenLimit: 80000, wrapupTimeoutMinutes: 1 }
+// The evaluation comes once per cooldown (5 s) and the goal's rounds run on meanwhile: on a fast machine the default 16
+// were used up first, the chain went to a new session and the old one never got its wrap-up (#3).
+export const config = { requireCommandApproval: false, featureReview: false, compactTokenLimit: 80000, wrapupTimeoutMinutes: 1, goalRoundsPerHandoff: 200 }
 export const timeout = 150
 
 export const phases = [async (kit) => {
