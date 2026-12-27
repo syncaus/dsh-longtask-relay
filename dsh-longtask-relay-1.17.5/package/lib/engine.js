@@ -5754,7 +5754,8 @@ export class RelayEngine {
         record.pausedBy = null
         record.lastError = null
         record.review = limitReached
-          ? { ...previous, limitReached: true }
+          // The last review round failed on an older delivery: the finish a human is asked to accept carries its own evidence.
+          ? { ...previous, limitReached: true, evidence }
           : { round: previous?.round ?? 0, failedRounds, skipped: 'disabled', outcome: null, evidence }
       })
       this.pauseHeadGoalForBlock(chain, store, 'acceptance')

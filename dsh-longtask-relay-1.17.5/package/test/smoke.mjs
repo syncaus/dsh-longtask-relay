@@ -7063,6 +7063,28 @@ await checkAsync('after the review budget is spent the chain goes to a human ins
   assert.equal(world.calls.filter(call => call.kind === 'create').length, creates, 'no further review session')
 })
 
+await checkAsync('after the review budget is spent, the accepted delivery carries the evidence of the latest finish, not the round that failed', async () => {
+  const world = gateWorld({ maxReviewRounds: 1 })
+  await passAll(world)
+  await world.tool('relay_finish').execute({ evidence: 'first delivery evidence' }, world.head)
+  await world.tool('relay_review').execute({
+    verdicts: [{ id: 'F001', verdict: 'match', evidence: 'src/feature.js:1' }, { id: 'F002', verdict: 'missing', findings: 'no code for it' }],
+    summary: 'one missing', requirementsCheck: 'SPEC.md requirements checked one by one: each maps to a feature and its file',
+  }, { agent: world.lastNamed() })
+  const pass = await world.tool('relay_checkpoint').execute({ features: [{ id: 'F002', passes: true }] }, world.head)
+  assert.equal(pass.ok, true)
+  const result = await world.tool('relay_finish').execute({ evidence: 'fixed after the last review' }, world.head)
+  assert.equal(result.status, 'awaiting_acceptance')
+  assert.equal(world.local.readChain(world.chain.chainId).review.evidence, 'fixed after the last review', 'the acceptance page names the finish it accepts')
+  world.remote.acceptChain(world.chain.chainId)
+  assert.equal(world.status(), 'done')
+  const finished = world.local.readAudit(world.chain.chainId, 80).find(record => record.kind === 'chain.finished')
+  assert.equal(finished.detail.evidence, 'fixed after the last review', 'chain.finished records the final finish evidence')
+  const completed = world.local.readProgress(world.chain.chainId).split('\n').filter(line => line.includes('completed:'))
+  assert.equal(completed.length, 1)
+  assert.match(completed[0], /completed: fixed after the last review/)
+})
+
 await checkAsync('without a way to open sessions the review is skipped visibly and a human still decides', async () => {
   const world = gateWorld()
   await passAll(world)
