@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { RELAY_CODES, RelayError } from './chain-store.js'
-import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, contentMapAsync, fingerprintOf, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprint, trackedUnder, uncommittedFiles, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
+import { preconditionFailed, preconditionReasons, changedFiles, changedFilesAsync, completeContentFingerprintAsync, defaultPwsh, scrubbedVerifyEnv, contentMapAsync, fingerprintOf, droppedChecks, extendsCommand, gateSegments, importedFiles, lineBreakOf, executedPaths, outputNames, readOnlyCommand, resolveVerify, ROOT_SLOTS, scopedFingerprint, trackedUnder, uncommittedFiles, uncoveredFiles, underPrefixes, verifyHints, scriptsDigest, verifyScripts, STOPPED_TEXT } from './verify.js'
 import { renderHeldPassNotice, renderUpkeepNotice, rulingLines, renderGreenBeforeWorkNotice, renderTrialTimedOutNotice, upkeepExit } from './prompts.js'
 
 /** #121 M1: how long the trial run of a verify command before the work may take: it only tells whether the command passes already. */
@@ -1383,17 +1383,56 @@ export const verifyMethods = {
   },
 
   /**
-   * Cache key binding one verify command's result to the exact content fingerprint it ran on (scoped to its features
-   * when they name their files, else the whole worktree). Truth files are not part of it: progress notes and approvals
-   * do not invalidate the result, while the code, test, shared or ignored file content it depends on does.
+   * F01: a digest of everything about a verify run's environment that its result depends on besides the content:
+   * verifySandbox, the shell each command resolves to (and the PowerShell it starts, or the host shell of a sandboxed
+   * run), the values of the verifyPassEnv names the host actually holds, the environment commands start from, and
+   * RELAY_BASE. Only the digest is kept on a chain record, never the values.
+   * @param {object} chain - chain record.
+   * @param {string[]} [commands] - the commands of the run.
+   * @returns {string} sha256 hex.
+   */
+  verifyEnvironmentDigest(chain, commands = []) {
+    const program = this.ctx.get('shell')?.program
+    const hostExecutable = typeof program?.executable === 'string' ? program.executable : null
+    const sandbox = this.config.verifySandbox === true
+    const pwsh = !sandbox && process.platform === 'win32'
+      ? (program?.dialect === 'pwsh' && hostExecutable !== null ? hostExecutable : defaultPwsh())
+      : null
+    const passed = (this.config.verifyPassEnv ?? [])
+      .filter(name => typeof process.env[name] === 'string')
+      .map(name => [name, process.env[name]])
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    const shells = [...new Set(commands)].sort().map(command => [command, typeof chain?.chainId === 'string' ? this.verifyShellOf(chain, command) : 'sh'])
+    const material = {
+      platform: process.platform,
+      sandbox,
+      shell: {
+        hostDialect: sandbox ? program?.dialect ?? null : null,
+        hostExecutable: sandbox ? hostExecutable : null,
+        pwsh,
+        shells,
+      },
+      passed,
+      env: Object.entries(scrubbedVerifyEnv()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      verifyEnv: verifyEnv(chain ?? {}),
+    }
+    return createHash('sha256').update(JSON.stringify(material)).digest('hex')
+  },
+
+  /**
+   * Cache key binding one verify command's result to the exact complete content fingerprint it ran on (F01: tracked,
+   * untracked and ignored files, run outputs and the truth directory left out) and its execution environment. Truth
+   * files are not part of it: progress notes and approvals do not invalidate the result, while the code, test, shared
+   * or ignored file content it depends on does.
    * @param {string} cwd - working directory the command runs in.
    * @param {string} command - command line.
-   * @param {string} fingerprint - contentFingerprint of the worktree.
+   * @param {string} fingerprint - completeContentFingerprintAsync of the worktree.
+   * @param {object} chain - chain record.
    * @returns {string} cache key.
    */
   verifyCacheKey(cwd, command, fingerprint, chain, store) {
     const dir = resolve(cwd)
-    return `${process.platform === 'win32' ? dir.toLowerCase() : dir}\u0000${command}\u0000${fingerprint}\u0000${JSON.stringify(verifyEnv(chain ?? {}))}`
+    return `${process.platform === 'win32' ? dir.toLowerCase() : dir}\u0000${command}\u0000${fingerprint}\u0000${this.verifyEnvironmentDigest(chain ?? {}, [command])}`
   },
 
   /**

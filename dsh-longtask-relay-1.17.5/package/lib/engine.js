@@ -19,7 +19,7 @@ import { SealStore, TruthGuard, canonicalJson } from './seals.js'
 import { RelayLocks } from './locks.js'
 import { noSpace } from './cluster-storage.js'
 import { AloneCommands, MachineGate, runOnMachine, sessionLimit } from './machine.js'
-import { contentMark, touchesPrefixes, uncommittedFiles, uncommittedFilesAsync, fragileHints, scriptsDigest, notApproved, preconditionFailed, preconditionReasons, ciGaps, contentMap, contentMapAsync, filesChangedSince, filesChangedSinceAsync, fingerprintOf, gitHead, projectOf, gitHeadAsync, isDeliveredCode, isDeliveredDocument, isDocument, isRunOutput, mapChanges, workspacePaths, undoRewrites, contentFingerprint, lineBreakOf, resolveVerify, ROOT_COMMANDS, ROOT_SLOTS, runVerifyCommand, SLOT_OF, stopVerifyRuns, textOnlyVerify, verifyScripts, defaultPwsh } from './verify.js'
+import { contentMark, touchesPrefixes, uncommittedFiles, uncommittedFilesAsync, fragileHints, scriptsDigest, notApproved, preconditionFailed, preconditionReasons, ciGaps, completeContentMapAsync, contentMap, contentMapAsync, filesChangedSince, filesChangedSinceAsync, fingerprintOf, ignoredFingerprintOf, gitHead, projectOf, gitHeadAsync, isDeliveredCode, isDeliveredDocument, isDocument, isRunOutput, mapChanges, workspacePaths, undoRewrites, contentFingerprint, lineBreakOf, resolveVerify, ROOT_COMMANDS, ROOT_SLOTS, runVerifyCommand, SLOT_OF, stopVerifyRuns, textOnlyVerify, verifyScripts, defaultPwsh } from './verify.js'
 // codex-relay: worktree groups (spec §7.4); upstream never implemented them.
 import { cleanupGroupWorktree, commitPaths, removeFolder, worktreeIsDirty } from './worktree.js'
 import {
@@ -4940,7 +4940,7 @@ export class RelayEngine {
     if (held !== undefined) return held
     const kept = store.readChain(chainId)?.finalPasses
     if (kept == null || typeof kept.fingerprint !== 'string') return undefined
-    return { fingerprint: kept.fingerprint, runs: new Map(Object.entries(kept.runs ?? {})), parts: Array.isArray(kept.parts) ? kept.parts : [], clean: kept.clean === true, rewrote: kept.rewrote != null && typeof kept.rewrote === 'object' ? kept.rewrote : {} }
+    return { fingerprint: kept.fingerprint, runs: new Map(Object.entries(kept.runs ?? {})), parts: Array.isArray(kept.parts) ? kept.parts : [], clean: kept.clean === true, rewrote: kept.rewrote != null && typeof kept.rewrote === 'object' ? kept.rewrote : {}, ...(typeof kept.ignoredPrint === 'string' ? { ignoredPrint: kept.ignoredPrint } : {}), ...(typeof kept.environment === 'string' ? { environment: kept.environment } : {}) }
   }
 
   /** Keep (or, with null, forget) a chain's final passes, in memory and on its record (run records cut short). */
@@ -4954,6 +4954,9 @@ export class RelayEngine {
       runs: Object.fromEntries([...value.runs].map(([command, run]) => [command, { command, exitCode: run.exitCode, signal: run.signal ?? null, timedOut: run.timedOut === true, durationMs: run.durationMs, at: run.at, head: run.head ?? null, ...(typeof run.scripts === 'string' ? { scripts: run.scripts } : {}), outputTail: String(run.outputTail ?? '').slice(-500) }])),
       parts: value.parts ?? [],
       ...(value.clean === true ? { clean: true } : {}),
+      // F01: the ignored inputs and the execution environment the passes belong to (the reuse key with the fingerprint).
+      ...(typeof value.ignoredPrint === 'string' ? { ignoredPrint: value.ignoredPrint } : {}),
+      ...(typeof value.environment === 'string' ? { environment: value.environment } : {}),
       // #120 3.2: the run outputs the final runs rewrote, path → [before, after].
       ...(value.rewrote != null && Object.keys(value.rewrote).length > 0 ? { rewrote: value.rewrote } : {}),
     }
@@ -5006,11 +5009,15 @@ export class RelayEngine {
    * @param {string[]} wanted - the commands of this final run.
    * @returns {Map<string, object>} the passes carried over, each with `reusedFrom` (the commit it passed on).
    */
-  carriedPasses({ chain, store, document }, earlier, wanted, ignored = new Set()) {
+  carriedPasses({ chain, store, document }, earlier, wanted, ignored = new Set(), current = {}) {
     const carried = new Map()
     const full = String(document.verifyFull ?? '').trim()
     // Review of #112: passes run on uncommitted changes since undone would be judged against the wrong code.
     if (earlier == null || earlier.clean !== true || full.length === 0) return carried
+    // F01: a changed execution environment or a changed ignored input is not carried over: an earlier pass belongs to
+    // the environment and the ignored files it ran on (filesChangedSince below sees tracked and untracked files only).
+    if (current.environment !== undefined && earlier.environment !== current.environment) return carried
+    if (current.ignoredPrint !== undefined && earlier.ignoredPrint !== current.ignoredPrint) return carried
     const features = document.features ?? []
     // Review of 1.15.0 (P8, H03): only while nothing in the workspace changed since the commit they passed on, run outputs
     // a final run rewrote aside. 1.15.0 judged by the features' `files`: a change F2 made in its own files, which F1's
@@ -5963,17 +5970,24 @@ export class RelayEngine {
         // #120 3.2: run outputs earlier final runs rewrote (screenshots, reports) count as they were before.
         // Review of 1.15.0 (H16): the git of a final run's start and end runs without holding the host.
         const content = this.workContent(gate.chain, gate.store, await contentMapAsync(gate.chain.cwd, gate.store.truthDir))
-        const fingerprint = fingerprintOf(content?.map ?? null)
+        // F01: final passes, copies and the verify result cache share one complete content fingerprint: tracked and
+        // untracked files, and ignored files by their metadata, run outputs and the truth directory left out.
+        const complete = await completeContentMapAsync(gate.chain.cwd, gate.store.truthDir)
+        const fingerprint = fingerprintOf(complete)
+        const ignoredPrint = ignoredFingerprintOf(complete)
+        const environment = this.verifyEnvironmentDigest(gate.chain, wanted)
+        // What a copy's tracked and untracked files are checked against (the run outputs an earlier run rewrote undone).
+        const baseFingerprint = fingerprintOf(content?.map ?? null)
         const outputsKept = new Set(workspacePaths(gate.chain.cwd, Object.entries(content?.rewrote ?? {}).filter(([path, pair]) => pair.includes(content.raw.get(path) ?? null)).map(([path]) => path)))
         // Review of #112: whether these passes run on committed code alone (carriedPasses reuses only those).
         const clean = (await filesChangedSinceAsync(gate.chain.cwd, await gitHeadAsync(gate.chain.cwd), gate.store.truthDir))?.filter(file => !outputsKept.has(file)).length === 0
         const earlier = this.finalPassesOf(gate.chain.chainId, gate.store)
-        const same = fingerprint !== null && earlier?.fingerprint === fingerprint
+        const same = fingerprint !== null && earlier?.fingerprint === fingerprint && earlier?.environment === environment
         // GitHub #112: across rounds too, for a command whose features' files did not change (carriedPasses).
         // GitHub #124 3.4: passes on uncommitted work, committed as it was since: they count for that commit from now on. Kept
         // under the one the work began from, they were carried to the code without it once the work was undone.
         const headNow = same && clean && earlier.clean !== true ? await gitHeadAsync(gate.chain.cwd) : null
-        const carried = !same ? this.carriedPasses(gate, earlier, wanted, outputsKept)
+        const carried = !same ? this.carriedPasses(gate, earlier, wanted, outputsKept, { environment, ignoredPrint })
           : headNow === null ? earlier.runs : new Map([...earlier.runs].map(([command, run]) => [command, { ...run, head: headNow }]))
         // Review of 1.15.0 (H03): an earlier pass is not kept for a command the workspace does not decide (remoteGate, a noCode
         // feature's probe of production), nor for one whose scripts changed since (one in .relay/, approved again).
@@ -5997,10 +6011,17 @@ export class RelayEngine {
         const settledPrint = async () => {
           const now = await contentMapAsync(gate.chain.cwd, gate.store.truthDir)
           if (now === null || content === null) return null
+          const completeNow = await completeContentMapAsync(gate.chain.cwd, gate.store.truthDir)
+          if (completeNow === null) return null
+          const print = fingerprintOf(completeNow)
+          // F01: an ignored input that changed (or any tracked/untracked change) moves the complete fingerprint.
+          if (print !== fingerprint) return print
+          // #120 3.2: run outputs only, which the complete fingerprint leaves out: the code is as it was, and what a
+          // command rewrote is kept with the passes.
           const changes = mapChanges(content.map, now)
-          if (changes.length === 0) return fingerprint
-          if (changes.length > REWROTE_MAX || !changes.every(isRunOutput)) return fingerprintOf(now)
-          for (const path of changes) rewrote[path] = [content.map.get(path) ?? null, now.get(path) ?? null]
+          if (changes.length > 0 && changes.length <= REWROTE_MAX && changes.every(isRunOutput)) {
+            for (const path of changes) rewrote[path] = [content.map.get(path) ?? null, now.get(path) ?? null]
+          }
           return fingerprint
         }
         // GitHub #124 3.5: relayd is stopping, and stopped the commands with it: what they answered is no verdict on the code.
@@ -6014,7 +6035,7 @@ export class RelayEngine {
             noteOutcome(command, run)
             if (run.exitCode !== 0 || run.timedOut === true || fingerprint === null || reuse.at !== fingerprint) return
             passed.set(command, run)
-            this.keepFinalPasses(gate.chain.chainId, gate.store, { fingerprint, runs: passed, parts: [...reuse.passed], clean, rewrote })
+            this.keepFinalPasses(gate.chain.chainId, gate.store, { fingerprint, ignoredPrint, environment, runs: passed, parts: [...reuse.passed], clean, rewrote })
           },
         }
         const flaky = []
@@ -6060,7 +6081,7 @@ export class RelayEngine {
         const isFull = command => full.length > 0 && command === full
         const runBatch = async (commands) => {
           if (commands.length === 0) return
-          const ran = await this.runSerialized(gate.chain.chainId, () => this.runFinalCommands(gate, commands, { progress, reuse, fingerprint, clean }))
+          const ran = await this.runSerialized(gate.chain.chainId, () => this.runFinalCommands(gate, commands, { progress, reuse, fingerprint, baseFingerprint, clean }))
           await settleFailures(ran)
           for (const [command, run] of ran) fresh.set(command, run)
         }
@@ -6108,7 +6129,7 @@ export class RelayEngine {
         // Kept only when the code did not move while the commands waited and ran: a pass then belongs to no one state.
         // #120 3.2: run outputs rewritten meanwhile do not count; any other file that changed voids them all.
         if (fingerprint === null || (await settledPrint()) !== fingerprint) this.keepFinalPasses(gate.chain.chainId, gate.store, null)
-        else this.keepFinalPasses(gate.chain.chainId, gate.store, { fingerprint, runs: new Map([...runs].filter(([, run]) => run.exitCode === 0 && run.timedOut !== true).map(([command, run]) => [command, fresh.get(command) ?? kept.get(command)])), parts: [...reuse.passed], clean, rewrote })
+        else this.keepFinalPasses(gate.chain.chainId, gate.store, { fingerprint, ignoredPrint, environment, runs: new Map([...runs].filter(([, run]) => run.exitCode === 0 && run.timedOut !== true).map(([command, run]) => [command, fresh.get(command) ?? kept.get(command)])), parts: [...reuse.passed], clean, rewrote })
         // A verifyFull the round stopped before, or did not run (#120 3.3), is no verdict on it.
         const fullRun = full.length > 0 ? runs.get(full) ?? null : null
         const after = content === null ? null : await contentMapAsync(gate.chain.cwd, gate.store.truthDir)

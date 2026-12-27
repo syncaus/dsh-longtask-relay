@@ -1298,7 +1298,8 @@ export function fingerprintOf(map) {
   return hash.digest('hex')
 }
 
-const RUN_OUTPUT_EXT = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg|mp4|webm|mov|avi|mkv|pdf)$/i
+// F01: a log file a verify command writes is a run output too: its changing ignored metadata must not void passes.
+const RUN_OUTPUT_EXT = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg|mp4|webm|mov|avi|mkv|pdf|log)$/i
 const RUN_OUTPUT_DIRS = new Set(['screens', 'screenshots', '__screenshots__', 'snapshots', '__snapshots__', 'report', 'reports', 'test-results', 'playwright-report', 'coverage'])
 // Review of #120: folders of those names hold code too (src/screens/Home.tsx, pages/report/index.vue). A source file is
 // never a run output, nor is anything but a picture, a video or a PDF under a source folder, unless the folder's name can
@@ -1523,8 +1524,30 @@ function ignoredFingerprintFiles(top, excluded, listed) {
  * verify run held the host. A write moves both times; the change time moves too when a program sets the modification
  * time back.
  */
-function ignoredEntry(name, info) {
-  return `${name}\0${info.size}\0${info.mtimeNs}\0${info.ctimeNs}\0`
+const IGNORED_MARK = 'ignored:'
+
+function ignoredMark(info) {
+  return `${IGNORED_MARK}${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+}
+
+/**
+ * F01: whether a value of a complete content map is an ignored file's mark instead of a git blob id.
+ * @param {string} value - a value of completeContentMap / completeContentMapAsync.
+ * @returns {boolean} whether it is.
+ */
+export function isIgnoredMark(value) {
+  return typeof value === 'string' && value.startsWith(IGNORED_MARK)
+}
+
+/**
+ * F01: the fingerprint of only the ignored files of a complete content map, so a final run can tell whether an
+ * ignored input changed since its passes (contentFingerprint sees tracked and untracked files only).
+ * @param {Map<string, string>|null} map - completeContentMap / completeContentMapAsync.
+ * @returns {string|null} the fingerprint, or null for none.
+ */
+export function ignoredFingerprintOf(map) {
+  if (map == null) return null
+  return fingerprintOf(new Map([...map].filter(([, value]) => isIgnoredMark(value))))
 }
 
 /** @private The part of a complete fingerprint outside the content map: the truth directory as placeOf's `below` names it. */
@@ -1533,46 +1556,73 @@ function excludedBelow(below, exclude) {
   return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null
 }
 
-export function completeContentFingerprint(cwd, exclude) {
-  const base = contentFingerprint(cwd, exclude)
+/**
+ * F01: the complete content of a workspace as one map: every tracked and untracked file (contentMap), and every
+ * ignored file by its metadata mark (path, size, modification and change time), the truth directory and run outputs
+ * (screenshots, reports, coverage, ...) left out. Final passes, copies and the verify result cache all fingerprint
+ * this one map, so they agree on what the code is.
+ * @param {string} cwd - workspace.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {Map<string, string>|null} path → blob id or ignored mark, or null when it cannot be computed.
+ */
+export function completeContentMap(cwd, exclude) {
+  const base = contentMap(cwd, exclude)
   if (base === null) return null
   try {
     const { top, below } = placeOf(cwd)
     const ignored = ignoredFingerprintFiles(top, excludedBelow(below, exclude), gitSync(IGNORED_LISTING, { cwd: top, ...IGNORED_OPTIONS }))
     if (ignored === null) return null
-    const hash = createHash('sha256').update(base)
+    const map = new Map()
+    for (const [name, id] of base) if (!isRunOutput(name)) map.set(name, id)
     for (const name of ignored) {
-      try { hash.update(ignoredEntry(name, statSync(join(top, name), { bigint: true }))) } catch { return null }
+      if (isRunOutput(name)) continue
+      try { map.set(name, ignoredMark(statSync(join(top, name), { bigint: true }))) } catch { return null }
     }
-    return hash.digest('hex')
+    return map
   } catch {
     return null
   }
 }
 
 /**
- * Review of 1.15.0 (H16): completeContentFingerprint without holding the event loop (git through gitAsync, the files
- * through fs/promises); the same value.
+ * F01: completeContentMap without holding the event loop (git through gitAsync, the files through fs/promises); the
+ * same map as completeContentMap.
  * @param {string} cwd - working directory.
  * @param {string} [exclude] - the truth directory to leave out.
- * @returns {Promise<string|null>} fingerprint, or null when it cannot be computed.
+ * @returns {Promise<Map<string, string>|null>} path → blob id or ignored mark, or null when it cannot be computed.
  */
-export async function completeContentFingerprintAsync(cwd, exclude) {
-  const base = fingerprintOf(await contentMapAsync(cwd, exclude))
+export async function completeContentMapAsync(cwd, exclude) {
+  const base = await contentMapAsync(cwd, exclude)
   if (base === null) return null
   try {
     const { top, below } = await placeOfAsync(cwd)
     const listed = (await gitAsync(IGNORED_LISTING, { cwd: top, encoding: 'buffer', ...IGNORED_OPTIONS })).stdout
     const ignored = ignoredFingerprintFiles(top, excludedBelow(below, exclude), listed)
     if (ignored === null) return null
-    const hash = createHash('sha256').update(base)
+    const map = new Map()
+    for (const [name, id] of base) if (!isRunOutput(name)) map.set(name, id)
     for (const name of ignored) {
-      try { hash.update(ignoredEntry(name, await stat(join(top, name), { bigint: true }))) } catch { return null }
+      if (isRunOutput(name)) continue
+      try { map.set(name, ignoredMark(await stat(join(top, name), { bigint: true }))) } catch { return null }
     }
-    return hash.digest('hex')
+    return map
   } catch {
     return null
   }
+}
+
+export function completeContentFingerprint(cwd, exclude) {
+  return fingerprintOf(completeContentMap(cwd, exclude))
+}
+
+/**
+ * Review of 1.15.0 (H16): completeContentFingerprint without holding the event loop; the same value as the sync one.
+ * @param {string} cwd - working directory.
+ * @param {string} [exclude] - the truth directory to leave out.
+ * @returns {Promise<string|null>} fingerprint, or null when it cannot be computed.
+ */
+export async function completeContentFingerprintAsync(cwd, exclude) {
+  return fingerprintOf(await completeContentMapAsync(cwd, exclude))
 }
 
 /**
