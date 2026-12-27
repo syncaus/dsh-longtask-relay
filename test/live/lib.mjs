@@ -23,10 +23,11 @@ export async function startChain(kit, features, { objective = 'demo objective', 
   const chain = await waitFor(() => engine.locate(agent.session)?.chain, 'the chain', 30000)
   if (chain === undefined) throw new Error('the chain did not start')
   const dir = join(cwd, '.relay', chain.chainId)
-  // By its events: the plugin's goal starts the next round at once, and polling for an idle head can miss every gap between
-  // rounds until the goal has used them all up (#3). With no next round, the head has to be idle.
-  const turns = type => kit.events.filter(event => event.session === agent.id && event.type === type).length
-  await waitFor(() => turns('turn/end') > 0 && (agent.status === 'idle' || turns('turn/start') > 1), 'the first turn', 20000)
+  // The plugin's goal starts the next round at once: between two rounds the head is idle for a moment only, and waitFor's
+  // 50 ms steps can miss every one until the goal has used its rounds up (#3). So look on every turn of the event loop.
+  const until = Date.now() + 20000
+  while (agent.status !== 'idle' && Date.now() < until) await new Promise(done => setImmediate(done))
+  if (agent.status !== 'idle') kit.log('TIMEOUT waiting for the first turn')
   const doc = JSON.parse(readFileSync(join(dir, 'features.json'), 'utf8'))
   writeFileSync(join(dir, 'features.json'), JSON.stringify({ ...doc, verifyFull: 'node check.js', ...root, features }, null, 2))
   writeFileSync(join(dir, 'PLAN.md'), '# Plan\n\nDo the demo features one by one.\n')
