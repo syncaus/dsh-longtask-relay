@@ -84,6 +84,58 @@ test('H05: after a restart a worker not retired is loaded and its goal goes on; 
   assert.equal(world.host.drive('old-worker'), undefined, 'a retired worker stays unloaded')
 })
 
+const words = (id, text) => ({ id, role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } })
+
+test('#5: what a person said while a turn ran is taken up after a restart, once and in order, and the goal goes on', async (t) => {
+  const before = await chainWorld()
+  t.after(() => before.host.dispose())
+  await ready(before)
+  const worker = await withWorker(before)
+  const running = (drive) => { if (!drive.turnActive) drive.step(); assert.equal(drive.agent.status, 'running') }
+  before.host.say('s1', 'go')
+  running(before.host.drive('s1'))
+  before.host.drive('s1').agent.followup(words('w1', 'first the README'))
+  before.host.drive('s1').agent.followup(words('w2', 'then the tests'))
+  if (before.host.drive(worker).agent.status === 'idle') before.host.say(worker, 'go')
+  running(before.host.drive(worker))
+  // A word meant for the turn under way, which never came to its next step.
+  before.host.drive(worker).agent.steer(words('w3', 'use tabs'))
+  const world = restart(before)
+  t.after(() => world.host.dispose())
+  for (const [id, ids] of [['s1', ['w1', 'w2']], [worker, ['w3']]]) {
+    await until(() => world.host.drive(id)?.agent.status === 'running', `${id} starts on what was queued`)
+    const drive = world.host.drive(id)
+    assert.deepEqual([...drive.agent.inbox.nextTurn, ...drive.agent.inbox.nextStep].map(message => message.id), ids)
+    assert.equal(audit(world, 'session.queue-started').filter(record => record.detail.sessionId === id).length, 1)
+    drive.step()
+    await drive.endTurn()
+    await until(() => goalOf(world, id)?.activation === 'armed', `the goal of ${id} is re-armed`)
+  }
+})
+
+test('#5: a session a person stopped, and one of a paused chain, keep what was queued without starting', async (t) => {
+  const before = await chainWorld()
+  t.after(() => before.host.dispose())
+  await ready(before)
+  before.store.update(before.chainId, (record) => { record.sessions.find(entry => entry.sessionId === 's1').userInterruptedAt = new Date().toISOString() })
+  before.host.drive('s1').agent.inbox.nextTurn.push(words('w1', 'later'))
+  const stopped = restart(before)
+  await until(() => stopped.host.drive('s1') !== undefined, 'the head is loaded')
+  await new Promise(resolve => setTimeout(resolve, 2500))
+  assert.equal(stopped.host.drive('s1').agent.status, 'idle')
+  stopped.store.update(stopped.chainId, (record) => {
+    delete record.sessions.find(entry => entry.sessionId === 's1').userInterruptedAt
+    record.status = 'paused'
+  })
+  const paused = restart(stopped)
+  t.after(() => paused.host.dispose())
+  paused.host.open({ id: 's1', cwd: before.cwd })
+  await new Promise(resolve => setTimeout(resolve, 2500))
+  assert.equal(paused.host.drive('s1').agent.status, 'idle')
+  assert.deepEqual(paused.host.drive('s1').agent.inbox.nextTurn.map(message => message.id), ['w1'])
+  assert.equal(audit(paused, 'session.queue-started').length, 0)
+})
+
 test('H05: a head that cannot be loaded leaves a to-do with the Host\'s reason and the press; clearing it loads it again', async (t) => {
   const before = await chainWorld()
   t.after(() => before.host.dispose())

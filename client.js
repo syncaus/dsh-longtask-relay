@@ -32,7 +32,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.3'
+const PLUGIN_VERSION = '1.17.4'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -2350,6 +2350,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_session_note": "给会话留言",
           "rpAudit_session_note_delivered": "留话送到",
           "rpAudit_session_permission_denied": "宿主拒绝的操作",
+          "rpAudit_session_queue_started": "重启前排队的话，接着处理",
           "rpAudit_sources_absent": "来源文档缺失",
           "rpAudit_sources_absent_confirmed": "确认来源缺失",
           "rpAudit_sources_confirmed": "确认来源基线",
@@ -3094,6 +3095,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_session_note": "Note left for session",
           "rpAudit_session_note_delivered": "Note delivered",
           "rpAudit_session_permission_denied": "Tool call refused by the host",
+          "rpAudit_session_queue_started": "What was queued before the restart is taken up",
           "rpAudit_sources_absent": "Source documents missing",
           "rpAudit_sources_absent_confirmed": "Missing sources confirmed",
           "rpAudit_sources_confirmed": "Source baseline confirmed",

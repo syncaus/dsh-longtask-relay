@@ -138,7 +138,7 @@ export function apply(ctx, config) {
     // session re-reads the workspace truth index and makes its chain visible.
     const offCreated = ctx.on('agent/created', ({ agent }) => {
       try {
-        engine.sessionLoaded(agent.id)
+        engine.sessionLoaded(agent.id, agent)
         engine.pauseGoalForDeletedSession(agent)
         const located = engine.locate(agent.session)
         // #121 M1: which model the session runs on, in its chain's audit (what the agent's model choice says).
