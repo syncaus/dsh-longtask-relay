@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { cluster, commit, feature, file, git, group, repository, until } from './group-world.mjs'
 import { contentMapAsync, fingerprintOf } from '../../lib/verify.js'
+import * as verifyModule from '../../lib/verify.js'
 
 /** A verify command that notes each run in runs.log, waits while `hold-<name>` is there, then exits as `exit-<name>` says. */
 const SCRIPT = `const fs = require('node:fs')
@@ -26,8 +27,9 @@ go()
 const check = name => ({ verify: `node check.cjs ${name}` })
 
 /** The u12 world: worktree groups launched, their work committed, every feature passing, ready for a merge check. */
-async function launched({ features, groups, config = {}, work = {} }) {
+async function launched({ features, groups, config = {}, work = {}, prepare = () => {} }) {
   const cwd = repository()
+  prepare(cwd)
   commit(cwd, 'check.cjs', SCRIPT)
   const w = cluster({ cwd, features, groups: groups.map((ids, at) => group(`group ${at + 1}`, ...ids)), config })
   await w.launch()
@@ -200,3 +202,192 @@ test('F10: unapproved commands are persisted in mergeCheck.skipped, listed by th
     w.engine.dispose()
   }
 })
+
+// ---- P9: finalPasses written after a merge follow F01's complete-fingerprint + environment convention ----
+
+const F01 = typeof verifyModule.completeContentMapAsync === 'function'
+const seedRun = (command) => ({ command, exitCode: 0, timedOut: false, durationMs: 1, at: '2026-01-01T00:00:00.000Z', head: 'abc123', outputTail: '' })
+
+/** On a tree before G1's F01 merge, store finalPasses as F01 does so the contract runMergeCommand must keep is testable. */
+function installF01FinalPasses(engine) {
+  if (F01) return
+  engine.finalPassesOf = function (chainId, store) {
+    const held = this.finalPasses?.get?.(chainId)
+    if (held !== undefined) return held
+    const kept = store.readChain(chainId)?.finalPasses
+    if (kept == null || typeof kept.fingerprint !== 'string') return undefined
+    return { fingerprint: kept.fingerprint, runs: new Map(Object.entries(kept.runs ?? {})), parts: Array.isArray(kept.parts) ? kept.parts : [], clean: kept.clean === true, rewrote: kept.rewrote != null && typeof kept.rewrote === 'object' ? kept.rewrote : {}, ...(typeof kept.ignoredPrint === 'string' ? { ignoredPrint: kept.ignoredPrint } : {}), ...(typeof kept.environment === 'string' ? { environment: kept.environment } : {}) }
+  }
+  engine.keepFinalPasses = function (chainId, store, value) {
+    if (value !== null) value = { ...value, runs: new Map([...value.runs].filter(([, run]) => run.reused !== true)) }
+    this.finalPasses ??= new Map()
+    if (value === null) this.finalPasses.delete(chainId)
+    else this.finalPasses.set(chainId, value)
+    const stored = value === null ? undefined : {
+      fingerprint: value.fingerprint,
+      runs: Object.fromEntries([...value.runs].map(([command, run]) => [command, { command, exitCode: run.exitCode, signal: run.signal ?? null, timedOut: run.timedOut === true, durationMs: run.durationMs ?? 0, at: run.at, head: run.head ?? null, outputTail: String(run.outputTail ?? '').slice(-500) }])),
+      parts: value.parts ?? [],
+      ...(value.clean === true ? { clean: true } : {}),
+      ...(typeof value.ignoredPrint === 'string' ? { ignoredPrint: value.ignoredPrint } : {}),
+      ...(typeof value.environment === 'string' ? { environment: value.environment } : {}),
+      ...(value.rewrote != null && Object.keys(value.rewrote).length > 0 ? { rewrote: value.rewrote } : {}),
+    }
+    store.update(chainId, (record) => { if (stored === undefined) delete record.finalPasses; else record.finalPasses = stored })
+  }
+}
+
+/** A merged group whose check has not started, with finalPasses stored the way F01 does. */
+async function mergedNotChecked(options) {
+  const w = await launched(options)
+  const merged = await w.engine.mergeGroup({ chainId: w.chainId, groupId: 'G1', upkeep: false, start: false })
+  assert.equal(merged.merged, true)
+  installF01FinalPasses(w.engine)
+  return w
+}
+
+/** Simulate F01's execution environment digest and complete content map on the engine. */
+function stubF01Inputs(w, { environment = 'env-A', map }) {
+  const state = { environment, map }
+  w.engine.verifyEnvironmentDigest = (chain, commands) => `${state.environment}:${[...(commands ?? [])].join('|')}`
+  w.engine.mergeCheckContentMap = async () => state.map
+  w.engine.mergeCheckIgnoredPrint = map => fingerprintOf(new Map([...map].filter(([path]) => path.startsWith('ignored:'))))
+  return state
+}
+
+test('F10/P9: a merge-check pass writes the complete fingerprint, ignoredPrint and environment, and keeps an earlier final run record made on the same code and environment', async () => {
+  const w = await mergedNotChecked({ features: [feature('F1', file('F1.js', check('one')))], groups: [['F1']] })
+  try {
+    const command = 'node check.cjs one'
+    const completeMap = new Map([['F1.js', 'blob-f1'], ['ignored:.env', 'ignored:7:8:9']])
+    const completeFp = fingerprintOf(completeMap)
+    const ignoredPrint = fingerprintOf(new Map([['ignored:.env', 'ignored:7:8:9']]))
+    const rawFp = fingerprintOf(await contentMapAsync(w.cwd, w.store.truthDir))
+    assert.notEqual(completeFp, rawFp, 'the complete fingerprint differs from the raw content map when ignored inputs exist')
+    stubF01Inputs(w, { environment: 'env-A', map: completeMap })
+    const environment = `env-A:${command}`
+    w.engine.keepFinalPasses(w.chainId, w.store, {
+      fingerprint: completeFp,
+      ignoredPrint,
+      environment,
+      runs: new Map([['node check.cjs zero', seedRun('node check.cjs zero')]]),
+      parts: ['part-seed'],
+      clean: true,
+      rewrote: { 'shot.png': ['before', 'after'] },
+    })
+    const run = await w.engine.runMergeCommand(w.chain(), w.store, {}, command)
+    assert.equal(run.exitCode, 0)
+    const kept = w.store.readChain(w.chainId).finalPasses
+    assert.equal(kept.fingerprint, completeFp, 'the pass is keyed by the complete content fingerprint, not the raw content map')
+    assert.notEqual(kept.fingerprint, rawFp)
+    assert.equal(kept.ignoredPrint, ignoredPrint, 'the ignored-only print is written')
+    assert.equal(kept.environment, environment, 'the execution environment digest is written')
+    assert.equal(kept.clean, true, 'an earlier finish record on the same fingerprint and environment keeps clean')
+    assert.deepEqual(kept.rewrote, { 'shot.png': ['before', 'after'] }, 'and keeps what earlier final runs rewrote')
+    assert.deepEqual(Object.keys(kept.runs).sort(), ['node check.cjs one', 'node check.cjs zero'], 'earlier reusable passes stay and the new pass joins them')
+    assert.ok(kept.parts.includes('part-seed'), 'earlier shared parts stay in the record')
+  } finally {
+    w.engine.dispose()
+  }
+})
+
+test('F10/P9: with the same content fingerprint under another environment the earlier runs, clean and rewrote are not carried over; switching back runs the command again', async () => {
+  const w = await mergedNotChecked({ features: [feature('F1', file('F1.js', check('one')))], groups: [['F1']] })
+  try {
+    const command = 'node check.cjs one'
+    // No ignored inputs and no run outputs in the map: complete fingerprint === raw contentMap fingerprint here.
+    const map = await contentMapAsync(w.cwd, w.store.truthDir)
+    const fingerprint = fingerprintOf(map)
+    const ignoredPrint = fingerprintOf(new Map())
+    const state = stubF01Inputs(w, { environment: 'env-A', map })
+    const environment = prefix => `${prefix}:${command}`
+    w.engine.keepFinalPasses(w.chainId, w.store, {
+      fingerprint,
+      ignoredPrint,
+      environment: environment('env-A'),
+      runs: new Map([['node check.cjs zero', seedRun('node check.cjs zero')]]),
+      parts: ['old-part'],
+      clean: true,
+      rewrote: { 'shot.png': ['a', 'b'] },
+    })
+    const runA = await w.engine.runMergeCommand(w.chain(), w.store, {}, command)
+    assert.equal(runA.exitCode, 0)
+    let kept = w.store.readChain(w.chainId).finalPasses
+    assert.equal(kept.environment, environment('env-A'))
+    assert.equal(kept.fingerprint, fingerprint)
+    assert.equal(kept.clean, true)
+    assert.deepEqual(kept.rewrote, { 'shot.png': ['a', 'b'] })
+    assert.deepEqual(Object.keys(kept.runs).sort(), ['node check.cjs one', 'node check.cjs zero'])
+    assert.ok(kept.parts.includes('old-part'))
+
+    // Same complete content fingerprint, another execution environment: a new record, with none of the old environment's runs or flags.
+    state.environment = 'env-B'
+    const runB = await w.engine.runMergeCommand(w.chain(), w.store, {}, command)
+    assert.equal(runB.exitCode, 0)
+    kept = w.store.readChain(w.chainId).finalPasses
+    assert.equal(kept.fingerprint, fingerprint)
+    assert.equal(kept.environment, environment('env-B'))
+    assert.deepEqual(Object.keys(kept.runs), ['node check.cjs one'], 'runs measured under env-A are not kept under env-B')
+    assert.equal(kept.runs['node check.cjs one'].at, runB.at)
+    assert.notEqual(kept.clean, true, 'clean from the old environment is not carried into the new one')
+    assert.equal(kept.rewrote, undefined)
+    assert.equal(kept.parts.includes('old-part'), false, 'parts from the old environment are not carried into the new one')
+
+    // Switching back to env-A must not reuse the result measured under env-B: the command really runs again.
+    state.environment = 'env-A'
+    const ranBefore = w.ran().length
+    const runA2 = await w.engine.runMergeCommand(w.chain(), w.store, {}, command)
+    assert.equal(runA2.exitCode, 0)
+    assert.equal(w.ran().length, ranBefore + 1, 'the command ran again under the old environment')
+    kept = w.store.readChain(w.chainId).finalPasses
+    assert.equal(kept.environment, environment('env-A'))
+    assert.deepEqual(Object.keys(kept.runs), ['node check.cjs one'])
+    assert.equal(kept.runs['node check.cjs one'].at, runA2.at)
+    assert.notEqual(kept.runs['node check.cjs one'].at, runB.at)
+    assert.notEqual(kept.clean, true)
+  } finally {
+    w.engine.dispose()
+  }
+})
+
+if (F01) {
+  test('F10/P9: with F01 present runMergeCommand fingerprints the real complete content (ignored .env included) and the real environment digest', async () => {
+    const w = await mergedNotChecked({
+      features: [feature('F1', file('F1.js', check('one')))],
+      groups: [['F1']],
+      prepare: cwd => commit(cwd, '.gitignore', '.relay/\nruns.log\n.env\n'),
+    })
+    try {
+      writeFileSync(join(w.cwd, '.env'), 'SECRET=1\n')
+      const truthDir = w.store.truthDir
+      const complete = await verifyModule.completeContentMapAsync(w.cwd, truthDir)
+      const completeFp = fingerprintOf(complete)
+      const completeIgnored = verifyModule.ignoredFingerprintOf(complete)
+      const rawFp = fingerprintOf(await contentMapAsync(w.cwd, truthDir))
+      assert.notEqual(completeFp, rawFp, 'the ignored input moves the complete fingerprint away from the raw content map')
+      const chain = w.chain()
+      const command = 'node check.cjs one'
+      const environment = w.engine.verifyEnvironmentDigest(chain, [command])
+      w.engine.keepFinalPasses(w.chainId, w.store, {
+        fingerprint: completeFp,
+        ignoredPrint: completeIgnored,
+        environment,
+        runs: new Map([['node check.cjs zero', seedRun('node check.cjs zero')]]),
+        parts: ['seed-part'],
+        clean: true,
+        rewrote: { 'shot.png': ['a', 'b'] },
+      })
+      const run = await w.engine.runMergeCommand(chain, w.store, {}, command)
+      assert.equal(run.exitCode, 0)
+      const kept = w.store.readChain(w.chainId).finalPasses
+      assert.equal(kept.fingerprint, completeFp)
+      assert.equal(kept.fingerprint, await verifyModule.completeContentFingerprintAsync(w.cwd, truthDir))
+      assert.equal(kept.ignoredPrint, completeIgnored)
+      assert.equal(kept.environment, environment)
+      assert.equal(kept.clean, true)
+      assert.deepEqual(kept.rewrote, { 'shot.png': ['a', 'b'] })
+      assert.deepEqual(Object.keys(kept.runs).sort(), ['node check.cjs one', 'node check.cjs zero'])
+    } finally {
+      w.engine.dispose()
+    }
+  })
+}

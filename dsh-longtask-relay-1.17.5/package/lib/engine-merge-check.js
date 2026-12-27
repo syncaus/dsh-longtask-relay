@@ -21,6 +21,7 @@ import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { clipTail, releaseIfOwnerGone, runSummary } from './engine.js'
 import { contentMapAsync, fingerprintOf, isDeliveredCode, preconditionFailed, preconditionReasons, resolveVerify, uncommittedFilesAsync } from './verify.js'
+import * as verifyModule from './verify.js'
 import { fastForwardGroup } from './delivery.js'
 import { headCommit } from './worktree.js'
 
@@ -318,23 +319,59 @@ export const mergeCheckMethods = {
   },
 
   /**
+   * F-07/P9: the complete content map a pass after a merge belongs to: every tracked, untracked and ignored file
+   * (ignored by its metadata), run outputs and the truth directory left out. This is F01's completeContentMapAsync,
+   * whose fingerprint is completeContentFingerprintAsync; before F01 is in the tree the plain content map stands in.
+   * @param {string} cwd - the workspace.
+   * @param {string} truthDir - the truth directory to leave out.
+   * @returns {Promise<Map<string, string>|null>} the map.
+   */
+  async mergeCheckContentMap(cwd, truthDir) {
+    return typeof verifyModule.completeContentMapAsync === 'function'
+      ? verifyModule.completeContentMapAsync(cwd, truthDir)
+      : contentMapAsync(cwd, truthDir)
+  },
+
+  /**
+   * F-07/P9: the ignored-inputs fingerprint of a complete content map (F01's ignoredFingerprintOf), or null when the
+   * tree predates F01.
+   * @param {Map<string, string>|null} map - a complete content map.
+   * @returns {string|null} its ignored print.
+   */
+  mergeCheckIgnoredPrint(map) {
+    return typeof verifyModule.ignoredFingerprintOf === 'function' ? verifyModule.ignoredFingerprintOf(map) : null
+  },
+
+  /**
    * Run one command of the check in the workspace. A part its commands share runs once while the code stays (review of
    * #99), and what passed is left for the final run.
    * @returns {Promise<object>} the run record.
    */
   async runMergeCommand(chain, store, round, command) {
-    const print = async () => fingerprintOf(await contentMapAsync(chain.cwd, store.truthDir))
-    round.reuse ??= { fingerprint: print }
-    const fingerprint = await print()
+    // F-07/P9: the passes kept after a merge use F01's convention: the complete content fingerprint, its ignored-only
+    // print and the execution environment digest for this command (the same pieces finish writes finalPasses under).
+    const snapshot = async () => {
+      const map = await this.mergeCheckContentMap(chain.cwd, store.truthDir)
+      return { fingerprint: fingerprintOf(map), ignoredPrint: this.mergeCheckIgnoredPrint(map) }
+    }
+    round.reuse ??= { fingerprint: async () => (await snapshot()).fingerprint }
+    const before = await snapshot()
     const run = (await this.runCommands(chain, [command], chain.cwd, undefined, round.reuse, { fresh: true })).get(command)
-    if (run.exitCode === 0 && fingerprint !== null && await print() === fingerprint && !this.unloaded) {
+    const after = await snapshot()
+    if (run.exitCode === 0 && before.fingerprint !== null && after.fingerprint === before.fingerprint && !this.unloaded) {
       const earlier = this.finalPassesOf(chain.chainId, store)
-      const same = earlier?.fingerprint === fingerprint
+      // F-07/P9: finish's digest for this command; a tree without F01 has no digest to bind the pass to.
+      const environment = typeof this.verifyEnvironmentDigest === 'function' ? this.verifyEnvironmentDigest(chain, [command]) : undefined
+      // F-07/P9: an earlier record (a finish pass, say) is only continued when both the complete fingerprint and the
+      // execution environment match, so its clean/rewrote/parts are kept and a pass from another environment never is.
+      const same = earlier?.fingerprint === after.fingerprint && earlier?.environment === environment
       this.keepFinalPasses(chain.chainId, store, {
         ...(same ? earlier : {}),
-        fingerprint,
+        fingerprint: after.fingerprint,
+        ...(after.ignoredPrint == null ? {} : { ignoredPrint: after.ignoredPrint }),
+        ...(environment === undefined ? {} : { environment }),
         runs: new Map([...(same ? earlier.runs : []), [command, run]]),
-        parts: [...new Set([...(same ? earlier.parts : []), ...(round.reuse.at === fingerprint ? round.reuse.passed ?? [] : [])])],
+        parts: [...new Set([...(same ? earlier.parts : []), ...(round.reuse.at === after.fingerprint ? round.reuse.passed ?? [] : [])])],
       })
     }
     return run
