@@ -104,12 +104,84 @@
       },
       "versions": [
         {
-          "version": "1.15.2",
-          "publishTimestamp": 1798184499,
+          "version": "1.17.11",
+          "publishTimestamp": 1798440798,
           "source": {
             "type": "git",
             "url": "https://github.com/syncaus/dsh-longtask-relay",
-            "commit": "b7d65798748bc35adefb0b8476e2a5208ac9affe"
+            "commit": "de54407680923b4c97a11126680a8767f55e4750"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        },
+        {
+          "version": "1.17.10",
+          "publishTimestamp": 1798437741,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "c90d337cff7ac9d0e922e40ac71ac3073468587c"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        },
+        {
+          "version": "1.17.9",
+          "publishTimestamp": 1798431490,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "0400e8e64f06067fb03362419f18a863775fa338"
+          },
+          "engines": {
+            "dsh": "^0.4.0-rc.1"
+          }
+        },
+        {
+          "version": "1.17.6",
+          "publishTimestamp": 1798367959,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "6ce589af3c7afe19bc027baa864de38e711e14a1"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        },
+        {
+          "version": "1.17.5",
+          "publishTimestamp": 1798342049,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "808cf1a8dba9a59802cdd7d7779139d5c1218b04"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        },
+        {
+          "version": "1.17.4",
+          "publishTimestamp": 1798341650,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "7bbdc9afc67e217d678f59db2dfbd465b02f95e9"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        },
+        {
+          "version": "1.16.1",
+          "publishTimestamp": 1798278394,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/syncaus/dsh-longtask-relay",
+            "commit": "90190485bb52cba3d5e5757bf21e18a5451d27c8"
           },
           "engines": {
             "dsh": "^0.3.0-rc.4"
