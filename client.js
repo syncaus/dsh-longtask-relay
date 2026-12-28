@@ -7648,7 +7648,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 if (claim(item => item.kind === 'no-baseline', noBaseline != null)) push('act', 'noBaseline', { summary: t('rpNoBaselineSummary'), pending: noBaseline })
                 const origin = detail.originGapsPending ?? chain.originGapsPending ?? null
                 if (claim(item => item.kind === 'origin-gaps', origin != null)) push('act', 'origin', { summary: t('rpOriginSummary'), pending: origin })
-                // Groups done and waiting for their merge: the panel's own (a merge is pressed here only).
+                // Groups done and waiting for their merge: the panel's own (a merge is pressed here only); the host's
+                // to-do for the same (autoMergeOnFinish off) is this card.
+                claim(item => item.kind === 'merge')
                 const groups = Array.isArray(detail.launchPlan?.results) ? detail.launchPlan.results : []
                 const passing = new Set(features.filter(feature => feature.passes === true).map(feature => feature.id))
                 for (const result of groups) {

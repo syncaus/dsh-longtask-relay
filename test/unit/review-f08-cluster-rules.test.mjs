@@ -180,10 +180,11 @@ test('F08: trackedChanges counts untracked new source files when counts is undef
 
 test('F08: a worktree launch is held back by an untracked new source file and not by run outputs', async () => {
   const cwd = repository()
+  const held = cluster({ features: [feature('F1')], groups: [group('one', 'F1')], cwd })
+  // Written after the chain began (DSH #6 B4: what lay there before is the person's own).
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'fresh.js'), 'export const fresh = true\n')
   writeFileSync(join(cwd, 'shot.png'), 'png')
-  const held = cluster({ features: [feature('F1')], groups: [group('one', 'F1')], cwd })
   try {
     await assert.rejects(held.launch(), (error) => {
       assert.match(error.message, /src\/fresh\.js/)

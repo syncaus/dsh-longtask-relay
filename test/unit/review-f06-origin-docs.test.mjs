@@ -41,7 +41,6 @@ const WORKING = [
   'CHANGELOG.md',
   'docs/claude.md',
   'docs/backlog/feature.md',
-  'docs/notes/design-doc.md',
 ]
 
 const DESIGN = [
@@ -54,6 +53,10 @@ const DESIGN = [
   'docs/progress-bar-spec.md',
   'docs/issues-export-spec.md',
   'docs/specification.md',
+  // DSH #6 B3: the file's own name decides before the folder's.
+  'docs/notes/design-doc.md',
+  'docs/issue-tracker/design.md',
+  'docs/agents/prd.md',
   'docs/登录.md',
   'docs/api.md',
 ]
