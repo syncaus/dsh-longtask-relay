@@ -52,6 +52,26 @@ test('#6 S2 收尾：已跟踪的快照在两次收尾之间改坏，读它的�
   assert.equal(world.local.readFeatures(world.chainId).features[0].passes, false, 'and is reopened')
 })
 
+test('#6 S4 / F45 同一次报告里共用的检查：它自己写的忽略文件不让它重跑，别处改了 .env 才重跑', async () => {
+  const world = gitWorld({
+    files: { '.gitignore': '.relay/\n*.tsbuildinfo\n.env\n', 'src/a.js': 'one\n', '.env': 'A=1\n' },
+    document: { features: [{ id: 'F1', title: 'one', verify: 'node -v', files: ['src'] }] },
+    config: { requireHumanAcceptedCoverage: false, requireCommandApproval: false },
+  })
+  await world.engine.verifyIdle(world.chainId)
+  const chain = world.local.readChain(world.chainId)
+  const types = script("require('fs').writeFileSync('x.tsbuildinfo',String(Date.now())+process.pid)")
+  const commands = [1, 2, 3].map(at => `${types} && ${script(`process.exit(${at}-${at})`)}`)
+  const reuse = world.engine.sharedParts(world.cwd, world.local)
+  const run = async command => (await world.engine.runCommands(chain, [command], world.cwd, undefined, reuse, { fresh: true })).get(command)
+  assert.equal((await run(commands[0])).reusedParts, undefined)
+  assert.deepEqual((await run(commands[1])).reusedParts, [types], 'what the check wrote is its own')
+  writeFileSync(join(world.root, '.env'), 'A=2 and longer\n')
+  const third = await run(commands[2])
+  assert.equal(third.exitCode, 0)
+  assert.equal(third.reusedParts, undefined, 'an input somebody changed: the check runs again')
+})
+
 const writesDist = script("const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.writeFileSync('dist/out.js',String(Date.now())+process.pid)")
 
 test('#6 S4 验证命令写被忽略的 dist/：代码没变时下一次收尾沿用已有的通过；之后有人改了被忽略的 .env 则全部重跑', async () => {

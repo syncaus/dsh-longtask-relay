@@ -403,19 +403,21 @@ test('DSH #6 M4 RelayPage: answers slower than the 5 s poll still reach the page
   // Every poll starts before the one before it has its answer.
   const held = []
   const answer = host.rpc
-  host.rpc = (endpoint, args) => (endpoint === 'relay/chainDetail' ? new Promise(resolve => { held.push(() => resolve(answer(endpoint, args))) }) : answer(endpoint, args))
+  const late = new Set(['relay/chainDetail'])
+  host.rpc = (endpoint, args) => (late.has(endpoint) ? new Promise(resolve => { held.push(() => resolve(answer(endpoint, args))) }) : answer(endpoint, args))
   host.chains = [chainRecord('A', 'Renamed')]
   host.details = { A: detailOf(host.chains[0]) }
   app.tick()
   await flush(8)
-  for (let poll = 0; poll < 3; poll += 1) {
-    app.tick()
-    await flush(8)
-    for (const go of held.splice(0, 1)) go()
-    await flush(8)
-  }
+  // The next poll is still at the list when the first one's detail comes, and so on for every poll after it.
+  late.add('relay/listChains')
+  app.tick()
+  await flush(8)
+  held.shift()()
+  await flush(8)
   assert.ok(textOf(await app.tree()).includes('Renamed'), 'the page moved on')
 
+  late.delete('relay/listChains')
   // Two refreshes by hand in a row: the first is given up, and the poll that shared its read says nothing of it.
   for (const go of held.splice(0)) go()
   await flush(8)
