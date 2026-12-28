@@ -395,6 +395,78 @@ test('F16 RelayPage: unchanged 5 s polls do not request listDeleted again, do no
   assert.equal(app.panelCache.deleted, deletedArray, 'the same deleted list keeps its array reference')
 })
 
+test('DSH #6 M4 RelayPage: answers slower than the 5 s poll still reach the page', async () => {
+  const a = chainRecord('A', 'Task A')
+  const host = makeHost({ chains: [a], details: { A: detailOf(a) } })
+  const app = bootPanel(host)
+  await app.tree()
+  // Every poll starts before the one before it has its answer.
+  const held = []
+  const answer = host.rpc
+  host.rpc = (endpoint, args) => (endpoint === 'relay/chainDetail' ? new Promise(resolve => { held.push(() => resolve(answer(endpoint, args))) }) : answer(endpoint, args))
+  host.chains = [chainRecord('A', 'Renamed')]
+  host.details = { A: detailOf(host.chains[0]) }
+  app.tick()
+  await flush(8)
+  for (let poll = 0; poll < 3; poll += 1) {
+    app.tick()
+    await flush(8)
+    for (const go of held.splice(0, 1)) go()
+    await flush(8)
+  }
+  assert.ok(textOf(await app.tree()).includes('Renamed'), 'the page moved on')
+
+  // Two refreshes by hand in a row: the first is given up, and the poll that shared its read says nothing of it.
+  for (const go of held.splice(0)) go()
+  await flush(8)
+  const button = byClass(await app.tree(), 'rp-rail-refresh')[0]
+  button.props.onClick()
+  await flush(8)
+  app.tick()
+  await flush(8)
+  button.props.onClick()
+  await flush(8)
+  assert.doesNotMatch(textOf(await app.tree()), /cancelled/)
+  for (const go of held.splice(0)) go()
+  await flush(8)
+})
+
+test('DSH #6 L12 RelayPage: the trash count follows a delete whose refresh a poll overtook, and a first read that failed', async () => {
+  const a = chainRecord('A', 'Task A')
+  const host = makeHost({ chains: [a], details: { A: detailOf(a) } })
+  const app = bootPanel(host)
+  const answer = host.rpc
+  let refuse = true
+  let hold = false
+  const held = []
+  host.rpc = (endpoint, args) => {
+    if (endpoint !== 'relay/listDeleted') return answer(endpoint, args)
+    if (refuse) return Promise.reject(new Error('not now'))
+    if (hold) { hold = false; return new Promise(resolve => { held.push(() => resolve(answer(endpoint, args))) }) }
+    return answer(endpoint, args)
+  }
+  await app.tree()
+  refuse = false
+  host.deleted = [{ chainId: 'X', title: 'X', deletedAt: '2026-12-24T00:00:00.000Z' }]
+  app.tick()
+  await flush(12)
+  assert.equal(app.panelCache.deleted?.length, 1, 'a failed first read is tried again')
+  // A poll starts before the refresh that asked for the list is over.
+  host.deleted = [...host.deleted, { chainId: 'Y', title: 'Y', deletedAt: '2026-12-24T00:00:01.000Z' }]
+  hold = true
+  byClass(await app.tree(), 'rp-rail-refresh')[0].props.onClick()
+  await flush(8)
+  app.tick()
+  await flush(12)
+  held.shift()()
+  await flush(12)
+  assert.equal(app.panelCache.deleted.length, 2)
+  const reads = host.listDeletedCalls
+  app.tick()
+  await flush(12)
+  assert.equal(host.listDeletedCalls, reads, 'read once, not at every poll')
+})
+
 /* ───────── attention watch, memos, poller listener ───────── */
 
 test('F16 attention: unchanged polls publish nothing, a content change publishes once', async () => {

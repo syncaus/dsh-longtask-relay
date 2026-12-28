@@ -7087,12 +7087,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const panelCache = { chains: null, deleted: null, detail: null, selectedId: null, details: {}, capacity: null, inbox: null, machine: null }
 
         /**
-         * F16: refreshes carry a ticket; only the newest one writes the page or the panel cache. A non-shared refresh
-         * holds an AbortController that the next non-shared refresh (or leaving the panel) aborts.
+         * F16: refreshes carry a ticket; one older than what was last written writes neither the page nor the panel cache.
+         * DSH #6 M4: not "only the newest one": with an answer slower than the 5 s poll none was the newest any more, and
+         * the page stood still. A non-shared refresh holds an AbortController that the next non-shared refresh (or leaving
+         * the panel) aborts. `trashAsked`: the refresh that asked for the trash list, until one as new has read it (L12).
          */
-        const rpRefreshState = { seq: 0, controller: null, view: 'overview' }
+        const rpRefreshState = { seq: 0, written: 0, controller: null, view: 'overview', trashAsked: 0 }
         function rpRefreshAbort() {
           rpRefreshState.seq += 1
+          rpRefreshState.written = rpRefreshState.seq
           if (rpRefreshState.controller !== null) {
             rpRefreshState.controller.abort()
             rpRefreshState.controller = null
@@ -7348,14 +7351,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const projected = key => (typeof chain?.[key] === 'boolean' ? chain[key] : null)
           const plan = detail?.launchPlan ?? chain?.launchPlan ?? null
           const groups = Array.isArray(plan?.groups) ? plan.groups : []
-          const open = (status === 'active' || status === 'paused') && !tamper && !finishing && !busy
+          const settled = (status === 'active' || status === 'paused') && !tamper && !finishing
+          const open = settled && !busy
           const passing = id => features.some(feature => feature.id === id && feature.passes === true)
           const canMergeGroups = {}
           const canRelaunchGroups = {}
           for (const result of Array.isArray(plan?.results) ? plan.results : []) {
             const group = groups.find(entry => entry.id === result.id)
             const ids = Array.isArray(group?.features) ? group.features : []
-            canMergeGroups[result.id] = open && group?.isolation === 'worktree' && result.launched === true
+            canMergeGroups[result.id] = settled && group?.isolation === 'worktree' && result.launched === true
               && typeof result.worktree?.path === 'string' && result.merge?.status !== 'merged' && ids.every(passing)
             const taken = ids.some((id) => {
               const feature = features.find(entry => entry.id === id)
@@ -7508,11 +7512,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** F16: statusOf is asked for every chain several times per render; remember the last answer per chain until its inputs change. */
         const rpStatusMemo = new Map()
+        /** DSH #6 L13: the remembered texts are in one language: what tells it from the other. */
+        const rpLanguage = () => t('rpInbox')
         function rpCachedStatus(chain, detail, chainItems) {
           const entry = rpStatusMemo.get(chain.chainId)
-          if (entry !== undefined && entry.chain === chain && entry.detail === detail && entry.items === chainItems) return entry.status
+          if (entry !== undefined && entry.chain === chain && entry.detail === detail && entry.items === chainItems && entry.language === rpLanguage()) return entry.status
           const status = rpChainStatus(chain, detail, chainItems)
-          rpStatusMemo.set(chain.chainId, { chain, detail, items: chainItems, status })
+          rpStatusMemo.set(chain.chainId, { chain, detail, items: chainItems, language: rpLanguage(), status })
           return status
         }
 
@@ -7550,7 +7556,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         function rpBuildItems(chains, details, decisions, inbox) {
           const memoKey = details !== null && typeof details === 'object' ? details : RP_NO_DETAILS
           const memo = rpItemsMemos.get(memoKey)
-          if (memo !== undefined && memo.chains === chains && memo.decisions === decisions && memo.inbox === inbox) return memo.items
+          if (memo !== undefined && memo.chains === chains && memo.decisions === decisions && memo.inbox === inbox && memo.language === rpLanguage()) return memo.items
           const items = []
           for (const decision of decisions) {
             if (decision === null || decision === undefined) continue
@@ -7684,7 +7690,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           const order = { act: 0, accept: 1, info: 2 }
           items.sort((a, b) => (order[a.tier] - order[b.tier]) || ((a.priority ?? 1) - (b.priority ?? 1)))
-          rpItemsMemos.set(memoKey, { chains, decisions, inbox, items })
+          rpItemsMemos.set(memoKey, { chains, decisions, inbox, language: rpLanguage(), items })
           return items
         }
 
@@ -10828,12 +10834,14 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const close = () => ctx.setModal(null)
           const fail = text => ctx.setModal({ ...ctx.modal, error: text })
           const fieldError = ctx.modal.error ? h('div', { className: 'rp-modal-error', role: 'alert' }, ctx.modal.error) : null
+          // DSH #6 L16: an answer that comes after this dialog gave way to another says nothing in that one.
+          const here = change => prev => (prev?.type === modal.type && prev.chainId === modal.chainId ? change(prev) : prev ?? null)
           const submitWith = async (endpoint, args, validate) => {
             const problem = validate !== undefined ? validate() : null
             if (problem) { fail(problem); return }
             const outcome = await ctx.act(endpoint, args)
-            if (outcome?.ok === true) ctx.setModal(null)
-            else if (outcome?.ok === false) ctx.setModal(prev => (prev === null ? null : { ...prev, error: outcome.failure || t('actionFailed') }))
+            if (outcome?.ok === true) ctx.setModal(here(() => null))
+            else if (outcome?.ok === false) ctx.setModal(here(prev => ({ ...prev, error: outcome.failure || t('actionFailed') })))
           }
           let body = null
           let title = ''
@@ -10931,8 +10939,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                       outcome = { ok: false, failure: messageOf(failure) }
                     }
                     // F17: a refused delete says why inside the confirmation; the page banner is behind the scrim.
-                    if (outcome?.ok === true) { ctx.setModal(null); ctx.afterDelete() }
-                    else ctx.setModal(prev => (prev === null || prev === undefined ? null : { ...prev, error: outcome?.failure || t('actionFailed') }))
+                    if (outcome?.ok === true) { ctx.setModal(here(() => null)); ctx.afterDelete() }
+                    else ctx.setModal(here(prev => ({ ...prev, error: outcome?.failure || t('actionFailed') })))
                   })()
                 }, 'rp-btn-danger', { disabled: ctx.busy }),
               ),
@@ -11302,9 +11310,11 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const refresh = useCallback(async (polled, options = {}) => {
             // M47: the poller's reads share a running request; a refresh after an action asks anew.
             const share = polled === true
-            // F16: only the newest refresh may write state or panelCache; a slow older poll answer is dropped.
+            // F16: an answer older than the one on the page is dropped.
             const seq = ++rpRefreshState.seq
-            const live = () => seq === rpRefreshState.seq
+            let signal
+            const live = () => seq > rpRefreshState.written && signal?.aborted !== true
+            if (options.deleted === true) rpRefreshState.trashAsked = seq
             let controller = null
             if (!share) {
               if (typeof AbortController === 'function') {
@@ -11316,7 +11326,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 rpRefreshState.controller = null
               }
             }
-            const signal = controller === null ? undefined : controller.signal
+            signal = controller === null ? undefined : controller.signal
             const readOptions = signal === undefined ? { share } : { share, signal }
             try {
               const listed = await rpRead('relay/listChains', {}, readOptions)
@@ -11324,17 +11334,18 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               const next = Array.isArray(listed?.chains) ? listed.chains : []
               const nextInbox = Array.isArray(listed?.inbox) ? listed.inbox : []
               const nextCapacity = listed?.capacity ?? null
-              let wanted = selectedRef.current
+              const selectedBefore = selectedRef.current
+              let wanted = selectedBefore
               let selectionChanged = false
               if (wanted === null || wanted === undefined || !next.some(chain => chain.chainId === wanted)) {
                 wanted = next.length === 0 ? null : next[0].chainId
                 selectionChanged = true
               }
               const previousDeleted = panelCache.deleted
-              let nextDeleted = previousDeleted ?? []
+              let nextDeleted
               // F16: the trash list is read on demand (first load, after a trash action, on a manual refresh, or while
               // the trash is open), not on every poll; an unchanged list keeps the array the page already has.
-              const wantDeleted = options.deleted === true || previousDeleted === null || rpRefreshState.view === 'trash'
+              const wantDeleted = rpRefreshState.trashAsked > 0 || previousDeleted === null || rpRefreshState.view === 'trash'
               if (wantDeleted) {
                 try {
                   const listedTrash = await rpRead('relay/listDeleted', {}, readOptions)
@@ -11362,9 +11373,13 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 }
               }))
               if (!live()) return false
+              // Opened while this one was on its way: its detail stays until its own refresh is in.
+              const opened = selectedRef.current
+              if (opened !== null && opened !== undefined && merged[opened] === undefined && panelCache.details?.[opened] !== undefined) merged[opened] = panelCache.details[opened]
               // M47: details that did not change keep the very object, so the page is not drawn again for them.
               const details = Object.keys(merged).length === Object.keys(previous).length && Object.keys(merged).every(chainId => merged[chainId] === previous[chainId]) ? previous : merged
-              if (selectionChanged) {
+              rpRefreshState.written = seq
+              if (selectionChanged && selectedRef.current === selectedBefore) {
                 selectedRef.current = wanted
                 panelCache.selectedId = wanted
                 setSelectedId(wanted)
@@ -11372,21 +11387,25 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               panelCache.chains = next
               panelCache.inbox = nextInbox
               panelCache.capacity = nextCapacity
-              panelCache.deleted = nextDeleted
+              if (nextDeleted !== undefined) {
+                panelCache.deleted = nextDeleted
+                if (seq >= rpRefreshState.trashAsked) rpRefreshState.trashAsked = 0
+              }
               panelCache.details = details
-              panelCache.detail = wanted !== null && wanted !== undefined ? (details[wanted] ?? null) : null
+              panelCache.detail = details[selectedRef.current] ?? null
               panelCache.machine = listed?.machine ?? null
               setChains(next)
               setHostInbox(nextInbox)
               setCapacity(nextCapacity)
-              if (nextDeleted !== previousDeleted) setDeleted(nextDeleted)
+              if (nextDeleted !== undefined && nextDeleted !== previousDeleted) setDeleted(nextDeleted)
               setDetails(details)
               setMachine(panelCache.machine)
               setError(null)
               setLoading(false)
               return true
             } catch (failure) {
-              if (!live()) return false
+              // A poll that shared a read an action's refresh gave up: that refresh's successor brings the answer.
+              if (!live() || failure?.name === 'AbortError') return false
               setError(messageOf(failure))
               setLoading(false)
               return false

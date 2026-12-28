@@ -62,11 +62,13 @@ test('F41 a merged group with only merge.leftover left is picked up by the next 
     let calls = 0
     w.engine.removeFolder = async () => { calls += 1; return calls >= 2 }
     await w.engine.lookAfterGroups(w.chain(), w.store)
+    await w.engine.droppingFolders.get(folder)
     assert.equal(calls, 1, 'the first pass tried to delete the leftover')
     const still = w.store.readChain(w.chainId).launchPlan.results.find(item => item.id === 'G1')
     assert.equal(still.merge.leftover, folder, 'a failed deletion keeps the leftover for another pass')
     w.store.update(w.chainId, record => { record.status = 'done' })
     await w.engine.lookAfterFinishedChains()
+    await w.engine.droppingFolders.get(folder)
     assert.equal(calls, 2, 'a cleaned group with leftover is no longer skipped by the cleanup predicate')
     const done = w.store.readChain(w.chainId).launchPlan.results.find(item => item.id === 'G1')
     assert.equal(done.merge.leftover, undefined, 'the retry cleared the leftover once deletion succeeded')

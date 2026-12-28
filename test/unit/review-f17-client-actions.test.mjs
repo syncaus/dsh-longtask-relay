@@ -130,7 +130,7 @@ test('F17 chainCapabilities and the client rpCaps agree over statuses, tamper, f
   const relayMode = chainCapabilities({ chainId: 'chain-x', status: 'paused', mode: 'relay', launchPlan: plan }, { features: planFeatures })
   assert.equal(Object.values(relayMode.canRelaunchGroups).some(Boolean), false, 'a relay chain never reopens a cluster group')
   const busy = chainCapabilities({ chainId: 'chain-x', status: 'active', mode: 'cluster', launchPlan: plan }, { features: planFeatures, busy: true })
-  assert.equal(Object.values(busy.canMergeGroups).some(Boolean), false, 'a busy chain merges no group')
+  assert.equal(busy.canMergeGroups.G1, true, 'DSH #6 L15: a merge waits for a busy chain by itself')
   assert.equal(Object.values(busy.canRelaunchGroups).some(Boolean), false, 'a busy chain reopens no group')
 })
 

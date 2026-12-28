@@ -185,7 +185,7 @@ test('F13 feishu-service 定时 claim 写盘异常被捕获：warn 去重、退�
   assert.ok(warnings.some(line => /could not release the Feishu duty claim/.test(line)), warnings.join('\n'))
 })
 
-test('F13 RelayLocks 读取/解析失败不把空表写回，保留其他 DSH 的锁/队列/mail', async (t) => {
+test('F13 RelayLocks 读不出来不把空表写回，损坏的改名留存后重建（#6 M8），保留其他 DSH 的锁/队列/mail', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'relay-f13-locks-'))
   const path = join(home, 'locks.json')
   const clock = { at: Date.parse('2026-12-26T10:00:00Z') }
@@ -199,11 +199,18 @@ test('F13 RelayLocks 读取/解析失败不把空表写回，保留其他 DSH �
   writeFileSync(path, corrupt)
   const locks = make()
   assert.ok(warnings.some(line => /could not be read/.test(line)), warnings.join('\n'))
-  await assert.rejects(locks.acquire({ sessionId: 'mine', chainId: 'c1', name: 'mine', scope: 'machine' }), /JSON/)
-  assert.equal(readFileSync(path, 'utf8'), corrupt, 'the corrupt file is left byte for byte as it was')
   assert.doesNotThrow(() => locks.status('c1'))
   assert.doesNotThrow(() => locks.waitOf('mine'))
   assert.equal(readFileSync(path, 'utf8'), corrupt, 'reads never write an empty table over it')
+  assert.equal((await locks.acquire({ sessionId: 'mine', chainId: 'c1', name: 'mine', scope: 'machine' })).held, true)
+  const kept = fs.readdirSync(home).filter(name => name.startsWith('locks.json.corrupt-'))
+  assert.equal(kept.length, 1)
+  assert.equal(readFileSync(join(home, kept[0]), 'utf8'), corrupt, 'the corrupt file is kept byte for byte as it was')
+  assert.ok(warnings.some(line => line.includes(kept[0])), warnings.join('\n'))
+  // Damaged once more: what this relayd last read of it stands.
+  writeFileSync(path, '[]')
+  assert.equal((await locks.acquire({ sessionId: 'other', chainId: 'c1', name: 'mine', scope: 'machine' })).held, false)
+  assert.equal(JSON.parse(readFileSync(path, 'utf8')).locks.find(lock => lock.name === 'mine').holder, 'mine')
 
   // A file that cannot be read at all (a directory stands for EBUSY/EPERM/EISDIR): no overwrite either.
   const dirPath = join(home, 'locks-as-directory')

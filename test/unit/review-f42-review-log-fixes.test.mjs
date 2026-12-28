@@ -10,14 +10,13 @@ import { createFeishu } from '../../lib/feishu.js'
 const packageFile = name => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8')
 const flush = () => new Promise(resolve => setTimeout(resolve, 10))
 
-test('F42 README and DETAIL document that enabling aftercare sweeps historical done chains without an aftercare record', () => {
+test('F42 README and DETAIL document that enabling aftercare is for the chains done from then on (DSH #6 B1)', () => {
   const readme = packageFile('README.md')
   const detail = packageFile('docs/DETAIL.md')
-  assert.match(readme, /启动和周期扫描时还会补触发历史链/)
-  assert.match(readme, /开启 aftercare 之前就已结束的旧链/)
+  assert.match(readme, /只对打开 `aftercareEnabled` 之后完成的链生效/)
   assert.match(readme, /不会重复触发/)
-  assert.match(detail, /把 `done` 且还没有任何 aftercare 记录的历史链/)
-  assert.match(detail, /启用 aftercare 之前就结束的旧链/)
+  assert.match(detail, /只看打开 aftercare 之后完成的链/)
+  assert.doesNotMatch(readme + detail, /补触发历史链|启用 aftercare 之前就结束的旧链/)
 })
 
 test('F42 notifyCommand settings hints name substring and replacement forms in both languages', () => {
