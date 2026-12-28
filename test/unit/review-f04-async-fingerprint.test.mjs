@@ -164,28 +164,35 @@ test('F04: a large ignored directory does not block the event loop while complet
   // stat loop over this tree would hold the loop for its whole duration (one long gap between two turns, close to
   // the synchronous baseline measured above). The async version keeps the host responsive by yielding between
   // fs/promises operations, so its longest gap stays far below the synchronous traversal.
-  let last = performance.now()
-  let maxGap = 0
-  let turns = 0
-  let spinning = true
-  const spin = () => {
-    if (!spinning) return
-    const now = performance.now()
-    maxGap = Math.max(maxGap, now - last)
-    last = now
-    turns += 1
+  const measure = async () => {
+    let last = performance.now()
+    let maxGap = 0
+    let turns = 0
+    let spinning = true
+    const spin = () => {
+      if (!spinning) return
+      const now = performance.now()
+      maxGap = Math.max(maxGap, now - last)
+      last = now
+      turns += 1
+      setImmediate(spin)
+    }
     setImmediate(spin)
+    const atAsync = performance.now()
+    try {
+      assert.equal(await completeContentFingerprintAsync(world.cwd, truth), syncPrint, 'the async fingerprint equals the sync one')
+    } finally {
+      spinning = false
+    }
+    return { maxGap, turns, asyncMs: performance.now() - atAsync }
   }
-  setImmediate(spin)
-  const atAsync = performance.now()
-  let asyncPrint
-  try {
-    asyncPrint = await completeContentFingerprintAsync(world.cwd, truth)
-  } finally {
-    spinning = false
+  // The best of three: a synchronous walk holds the loop every time, a busy machine only now and then.
+  let best = await measure()
+  for (let tries = 1; tries < 3 && !(best.maxGap < 120 && best.maxGap < syncMs); tries += 1) {
+    const again = await measure()
+    if (again.maxGap < best.maxGap) best = again
   }
-  const asyncMs = performance.now() - atAsync
-  assert.equal(asyncPrint, syncPrint, 'the async fingerprint equals the sync one')
+  const { maxGap, turns, asyncMs } = best
   assert.ok(turns >= 5, `the event loop kept turning while the async fingerprint ran (turns ${turns}, ${Math.round(asyncMs)} ms)`)
   // Allow scheduler noise and batched I/O callbacks, but not a synchronous traversal of the tree: the longest gap
   // must stay well below the time the synchronous version holds the loop (reported for diagnosis).

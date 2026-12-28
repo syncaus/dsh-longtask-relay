@@ -48,7 +48,8 @@ test('#6 L5 空闲判断等 git 期间：第二次判断不重复发提示；人
   const until = async (holds) => { for (let i = 0; i < 200 && !holds(); i += 1) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(holds()) }
   const first = look()
   await until(() => asked === 1)
-  await engine.nudgeIdleFinish(store.readChain(chainId), store, w.drive.agent)
+  void engine.nudgeIdleFinish(store.readChain(chainId), store, w.drive.agent)
+  await settle(3)
   assert.equal(asked, 1, 'judged once at a time')
   store.update(chainId, (record) => { record.status = 'paused'; record.pausedBy = 'human' })
   answer(true)
