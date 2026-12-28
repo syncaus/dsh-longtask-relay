@@ -259,6 +259,7 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       followup(message) { agent.send(message, 'next-turn', true) },
       steer(message) { agent.send(message, 'next-step', true) },
       inject(message) { agent.send(message, 'next-step', false) },
+      wake() { if (status === 'idle' && (inbox.nextTurn.length > 0 || inbox.nextStep.length > 0)) setStatus('running') },
       cancel(cause, { keepInbox = false } = {}) {
         if (!keepInbox) {
           inbox.nextTurn.length = 0
