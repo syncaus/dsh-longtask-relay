@@ -90,7 +90,7 @@ test('F10: a held feature of G2 goes back into G2 on retry and survives G1 being
     assert.ok(await until(() => w.ran().filter(name => name === 'two').length >= 2), 'F2 actually runs again')
     assert.ok(await until(() => w.chain().mergeCheck?.retried?.some(item => item.id === 'F2') === true), JSON.stringify(w.chain().mergeCheck))
     let state = w.chain().mergeCheck
-    assert.deepEqual(state.retried.find(item => item.id === 'F2'), { id: 'F2', groupId: 'G2' }, 'the retried feature carries its group')
+    assert.deepEqual(state.retried.find(item => item.id === 'F2'), { id: 'F2', groupId: 'G2', loose: ['open.js'] }, 'the retried feature carries its group, and what it was held over')
     assert.deepEqual(state.groups.map(item => [item.id, item.left]), [['G1', []], ['G2', ['F2']]], 'retry put F2 back in G2, not in the first group')
 
     // G1 is reopened (its worker went on, say) while F2's retry is still running: only G1's group and items are dropped.
