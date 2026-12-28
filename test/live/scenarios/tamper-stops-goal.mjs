@@ -4,7 +4,7 @@
 // round on a chain that refuses its writes, and after the adopt nothing resumes it.)
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { feature, featuresOf, playChain, startChain } from '../lib.mjs'
+import { chainOf, feature, featuresOf, playChain, startChain } from '../lib.mjs'
 
 export const sources = ['H06']
 export const config = { requireCommandApproval: false, featureReview: false }
@@ -18,6 +18,8 @@ export default async (kit) => {
   model.play(isHead, [{ tool: 'relay_checkpoint', input: { note: 'freeze the list' } }, { text: 'starting' }])
   await kit.say(agent.id, 'go on with the features')
   check(await waitFor(() => goal(agent)?.phase === 'active' && goal(agent)?.activation === 'armed', 'an armed goal', 10000), 'the goal is armed')
+  // Before the list is frozen PLAN.md is still being written: an edit then is no tamper, the freeze takes it in.
+  check(await waitFor(() => chainOf(kit, chainId)?.status === 'active', 'the freeze', 20000), 'the list is frozen')
   await sleep(1500)
   // Where the tamper is found decides whether DSH takes the pause: read inside a session/event listener (a step
   // boundary), the change is refused. Who reads first is a race here, so DSH refuses the first pause as it does there.

@@ -87,6 +87,7 @@ const PLUGIN_VERSION = '1.17.8'
       updateRestart: '已拉取新代码（旧提交 {commit}），这个宿主不能热重载，重启 DSH 后生效',
       updateReloadFailed: '已拉取新代码，但重载失败：{reason}。旧提交是 {commit}；要回退，运行 git -C "{root}" reset --hard {commit}，再到插件页启用一次',
       updateForeign: '插件放在另一个 git 项目（{root}）里，「更新」不会去拉那个项目。请在插件页重新安装新版本，或把插件目录换成插件自己的 git 克隆',
+      updateIncompatible: '新版本 {version} 要求 DSH {requires}，现在是 {runtime}，装上会加载不了，所以没有更新。升级 DSH 后再更新插件',
       updateHint: '从 git 上游拉取最新提交',
       updateBanner: '插件有新版本 v{latest}（当前 v{current}），更新后会自动重载',
       checkingUpdate: '检查更新…',
@@ -598,6 +599,7 @@ const PLUGIN_VERSION = '1.17.8'
       updateRestart: 'Pulled the new code (previous commit {commit}); this host cannot reload plugins live, so it applies after DSH restarts',
       updateReloadFailed: 'Pulled the new code, but the reload failed: {reason}. The previous commit is {commit}; to go back, run git -C "{root}" reset --hard {commit} and enable the plugin once on its page',
       updateForeign: 'The plugin sits inside another git project ({root}); updating will not pull that project. Reinstall the new version from the plugin page, or make the plugin directory its own git clone',
+      updateIncompatible: 'Version {version} needs DSH {requires}; this is {runtime}, where it would not load, so it was not updated. Upgrade DSH first, then update the plugin',
       updateHint: 'Pull the newest commits from the git upstream',
       updateBanner: 'A newer plugin build is available: v{latest} (current v{current}); updating reloads it',
       checkingUpdate: 'Checking for updates…',
@@ -7100,6 +7102,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         /** L21: why a plugin inside another project's git tree does not update, and how to update it instead. */
         const rpForeignNote = root => t('updateForeign').replace('{root}', () => root ?? '?')
 
+        /** DSH #6 U1: the newer version does not run on this DSH. */
+        const rpIncompatibleNote = value => t('updateIncompatible').replace('{version}', () => value.latestVersion ?? '?').replace('{requires}', () => value.incompatible.requires).replace('{runtime}', () => value.incompatible.runtimeVersion)
+
         /**
          * M45: pull the upstream commits and reload the plugin with one `setPluginEnabled(id, true)` (the Host reloads
          * the files of an entry enabled again; a disable first would leave the plugin off when the second call failed).
@@ -7116,6 +7121,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (result?.ok !== true) {
             if (result?.reason === 'dirty') return { note: t('updateDirty'), reload: false }
             if (result?.reason === 'foreign-repo') return { note: rpForeignNote(result.repoRoot), reload: false }
+            if (result?.reason === 'incompatible') return { note: rpIncompatibleNote(result), reload: false }
             return { note: t('updateFailedWhy').replace('{reason}', () => result?.message ?? result?.reason ?? '?'), reload: false }
           }
           if (result.upToDate === true) return { note: t('updateUpToDate'), reload: false }
@@ -7145,7 +7151,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (!force && updateCheck.value !== null && Date.now() - updateCheck.at < UPDATE_CHECK_TTL_MS) return Promise.resolve(updateCheck.value)
           if (!force && updateCheck.pending !== null) return updateCheck.pending
           const pending = call('relay/checkUpdate').then((value) => {
-            if (updateCheck.pending === pending) {
+            // DSH #6 L14: a check git could not make is an answer too, and no reason to wait before the next one.
+            if (updateCheck.pending === pending && value?.reason !== 'git-error') {
               updateCheck.value = value
               updateCheck.at = Date.now()
             }
@@ -7175,6 +7182,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 if (!live) return
                 setUpdate(value)
                 if (value?.reason === 'foreign-repo') setNote(rpForeignNote(value.repoRoot))
+                else if (value?.incompatible !== undefined) setNote(rpIncompatibleNote(value))
               })
               .catch(() => { /* an update check never breaks the panel */ })
             return () => { live = false }

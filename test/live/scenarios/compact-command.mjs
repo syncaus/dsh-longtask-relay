@@ -47,7 +47,9 @@ export default async (kit) => {
   if (next !== undefined) {
     const all = JSON.stringify(next.body.messages)
     check(all.includes('COMPACT-SUMMARY'), 'the request carries the compacted summary')
-    check(!all.includes('question number 1:'), 'the compacted questions are not sent again')
+    // DSH 0.4 quotes the end of the conversation in the message that carries the summary; no exchange is sent as its own.
+    const own = next.body.messages.filter(message => /(?:question|answer) number \d:/.test(JSON.stringify(message.content)) && !JSON.stringify(message.content).includes('COMPACT-SUMMARY'))
+    check(own.length === 0, 'the compacted exchanges are not sent again as messages of their own', { own: own.length })
   }
   const broken = events.filter(event => event.session === agent.id && event.type === 'turn/end' && event.at >= since && event.data?.reason?.kind === 'error')
   check(broken.length === 0, 'no turn broke after the compaction', broken.map(event => event.data?.reason))

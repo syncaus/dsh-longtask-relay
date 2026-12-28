@@ -1,4 +1,4 @@
-// What DSH 0.3.0-rc.4 really offers the plugin, read from the host's sources (see readHostMethods).
+// What DSH 0.4.0-rc.1 really offers the plugin, read from the host's sources (see readHostMethods).
 // The fake host in ./host.mjs offers exactly these, so a call the real host does not have fails in tests too.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,17 +8,17 @@ export const GOAL_METHODS = Object.freeze(['get', 'disarm', 'create', 'edit', 'p
 
 /** The session controller (dsh-api-session-controller/src/index.ts, SessionController): the methods a plugin can call. */
 export const SESSION_CONTROLLER_METHODS = Object.freeze([
-  'resolveAgent', 'list', 'search', 'create', 'selectModel', 'rename', 'fork', 'prompt', 'attachment', 'updateQueue', 'cancel',
-  'page', 'events', 'observeEvent', 'observeProjections', 'state', 'observeState', 'wait', 'follow', 'projections', 'control',
+  'resolveAgent', 'list', 'searchStream', 'create', 'selectModel', 'rename', 'fork', 'forkSession', 'prompt', 'attachment', 'updateQueue', 'resumeQueue', 'cancel',
+  'events', 'observeEvent', 'observeProjections', 'state', 'observeState', 'wait', 'follow', 'projections', 'control',
 ])
 
 /** Agent (dsh-agent-loop/src/agent.ts): its methods. */
-export const AGENT_METHODS = Object.freeze(['cancel', 'whenIdle', 'runMaintenance', 'send', 'followup', 'steer', 'inject'])
+export const AGENT_METHODS = Object.freeze(['cancel', 'whenIdle', 'wake', 'runMaintenance', 'send', 'followup', 'steer', 'inject'])
 
 /** Agent: its other members. */
 export const AGENT_FIELDS = Object.freeze(['id', 'options', 'session', 'model', 'inbox', 'status', 'ctx'])
 
-/** Names older plugin code reached for that rc.4 does not have, per service. */
+/** Names older plugin code reached for that this host does not have, per service. */
 export const ABSENT = Object.freeze({
   goals: ['reserve'],
   sessionController: ['busy', 'retire', 'discard', 'capacityRefusal', 'adopt', 'handoffReadiness', 'foreground'],
