@@ -195,7 +195,9 @@ export class RelayRemote {
     }
     // Started: the fault's to-do goes; a review that cannot open again raises a new one.
     const { store } = this.engine.findChain(chain.chainId)
+    if (feature !== undefined) this.engine.clearStaleRounds(store, chain.chainId, feature)
     store.update(chain.chainId, (record) => { record.reviewFault = null })
+    if (feature !== undefined) this.engine.raiseNextStaleFault(store, chain.chainId)
     this.engine.statusCache = null
     return { chainId: chain.chainId, retried: what }
   }

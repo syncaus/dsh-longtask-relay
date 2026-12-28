@@ -23,6 +23,10 @@ async function reviewWorld(files = []) {
     features: [feature('F001', { files })],
     idle: true,
   })
+  world.engine.featureReviewStaleDelayMs = 10
+  world.engine.featureReviewStaleDelayMaxMs = 20
+  world.engine.featureReviewSettleMs = 10
+  world.engine.featureReviewSettlePollMs = 5
   world.store.patchFeatures(world.chainId, [{ id: 'F001', passes: true, evidence: 'ran check: exit 0', coverage: 'full' }])
   world.reviewers = []
   world.host.engine.startReviewerSession = async ({ register }) => {

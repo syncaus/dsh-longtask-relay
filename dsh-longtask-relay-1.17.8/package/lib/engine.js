@@ -565,6 +565,23 @@ export function vagueAcceptance(features) {
   return out.slice(0, 10)
 }
 
+/**
+ * Whole-directory prefixes named in features' `files`: a shared folder another feature may write under while this
+ * feature's review runs, which makes its fingerprint check stale. A hint to narrow the list, never a refusal.
+ * @param {Array<object>} features - features to look at.
+ * @returns {Array<{ id: string, path: string }>} the broad prefixes, in list order.
+ */
+export function broadFeatureFiles(features) {
+  const out = []
+  for (const feature of Array.isArray(features) ? features : []) {
+    for (const raw of Array.isArray(feature?.files) ? feature.files : []) {
+      const path = String(raw ?? '').trim().replace(/\\/g, '/')
+      if (path.endsWith('/')) out.push({ id: String(feature.id), path })
+    }
+  }
+  return out
+}
+
 /** OPT22: paths of test files: a test folder, or a *.test / *.spec / *_test file. */
 export const GUARD_FILE = /(^|\/)(tests?|__tests__|spec|specs)\/|\.(test|spec)\.[a-z0-9]+$|_test\.[a-z0-9]+$/i
 /** OPT19: a command the finish gate runs and waits on: a feature's or verifyFull, not only an upkeep one. */
@@ -584,6 +601,15 @@ export function upkeepTail(run) {
 export const FEATURE_REVIEW_TIMEOUT_MS = 20 * 60_000
 /** GitHub #19: how often a feature review that found every session place taken tries again. */
 export const FEATURE_REVIEW_RETRY_MS = 30_000
+/** A stale feature review (its files changed while the reviewer read) is queued again after this backoff, doubling up to the cap. */
+export const FEATURE_REVIEW_STALE_DELAY_MS = 15_000
+export const FEATURE_REVIEW_STALE_DELAY_MAX_MS = 60_000
+/** Consecutive stale reviews of one feature before the plugin stops opening new sessions and leaves it to a person. */
+export const FEATURE_REVIEW_STALE_MAX = 3
+/** A re-review waits for the feature's files to hold still this long (polling), at most the cap, before opening its session. */
+export const FEATURE_REVIEW_SETTLE_MS = 5_000
+export const FEATURE_REVIEW_SETTLE_POLL_MS = 2_000
+export const FEATURE_REVIEW_SETTLE_MAX_MS = 30_000
 /** claude-longtask-relay #129: a command that waited this long for room is asked again whether it may run. */
 const WAITED_MS = 1000
 
@@ -602,6 +628,8 @@ const restsOf = (document) => {
 /** Review of 1.15.0 (M31): why a text-only verify is capped. */
 const TEXT_ONLY_CAP_NOTE = 'text-only: recorded as smoke coverage: its verify only reads file text (grep, a search for a word), so it proves the text is there, not that the code works. Give rest for what it leaves out, propose a command that runs the code (features[].verify), or a human accepts the coverage in the panel.'
 const COVERAGE_CAP_NOTE = 'recorded as smoke coverage (self-proof): its verify only runs a truth-source script that calls no test or build, so it proves the claim, not the code. Propose a command that exercises the feature (features[].verify), or a human accepts the coverage in the panel.'
+/** Told to the planning head when a feature names a whole directory in `files`. */
+export const BROAD_FILES_NOTE = 'these features name a whole directory in "files" (a path ending in /): another feature writing under that directory makes their feature review stale again and again. Narrow "files" to the concrete files or the smallest folder each feature changes; before the list freezes edit features.json directly, once frozen propose the change in decisions.md for a human.'
 
 /**
  * Clock slack for the legacy freshness check, in milliseconds.
@@ -4271,6 +4299,15 @@ export class RelayEngine {
         return vague.length > 0
           ? { vagueAcceptance: vague, vagueAcceptanceNote: 'these acceptance items name no observable result a reviewer can check (a value, a message, a status, a file); they are sealed with the list, so if one is too vague, say so in decisions.md for a human rather than building to a guess' }
           : {}
+      })(),
+      ...(() => {
+        const freezing = !frozenBefore && !deferFreeze && chain.status !== 'planning'
+        // An unfrozen single chain is still edited directly in features.json, so look at its whole list until it freezes.
+        const looked = !frozenBefore && chain.status !== 'planning' ? (store.readFeatures(chain.chainId)?.features ?? []) : (Array.isArray(addFeatures) ? addFeatures : [])
+        const broad = broadFeatureFiles(looked)
+        if (broad.length === 0) return {}
+        if (freezing || appended.length > 0) this.record(store, chain.chainId, { kind: 'features.files-broad', actor: agent?.session?.id ?? 'host', detail: { files: broad } })
+        return { broadFiles: broad, broadFilesNote: BROAD_FILES_NOTE }
       })(),
       featuresTotal: progress.total,
       featuresDone: progress.done,
@@ -9360,6 +9397,8 @@ export class RelayEngine {
     this.locks.dispose()
     for (const timer of this.timers.values()) clearTimeout(timer.handle)
     this.timers.clear()
+    for (const lane of this.featureReviewLanes.values()) if (lane.timer !== null && lane.timer !== undefined) clearTimeout(lane.timer)
+    this.featureReviewLanes.clear()
     for (const handle of this.groupSlotTimers.values()) clearTimeout(handle)
     this.groupSlotTimers.clear()
     for (const handle of this.delegationTimers.values()) clearTimeout(handle)

@@ -438,7 +438,7 @@ export function waitingItems(chains, look) {
       const fault = chain.reviewFault
       const what = String(fault.what ?? '').replace(/^the mapping review$/, '映射评审').replace(/^the review of (\S+)$/, '$1 的功能评审')
       // M35: what to do about it, and a button the plugin takes (a fresh try of that very review).
-      add(id, 'review-fault', textKey(`${fault.what}|${fault.reason}`), `${what || '独立评审'}没有运行${Number(fault.count ?? 1) > 1 ? `（已 ${fault.count} 次）` : ''}：${fault.reason}\n${fault.install === true ? '多半是插件安装损坏：重装插件后按「重开评审」' : '排除原因（后台会话名额、模型或网络）后按「重开评审」'}`, { type: 'retry-review', what: String(fault.what ?? '') })
+      add(id, 'review-fault', textKey(`${fault.what}|${fault.reason}`), `${what || '独立评审'}没有运行${Number(fault.count ?? 1) > 1 ? `（已 ${fault.count} 次）` : ''}：${fault.reason}\n${fault.install === true ? '多半是插件安装损坏：重装插件后按「重开评审」' : '按原因处理后按「重开评审」'}`, { type: 'retry-review', what: String(fault.what ?? '') })
     }
     // A write that failed and was only logged (a full disk): what it lost is written nowhere else.
     if (chain.writeFault != null) add(id, 'write-fault', textKey(chain.writeFault.at), writeFaultText(chain.writeFault), { type: 'dismiss-write-fault' })

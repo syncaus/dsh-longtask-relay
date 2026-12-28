@@ -7816,6 +7816,10 @@ await checkAsync('feature review: a match submitted after a feature file changed
     { id: 'F001', title: 'first', verify: FLAG_CMD, files: ['src/a.js'] },
     { id: 'F002', title: 'second', verify: FLAG_CMD, files: ['src/a.js'] },
   ] })
+  world.engine.featureReviewStaleDelayMs = 10
+  world.engine.featureReviewStaleDelayMaxMs = 20
+  world.engine.featureReviewSettleMs = 10
+  world.engine.featureReviewSettlePollMs = 5
   const chainId = world.chain.chainId
   const git = (...args) => execFileSync('git', args, { cwd: world.chain.cwd, stdio: 'pipe', windowsHide: true })
   git('init', '-q')

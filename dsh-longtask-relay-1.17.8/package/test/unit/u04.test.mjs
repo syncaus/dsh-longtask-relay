@@ -93,7 +93,7 @@ test('M35 评审没开起来的通知写明怎么修，按钮按得动：真重�
   const { attentionItems } = await import('../../lib/notify-watch.js')
   const [notice] = attentionItems(host.engine).filter(entry => entry.kind === 'review-fault')
   assert.ok(notice)
-  assert.match(notice.text, /排除原因.*按「重开评审」/)
+  assert.match(notice.text, /按原因处理后按「重开评审」/)
   assert.doesNotMatch(notice.text, /重新审查/)
   const [item] = ofKind(scan(host, chainId), 'review-fault')
   host.engine.maybeStartMappingReview = (id) => { host.engine.mappingRuns.add(id); return { status: 'running' } }

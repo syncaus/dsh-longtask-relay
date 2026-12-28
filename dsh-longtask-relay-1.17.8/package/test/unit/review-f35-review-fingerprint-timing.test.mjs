@@ -148,6 +148,10 @@ test('F35 a file changed to intermediate content while waiting and reverted to t
   })
   t.after(() => world.host.dispose())
   const { host, engine, store, chainId, cwd } = world
+  engine.featureReviewStaleDelayMs = 10
+  engine.featureReviewStaleDelayMaxMs = 20
+  engine.featureReviewSettleMs = 10
+  engine.featureReviewSettlePollMs = 5
   mkdirSync(join(cwd, 'src'), { recursive: true })
   writeFileSync(join(cwd, 'src', 'a.js'), 'export const a = "original"\n')
   store.patchFeatures(chainId, [{ id: 'F001', passes: true, evidence: 'ran check: exit 0', coverage: 'full' }])

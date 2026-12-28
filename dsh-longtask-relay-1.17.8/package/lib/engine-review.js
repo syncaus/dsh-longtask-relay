@@ -12,7 +12,7 @@ import { codeFingerprintAsync, contentMarkAsync, filesChangedSinceAsync, isDeliv
 import { renderFeatureReviewDisputeNotice, renderFeatureReviewOutcomeNotice, renderFeatureReviewPrompt, renderReviewNotice, renderReviewOutcomeNotice, renderReviewPartPrompt, renderReviewPrompt, renderRulingsOverturnedNotice } from './prompts.js'
 import { sessionLimit } from './machine.js'
 import { setupProblem, stoodIn } from './journeys.js'
-import { relayMessage, GUARD_FILE, FEATURE_REVIEW_RETRY_MS, FEATURE_REVIEW_TIMEOUT_MS } from './engine.js'
+import { relayMessage, GUARD_FILE, FEATURE_REVIEW_RETRY_MS, FEATURE_REVIEW_TIMEOUT_MS, FEATURE_REVIEW_STALE_MAX, FEATURE_REVIEW_STALE_DELAY_MS, FEATURE_REVIEW_STALE_DELAY_MAX_MS, FEATURE_REVIEW_SETTLE_MS, FEATURE_REVIEW_SETTLE_POLL_MS, FEATURE_REVIEW_SETTLE_MAX_MS } from './engine.js'
 import { sessionTitle } from './labels.js'
 import { FEATURE_FAILURES_MAX } from './engine-attempts.js'
 import { estimatedChainCostNano } from './pricing.js'
@@ -30,6 +30,8 @@ export function evidenceProblem(evidence) {
 }
 
 const INSTALL_FAULT = /\bspawn\S*\s+(EFTYPE|ENOENT|EACCES|ENOEXEC|EPERM|UNKNOWN)\b|failed to launch|native binary|dependencies are missing|ERR_MODULE_NOT_FOUND/i
+/** Why a feature review stopped opening sessions after repeated stale verdicts, as the to-do says it. */
+const staleFaultReason = count => `the feature's files changed during ${count} reviews in a row; stopped opening new review sessions. Commit or finish the overlapping work, then retry this review`
 
 /** GitHub #94 suggestion 1: a final review with more features to judge than this is split into parts judged in parallel. */
 export const REVIEW_PART_SIZE = 15
@@ -281,10 +283,10 @@ export const reviewMethods = {
    * @param {string} what - which review (the mapping review, the review of F003).
    * @param {string} reason - why it did not run.
    */
-  noteReviewFault(chainId, what, reason) {
+  noteReviewFault(chainId, what, reason, { persist = false } = {}) {
     try {
       const { store } = this.findChain(chainId)
-      store.update(chainId, (record) => { record.reviewFault = { what, reason: String(reason).slice(0, 300), install: INSTALL_FAULT.test(String(reason)), at: new Date().toISOString(), count: (record.reviewFault?.count ?? 0) + 1 } })
+      store.update(chainId, (record) => { record.reviewFault = { what, reason: String(reason).slice(0, 300), install: INSTALL_FAULT.test(String(reason)), at: new Date().toISOString(), count: (record.reviewFault?.count ?? 0) + 1, ...(persist === true ? { persist: true } : {}) } })
       this.statusCache = null
     } catch { /* the chain is gone */ }
   },
@@ -298,6 +300,8 @@ export const reviewMethods = {
   liveReviewFault(chain) {
     const fault = chain?.reviewFault ?? null
     if (fault === null || chain.status === 'done' || !this.config.independentReview) return null
+    // A stale-exhausted feature review waits for a person across restarts: its count still stops auto re-reviews.
+    if (fault.persist === true) return fault
     return String(fault.at ?? '') >= this.startedAt ? fault : null
   },
 
@@ -478,11 +482,13 @@ export const reviewMethods = {
    * features run in parallel, bounded by the session budget (at most 3), while the same feature
    * never runs twice at once. Each waits for its verdict (or FEATURE_REVIEW_TIMEOUT_MS). Skipped
    * when the chain went on to its final review, or the feature no longer passes. Never rejects.
+   * `delayMs` waits that long before the review opens (a stale re-review backs off); `settle` makes it
+   * wait for the feature's files to hold still first.
    * @param {string} chainId - chain identity.
    * @param {string} featureId - feature id.
    * @returns {Promise<void>}
    */
-  queueFeatureReview(chainId, featureId, { passedIn } = {}) {
+  queueFeatureReview(chainId, featureId, { passedIn, delayMs = 0, settle = false } = {}) {
     const pendingKey = `${chainId}\n${featureId}`
     this.featureReviewPending.set(pendingKey, (this.featureReviewPending.get(pendingKey) ?? 0) + 1)
     this.oweFeatureReview(chainId, featureId, true, passedIn)
@@ -490,11 +496,12 @@ export const reviewMethods = {
     if (lane === undefined) {
       let announce
       const idle = new Promise(resolve => { announce = resolve })
-      lane = { active: new Set(), queue: [], idle, announce }
+      lane = { active: new Set(), queue: [], idle, announce, timer: null }
       this.featureReviewLanes.set(chainId, lane)
       this.featureReviewQueues.set(chainId, idle)
     }
-    const done = new Promise(resolve => lane.queue.push({ featureId, passedIn, resolve }))
+    const notBefore = Date.now() + (Number.isFinite(delayMs) && delayMs > 0 ? delayMs : 0)
+    const done = new Promise(resolve => lane.queue.push({ featureId, passedIn, settle: settle === true, notBefore, resolve }))
     this.pumpFeatureReviews(chainId, lane)
     return done
   },
@@ -507,13 +514,18 @@ export const reviewMethods = {
   pumpFeatureReviews(chainId, lane) {
     const budget = this.featureReviewConcurrency ?? sessionLimit(this.config.maxConcurrentSessions ?? 0, this.gate.machine)
     const limit = Math.max(1, Math.min(3, Number(budget) || 1))
+    if (lane.timer !== null && lane.timer !== undefined) {
+      clearTimeout(lane.timer)
+      lane.timer = null
+    }
+    const now = Date.now()
     while (lane.active.size < limit) {
-      const at = lane.queue.findIndex(job => !lane.active.has(job.featureId))
+      const at = lane.queue.findIndex(job => !lane.active.has(job.featureId) && (job.notBefore ?? 0) <= now)
       if (at < 0) break
       const [job] = lane.queue.splice(at, 1)
       lane.active.add(job.featureId)
       Promise.resolve()
-        .then(() => this.runFeatureReview(chainId, job.featureId, { passedIn: job.passedIn }))
+        .then(() => this.runFeatureReview(chainId, job.featureId, { passedIn: job.passedIn, settle: job.settle }))
         .catch((error) => {
           const reason = error instanceof Error ? error.message : String(error)
           this.warn(`could not review ${job.featureId} of ${chainId}: ${reason}`)
@@ -538,11 +550,27 @@ export const reviewMethods = {
           job.resolve()
           this.pumpFeatureReviews(chainId, lane)
           if (lane.active.size === 0 && lane.queue.length === 0) {
+            if (lane.timer !== null && lane.timer !== undefined) {
+              clearTimeout(lane.timer)
+              lane.timer = null
+            }
             if (this.featureReviewLanes.get(chainId) === lane) this.featureReviewLanes.delete(chainId)
             if (this.featureReviewQueues.get(chainId) === lane.idle) this.featureReviewQueues.delete(chainId)
             lane.announce()
           }
         })
+    }
+    // Jobs still serving a backoff: wake the lane up when the earliest one is due. Due jobs that only wait for a
+    // session place or the same feature's earlier review are woken by that job's finally instead.
+    const clock = Date.now()
+    let nextAt = Infinity
+    for (const job of lane.queue) if (!lane.active.has(job.featureId) && (job.notBefore ?? 0) > clock) nextAt = Math.min(nextAt, job.notBefore)
+    if (Number.isFinite(nextAt)) {
+      lane.timer = setTimeout(() => {
+        lane.timer = null
+        if (this.featureReviewLanes.get(chainId) === lane) this.pumpFeatureReviews(chainId, lane)
+      }, Math.max(0, nextAt - clock))
+      lane.timer.unref?.()
     }
   },
 
@@ -695,7 +723,7 @@ export const reviewMethods = {
   unreviewedFeatures(chain, store, document, carried) {
     if (!this.config.featureReview || !this.config.independentReview || document === undefined) return []
     const audit = this.guard.seals.readAudit(chain.chainId, 100_000) ?? store.readAudit(chain.chainId, 100_000)
-    const unjudged = new Set(['feature-review.timeout', 'feature-review.no-verdict', 'feature-review.skipped'])
+    const unjudged = new Set(['feature-review.timeout', 'feature-review.no-verdict', 'feature-review.skipped', 'feature-review.stale', 'feature-review.stale-exhausted'])
     const kinds = new Set(['feature-review.passed', 'feature-review.failed', 'feature-review.disputed', ...unjudged])
     const last = new Map()
     for (const record of audit) if (kinds.has(record.kind) && typeof record.detail?.id === 'string') last.set(record.detail.id, record.kind)
@@ -776,7 +804,7 @@ export const reviewMethods = {
   },
 
   /** @private OPT11: open one feature review and wait for its verdict. */
-  async runFeatureReview(chainId, featureId, { passedIn } = {}) {
+  async runFeatureReview(chainId, featureId, { passedIn, settle = false } = {}) {
     const controller = this.ctx.get('sessionController')
     if (controller === undefined && typeof this.ctx.get('subagents')?.startActivation !== 'function') return
     const { chain, store } = this.findChain(chainId)
@@ -788,6 +816,17 @@ export const reviewMethods = {
     }
     const feature = store.readFeatures(chain.chainId)?.features.find(entry => entry.id === featureId)
     if (feature === undefined || feature.passes !== true) return
+    // Stale reviews ran out: leave the fault and let a person retry; the final review reads the feature closest.
+    const held = store.readChain(chainId)
+    const heldCount = held?.reviewStaleCounts?.[featureId] ?? 0
+    if (heldCount >= (this.featureReviewStaleMax ?? FEATURE_REVIEW_STALE_MAX)) {
+      const what = `the review of ${featureId}`
+      if (this.liveReviewFault(held)?.what !== what) {
+        this.noteReviewFault(chainId, what, staleFaultReason(heldCount), { persist: true })
+      }
+      this.record(store, chainId, { kind: 'feature-review.skipped', actor: 'system', detail: { id: featureId, reason: 'stale-limit' } })
+      return
+    }
     // A feature built in a worktree group is on that group's branch until it is merged: review it there.
     const plan = chain.launchPlan
     const planned = (plan?.groups ?? []).find(candidate => candidate.isolation === 'worktree' && candidate.features.includes(featureId))
@@ -798,6 +837,11 @@ export const reviewMethods = {
     // reads that workspace, and is told of the group's unmerged worktree too, so commits on either side are seen.
     const elsewhere = groupCwd !== undefined && typeof passedIn === 'string' && resolve(passedIn) !== resolve(groupCwd) && resolve(passedIn) !== resolve(group.worktree.path)
     const reviewCwd = elsewhere ? passedIn : groupCwd
+    // A re-review queued after coming back stale waits for the feature's files to hold still first.
+    if (settle === true && Array.isArray(feature.files) && feature.files.length > 0) {
+      await this.settleReviewFiles(chainId, featureId, reviewCwd ?? chain.cwd, feature.files)
+      if (!['active', 'paused'].includes(store.readChain(chainId)?.status) || store.readFeatures(chainId)?.features.find(entry => entry.id === featureId)?.passes !== true) return
+    }
     // GitHub #68: passed again on the code a review already found a match on (only its verify command changed, a
     // stricter one approved since): that verdict stands; no new review of the same code.
     const code = await codeFingerprintAsync(reviewCwd ?? chain.cwd, store.truthDir)
@@ -809,6 +853,7 @@ export const reviewMethods = {
     const scope = lastPass === undefined || !Array.isArray(feature.files) || feature.files.length === 0 ? undefined : chain.sessions.find(session => session.sessionId === lastPass.actor)?.reviewScope
     const sameFiles = typeof scope === 'string' && (await scopedFingerprintAsync(reviewCwd ?? chain.cwd, feature.files)) === scope
     if (lastPass !== undefined && ((code !== null && lastPass.detail.code === code) || sameFiles)) {
+      this.clearStaleRounds(store, chain.chainId, featureId)
       this.record(store, chain.chainId, { kind: 'feature-review.reused', actor: 'system', detail: { id: featureId, why: sameFiles && lastPass.detail.code !== code ? 'its files are the same as at its last review, which found a match' : 'the code is the same as at its last review, which found a match' } })
       this.acceptReviewedCoverage(chain, store, feature, verdicts.at(-1).actor)
       return
@@ -931,6 +976,90 @@ export const reviewMethods = {
     this.nudgeFinish(chain.chainId, `accepted the partial coverage of ${feature.id}`, 'its feature review')
   },
 
+  /**
+   * A feature review's match came back stale (its files changed while the reviewer read). Count consecutive
+   * stale reviews of the feature; once the limit is reached stop opening new sessions and leave a fault for
+   * a person (retryReview clears it), while the final review still reads the feature closest.
+   * @private
+   * @returns {{ attempts: number, exhausted: boolean, delayMs: number }} what was counted and how long to wait before re-queueing.
+   */
+  recordStaleFeatureReview(chain, store, featureId, { reason, actor, recorded, current }) {
+    const max = this.featureReviewStaleMax ?? FEATURE_REVIEW_STALE_MAX
+    const attempts = (store.readChain(chain.chainId)?.reviewStaleCounts?.[featureId] ?? 0) + 1
+    store.update(chain.chainId, (record) => {
+      record.reviewStaleCounts = { ...(record.reviewStaleCounts ?? {}), [featureId]: attempts }
+    })
+    this.record(store, chain.chainId, { kind: 'feature-review.stale', actor, detail: { id: featureId, verdict: 'match', reason, recorded, current, attempt: attempts } })
+    if (attempts >= max) {
+      this.record(store, chain.chainId, { kind: 'feature-review.stale-exhausted', actor: 'system', detail: { id: featureId, attempts } })
+      this.noteReviewFault(chain.chainId, `the review of ${featureId}`, staleFaultReason(attempts), { persist: true })
+      return { attempts, exhausted: true, delayMs: 0 }
+    }
+    const base = this.featureReviewStaleDelayMs ?? FEATURE_REVIEW_STALE_DELAY_MS
+    const cap = this.featureReviewStaleDelayMaxMs ?? FEATURE_REVIEW_STALE_DELAY_MAX_MS
+    return { attempts, exhausted: false, delayMs: Math.min(cap, base * 2 ** (attempts - 1)) }
+  },
+
+  /** @private A real verdict (or reuse of an earlier match) ends the run of stale reviews of the feature. */
+  clearStaleRounds(store, chainId, featureId) {
+    if (store.readChain(chainId)?.reviewStaleCounts?.[featureId] === undefined) return
+    store.update(chainId, (record) => {
+      const rest = { ...(record.reviewStaleCounts ?? {}) }
+      delete rest[featureId]
+      if (Object.keys(rest).length > 0) record.reviewStaleCounts = rest
+      else delete record.reviewStaleCounts
+    })
+  },
+
+  /**
+   * One fault slot is shown at a time: after a person retries one exhausted feature, raise the next one still
+   * waiting, so every exhausted feature keeps a visible to-do with its retry.
+   * @private
+   */
+  raiseNextStaleFault(store, chainId) {
+    const record = store.readChain(chainId)
+    const max = this.featureReviewStaleMax ?? FEATURE_REVIEW_STALE_MAX
+    const document = store.readFeatures(chainId)
+    const next = Object.entries(record?.reviewStaleCounts ?? {}).find(([id, count]) => count >= max && document?.features.find(entry => entry.id === id)?.passes === true)
+    if (next === undefined) return false
+    this.noteReviewFault(chainId, `the review of ${next[0]}`, staleFaultReason(next[1]), { persist: true })
+    return true
+  },
+
+  /**
+   * Wait for the feature's files to hold still before a stale re-review opens: one started while another
+   * session is still writing them comes back stale again. Best effort and bounded: after the cap it goes on.
+   * @private
+   */
+  async settleReviewFiles(chainId, featureId, cwd, files) {
+    const quiet = this.featureReviewSettleMs ?? FEATURE_REVIEW_SETTLE_MS
+    if (!(quiet > 0)) return
+    const poll = Math.max(10, Math.min(this.featureReviewSettlePollMs ?? FEATURE_REVIEW_SETTLE_POLL_MS, quiet))
+    const cap = Math.max(quiet, this.featureReviewSettleMaxMs ?? FEATURE_REVIEW_SETTLE_MAX_MS)
+    const started = Date.now()
+    let mark = await scopedFingerprintAsync(cwd, files)
+    let since = Date.now()
+    while (Date.now() - started < cap) {
+      await new Promise(resolve => setTimeout(resolve, poll))
+      if (this.unloaded) return
+      let live = false
+      try {
+        const { chain, store } = this.findChain(chainId)
+        live = ['active', 'paused'].includes(chain.status) && store.readFeatures(chainId)?.features.find(entry => entry.id === featureId)?.passes === true
+      } catch {
+        return
+      }
+      if (!live) return
+      const now = await scopedFingerprintAsync(cwd, files)
+      if (now !== mark) {
+        mark = now
+        since = Date.now()
+        continue
+      }
+      if (Date.now() - since >= quiet) return
+    }
+  },
+
   async submitFeatureReview({ chain, store, entry, verdicts, summary }) {
     const featureId = entry.featureReview
     let item = verdicts.find(verdict => verdict.id === featureId)
@@ -974,9 +1103,9 @@ export const reviewMethods = {
     if (item.verdict === 'match' && scopedAtStart && typeof entry.reviewScope === 'string') {
       const scopeNow = await scopedFingerprintAsync(entry.reviewScopeCwd ?? entry.reviewCwd ?? chain.cwd, feature.files)
       if (scopeNow !== entry.reviewScope) {
-        this.record(store, chain.chainId, { kind: 'feature-review.stale', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, reason: 'files-changed-during-review', recorded: entry.reviewScope, current: scopeNow } })
+        const stale = this.recordStaleFeatureReview(chain, store, featureId, { reason: 'files-changed-during-review', actor: entry.sessionId, recorded: entry.reviewScope, current: scopeNow })
         retire()
-        void this.queueFeatureReview(chain.chainId, featureId, { passedIn })
+        if (!stale.exhausted) void this.queueFeatureReview(chain.chainId, featureId, { passedIn, delayMs: stale.delayMs, settle: true })
         return { chainId: chain.chainId, featureId, outcome: 'stale' }
       }
     }
@@ -985,12 +1114,14 @@ export const reviewMethods = {
     if (item.verdict === 'match' && (!scopedAtStart || typeof entry.reviewScope !== 'string') && typeof entry.reviewCode === 'string') {
       const codeNow = await codeFingerprintAsync(entry.reviewScopeCwd ?? entry.reviewCwd ?? chain.cwd, store.truthDir)
       if (codeNow !== entry.reviewCode) {
-        this.record(store, chain.chainId, { kind: 'feature-review.stale', actor: entry.sessionId, detail: { id: featureId, verdict: item.verdict, reason: 'code-changed-during-review', recorded: entry.reviewCode, current: codeNow } })
+        const stale = this.recordStaleFeatureReview(chain, store, featureId, { reason: 'code-changed-during-review', actor: entry.sessionId, recorded: entry.reviewCode, current: codeNow })
         retire()
-        void this.queueFeatureReview(chain.chainId, featureId, { passedIn })
+        if (!stale.exhausted) void this.queueFeatureReview(chain.chainId, featureId, { passedIn, delayMs: stale.delayMs, settle: true })
         return { chainId: chain.chainId, featureId, outcome: 'stale' }
       }
     }
+    // A real verdict (match, mismatch, missing or a disputed partial coverage) ends the run of stale reviews.
+    this.clearStaleRounds(store, chain.chainId, featureId)
     const evidenceScope={readScope:scope,verification:feature.verification?'relay':'unknown',verificationAt:feature.verification?.at??null,reran:item.reran===true,unchecked,at:now}
     store.update(chain.chainId,r=>{r.reviewEvidence={...r.reviewEvidence,[featureId]:evidenceScope}})
     this.record(store,chain.chainId,{kind:'feature-review.scope',actor:entry.sessionId,detail:{id:featureId,...evidenceScope}})

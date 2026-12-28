@@ -22,7 +22,7 @@ import { listEditRule } from './rules.js'
 import { contentMapAsync, fingerprintOf, isDeliveredCode, preconditionFailed, preconditionReasons, resolveVerify, touchesPrefixes } from './verify.js'
 import { branchCommitCount, branchContentIn, branchInHead, branchTip, cleanupGroupWorktree, committedBetween, differsBetween, headCommit, mergeTreeConflicts, remoteHoldingBranch, createGroupWorktree, dirtyMessage, mergeGroupBranch, removeGroupWorktree, repositoryRoot, workspaceChangesInTheWay, worktreeBranch, worktreeIsDirty, worktreeSetup, trackedChanges, freeBytes } from './worktree.js'
 import { delegationWaitText, renderGroupsMergedNotice, renderGroupsNotMergedNotice, renderQueuedDelegationNotice, renderClusterGroupFailedNotice, renderClusterGroupOpenedNotice, renderGroupWaitsCleanNotice, renderClusterLaunchedNotice, renderDelegationPrompt, renderEarlyConflictNotice, renderWorkerContinuePrompt, renderWorkerReportNotice, GOAL_KEEP_RULE } from './prompts.js'
-import { clipTail, runSummary, relayMessage, clusterConflicts, MERGE_CONFLICT_PREFIX, GOAL_BLOCKER_PREFIX, MERGE_WAIT_MS, releaseIfOwnerGone, isSlotRefusal, WORKER_ROUND_EXTENSIONS, tooLargeFeatures, tooLargeMessage } from './engine.js'
+import { clipTail, runSummary, relayMessage, clusterConflicts, MERGE_CONFLICT_PREFIX, GOAL_BLOCKER_PREFIX, MERGE_WAIT_MS, releaseIfOwnerGone, isSlotRefusal, WORKER_ROUND_EXTENSIONS, tooLargeFeatures, tooLargeMessage, broadFeatureFiles, BROAD_FILES_NOTE } from './engine.js'
 import { sessionTitle } from './labels.js'
 
 /** #116 8.8: a cleaned-up group whose kept branch was said to have commits the workspace lacks. */
@@ -831,7 +831,8 @@ export const clusterMethods = {
     const issues = this.launchIssues(fresh, store)
     if (issues.length === 0) void this.maybeAutoLaunch(chain.chainId)
     const waitingFor = issues.length === 0 ? 'nothing: the plugin launches the plan now' : issues.some(issue => issue.code === 'mapping-review') ? 'the mapping review; the plugin launches the plan when it passes' : 'a human to launch it in the relay panel'
-    return { chainId: chain.chainId, groups: validated, conflicts, waitingFor, ...(issues.length > 0 ? { launchIssues: issues.map(issue => issue.message) } : {}), ...(mapping == null ? {} : { mappingReview: this.mappingReviewView(mapping) }) }
+    const broad = broadFeatureFiles(document.features)
+    return { chainId: chain.chainId, groups: validated, conflicts, waitingFor, ...(broad.length > 0 ? { broadFiles: broad, broadFilesNote: BROAD_FILES_NOTE } : {}), ...(issues.length > 0 ? { launchIssues: issues.map(issue => issue.message) } : {}), ...(mapping == null ? {} : { mappingReview: this.mappingReviewView(mapping) }) }
   },
 
   /**

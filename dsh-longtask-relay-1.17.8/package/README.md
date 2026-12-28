@@ -146,6 +146,8 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
    评审会话所有写工具都被拒（`reviewer_read_only`）；原生 subagent 评审员在评审结束、超时或被替换时随 activation 一起释放，不再留在侧栏。评审期间 checkpoint、交接、恢复都被拒；只有人能在面板暂停，等于取消这轮评审（链头会话不能自己取消评审）；被取消或没启动成功的评审不计入 `maxReviewRounds`。评审会话起不来，或评审回合结束没交结论时，插件先催它一次；第二次仍没交（或评审被父会话中止、被用户取消、出错、用完成本上限）时链暂停为 `review-failed`，面板和待办列表会提示原因，可以「重新评审」。最终复跑途中验证命令被改过时这次不算结束（`commands_changed`），什么都不重开，重新收尾即可；复跑途中 Host 被停止也不再误判功能。Host 不能新建会话且没有原生 subagent 服务时跳过评审直接待验收，面板标「未经独立评审」。
 4. **人工终验**。「待验收」的链只能由人在面板点「确认完成」变成已完成（这时才完成链头 goal），或「驳回」（必填理由，发给链头会话，评审轮数清零）回到进行中。
 
+**功能评审的 stale 重排**：功能通过后的只读评审提交 `match` 时，若该功能的 `files` 在评审期间变过，这次结论作废（审计 `feature-review.stale`，不计失败轮次）。插件不再立刻重开新会话，而是退避（指数增长，常量见 `lib/engine.js` 的 `FEATURE_REVIEW_STALE_*`），重排前等这些文件静默一段时间（`FEATURE_REVIEW_SETTLE_*`）；同一功能连续 stale 达到 `FEATURE_REVIEW_STALE_MAX` 后不再自动开新会话，记成「需要你处理」的评审待办（重启后仍保留），处理掉重叠写入后点「重开评审」恢复（清计数并重排），最终独立评审仍会重点核对没有单独通过的功能。规划提示要求 `files` 写具体文件或最小目录；冻结/追加和集群提案发现整目录前缀（以 `/` 结尾）时返回 `broadFiles` 警告，冻结或追加时记 `features.files-broad` 审计。
+
 这几道关都可以在配置里关掉（`pluginVerify`、`requireCommandApproval`、`independentReview`、`requireHumanFinish`）。在面板里保存设置会写进宿主侧审计（`config.saved`）；直接改 profile 的 `cordis.patch.yml` 不经过插件，没有审计。
 
 **保留的 DSH 边界**：独立的 Codex 常驻服务进程 / 终端状态栏资源 / `/hooks` 信任诊断不再需要——Host 常驻进程本身提供 Remote 与面板，事件直接在进程内订阅；`auth`（Codex 订阅/API Key 探测）、`headMode`（交互/托管线程形态）在 DSH 下已不再读取（见下文「已不再读取的旧设置」），因为 DSH 会话与登录由宿主原生管理；`autoUpdatePlugin` 的 GitHub 自动拉取构建由 DSH 插件管理/升级流程替代，面板保留 `link:` 工作区的 git 自更新按钮。关闭整个 DSH Host 后不会再后台执行，这与“DSH 会话运行在 Host 内”的原生边界一致。

@@ -94,6 +94,7 @@ function featuresSchemaLines(featuresPath) {
     featureSizeRule(),
     ...journeyRules(),
     '"files" (optional): path prefixes the feature changes; a pass is told only of uncovered changes under them.',
+    '  List concrete files or the narrowest folder, not a whole directory prefix (ends in /): others writing there can make it stale.',
     '  "noCode": true for a feature that changes no code (opening an issue, a check of production).',
   ]
 }
