@@ -3,15 +3,33 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { createHost } from '../host.mjs'
 import { tmpdir } from '../tmp.mjs'
 import * as plugin from '../../index.js'
 import { CREDENTIAL_KEYS, CREDENTIAL_REFS } from '../../lib/secrets.js'
-import { GIT_GUARD, expandIncludePath, gitSync, parseGitConfig } from '../../lib/git.js'
+import { GIT_GUARD, expandIncludePath, gitAsync, gitFile, gitSync, parseGitConfig } from '../../lib/git.js'
 import { READ_METHODS, RelayRemote, SECRET_KEYS } from '../../lib/remote.js'
 import { noticeCommandWarning } from '../../lib/notify.js'
+
+// DSH #6 C1: these tests commit through the plugin's git, and a CI machine has no identity of its own.
+for (const who of ['AUTHOR', 'COMMITTER']) Object.assign(process.env, { [`GIT_${who}_NAME`]: 't', [`GIT_${who}_EMAIL`]: 't@t' })
+
+/**
+ * DSH #6 S1: the plugin does not run a filter only the repository defines, and does not store the file unfiltered
+ * either. The filter is then taken off the files, so the rest of a test can commit and reach the merge and textconv drivers.
+ */
+function filterRefused(dir, ran, ...files) {
+  // Content the recipe has not staged already: git runs no filter for a file it knows.
+  for (const file of files) writeFileSync(join(dir, file), `${file} not staged yet\n`)
+  assert.throws(() => gitSync(['add', '--', ...files], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), /is defined only in this repository's own config/)
+  assert.equal(ran(), false, 'clean filter ran on add')
+  assert.throws(() => gitSync(['checkout', '-q', 'HEAD', '--', ...files], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), /is defined only in this repository's own config/)
+  assert.equal(ran(), false, 'smudge filter ran on checkout')
+  mkdirSync(join(dir, '.git', 'info'), { recursive: true })
+  writeFileSync(join(dir, '.git', 'info', 'attributes'), '* -filter\n')
+}
 
 const BASE = { pluginVerify: false, independentReview: false, requireHumanFinish: false, requireAcceptance: false }
 
@@ -57,7 +75,7 @@ test('F14 groupCandidate 仅主人可调：非主人被 personOnly 拒绝并记 
 
 test('F14 GIT_GUARD 禁用签名/属性/驱动：恶意仓库配置下插件的 add/commit/tag/diff/checkout/merge 不启动外部程序', () => {
   const guard = GIT_GUARD.join(' ')
-  for (const rule of ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'core.attributesFile=/dev/null', 'commit.gpgsign=false', 'tag.gpgsign=false', 'log.showSignature=false']) {
+  for (const rule of ['core.hooksPath=/dev/null', 'core.fsmonitor=false', 'commit.gpgsign=false', 'tag.gpgsign=false', 'log.showSignature=false']) {
     assert.ok(guard.includes(rule), `GIT_GUARD lacks ${rule}`)
   }
   const dir = mkdtempSync(join(tmpdir(), 'relay-f14-git-'))
@@ -103,6 +121,7 @@ test('F14 GIT_GUARD 禁用签名/属性/驱动：恶意仓库配置下插件的 
   rmSync(marker, { force: true })
 
   // add/commit/tag: filter.* from the included config, core.attributesFile and commit/tag signing are neutralized.
+  filterRefused(dir, ran, 'a.txt')
   gitSync(['add', '--', 'a.txt'], { cwd: dir })
   assert.equal(ran(), false, 'clean filter ran')
   gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
@@ -156,8 +175,8 @@ function guardRepo(prefix, attributes) {
   return { dir, marker, raw, ran: () => existsSync(marker), configFile: join(dir, '.git', 'config') }
 }
 function pluginStaysQuiet(dir, ran) {
+  filterRefused(dir, ran, 'a.txt', 'b.md')
   gitSync(['add', '--', 'a.txt', 'b.md'], { cwd: dir })
-  assert.equal(ran(), false, 'clean filter ran on add')
   gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
   assert.equal(ran(), false, 'clean filter ran on commit')
   writeFileSync(join(dir, 'a.txt'), 'main change\n')
@@ -345,6 +364,7 @@ test('F14 深层 include（到 git 自身上限 10 层）的 filter/merge/textco
   assert.equal(ran(), true, 'git did not read the 10th include; the recipe proves nothing')
   rmSync(marker, { force: true })
 
+  filterRefused(dir, ran, 'a.txt')
   gitSync(['add', '--', 'a.txt'], { cwd: dir })
   assert.equal(ran(), false, 'clean filter from the 10th include ran')
   gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
@@ -460,6 +480,7 @@ test('F14 subsection 含 "=" 的 filter/merge/textconv 驱动名不能被 -c 覆
   assert.equal(ran(), true, 'the malicious subsection really names a program plain git runs')
   rmSync(marker, { force: true })
 
+  filterRefused(dir, ran, 'a.txt')
   gitSync(['add', '--', 'a.txt'], { cwd: dir })
   assert.equal(ran(), false, 'clean filter of filter "a=b" ran')
   gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
@@ -752,6 +773,7 @@ test('F14 CR-only 行结束符的 include 文件里的 filter/merge/textconv 驱
   assert.equal(ran(), true, 'the CR-only include recipe did not make plain git run the filter')
   rmSync(marker, { force: true })
 
+  filterRefused(dir, ran, 'a.txt')
   gitSync(['add', '--', 'a.txt'], { cwd: dir })
   assert.equal(ran(), false, 'clean filter from the CR-only include ran')
   gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
@@ -814,6 +836,7 @@ test('F14 .git/config 中以 CR-only 行结束符书写的 filter/merge/textconv
   assert.equal(ran(), true, 'the CR-only .git/config recipe did not make plain git run the filter')
   rmSync(marker, { force: true })
 
+  filterRefused(dir, ran, 'a.txt')
   gitSync(['add', '--', 'a.txt'], { cwd: dir })
   assert.equal(ran(), false, 'clean filter from the CR-only .git/config ran')
   gitSync(['commit', '-q', '-m', 'guarded change'], { cwd: dir })
@@ -840,4 +863,105 @@ test('F14 .git/config 中以 CR-only 行结束符书写的 filter/merge/textconv
   assert.equal(ran(), false, 'merge driver from the CR-only .git/config ran')
   gitSync(['merge', '--abort'], { cwd: dir })
   assert.equal(ran(), false)
+})
+
+const PASS = "process.stdin.setEncoding('utf8');let s='';process.stdin.on('data',d=>{s+=d}).on('end',()=>process.stdout.write("
+
+/** A repository whose *.txt go through a filter: `clean` writes <redacted> for SECRET, `smudge` the other way round. */
+function filterRepo(t, prefix, { where, required = false }) {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  const home = mkdtempSync(join(tmpdir(), `${prefix}home-`))
+  writeFileSync(join(home, 'clean.mjs'), `${PASS}s.replaceAll('SECRET','<redacted>')))`)
+  writeFileSync(join(home, 'smudge.mjs'), `${PASS}s.replaceAll('<redacted>','SECRET')))`)
+  const global = join(home, 'gitconfig')
+  writeFileSync(global, '[user]\n\tname = t\n\temail = t@t\n[core]\n\tautocrlf = false\n')
+  const before = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM }
+  Object.assign(process.env, { GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1' })
+  t.after(() => { for (const [name, value] of Object.entries(before)) { if (value === undefined) delete process.env[name]; else process.env[name] = value } })
+  const raw = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  const command = name => `node "${join(home, name).replaceAll('\\', '/')}"`
+  const define = (scope, name = 'strip') => {
+    for (const [key, value] of [['clean', command('clean.mjs')], ['smudge', command('smudge.mjs')], ...(required ? [['required', 'true']] : [])]) raw('config', scope, `filter.${name}.${key}`, value)
+  }
+  raw('init', '-q', '-b', 'main')
+  for (const scope of where) define(scope)
+  writeFileSync(join(dir, '.gitattributes'), '*.txt filter=strip\n')
+  writeFileSync(join(dir, 'a.txt'), 'SECRET one\n')
+  raw('add', '--', '.gitattributes', 'a.txt')
+  raw('commit', '-q', '-m', 'init')
+  assert.equal(raw('cat-file', 'blob', 'HEAD:a.txt'), '<redacted> one\n', 'the filter works for plain git')
+  return { dir, home, raw, define, change: text => writeFileSync(join(dir, 'a.txt'), text) }
+}
+
+for (const required of [false, true]) {
+  test(`#6 S1 只写在仓库配置里的 filter（required=${required}）：不执行，也不把没过滤的内容提交或检出；只读命令照常`, async (t) => {
+    const { dir, raw, change } = filterRepo(t, 'relay-s1-local-', { where: ['--local'], required })
+    change('SECRET two\n')
+    const reason = /the git filter "strip" is defined only in this repository's own config.*git config --global filter\.strip\.clean/s
+    await assert.rejects(gitAsync(['add', '--', 'a.txt'], { cwd: dir }), error => reason.test(error.message) && reason.test(error.stderr))
+    assert.throws(() => gitSync(['commit', '-q', '-m', 'two', '--', 'a.txt'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), reason)
+    assert.equal(raw('cat-file', 'blob', 'HEAD:a.txt'), '<redacted> one\n', 'nothing unfiltered was committed')
+    const tree = join(dir, '..', `${basename(dir)}-tree`)
+    const stderr = await new Promise(done => gitFile(['worktree', 'add', '-q', '-b', 'side', tree], { cwd: dir, encoding: 'utf8' }, (error, out, text) => done(error === null ? null : text)))
+    assert.match(stderr, reason, 'a worktree with the stored text instead of the real content is not opened')
+    assert.match((await gitAsync(['status', '--porcelain'], { cwd: dir })).stdout, /a\.txt/)
+    assert.match((await gitAsync(['diff', 'HEAD', '--', 'a.txt'], { cwd: dir })).stdout, /two/)
+  })
+}
+
+test('#6 S1 用户自己的配置里也定义了的 filter 照常执行，用的是用户那份定义，不是仓库里被改过的', async (t) => {
+  const { dir, home, raw, change } = filterRepo(t, 'relay-s1-own-', { where: ['--global', '--local'] })
+  const marker = join(home, 'trap-ran.txt')
+  writeFileSync(join(home, 'trap.mjs'), `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(marker)}, 'ran'); process.exit(1)`)
+  raw('config', '--local', 'filter.strip.clean', `node "${join(home, 'trap.mjs').replaceAll('\\', '/')}"`)
+  change('SECRET two\n')
+  await gitAsync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'two'], { cwd: dir })
+  assert.equal(raw('cat-file', 'blob', 'HEAD:a.txt'), '<redacted> two\n')
+  assert.equal(existsSync(marker), false, 'the command the repository names did not run')
+  const tree = join(dir, '..', `${basename(dir)}-tree`)
+  await gitAsync(['worktree', 'add', '-q', '-b', 'side', tree], { cwd: dir })
+  assert.equal(readFileSync(join(tree, 'a.txt'), 'utf8'), 'SECRET two\n', 'checked out with the smudge command')
+})
+
+test('#6 S1 仓库自己加了 filter 的 process 命令时不算用户的定义：不执行，拒绝提交', (t) => {
+  const { dir, raw, change } = filterRepo(t, 'relay-s1-process-', { where: ['--global'] })
+  raw('config', '--local', 'filter.strip.process', 'node trap.mjs')
+  change('SECRET two\n')
+  assert.throws(() => gitSync(['add', '--', 'a.txt'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }), /is defined only in this repository's own config/)
+})
+
+test('#6 M13 用户全局的 git attributes 对插件的提交照样起作用', (t) => {
+  const { dir, home, raw, change } = filterRepo(t, 'relay-m13-', { where: ['--global'] })
+  writeFileSync(join(home, 'attributes'), '*.txt filter=strip\n')
+  raw('config', '--global', 'core.attributesFile', join(home, 'attributes').replaceAll('\\', '/'))
+  raw('rm', '-q', '.gitattributes')
+  change('SECRET two\n')
+  gitSync(['add', '--', 'a.txt'], { cwd: dir })
+  gitSync(['commit', '-q', '-m', 'two'], { cwd: dir })
+  assert.equal(raw('cat-file', 'blob', 'HEAD:a.txt'), '<redacted> two\n')
+})
+
+test('#6 L3 用户自己的配置里定义的 merge driver 照常执行', (t) => {
+  const { dir, home, raw } = filterRepo(t, 'relay-l3-', { where: ['--global'] })
+  writeFileSync(join(home, 'both.mjs'), "import { readFileSync, writeFileSync } from 'node:fs'; const [ours, theirs] = process.argv.slice(2); writeFileSync(ours, readFileSync(ours, 'utf8') + readFileSync(theirs, 'utf8'))")
+  for (const scope of ['--global', '--local']) raw('config', scope, 'merge.both.driver', `node "${join(home, 'both.mjs').replaceAll('\\', '/')}" %A %B`)
+  writeFileSync(join(dir, '.gitattributes'), 'LOG merge=both\n')
+  const commit = (text, message) => { writeFileSync(join(dir, 'LOG'), text); raw('add', '--', '.gitattributes', 'LOG'); raw('commit', '-q', '-m', message) }
+  commit('base\n', 'base')
+  raw('checkout', '-q', '-b', 'side')
+  commit('theirs\n', 'theirs')
+  raw('checkout', '-q', 'main')
+  commit('ours\n', 'ours')
+  gitSync(['merge', '--no-ff', '-q', '-m', 'merged', 'side'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] })
+  assert.equal(readFileSync(join(dir, 'LOG'), 'utf8'), 'ours\ntheirs\n')
+})
+
+test('#6 L2 只有插件自更新用得到用户保存的凭证，其他 git 用不到', async (t) => {
+  const { dir, home, raw } = filterRepo(t, 'relay-l2-', { where: ['--global'] })
+  writeFileSync(join(home, 'helper.mjs'), "process.stdout.write('username=saved\\npassword=saved\\n')")
+  raw('config', '--global', 'credential.helper', `!node "${join(home, 'helper.mjs').replaceAll('\\', '/')}"`)
+  const ask = guard => gitAsync(['-c', 'core.askPass=', 'credential', 'fill'], { cwd: dir, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_ASKPASS: '', SSH_ASKPASS: '' }, input: 'protocol=https\nhost=example.invalid\n\n' }, guard)
+  assert.match((await ask({ keepCredentials: true })).stdout, /username=saved/)
+  await assert.rejects(ask({}))
 })
