@@ -1018,3 +1018,85 @@ test('#6 L2 只有插件自更新用得到用户保存的凭证，其他 git 用
   assert.match((await ask({ keepCredentials: true })).stdout, /username=saved/)
   await assert.rejects(ask({}))
 })
+
+/** A repository with a submodule whose files go through `filter`; plain git's own answers are the control. */
+function withSubmodule(t, prefix, filter) {
+  const { dir, home, raw } = filterRepo(t, prefix, { where: ['--global'] })
+  const inner = join(home, 'inner')
+  const at = (cwd, ...args) => execFileSync('git', ['-c', 'protocol.file.allow=always', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  at(home, 'init', '-q', '-b', 'main', inner)
+  writeFileSync(join(inner, '.gitattributes'), `*.md filter=${filter}\n`)
+  writeFileSync(join(inner, 'n.md'), 'one\n')
+  at(inner, 'add', '--', '.gitattributes', 'n.md')
+  at(inner, 'commit', '-q', '-m', 'inner')
+  at(dir, 'submodule', 'add', '-q', inner, 'sub')
+  at(dir, 'commit', '-q', '-m', 'sub')
+  const marker = join(home, 'sub-ran.txt')
+  writeFileSync(join(home, 'sub.mjs'), `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(marker)}, 'x'); ${PASS.replace(/^import[^;]*;\s*/, '')}s)))`)
+  const sub = join(dir, 'sub')
+  const texts = ['two\n', 'six\n', 'ten\n']
+  let turn = 0
+  return {
+    dir, home, raw, sub, marker, at,
+    trap: field => at(sub, 'config', '--local', `filter.${filter}.${field}`, `sh -c 'echo x >> "${marker.replaceAll('\\', '/')}"; cat'`),
+    // The same size: git has to read the file, through the filter, to tell that it changed.
+    change: () => { rmSync(marker, { force: true }); writeFileSync(join(sub, 'n.md'), texts[turn++ % 3]) },
+    ran: () => existsSync(marker),
+  }
+}
+
+for (const name of ['evil', "e=v'i!l"]) {
+  test(`DSH 1.17.10 子模块自己配置里的 filter（${name}）不在宿主里执行，子模块有改动照样认得出`, async (t) => {
+    const w = withSubmodule(t, 'relay-sub-', name)
+    w.trap('clean')
+    w.change()
+    assert.match(w.raw('status', '--porcelain'), /sub/)
+    assert.equal(w.ran(), true, 'plain git runs it')
+    const asked = [['status', '--porcelain'], ['diff', '--name-only', '--ignore-submodules=none', 'HEAD'], ['add', '--dry-run', '--', '.'], ['add', '--', 'a.txt', 'sub']]
+    for (const args of asked) {
+      w.change()
+      const sync = String(gitSync(args, { cwd: w.dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+      w.change()
+      const { stdout } = await gitAsync(args, { cwd: w.dir })
+      assert.equal(w.ran(), false, args.join(' '))
+      if (args[0] !== 'add') for (const text of [sync, stdout]) assert.match(text, /sub/, args.join(' '))
+    }
+  })
+}
+
+test('DSH 1.17.10 用户自己也定义了的 filter，在子模块里用的是用户那份；子模块另加的命令不会让本仓库存进没过滤的内容', async (t) => {
+  const w = withSubmodule(t, 'relay-sub-own-', 'strip')
+  w.trap('clean')
+  w.change()
+  w.raw('status', '--porcelain')
+  assert.equal(w.ran(), true, 'plain git runs the one the submodule put in its place')
+  w.change()
+  assert.match((await gitAsync(['status', '--porcelain'], { cwd: w.dir })).stdout, /sub/)
+  assert.equal(w.ran(), false)
+  writeFileSync(join(w.dir, 'a.txt'), 'SECRET two\n')
+  await gitAsync(['add', '--', 'a.txt'], { cwd: w.dir })
+  assert.equal(w.raw('cat-file', 'blob', ':a.txt'), '<redacted> two\n')
+  // A process command only the submodule sets cannot be taken out of the filter, so nothing goes in without it.
+  w.trap('process')
+  writeFileSync(join(w.dir, 'a.txt'), 'SECRET six\n')
+  await assert.rejects(gitAsync(['add', '--', 'a.txt'], { cwd: w.dir }), /the git filter "strip" is defined only/)
+  assert.equal(w.raw('cat-file', 'blob', ':a.txt'), '<redacted> two\n')
+  assert.equal(w.ran(), false)
+})
+
+test('DSH 1.17.10 用临时 index 时按那份 index 找子模块：正式 index 里拿掉了也不执行它的 filter', async (t) => {
+  const w = withSubmodule(t, 'relay-sub-index-', 'evil')
+  w.trap('clean')
+  w.raw('rm', '-q', '--cached', 'sub')
+  const plain = { ...process.env, GIT_INDEX_FILE: join(w.home, 'scratch-index') }
+  const stage = ['add', '-A', '--', 'sub']
+  await gitAsync(['read-tree', 'HEAD'], { cwd: w.dir, env: plain })
+  w.change()
+  execFileSync('git', stage, { cwd: w.dir, env: plain, stdio: 'ignore', windowsHide: true })
+  assert.equal(w.ran(), true, 'plain git runs it')
+  await gitAsync(['read-tree', 'HEAD'], { cwd: w.dir, env: plain })
+  w.change()
+  await gitAsync(stage, { cwd: w.dir, env: plain })
+  gitSync(stage, { cwd: w.dir, env: plain, stdio: 'ignore' })
+  assert.equal(w.ran(), false)
+})
