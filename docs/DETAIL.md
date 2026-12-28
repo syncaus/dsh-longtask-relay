@@ -137,7 +137,7 @@
 
 ## 1.11.1 修正：非设计文档与权限边界
 
-- `lib/engine-origin.js::namedDocuments` 通过 `notDesignDocument` 排除 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（按文件名或目录名中的整词识别，含 `docs/TODO.md`、`docs/README.md`、`docs/backlog/`、`CLAUDE.md`、`AGENTS.md` 等子目录/大小写变体），这些普通工作文档被 objective 或 SPEC 点名时不再触发 `noBaselineHold`；真正的设计文档（design/spec/PRD 等）仍触发并等人在面板确认。
+- `lib/engine-origin.js::namedDocuments` 通过 `notDesignDocument` 排除 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（按文件名或目录名中的整词识别，含 `docs/TODO.md`、`docs/README.md`、`docs/backlog/`、`CLAUDE.md`、`AGENTS.md` 等子目录/大小写变体），这些普通工作文档被 objective 或 SPEC 点名时不再触发 `noBaselineHold`；真正的设计文档（design/spec/PRD 等）仍触发并等人在面板确认；文件名自己带这些词时不看上级目录（1.17.9）。
 - `noBaselineHold` 的提示明确警告会话：不要直接编辑 `relay.json`、真理源文件或 Host 封印绕过等待，否则会被检测为篡改；普通工作文档应请人在面板确认「不带基线」。
 - 完全访问权限下 shell 能改 Host 封印（`~/.dsh/longtask-relay/seals/`），插件无法阻止，只能靠权限预设/规则禁止；不要把完全访问预设给需要强防篡改保证的链。
 - 链完成时停止链头活跃 turn：`lib/engine.js::completeChain` 在 `chain.finished` 之后，如果链头 agent 不是 idle 且提供 `cancel`，调用 `cancelAgent(head, 'chain finished')` 并记 `chain.head-stopped` 审计；同时对插件未接管的链头 goal 调用 `holdGoal(..., 'finished')` 只 disarm 不完成（保留「用户/模型自建 goal 不代完成」的规则）。`prompts.js` 的起始/集群启动/交接提示要求链头把提交推送、issue 回填/关闭、释放认领等交付动作在 `relay_finish` 前完成。

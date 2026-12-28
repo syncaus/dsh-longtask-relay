@@ -81,7 +81,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - 依赖关系跨了两个组的方案会被拒绝：有依赖的功能放进同一组按顺序做。`dependsOn` 写了不存在的编号、或几个功能互相等待的清单不能冻结、不能追加、集群不能启动（`dependencies_invalid`），拒绝信息写明是哪几项。
 - 冲突提示也算上主会话自己要做的活：没进任何组的功能由主会话在同一个目录里做，和共用目录的组文件范围重叠时一样会提示。路径比较不分大小写，`./` 开头和工作区下的绝对路径按同一个位置算；`.` 表示整个工作区，和任何范围都算重叠。面板里的冲突、拒绝原因和「待启动」提示都由引擎按你当前的分组现算。
 - 功能清单在启动那一刻冻结。规划阶段可以反复改清单、重新提交方案；启动之后再手改功能的 id 或标题会被拒绝。
-- worktree 组会真的在独立的 git worktree（分支 `relay/<链>/<组>`）里开会话并行做；要求工作区是 git 仓库、它起步要用的文件都已提交（本组和它依赖的功能的 `files`；还没 `git add` 的新文件也算，截图、报告这类验证产物不算），没提交就等，提交后自动开。这些组会话和链头、交接会话、评审会话一样归入任务链所在的项目分组，不会因为组工作树的临时目录在工作区列表里另建分组；旧版本为组工作树建出的临时分组会在插件加载时把链内会话并入对应项目，空分组随后移除（目录和会话日志不动）。组的功能全部通过后，`autoMergeOnFinish`（默认开）在结束链时自动合并；关掉则在面板逐个组点「合并到工作区」。合并冲突转成链头的阻塞；功能全部通过、只差合并的组在 `relay_finish` 时自动合并。合并排进验证队列，不会在命令跑到一半时换掉工作区文件；合并后被重开且仍由原会话负责的功能保留 worktree 让它在原处改；组在子模块里的提交只要远端没有，删 worktree 前先搬进工作区的同一个子模块的 `refs/relay/`（仍要你推送）。没分组的功能依赖 worktree 组时（例如用户旅程），依赖全部通过且评审结束后先合并进工作区再通知主会话，不等到结束链（`autoMergeOnFinish` 关掉时不做）。
+- worktree 组会真的在独立的 git worktree（分支 `relay/<链>/<组>`）里开会话并行做；要求工作区是 git 仓库、它起步要用的文件都已提交（本组和它依赖的功能的 `files`；还没 `git add` 的新文件也算，截图、报告这类验证产物不算；有功能没写 `files` 时看整个工作区，但开链前就有、之后没动过的未跟踪文件不算），没提交就等，提交后自动开。这些组会话和链头、交接会话、评审会话一样归入任务链所在的项目分组，不会因为组工作树的临时目录在工作区列表里另建分组；旧版本为组工作树建出的临时分组会在插件加载时把链内会话并入对应项目，空分组随后移除（目录和会话日志不动）。组的功能全部通过后，`autoMergeOnFinish`（默认开）在结束链时自动合并；关掉则在面板逐个组点「合并到工作区」。合并冲突转成链头的阻塞；功能全部通过、只差合并的组在 `relay_finish` 时自动合并。合并排进验证队列，不会在命令跑到一半时换掉工作区文件；合并后被重开且仍由原会话负责的功能保留 worktree 让它在原处改；组在子模块里的提交只要远端没有，删 worktree 前先搬进工作区的同一个子模块的 `refs/relay/`（仍要你推送）。没分组的功能依赖 worktree 组时（例如用户旅程），依赖全部通过且评审结束后先合并进工作区再通知主会话，不等到结束链（`autoMergeOnFinish` 关掉时不做）。
 - DSH 默认沙箱下，worktree 组里的工作会话写不了仓库的 git 索引（`git add` / `git commit` 报 `index.lock: Permission denied`），也写不了主工作区的真理目录。所以组的提交由宿主代做：功能经 `relay_checkpoint` 通过时，宿主把该组工作树的改动提交到组分支（依赖目录、密钥文件、`.relay` 不提交，留在工作树里并在结果 `groupCommits` 里列出），合并后复验退回再返工的改动同样由宿主提交；工作会话的进度、traps、decisions 经 `relay_checkpoint` 的 `note`、`traps`、`decisions` 交上来，由插件写进主工作区的 `PROGRESS.md`、`traps.md`、`decisions.md`，委派提示词不再叫它直接写这些文件。
 - 规划中的链不能暂停；规划时记的阻塞只显示、不改状态，但有未解除的阻塞时不能启动。规划会话上下文吃紧时也会收尾并自动交接给新的规划会话（链仍是「规划中」）；离开「规划中」只有两条路：启动，或删除这条链。
 - 启动会给主会话和每个子会话各建一个原生 goal（不再受旧开关 `clusterGoals` / `seedGoalOnHandoff` 控制，旧配置键仍被接受但忽略），子会话不会跑一轮就停。子会话的 goal 跟着它的活走：手上没有未完成的功能、或链处于暂停时，它被暂停；链恢复运行且它还有活时恢复（只恢复插件暂停的，你手动暂停的不动）；链结束时标为完成；会话重新加载后恢复一次续行。子会话没加载时不处理，加载后补上。用户自己已经设在会话上的 goal 不会被覆盖。
@@ -126,7 +126,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 插件以 `link:` 方式装在 git 工作区里，所以“有新版本”直接看 git 上游：打开面板时比较本地 HEAD 与上游分支，落后时右上角显示「更新到 vX」，没有落后则显示当前版本号。
 
-点击更新会执行 `git pull --ff-only`，然后禁用/启用一次本插件，让 Host 加载新代码。工作区有未提交改动时拒绝更新（避免覆盖本地修改）；没有上游分支或不在 git 里时只显示版本号，不提示更新。
+点击更新会执行 `git pull --ff-only`，然后禁用/启用一次本插件，让 Host 加载新代码。工作区有未提交改动时拒绝更新（避免覆盖本地修改）；新版本要求的 DSH 版本和正在用的不符时也不更新，并写明它要哪个版本（装上去宿主会整个跳过本插件）；没有上游分支或不在 git 里时只显示版本号，不提示更新。
 
 ## 门禁：防篡改、插件验证、独立评审、人工终验
 
@@ -234,7 +234,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `independentReview` | `true` | finish 后开一个只读评审会话，对照 SPEC / PLAN 核验交付 |
 | `featureReview` | `true` | 每个功能通过后开只读会话单独审它；不符即重开（需 `independentReview`） |
 | `requireAcceptance` | `true` | 冻结功能和追加功能时每个功能至少一条 `acceptance` 验收条目 |
-| `autoMergeOnFinish` | `true` | 功能全部通过、只差合并时由结束流程合并 worktree 组；关掉则在面板逐组合并 |
+| `autoMergeOnFinish` | `true` | 功能全部通过、只差合并时由结束流程合并 worktree 组；关掉则在面板逐组合并，等合并的组会进待办（通知和飞书也发） |
 | `maxReviewRounds` | `3` | 评审连续不通过几轮后不再开新评审，交给人决定 |
 | `requireHumanFinish` | `true` | 评审通过后等人在面板确认完成；关掉后评审通过即完成 |
 | `maxConcurrentSessions` | `0` | 插件自建的后台/接力/评审会话并发上限；**所有任务链共用一个池**（按 Host 进程），不含用户自己打开的初始会话，满了自动排队重试。`0` = 按本机自动定：核数与「(总内存 − 4 GB) / 2 GB」取小的，夹在 2 到 8；也可填 1 到 16 |
@@ -320,7 +320,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 **0.2.133–0.2.134 移植补充**：组分支被合并（含手工 `git merge`）后，只统计工作区 `HEAD` 还没有的提交（`git rev-list base..branch ^HEAD`）；工作区已手工合入全部提交时撤回「合并后又多了 N 个提交」的提示并清掉对应的 `lastError`。跳过权限模式（DSH 完全访问权限预设：`permissionPresets.current/resolve`，回退 `sandboxMode` / `approvalState` 原生投影）下，`checkpoint` 中带推荐项且无副作用的阻塞按推荐项自动采用，记 `blocker.auto-picked` 审计与用户可见裁定；选项带接受覆盖/豁免整体验证动作或需要用户原话的仍等人。
 
-**跳过权限与 no-baseline 提示（1.11.1）**：路径或文件名属于 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（按文件名或目录名中的整词识别，含 `docs/TODO.md`、`docs/README.md`、`backlog.md`、`docs/progress.md` 等子目录写法；`CLAUDE.md`、`AGENTS.md` 等指令文档同样排除）的，不再被 `namedDocuments` 当作设计文档，不触发 `noBaselineHold`；真正的设计文档（如 `docs/design.md`、`PRD.md`）仍照常要求人在面板确认不带基线。`noBaselineHold` 的消息明确要求会话不要直接改 `relay.json`、真理源文件或 Host 封印来绕过等待，确实只是普通工作文档时请人在面板确认。
+**跳过权限与 no-baseline 提示（1.11.1）**：路径或文件名属于 backlog / todo / issue / checklist / progress / notes / log / readme / 指令文档（按文件名或目录名中的整词识别，含 `docs/TODO.md`、`docs/README.md`、`backlog.md`、`docs/progress.md` 等子目录写法；`CLAUDE.md`、`AGENTS.md` 等指令文档同样排除）的，不再被 `namedDocuments` 当作设计文档，不触发 `noBaselineHold`；真正的设计文档（如 `docs/design.md`、`PRD.md`）仍照常要求人在面板确认不带基线；文件名自己写明是设计、需求的，放在哪个目录都算（如 `docs/issue-tracker/design.md`）。`noBaselineHold` 的消息明确要求会话不要直接改 `relay.json`、真理源文件或 Host 封印来绕过等待，确实只是普通工作文档时请人在面板确认。
 
 **0.2.135 移植补充**：清理合并组 worktree 前先解除会话自建的指向 worktree 外的链接（符号链接/junction），不会顺着链接删除主检出；有评审会话仍在 worktree 内工作时暂缓清理，等它空闲再清；清理失败记 `cluster.cleanup-failed` 并通知链头；委派提示要求 worker 不要自己建链接，缺的目录在 worktree 内安装或通过 `worktreeSymlinkDirectories` / `.worktreeinclude` 配置。功能评审提示带上点名本功能或其 `splitFrom` 的裁定（含被推翻项及人要求的新做法）；手工合并/收编组分支后在工作区重跑组验证并运行 statusCheck/verifyFast（收尾时的合并除外）；部分覆盖的功能评审在跑或排队时不再提前报等人接受。
 
@@ -374,5 +374,14 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - **`relay_lock` 的 `heavy` 按余量给多个会话**，几个 DSH 进程看同一个锁文件，合在一起算。
 - **后台会话上限默认按本机定**，验证命令和 worktree 组默认同时跑，收尾可分几个目录同时复验（见设置表）。
 - 没有移植「checkpoint 通过的结果直接用于收尾」：这一版收尾每条命令真跑（H03）。
+
+**1.17.9**：修 1.17.7、1.17.8 的问题（这两版已从插件索引撤下），条目见 #6。用得到的几条：
+
+- **仓库本地配置的 git filter / merge driver。** 插件的 git 在宿主进程里跑，会话又改得到仓库的 `.git/config`，所以只执行你自己的 git 配置（全局或系统级）里也定义了的那一份。只写在仓库本地的不执行：比较类命令照常，要提交、检出的命令会失败并说明。用 Git LFS、git-crypt 这类工具时，把它的 filter 定义写进全局配置（`git config --global`）。
+- **插件代做的提交不签名**（组的提交、合并提交）：签名程序会在宿主里带着你的凭据运行。仓库要求签名时，推送前自己重签。
+- **没写 `files` 的功能，评审期间别处改了代码，只重审一次**；第二次的结论照记，审计里注明代码有变（`codeChanged`）。写上 `files` 就只看这个功能自己的文件。
+- **合并后复验不再被你故意不提交的文件挡住。** 验证命令自己改写的文件不算；别的改动，会话在 `relay_finish` 用 `uncommitted` 写明理由后放行，理由在验收时给你看。
+- **完成后自动触发只对打开之后完成的链生效**，关掉再打开从重新打开时算起。
+- **锁表、全机独占清单损坏时**，原文件改名为 `<文件>.corrupt-<时间>` 留在旁边，插件重新建一份。
 
 **给自定义 relay skill/链头会话的提示**：DSH 包自带 `skills/relay-chain/SKILL.md`，插件启动时把它注册为运行时技能（`index.js` 的 `skills` 注入），提示词让会话读的就是它。如项目自己给链头另配了 relay skill，应包含：发现范围外问题时用 `relay_checkpoint`/`relay_review` 的 `problems: [{what, where, evidence}]` 上报，链头用 `problemDecisions` 三选一（`not_real` 写 reason、`feature` 指向未通过功能、`elsewhere` 写 ref）；单个功能评审退回或 verify 连续失败达 3 次需用 `replan: [{id, cause, change}]` 或 `addFeatures` 的 `splitFrom` 重新规划，重新规划 2 次后再到上限由插件挂问人阻塞；功能评审退回计入 `reviews`、checkpoint 报通过但 verify 不过计入 `verifies`，超时/#96 暂挂/缺依赖/收尾复验失败不计。工具 schema（`tools.js`）与内置 prompts 已含这些字段说明。

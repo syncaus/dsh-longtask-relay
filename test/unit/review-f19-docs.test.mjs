@@ -14,7 +14,7 @@ test('F19: aftercare docs state attempts, timeout, retry ordering and idempotent
   assert.ok(section.includes('最多尝试 3 次'), 'attempt cap is documented')
   assert.ok(section.includes('60 分钟'), 'run timeout is documented')
   assert.ok(section.includes('退到队尾'), 'failed entries go to the back of the queue')
-  assert.ok(section.includes('幂等'), 'resume sends an idempotent follow-up')
+  assert.ok(section.includes('已经在做的不从头再做'), 'resume does not start the task over')
   assert.ok(section.includes('认领'), 'cross-process duty claim is documented')
   assert.ok(detail.includes('aftercare') && detail.includes('最多 3 次') && detail.includes('60 分钟'), 'DETAIL states the same aftercare behaviour')
 })

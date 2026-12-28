@@ -94,11 +94,13 @@ test('#6 L8 交接中途崩溃：没收到交接说明的后继不算链头，�
     assert.equal(seen.pendingHandoff?.sessionId, 'successor')
     assert.ok(seen.sessions.some(session => session.sessionId === 'successor'))
     w.store.writeChain(seen)
+    w.engine.members.set('successor', { chainId: w.chainId })
     w.engine.reconcilePendingHandoff(w.chain(), w.store)
     const after = w.chain()
     assert.equal(after.currentSessionId, w.headId)
     assert.equal(after.pendingHandoff, null)
     assert.equal(after.sessions.some(session => session.sessionId === 'successor'), false)
+    assert.equal(w.engine.members.has('successor'), false)
     assert.equal(w.audit('handoff.abandoned').length, 1)
 
     // One that went through leaves no mark on the new head.
