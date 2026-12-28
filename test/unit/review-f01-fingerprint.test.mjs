@@ -1,5 +1,5 @@
 // F01: final passes, copies and the verify result cache share one complete content fingerprint (ignored file metadata
-// included, run outputs and the truth directory left out), and final passes belong to the execution environment
+// included, ignored run outputs and the truth directory left out), and final passes belong to the execution environment
 // (verifySandbox, the resolved shell, the values verifyPassEnv lets through).
 import { gitWorld as baseWorld, tmp, write } from './verify-world.mjs'
 import assert from 'node:assert/strict'
@@ -38,7 +38,7 @@ function reloadEngine(world, configOverrides = {}) {
   return { engine, ran }
 }
 
-test('F01: the complete content fingerprint sees ignored inputs, leaves out run outputs and the truth directory, sync equals async', async () => {
+test('F01: the complete content fingerprint sees ignored inputs, leaves out ignored run outputs and the truth directory, sync equals async', async () => {
   const world = baseWorld({
     files: { '.gitignore': '.relay/\n.env\nignored.txt\ngen/\nscreens/\n' },
     config: { requireHumanAcceptedCoverage: false },
@@ -47,7 +47,7 @@ test('F01: the complete content fingerprint sees ignored inputs, leaves out run 
   write(world.root, '.env', 'A=1\n')
   write(world.root, 'ignored.txt', 'one\n')
   write(world.root, 'gen/out.js', 'built 1\n')
-  // A tracked run output and an ignored one: neither is code.
+  // DSH #6 S2: a tracked run output is read by tests (a snapshot, an icon) and counts; an ignored one does not.
   mkdirSync(join(world.root, 'shots'), { recursive: true })
   write(world.root, 'shots/shot.png', 'png-one')
   world.commit('shots')
@@ -66,11 +66,12 @@ test('F01: the complete content fingerprint sees ignored inputs, leaves out run 
   assert.notEqual(envChanged, first, 'an ignored .env input counts')
   writeFileSync(join(world.root, 'gen/out.js'), 'built 2\n')
   assert.notEqual(await both(), envChanged, 'ignored generated code counts')
-  // Run outputs (tracked or ignored) are not part of the complete fingerprint.
-  const beforeOutputs = await both()
+  const tracked = await both()
   writeFileSync(join(world.root, 'shots/shot.png'), 'png-two')
-  write(world.root, 'shots/ignored.png', 'png-ignored')
-  assert.equal(await both(), beforeOutputs, 'run outputs do not move the complete fingerprint')
+  const beforeOutputs = await both()
+  assert.notEqual(beforeOutputs, tracked, 'a tracked run output counts')
+  write(world.root, 'screens/ignored.png', 'png-ignored')
+  assert.equal(await both(), beforeOutputs, 'an ignored run output does not move the complete fingerprint')
   // The truth directory is left out.
   write(world.root, '.relay/written-by-the-chain.txt', 'a record\n')
   assert.equal(await both(), beforeOutputs, 'the truth directory is left out')
@@ -247,7 +248,7 @@ test('F01: changing verifySandbox (also across a plugin reload) does not reuse f
   }
 })
 
-test('F01: a copy whose command rewrites an ignored generated file is detected and its pass is judged in the workspace', async () => {
+test('F01 / #6 M12: a copy whose command rewrites an ignored generated file is still a copy of the code: its pass counts and copies stay in use', async () => {
   const shared = tmp('relay-f01-copies-')
   const world = baseWorld({
     files: { '.gitignore': '.relay/\ngen/\n', 'check.mjs': '' },
@@ -278,10 +279,11 @@ test('F01: a copy whose command rewrites an ignored generated file is detected a
   const copies = world.audit('verify.copies').at(-1)?.detail
   assert.ok(copies !== undefined, 'the final run used a copy')
   assert.equal(copies.directories, 2)
-  assert.match(String(copies.unfit), /a command changed it, and it could not be put back/, JSON.stringify(copies))
+  assert.equal(copies.unfit, undefined, JSON.stringify(copies))
+  assert.equal(world.engine.copiesUnfit.has(world.chainId), false, 'the chain goes on using copies')
   assert.equal(existsSync(join(shared, 'mutate-copy')), true, 'the command ran in the copy')
-  assert.equal(existsSync(join(shared, 'mutate-workspace')), true, 'the rewritten ignored file rejected the copy pass, so it was judged in the workspace')
+  assert.equal(existsSync(join(shared, 'mutate-workspace')), false, 'and not again in the workspace')
   const mutate = world.audit('verify.final').at(-1)?.detail.runs.find(run => run.command === 'node check.mjs mutate')
-  assert.equal(mutate.inCopy, undefined, 'no pass from the copy counts for the ignored generated output it rewrote')
+  assert.equal(mutate.inCopy, true)
   assert.equal(mutate.exitCode, 0)
 })

@@ -19,8 +19,7 @@ test('F26 a remembered verifyFull failure stands under the complete fingerprint 
     const complete = fingerprintOf(await completeContentMapAsync(chain.cwd, w.store.truthDir))
     const work = await w.engine.workFingerprintAsync(chain, w.store)
     assert.notEqual(complete, work, 'the complete fingerprint differs from the delivered-code work fingerprint when an ignored input exists')
-    const wanted = w.engine.commandsOf(w.chainId, w.store.readFeatures(w.chainId), undefined).commands.filter(entry => entry.features.length > 0 || entry.full === true).map(entry => entry.command)
-    const environment = w.engine.verifyEnvironmentDigest(chain, wanted)
+    const environment = w.engine.verifyEnvironmentDigest(chain, [command])
     w.engine.fullFailures.set(w.chainId, { command, fingerprint: complete, environment, timeoutSeconds: w.engine.timeoutOf(chain), timedOut: true, at: Date.now() })
     const stood = await w.engine.fullFailureStandsAsync(chain, w.store)
     assert.equal(stood?.timedOut, true, 'the remembered timeout stands although workFingerprintAsync alone would never match')
@@ -40,7 +39,7 @@ test('F26 a remembered verifyFull failure stands under the complete fingerprint 
     // restoring the environment makes the same code stand again.
     const sandboxBefore = w.engine.config.verifySandbox === true
     w.engine.config.verifySandbox = !sandboxBefore
-    assert.notEqual(w.engine.verifyEnvironmentDigest(chain, wanted), environment, 'the execution environment digest changed')
+    assert.notEqual(w.engine.verifyEnvironmentDigest(chain, [command]), environment, 'the execution environment digest changed')
     assert.equal(await w.engine.fullFailureStandsAsync(chain, w.store), null, 'a changed execution environment invalidates the remembered timeout')
     w.engine.config.verifySandbox = sandboxBefore
     assert.equal((await w.engine.fullFailureStandsAsync(chain, w.store))?.timedOut, true, 'restoring the environment makes the remembered timeout stand again')

@@ -249,8 +249,7 @@ async function mergedNotChecked(options) {
 function stubF01Inputs(w, { environment = 'env-A', map }) {
   const state = { environment, map }
   w.engine.verifyEnvironmentDigest = (chain, commands) => `${state.environment}:${[...(commands ?? [])].join('|')}`
-  w.engine.mergeCheckContentMap = async () => state.map
-  w.engine.mergeCheckIgnoredPrint = map => fingerprintOf(new Map([...map].filter(([path]) => path.startsWith('ignored:'))))
+  w.engine.completeMapOf = async () => state.map
   return state
 }
 
@@ -264,7 +263,7 @@ test('F10/P9: a merge-check pass writes the complete fingerprint, ignoredPrint a
     const rawFp = fingerprintOf(await contentMapAsync(w.cwd, w.store.truthDir))
     assert.notEqual(completeFp, rawFp, 'the complete fingerprint differs from the raw content map when ignored inputs exist')
     stubF01Inputs(w, { environment: 'env-A', map: completeMap })
-    const environment = `env-A:${command}`
+    const environment = 'env-A:'
     w.engine.keepFinalPasses(w.chainId, w.store, {
       fingerprint: completeFp,
       ignoredPrint,
@@ -299,7 +298,7 @@ test('F10/P9: with the same content fingerprint under another environment the ea
     const fingerprint = fingerprintOf(map)
     const ignoredPrint = fingerprintOf(new Map())
     const state = stubF01Inputs(w, { environment: 'env-A', map })
-    const environment = prefix => `${prefix}:${command}`
+    const environment = prefix => `${prefix}:`
     w.engine.keepFinalPasses(w.chainId, w.store, {
       fingerprint,
       ignoredPrint,
@@ -366,7 +365,7 @@ if (F01) {
       assert.notEqual(completeFp, rawFp, 'the ignored input moves the complete fingerprint away from the raw content map')
       const chain = w.chain()
       const command = 'node check.cjs one'
-      const environment = w.engine.verifyEnvironmentDigest(chain, [command])
+      const environment = w.engine.verifyEnvironmentDigest(chain)
       w.engine.keepFinalPasses(w.chainId, w.store, {
         fingerprint: completeFp,
         ignoredPrint: completeIgnored,
@@ -405,11 +404,10 @@ test('F10 rework: merge-check passes from two commands bind to the full gate env
     assert.ok(await until(() => !w.engine.busyChains.has(w.chainId)), 'the merge operation released the chain before finishing')
     const document = w.store.readFeatures(w.chainId)
     const wanted = document.features.map(entry => entry.verify)
-    assert.equal(wanted.length, 2, 'two gate commands make the environment digest differ from any single-command list')
-    const environment = w.engine.verifyEnvironmentDigest(w.chain(), wanted)
+    const environment = w.engine.verifyEnvironmentDigest(w.chain())
     const kept = w.engine.finalPassesOf(w.chainId, w.store)
     assert.ok(kept !== undefined, 'the merge check left finalPasses behind')
-    assert.equal(kept.environment, environment, 'the recorded environment digest is finishVerified\'s digest over all gate commands')
+    assert.equal(kept.environment, environment, 'the recorded environment digest is finishVerified\'s')
     assert.deepEqual([...kept.runs.keys()].sort(), [...wanted].sort(), 'both merge-check passes are kept in the same finalPasses record')
     const ranBeforeFinish = w.ran().length
     const finished = await w.finish()

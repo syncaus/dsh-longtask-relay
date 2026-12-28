@@ -211,8 +211,7 @@ test('F04: the engine work-content and review fingerprints use the async version
   // The fullFailure quick-refusal check reads the async fingerprint: it stands while the code is the same, not once it changed.
   // F26: finishVerified stores the complete fingerprint and the execution environment digest.
   const completePrint = fingerprintOf(await completeContentMapAsync(world.cwd, store.truthDir))
-  const wanted = world.engine.commandsOf(world.chainId, store.readFeatures(world.chainId), undefined).commands.filter(entry => entry.features.length > 0 || entry.full === true).map(entry => entry.command)
-  const environment = world.engine.verifyEnvironmentDigest(chain, wanted)
+  const environment = world.engine.verifyEnvironmentDigest(chain, ['node full.js'])
   world.engine.fullFailures.set(world.chainId, { command: 'node full.js', fingerprint: completePrint, environment, timeoutSeconds: world.engine.timeoutOf(chain), timedOut: true, at: Date.now() })
   const chainNow = world.local.readChain(world.chainId)
   const before = gitCounts.sync
@@ -357,8 +356,7 @@ test('F04 rework: nudgeFinish judges a remembered verifyFull failure on the asyn
   const chain = local.readChain(chainId)
   // F26: finishVerified remembers the complete fingerprint and execution environment digest.
   const fingerprint = fingerprintOf(await completeContentMapAsync(chain.cwd, local.truthDir))
-  const wanted = engine.commandsOf(chainId, local.readFeatures(chainId), undefined).commands.filter(entry => entry.features.length > 0 || entry.full === true).map(entry => entry.command)
-  const environment = engine.verifyEnvironmentDigest(chain, wanted)
+  const environment = engine.verifyEnvironmentDigest(chain, ['node full.mjs'])
   engine.fullFailures.set(chainId, { command: 'node full.mjs', fingerprint, environment, timeoutSeconds: engine.timeoutOf(chain), timedOut: true, at: Date.now() })
   // Same code: the failure stands, the head is not told to finish, and the verdict is a Promise read without sync git.
   const before = gitCounts.sync
