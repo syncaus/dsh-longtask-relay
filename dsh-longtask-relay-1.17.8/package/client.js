@@ -1626,16 +1626,12 @@ body:not([data-ds-dark-theme]) .relay-card { border-radius: 12px; box-shadow: 0 
 .relay-launch-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .relay-launch-ask { color: var(--dsw-alias-label-secondary); font-size: 11.5px; line-height: 16px; }
 .relay-launch-note { color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; }
-/* Above the composer this bar used to stretch across the whole conversation
-   width, leaving the text on the far left and the launch button on the far
-   right. It now keeps a reading width and centres itself in the composer. */
-.relay-launch-dock { box-sizing: border-box; width: 100%; max-width: 640px; margin: 0 auto; padding: var(--relay-pad); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-border-l2)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, var(--dsw-alias-bg-layer-1)); }
-/* The status strip shares the built-in goal bar's dock column: same side
-   clearance and dock insets, capped by the composer card's own max width, so
-   it lines up with the goal bar and shrinks with the conversation on narrow
-   windows (ui-goal GoalBar.module.css dock/bar rules, ui-conversation
-   ConversationRoot.module.css width axis). */
-.relay-status-dock { width: calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset)); max-width: calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset)); }
+/* Both cards above the composer share the built-in goal bar's dock column:
+   same side clearance and dock insets, capped by the composer card's own max
+   width, so the launch plan card, the status strip and the composer line up
+   and shrink together on narrow windows (ui-goal GoalBar.module.css dock/bar
+   rules, ui-conversation ConversationRoot.module.css width axis). */
+.relay-launch-dock { box-sizing: border-box; width: calc(100% - var(--dsh-composer-side-clearance) - var(--dsh-composer-side-clearance) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset)); max-width: calc(var(--dsh-composer-card-max-width) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset) - var(--dsh-composer-dock-inset)); margin: 0 auto; padding: var(--relay-pad); border: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, var(--dsw-alias-border-l2)); border-radius: 12px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, var(--dsw-alias-bg-layer-1)); }
 .relay-launch-dock-row { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 12px; }
 .relay-launch-dock-main { flex: 1 1 240px; min-width: 0; }
 .relay-launch-dock-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--dsw-alias-label-primary); font-size: 12.5px; font-weight: 600; line-height: var(--relay-line); }
@@ -6722,7 +6718,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (typeof pressure === 'number') parts.push(`${t('pressure')} ${pct(pressure)}%`)
           if (totalTokens > 0) parts.push(`${t('tokensLabel')} ${kilo(totalTokens)}`)
           return h('section', {
-            className: 'relay-launch-dock relay-status-dock',
+            className: 'relay-launch-dock',
             role: 'region',
             'aria-label': t('panel'),
           },
