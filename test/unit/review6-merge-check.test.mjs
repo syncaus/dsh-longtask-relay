@@ -133,3 +133,18 @@ test('#6 S3 重跑期间别的会话写的半成品不当作命令自己写的�
     assert.equal(w.feature('F2').passes, true)
   } finally { w.engine.dispose() }
 })
+
+test('#6 S3 命令每次失败都写一个新名字的文件：只多挂一次，之后照样判失败、重开功能', async () => {
+  const w = await launched(['node fails.cjs'], { prepare: cwd => commit(cwd, 'fails.cjs', "const fs = require('node:fs')\nfs.appendFileSync('runs.log', 'x\\n')\nfs.writeFileSync(`left-${process.hrtime.bigint()}.js`, 'x')\nprocess.exit(1)\n") })
+  try {
+    await w.merge()
+    for (let round = 1; round <= 2; round += 1) {
+      assert.ok(await until(() => w.ran().length === round && w.chain().mergeCheck?.held?.length === 1), `held, round ${round}`)
+      assert.ok(await w.settled())
+      git(w.cwd, 'clean', '-fq')
+      await w.engine.runMergeCheck(w.chainId)
+    }
+    assert.equal(w.ran().length, 3)
+    assert.equal(w.feature('F1').passes, false, 'the third failure is a verdict')
+  } finally { w.engine.dispose() }
+})
