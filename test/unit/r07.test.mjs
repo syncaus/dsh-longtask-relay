@@ -36,6 +36,13 @@ test('L24 package.json files lists skills and npm pack carries the skill', () =>
   assert.ok(packed.includes(SKILL), `npm pack lists ${SKILL}`)
 })
 
+test('L24 the relay-chain skill names the chain verify shell instead of always sh/Git Bash', () => {
+  const text = read(SKILL)
+  assert.ok(!text.includes('It runs through sh (on Windows through Git Bash)'), 'the skill no longer says every chain runs verify through sh/Git Bash')
+  assert.ok(text.includes('PowerShell'), 'the skill names PowerShell for Windows chains')
+  assert.ok(text.includes('Git Bash'), 'the skill names Git Bash for older Windows chains')
+})
+
 test('L24 the plugin registers the skill with the host skill registry, content and source as strings', () => {
   const registered = []
   const host = createHost({ plugin, services: { skills: { register: (skill) => { registered.push(skill); return () => {} } } } })

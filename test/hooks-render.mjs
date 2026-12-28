@@ -641,6 +641,14 @@ function boot(options = {}) {
   const tree = await planning.react.settle(dock.component, { sessionId: 'session-plan' })
   const text = collectText(tree)
   assert.ok(text.includes('launchDockTitle'), 'the planning head must see the launch dock')
+  const launchCss = nodesOf(tree).find(node => node.type === 'style')?.props?.children
+  assert.equal(typeof launchCss, 'string', 'the dock ships its stylesheet')
+  const dockRule = launchCss.match(/(?:^|\n)\.relay-launch-dock\s*\{[^}]*\}/)?.[0]
+  assert.ok(dockRule, 'the dock has its own width rule')
+  for (const token of ['--dsh-composer-side-clearance', '--dsh-composer-dock-inset', '--dsh-composer-card-max-width']) {
+    assert.ok(dockRule.includes(token), `the launch plan card follows the composer dock width (${token})`)
+  }
+  assert.ok(!/max-width:\s*\d/.test(dockRule), 'the launch plan card is not narrowed by a fixed pixel max-width')
   const startButton = nodesOf(tree).find(node => node.type === 'button' && collectText(node).some(part => part.includes('launchGo')))
   assert.ok(startButton, 'the dock must offer the start action')
   startButton.props.onClick()
