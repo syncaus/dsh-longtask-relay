@@ -1,0 +1,21 @@
+{
+  "meta": {
+    "title": "长任务接力",
+    "description": "把长任务变成一条会话链：真理源落在工作区文件，上下文逼近上限时自动收尾、开新会话并交接，新会话沿用权限预设、目标和计划模式。真理源在宿主侧封存，绕过插件改文件会被拦下；功能是否通过由插件亲自跑验证命令判定，结束前由独立评审会话对照设计核验，最后由你确认。集群模式先规划、再由你确认分组，多组会话并行执行，需要隔离的在独立 git worktree 里做。面板集中列出需要你处理的事，也可设 token 与估算费用预算；待办和后台会话的远程授权可经飞书侧挂推送。",
+    "detail": "docs/DETAIL.md"
+  },
+  "ui": {
+    "acceptCoverage": "接受",
+    "revokeCoverage": "撤销接受",
+    "delete": "删除",
+    "confirmDelete": "删除这条链？功能清单、进度、交接说明和审计记录会一起删除，不能恢复。",
+    "deleteBlocked": "先暂停这条链才能删除",
+    "raiseHandoffLimit": "调高交接上限",
+    "handoffTitle": "{title} · 接力 {n}",
+    "subtaskTitle": "{title} · 子任务",
+    "reviewTitle": "独立评审 第{n}轮 · {title}",
+    "reviewPartTitle": "独立评审 第{n}轮分段 · {title}",
+    "featureReviewTitle": "功能评审 · {title}",
+    "mappingReviewTitle": "映射评审 · {title}"
+  }
+}
