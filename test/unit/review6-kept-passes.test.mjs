@@ -86,6 +86,20 @@ test('#6 S4 验证命令写被忽略的 dist/：代码没变时下一次收尾�
   assert.deepEqual([countOf(world, keep), countOf(world, writesDist)], [2, 2], 'an ignored input someone changed voids them')
 })
 
+test('#6 S4 后面的命令正在跑时有人改了被忽略的 .env：先前的通过不沿用，下一次收尾重跑', async () => {
+  const reads = script("process.exit(require('fs').readFileSync('.env','utf8').startsWith('A=1')?0:1)")
+  const slow = script("const fs=require('fs');fs.writeFileSync('started.log','x');const t=setInterval(()=>{if(fs.existsSync('go.log'))clearInterval(t)},20)")
+  const world = finalWorld({ verifyFull: script('process.exit(1)'), features: [{ id: 'F1', title: 'one', verify: reads }, { id: 'F2', title: 'two', verify: slow }], files: { '.gitignore': '.relay/\n.env\n*.log\n' } })
+  writeFileSync(join(world.root, '.env'), 'A=1\n')
+  const running = finish(world)
+  while (!existsSync(join(world.root, 'started.log'))) await new Promise(done => setTimeout(done, 20))
+  writeFileSync(join(world.root, '.env'), 'BROKEN\n')
+  writeFileSync(join(world.root, 'go.log'), 'x')
+  await running
+  await finish(world)
+  assert.equal(world.local.readFeatures(world.chainId).features[0].passes, false, 'F1 was run again on the .env there is now')
+})
+
 test('#6 S4 verifyFull 写了 dist/ 后失败：代码没变时这次失败仍然算数，不再催链头去收尾重等一遍', async () => {
   const full = `${writesDist.slice(0, -1)};process.exit(1)"`
   const world = finalWorld({ verifyFull: full, features: [{ id: 'F1', title: 'one', verify: script('process.exit(0)') }] })

@@ -37,7 +37,7 @@ test('#6 M7 本进程没清掉的锁文件不把自己挡在外面，也被清�
   const dir = mkdtempSync(join(tmpdir(), 'relay-6-lock-'))
   const claims = new ChainClaims(dir)
   const lock = `${claims.path('chain-1')}.lock`
-  const left = (pid) => { for (const kind of ['choosing-', 'gen-00000001-']) writeFileSync(`${lock}.${kind}${String(pid).padStart(8, '0')}-deadbeef`, `${pid}\n`) }
+  const left = (pid) => { writeFileSync(lock, `${pid}\n`); for (const kind of ['choosing-', 'gen-00000001-']) writeFileSync(`${lock}.${kind}${String(pid).padStart(8, '0')}-deadbeef`, `${pid}\n`) }
   const wait = CLAIM_LOCK.waitMs
   CLAIM_LOCK.waitMs = 300
   try {

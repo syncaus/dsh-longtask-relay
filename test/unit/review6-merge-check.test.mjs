@@ -97,3 +97,39 @@ test('#6 M3 关掉插件执行验证，或功能没有验证命令：合并后�
     } finally { w.engine.dispose() }
   }
 })
+
+test('#6 S3 说明过留着的文件之后又被改了：重新算作没提交的改动', async () => {
+  const w = await launched(['node check.cjs one'])
+  try {
+    writeFileSync(join(w.cwd, 'part.js'), 'mine\n')
+    await w.merge()
+    assert.ok(await w.held())
+    assert.ok(await w.settled())
+    await w.finish({ uncommitted: 'the person keeps it' })
+    assert.ok(await w.over())
+    assert.deepEqual(await w.engine.looseWork(w.chain(), w.store), [])
+    writeFileSync(join(w.cwd, 'part.js'), 'half done(\n')
+    assert.deepEqual(await w.engine.looseWork(w.chain(), w.store), ['part.js'])
+  } finally { w.engine.dispose() }
+})
+
+test('#6 S3 重跑期间别的会话写的半成品不当作命令自己写的：失败先挂着，不重开功能', async () => {
+  const w = await launched(['node slow.cjs', 'node nohalf.cjs'], { prepare: (cwd) => {
+    commit(cwd, 'slow.cjs', "const fs = require('node:fs')\nfs.appendFileSync('runs.log', 'slow\\n')\nif (fs.readFileSync('runs.log', 'utf8').split('slow').length > 2) { const t = setInterval(() => { if (fs.existsSync('half.js')) clearInterval(t) }, 20) }\n")
+    commit(cwd, 'nohalf.cjs', "process.exit(require('node:fs').existsSync('half.js') ? 1 : 0)\n")
+  } })
+  try {
+    writeFileSync(join(w.cwd, 'dirt.js'), 'x\n')
+    await w.merge()
+    assert.ok(await until(() => w.chain().mergeCheck?.held?.length === 2))
+    assert.ok(await w.settled())
+    git(w.cwd, 'clean', '-fq', 'dirt.js')
+    const before = w.ran().length
+    const round = w.engine.runMergeCheck(w.chainId)
+    assert.ok(await until(() => w.ran().length > before))
+    writeFileSync(join(w.cwd, 'half.js'), 'half done(\n')
+    await round
+    assert.deepEqual(w.chain().mergeCheck?.held?.map(item => [item.id, item.files]), [['F2', ['half.js']]])
+    assert.equal(w.feature('F2').passes, true)
+  } finally { w.engine.dispose() }
+})

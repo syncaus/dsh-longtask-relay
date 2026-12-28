@@ -40,7 +40,7 @@ test('F13 ChainClaims 在跨进程同步锁内读-校验-接管-发布：陈旧�
   const savedWait = CLAIM_LOCK.waitMs
   CLAIM_LOCK.waitMs = 40
   try {
-    writeFileSync(lockPath, `${process.pid}\n`)
+    writeFileSync(lockPath, `${process.ppid}\n`)
     assert.equal(a.claim(chainId), false, 'cannot touch the claim while another relayd holds the claim lock')
     assert.equal(JSON.parse(readFileSync(path, 'utf8')).instance, dead.instance, 'the stale record is untouched')
     writeFileSync(path, b.record)

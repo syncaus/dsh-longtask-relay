@@ -150,6 +150,8 @@ test('the session cap goes by the computer unless one is set, and free memory on
 // The engine --------------------------------------------------------------------------------------------------------
 test('a command that waited for room is asked again whether it may run', async () => {
   const world = gitWorld({ files: { 'check.mjs': 'process.exit(0)\n' }, document: { features: [{ id: 'F1', title: 'a', verify: 'node check.mjs' }] } })
+  // Approving starts the trial before work, which would wait beside this one, or leave a pass this one takes.
+  world.engine.baselineVerify = async () => {}
   world.approveAll()
   world.engine.gate = computer({ cores: 2, memoryGb: 8 }).gate
   const other = await world.engine.gate.enter({ command: 'other', project: 'q' })

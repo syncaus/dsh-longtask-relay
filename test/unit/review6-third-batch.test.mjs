@@ -26,7 +26,9 @@ test('#6 L1 git 用别的语言说话时，「没有上游」照样认得出来'
     return { kill() {} }
   }
   assert.deepEqual(await askPush('x', { start }), { branch: 'main', upstream: null, ahead: 0, behind: 0 })
-  assert.equal(asked.every(env => env !== undefined && env.PATH === process.env.PATH), true, 'the rest of the environment is kept')
+  // Windows may name it Path; a copy of the environment is no longer blind to case.
+  const pathOf = env => Object.entries(env ?? {}).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
+  assert.equal(asked.every(env => pathOf(env) !== undefined && pathOf(env) === process.env.PATH), true, 'the rest of the environment is kept')
 })
 
 test('#6 L5 空闲判断等 git 期间：第二次判断不重复发提示；人点了暂停就不再收尾或交接', async (t) => {
@@ -181,4 +183,17 @@ test('#6 B4 开链前就有的未跟踪文件不挡工作树组；开链后改�
   } finally {
     w.engine.dispose()
   }
+})
+
+test('#6 B4 工作区是仓库里的一个子目录时，开链前就在仓库别处的未跟踪文件也不挡', async () => {
+  const top = repository()
+  writeFileSync(join(top, 'notes.js'), 'mine\n')
+  writeFileSync(join(top, 'a', 'own.js'), 'mine\n')
+  const w = cluster({ features: [feature('F1')], groups: [group('one', 'F1')], cwd: join(top, 'a') })
+  try {
+    const issue = () => w.engine.worktreeLaunchIssue(w.chain(), w.store, [{ id: 'G1', features: ['F1'], isolation: 'worktree' }])
+    assert.equal(await issue(), undefined)
+    writeFileSync(join(top, 'later.js'), 'x\n')
+    assert.deepEqual((await issue())?.files, ['later.js'])
+  } finally { w.engine.dispose() }
 })

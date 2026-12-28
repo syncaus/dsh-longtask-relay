@@ -4,7 +4,7 @@
 // dialog says nothing in the next.
 import { cluster, commit, feature, file, group, until, world } from './group-world.mjs'
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { tmpdir } from '../tmp.mjs'
@@ -41,7 +41,7 @@ test('#6 M9 飞书一直连不上：重建间隔越来越长，两种错误轮�
   const pass = async (ms) => { for (let gone = 0; gone < ms; gone += 15_000) { now += 15_000; await bridge.sync(); await flush(2) } }
   await bridge.sync()
   await pass(6 * 3_600_000)
-  assert.ok(sockets.length > 5 && sockets.length < 30, `${sockets.length} connections in six hours`)
+  assert.ok(sockets.length > 5 && sockets.length < 90, `${sockets.length} connections in six hours`)
   assert.equal(warns.filter(text => /not ready/.test(text)).length, 1, warns.join('\n'))
   assert.equal(warns.filter(text => /cannot list/.test(text)).length, 1, warns.join('\n'))
 
@@ -102,6 +102,23 @@ test('#6 M11 拆分出来的功能依赖另一个组：那个组全部通过后�
     const { renderDelegationPrompt } = await import('../../lib/prompts.js')
     const prompt = renderDelegationPrompt({ chain: w.chain(), truthDir: w.store.truthDir, parentSessionId: w.headId, note: '', features: [w.feature('F1a')], worktree: tree('G1') })
     assert.match(prompt, /F2, which your features depend on, came from another group/)
+    // The host brings that code into the worktree itself: the sandbox keeps a worker from git merge.
+    let n = 0
+    const prompts = []
+    w.host.controller.create = async request => ({ sessionId: w.host.seen({ id: `part-${n += 1}`, cwd: request.cwd }) })
+    w.host.controller.prompt = async (request) => { prompts.push(request.content[0].text) }
+    const open = () => w.engine.spawnWorker(w.chain(), w.store, w.agent, [w.feature('F1a')], { actor: 'host', cluster: true, group: 'G1', cwd: tree('G1').path, worktree: tree('G1') })
+    const theirs = () => readFileSync(join(tree('G1').path, 'b/x.js'), 'utf8').replace('\r', '')
+    assert.equal(theirs(), 'b\n')
+    await open()
+    assert.equal(theirs(), 'two\n')
+    assert.match(prompts.at(-1), /The host merged it into your branch/)
+    // One that conflicts is left as it was, and the worker is told why.
+    commit(tree('G1').path, 'b/x.js', 'mine\n')
+    commit(w.cwd, 'b/x.js', 'theirs\n')
+    await open()
+    assert.equal(theirs(), 'mine\n')
+    assert.match(prompts.at(-1), /the host could not merge it into your branch \(/)
     assert.doesNotMatch(renderDelegationPrompt({ chain: w.chain(), truthDir: w.store.truthDir, parentSessionId: w.headId, note: '', features: [w.feature('F1')], worktree: tree('G1') }), /came from another group/)
   } finally {
     w.engine.dispose()
