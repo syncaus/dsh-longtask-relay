@@ -4,7 +4,8 @@
  * a `core.fsmonitor` program, a hook (post-checkout, post-merge, pre-commit), a configured filter/merge/diff driver or a
  * submodule's `diff.external` named there would run with them. So no hook, fsmonitor, signing, textconv driver or
  * external diff runs, and a filter or merge driver only as the user's own git config defines it (guardWithHazards);
- * `-c` settings reach the git a submodule runs too (GIT_CONFIG_PARAMETERS). Callers keep away from `--submodule=diff`, which hands the diff to the submodule's own config.
+ * `-c` settings reach the git a submodule runs too (GIT_CONFIG_PARAMETERS), and so do the overrides of the filters a
+ * submodule's own config defines (filtersBelow). Callers keep away from `--submodule=diff`, which hands the diff to the submodule's own config.
  * test/unit/v05.test.mjs scans lib/ and index.js for a git started anywhere else.
  */
 import { execFile, execFileSync, spawnSync } from 'node:child_process'
@@ -33,6 +34,9 @@ const COMPARING = new Set(['status', 'diff', 'diff-index', 'diff-files', 'hash-o
 const CHECKING_OUT = new Set(['merge', 'worktree', 'read-tree', 'checkout', 'reset'])
 const STORING = new Set(['add', 'commit'])
 
+/** Git commands that look into a submodule's working tree with a git of its own (`status` there). */
+const ENTERING = new Set(['status', 'diff', 'diff-files', 'diff-index', 'add', 'commit', 'merge', 'checkout', 'reset', 'worktree', 'read-tree'])
+
 /** Git commands whose output can run a configured external diff or textconv driver. */
 const DIFF_COMMANDS = new Set(['diff', 'diff-tree', 'diff-index', 'diff-files', 'show', 'log', 'whatchanged', 'format-patch'])
 
@@ -60,7 +64,7 @@ export const withoutRepository = env => Object.fromEntries(Object.entries(env).f
  * handed over as GIT_CONFIG_COUNT entries: `-c name=value` splits at the first `=`, so a subsection that contains `=`
  * (`filter "a=b"`) cannot be addressed with `-c`, while these variables carry key and value separately.
  */
-function started(options, overrides = []) {
+function started(options, overrides = [], below = []) {
   const base = options?.env ? { ...options.env } : withoutRepository(process.env)
   const env = { ...base }
   if (overrides.length > 0) {
@@ -72,6 +76,11 @@ function started(options, overrides = []) {
       count += 1
     }
     env.GIT_CONFIG_COUNT = String(count)
+  }
+  // Git takes GIT_CONFIG_COUNT away from the git of a submodule, and leaves it GIT_CONFIG_PARAMETERS, which wins over it.
+  if (below.length > 0) {
+    const quoted = text => `'${text.replace(/['!]/g, char => `'\\${char}'`)}'`
+    env.GIT_CONFIG_PARAMETERS = [base.GIT_CONFIG_PARAMETERS, ...below.map(([key, value]) => `${quoted(key)}=${quoted(value)}`)].filter(Boolean).join(' ')
   }
   return { windowsHide: true, ...options, env }
 }
@@ -361,7 +370,11 @@ async function collectConfigAsync(file, entries, seen, depth, cwd) {
   }
 }
 
-/** The local config files git reads for a directory: the repository's common config, a worktree's own, and config.worktree. */
+/**
+ * The local config files git reads for a directory: the repository's common config, a worktree's own, and config.worktree;
+ * with the index and the top folder of that working tree.
+ * @returns {{ files: Array<string>, index?: string, top?: string }}
+ */
 function localConfigFiles(cwd) {
   let dir = resolve(cwd ?? process.cwd())
   for (;;) {
@@ -391,17 +404,108 @@ function localConfigFiles(cwd) {
       const files = [join(common, 'config')]
       if (resolve(gitDir) !== resolve(common)) files.push(join(gitDir, 'config'))
       files.push(join(gitDir, 'config.worktree'))
-      return files
+      return { files, index: join(gitDir, 'index'), top: dir }
     }
     const parent = dirname(dir)
-    if (parent === dir) return []
+    if (parent === dir) return { files: [] }
     dir = parent
   }
 }
 
-/** Driver names a repository's own config lets git run; each is overridden with an empty command below. */
-function localHazards(cwd) {
-  return hazardsFromFiles(localConfigFiles(cwd), cwd)
+/**
+ * Driver names a repository's own config lets git run; each is overridden with an empty command below. `below`: the
+ * filters its submodules' configs define, for a command that enters them.
+ */
+function localHazards(options, command) {
+  const cwd = options?.cwd
+  const place = indexNamed(localConfigFiles(cwd), options)
+  return { ...hazardsFromFiles(place.files, cwd), below: ENTERING.has(command) ? filtersBelow(place) : new Map() }
+}
+
+/** The index a caller names itself (a candidate's scratch index): git enters the submodules of that one. */
+const indexNamed = (place, options) => (place.index !== undefined && options?.env?.GIT_INDEX_FILE ? { ...place, index: resolve(options.cwd ?? process.cwd(), options.env.GIT_INDEX_FILE) } : place)
+
+async function localHazardsAsync(options, command) {
+  const cwd = options?.cwd
+  const place = indexNamed(await localConfigFilesAsync(cwd), options)
+  return { ...await hazardsFromFilesAsync(place.files, cwd), below: ENTERING.has(command) ? await filtersBelowAsync(place) : new Map() }
+}
+
+/** The submodules of an index, by its file: asked of git only when the file changed and may hold one. */
+const linksOf = new Map()
+const LINK_LISTING = [...GIT_GUARD, 'ls-files', '-s', '-z']
+const linkOptions = ({ index, top }) => started({ cwd: top, env: { ...withoutRepository(process.env), GIT_INDEX_FILE: index }, encoding: 'utf8', timeout: 60_000, maxBuffer: 2 ** 28 })
+const stampOf = info => `${info.mtimeMs} ${info.ctimeMs} ${info.size} ${info.ino}`
+/** The mode of a submodule (160000) as the index file writes it; a split index keeps entries in another file ('link'). */
+const mayHoldLinks = bytes => bytes.includes(Buffer.from([0, 0, 0xe0, 0])) || bytes.includes('link')
+const linksIn = listing => String(listing).split('\0').filter(line => line.startsWith('160000 ')).map(line => line.slice(line.indexOf('\t') + 1))
+const keepLinks = (index, stamp, links) => {
+  if (linksOf.size > 200) linksOf.clear()
+  linksOf.set(index, { stamp, links })
+  return links
+}
+
+function submodulesOf({ index, top }) {
+  let stamp
+  let bytes
+  try {
+    stamp = stampOf(statSync(index))
+    if (linksOf.get(index)?.stamp === stamp) return linksOf.get(index).links
+    bytes = readFileSync(index)
+  } catch {
+    return [] // no index: nothing is tracked
+  }
+  if (!mayHoldLinks(bytes)) return keepLinks(index, stamp, [])
+  return keepLinks(index, stamp, linksIn(execFileSync('git', LINK_LISTING, { ...linkOptions({ index, top }), stdio: ['ignore', 'pipe', 'pipe'] })))
+}
+
+async function submodulesOfAsync({ index, top }) {
+  let stamp
+  let bytes
+  try {
+    stamp = stampOf(await statAsync(index))
+    if (linksOf.get(index)?.stamp === stamp) return linksOf.get(index).links
+    bytes = await readFileAsync(index)
+  } catch {
+    return []
+  }
+  if (!mayHoldLinks(bytes)) return keepLinks(index, stamp, [])
+  return keepLinks(index, stamp, linksIn(await new Promise((done, fail) => execFile('git', LINK_LISTING, linkOptions({ index, top }), (error, stdout) => (error ? fail(error) : done(stdout))))))
+}
+
+/** Whether a submodule is checked out there: without a .git of its own the search finds the one above it. */
+const checkedOut = (place, path) => place.top !== undefined && resolve(place.top) === resolve(path)
+const addFilters = (found, filters) => { for (const [name, keys] of filters) found.set(name, new Set([...(found.get(name) ?? []), ...keys])) }
+
+/**
+ * The filters the configs of a repository's submodules define, and of theirs: `status`, `diff` and `add` start a git in
+ * each submodule, which reads the config there, and a session can write that one as well.
+ * @returns {Map<string, Set<string>>} name -> the keys set.
+ */
+function filtersBelow(place, found = new Map(), seen = new Set()) {
+  if (place.index === undefined || seen.has(place.index)) return found
+  seen.add(place.index)
+  for (const name of submodulesOf(place)) {
+    const path = join(place.top, name)
+    const inner = localConfigFiles(path)
+    if (!checkedOut(inner, path)) continue
+    addFilters(found, hazardsFromFiles(inner.files, path).filters)
+    filtersBelow(inner, found, seen)
+  }
+  return found
+}
+
+async function filtersBelowAsync(place, found = new Map(), seen = new Set()) {
+  if (place.index === undefined || seen.has(place.index)) return found
+  seen.add(place.index)
+  for (const name of await submodulesOfAsync(place)) {
+    const path = join(place.top, name)
+    const inner = await localConfigFilesAsync(path)
+    if (!checkedOut(inner, path)) continue
+    addFilters(found, (await hazardsFromFilesAsync(inner.files, path)).filters)
+    await filtersBelowAsync(inner, found, seen)
+  }
+  return found
 }
 
 /** F04 integration: localConfigFiles without holding the event loop (fs/promises stats/reads) for gitAsync. */
@@ -433,10 +537,10 @@ async function localConfigFilesAsync(cwd) {
       const files = [join(common, 'config')]
       if (resolve(gitDir) !== resolve(common)) files.push(join(gitDir, 'config'))
       files.push(join(gitDir, 'config.worktree'))
-      return files
+      return { files, index: join(gitDir, 'index'), top: dir }
     }
     const parent = dirname(dir)
-    if (parent === dir) return []
+    if (parent === dir) return { files: [] }
     dir = parent
   }
 }
@@ -486,7 +590,25 @@ function ownDrivers(listing) {
   return own
 }
 
-const needsOwn = hazards => hazards.filters.size > 0 || hazards.merges.size > 0
+const needsOwn = hazards => hazards.filters.size > 0 || hazards.merges.size > 0 || hazards.below.size > 0
+
+/** Where the git command stands in a command line, after git's own options. */
+function commandAt(args) {
+  let index = 0
+  while (index < args.length) {
+    const token = args[index]
+    if (token === '-c' || token === '--config-env') {
+      index += 2
+      continue
+    }
+    if (token.startsWith('-')) {
+      index += 1
+      continue
+    }
+    break
+  }
+  return index
+}
 const listingOptions = options => started({ cwd: options?.cwd, env: options?.env, encoding: 'utf8', timeout: 10_000, maxBuffer: 2 ** 21 })
 
 /** No answer (none defined there, or a git without --show-scope) means nothing is known to be the user's own. */
@@ -511,41 +633,37 @@ function ownDriversAsync(hazards, options) {
  * smudge command (nbstripout) checks out as git itself does.
  */
 function guardWithHazards(args, hazards, own) {
-  // Diff-like commands get the switches that stop an external diff / textconv from the repository's config.
-  let index = 0
-  while (index < args.length) {
-    const token = args[index]
-    if (token === '-c' || token === '--config-env') {
-      index += 2
-      continue
-    }
-    if (token.startsWith('-')) {
-      index += 1
-      continue
-    }
-    break
-  }
+  const index = commandAt(args)
   const command = args[index]
   const overrides = []
+  const below = []
   const refused = []
   const used = COMPARING.has(command) ? [] : CHECKING_OUT.has(command) ? ['smudge', 'process'] : STORING.has(command) ? ['clean', 'process'] : ['clean', 'smudge', 'process']
-  for (const [name, keys] of hazards.filters) {
+  for (const name of new Set([...hazards.filters.keys(), ...hazards.below.keys()])) {
     const key = field => `filter.${name}.${field}`
+    const keys = new Set([...(hazards.filters.get(name) ?? []), ...(hazards.below.get(name) ?? [])])
+    // One only a submodule defines: the git that runs there compares, and never stores or checks out. But what reaches it
+    // counts in this repository too, so a filter this one or the user defines as well keeps to what the command does.
+    const needed = hazards.filters.has(name) || ['clean', 'smudge', 'process'].some(field => own.has(key(field))) ? used : []
+    const settings = []
     // Git tries no clean or smudge command once `process` is set, even to nothing: one only the repository sets cannot be taken out.
     const trusted = ['clean', 'smudge', 'process'].some(field => own.has(key(field))) && (!keys.has('process') || own.has(key('process')))
     if (trusted) {
-      for (const field of keys) overrides.push([key(field), own.get(key(field)) ?? ''])
+      for (const field of keys) settings.push([key(field), own.get(key(field)) ?? ''])
       // What only the repository adds (a smudge beside the user's clean) does not run: a command that needs it fails.
-      const partly = !own.has(key('process')) && used.some(field => keys.has(field) && !own.has(key(field)))
+      const partly = !own.has(key('process')) && needed.some(field => keys.has(field) && !own.has(key(field)))
       if (partly) refused.push(name)
-      overrides.push([key('required'), partly ? 'true' : own.get(key('required')) ?? 'false'])
+      settings.push([key('required'), partly ? 'true' : own.get(key('required')) ?? 'false'])
     } else {
-      overrides.push([key('clean'), ''], [key('smudge'), ''], [key('process'), ''], [key('required'), String(used.some(field => keys.has(field)))])
-      if (used.some(field => keys.has(field))) refused.push(name)
+      settings.push([key('clean'), ''], [key('smudge'), ''], [key('process'), ''], [key('required'), String(needed.some(field => keys.has(field)))])
+      if (needed.some(field => keys.has(field))) refused.push(name)
     }
+    if (hazards.filters.has(name)) overrides.push(...settings)
+    if (hazards.below.has(name)) below.push(...settings)
   }
   for (const name of hazards.merges.keys()) overrides.push([`merge.${name}.driver`, own.get(`merge.${name}.driver`) ?? ''])
   for (const name of hazards.textconvs.keys()) overrides.push([`diff.${name}.textconv`, ''])
+  // Diff-like commands get the switches that stop an external diff / textconv from the repository's config.
   let commandArgs = args
   if (DIFF_COMMANDS.has(command) && (!args.includes('--no-ext-diff') || !args.includes('--no-textconv'))) {
     const flags = []
@@ -553,7 +671,7 @@ function guardWithHazards(args, hazards, own) {
     if (!args.includes('--no-textconv')) flags.push('--no-textconv')
     commandArgs = [...args.slice(0, index + 1), ...flags, ...args.slice(index + 1)]
   }
-  return { args: [...GIT_GUARD, ...commandArgs], overrides, refused }
+  return { args: [...GIT_GUARD, ...commandArgs], overrides, below, refused }
 }
 
 /** Why the guard does not run a filter, and what to do about it. */
@@ -592,17 +710,17 @@ function commandLine(args, hazards, own, keepCredentials) {
   return keepCredentials === true ? { ...call, args: [...GIT_GUARD.slice(0, GIT_GUARD.indexOf('credential.helper=') - 1), ...call.args.slice(GIT_GUARD.length)] } : call
 }
 
-const askedForHooks = args => ({ args: ['-c', 'core.fsmonitor=false', ...args], overrides: [], refused: [] })
+const askedForHooks = args => ({ args: ['-c', 'core.fsmonitor=false', ...args], overrides: [], below: [], refused: [] })
 
 function guarded(args, guard, options) {
   if (guard.keepHooksPath === true) return askedForHooks(args)
-  const hazards = localHazards(options?.cwd)
+  const hazards = localHazards(options, args[commandAt(args)])
   return commandLine(args, hazards, ownDriversSync(hazards, options), guard.keepCredentials)
 }
 
 async function guardedAsync(args, guard, options) {
   if (guard.keepHooksPath === true) return askedForHooks(args)
-  const hazards = await hazardsFromFilesAsync(await localConfigFilesAsync(options?.cwd), options?.cwd)
+  const hazards = await localHazardsAsync(options, args[commandAt(args)])
   return commandLine(args, hazards, await ownDriversAsync(hazards, options), guard.keepCredentials)
 }
 
@@ -611,7 +729,7 @@ export function gitSync(args, options = {}, guard = {}) {
   gitCounts.sync += 1
   const call = guarded(args, guard, options)
   try {
-    return execFileSync('git', call.args, started(options, call.overrides))
+    return execFileSync('git', call.args, started(options, call.overrides, call.below))
   } catch (error) {
     throw explainError(error, call.refused)
   }
@@ -621,14 +739,14 @@ export function gitSync(args, options = {}, guard = {}) {
 export function gitSpawnSync(args, options = {}) {
   gitCounts.sync += 1
   const call = guarded(args, {}, options)
-  return spawnSync('git', call.args, started(options, call.overrides))
+  return spawnSync('git', call.args, started(options, call.overrides, call.below))
 }
 
 /** execFile('git', ...), guarded; returns the child process. */
 export function gitFile(args, options, callback, guard = {}) {
   gitCounts.async += 1
   const call = guarded(args, guard, options)
-  return execFile('git', call.args, started(options, call.overrides), (error, stdout, stderr) => callback(error, stdout, explained(call.refused, stderr)))
+  return execFile('git', call.args, started(options, call.overrides, call.below), (error, stdout, stderr) => callback(error, stdout, explained(call.refused, stderr)))
 }
 
 /**
@@ -638,7 +756,7 @@ export function gitFile(args, options, callback, guard = {}) {
 export function gitAsync(args, options = {}, guard = {}) {
   return guardedAsync(args, guard, options).then(call => new Promise((done, fail) => {
     gitCounts.async += 1
-    const child = execFile('git', call.args, started(options, call.overrides), (error, stdout, stderr) => {
+    const child = execFile('git', call.args, started(options, call.overrides, call.below), (error, stdout, stderr) => {
       if (error) fail(explainError(Object.assign(error, { stdout, stderr }), call.refused))
       else done({ stdout, stderr })
     })

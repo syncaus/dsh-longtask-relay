@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { tmpdir } from '../tmp.mjs'
 import { createFeishu } from '../../lib/feishu.js'
+import { RelayLocks } from '../../lib/locks.js'
 import { freeMemorySampler } from '../../lib/machine.js'
 import { loadClient } from './client-kit.mjs'
 
@@ -179,4 +180,26 @@ test('#6 L16 删除被拒的原因不写进后来打开的另一个弹窗，删�
     await flush()
     assert.deepEqual(modal, { type: 'purge', chainId: 'B' })
   }
+})
+
+test('DSH 1.17.10 macOS 上申请锁先等到现在的内存读数：不因为读数没到而误拒，真不够时照样拒', async () => {
+  const clock = { at: 1_000_000 }
+  let pages = 65536 * 8
+  let asks = 0
+  const vm = () => `Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: ${pages}.\nPages inactive: 0.\nPages speculative: 0.\n`
+  const read = freeMemorySampler({ platform: 'darwin', fallback: () => 1, now: () => clock.at, ttlMs: 1000, execFileImpl: (_file, _options, done) => { asks += 1; setImmediate(() => done(null, vm())) } })
+  const locks = new RelayLocks({ now: () => clock.at, freeBytes: () => read() * 2 ** 30, memoryRead: read.fresh })
+  const ask = name => locks.acquire({ sessionId: 's', chainId: null, name, scope: 'machine', minFreeMemoryGb: 4 })
+  assert.equal((await ask('one')).held, true, 'the first one ever')
+  clock.at += 3_600_000
+  assert.equal((await ask('two')).held, true, 'after a quiet hour')
+  assert.equal(asks, 2)
+  clock.at += 3_600_000
+  pages = 65536
+  assert.deepEqual((({ held, reason, freeGb }) => ({ held, reason, freeGb }))(await ask('three')), { held: false, reason: 'memory', freeGb: 1 })
+  // One that never answers is not waited for beyond vm_stat's own limit: its error settles it.
+  const broken = freeMemorySampler({ platform: 'darwin', fallback: () => 1, now: () => clock.at, execFileImpl: () => { throw new Error('ENOENT') } })
+  await broken.fresh()
+  assert.equal(broken(), 1)
+  locks.releaseAll('s')
 })

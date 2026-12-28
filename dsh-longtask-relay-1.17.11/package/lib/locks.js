@@ -16,7 +16,7 @@
  * gives the next place, under the file lock. Every other lock has one holder.
  */
 import { mkdirSync, readFileSync } from 'node:fs'
-import { freemem } from 'node:os'
+import { freeMemoryGb, freshMemory } from './machine.js'
 import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { DamagedFile, loadOrSetAside } from './shared-file.js'
@@ -34,16 +34,18 @@ const lastTaken = shares => Math.max(0, ...shares.map(lock => lock.takenAt ?? 0)
 
 export class RelayLocks {
   /**
-   * @param {{ now?: () => number, freeBytes?: () => number, alive?: (sessionId: string) => boolean, grant?: (sessionId: string, lock: object) => void }} options -
-   *   alive: whether a session of this relayd can still hold a lock; grant: tell a waiter the lock is now theirs; short:
+   * @param {{ now?: () => number, freeBytes?: () => number, memoryRead?: () => Promise<void>, alive?: (sessionId: string) => boolean, grant?: (sessionId: string, lock: object) => void }} options -
+   *   memoryRead: settles once freeBytes answers for now (macOS is asked in the background, and its plain figure leaves out
+   *   what it can free: a session was refused, or lost its place in a line, with memory to spare); alive: whether a session of this relayd can still hold a lock; grant: tell a waiter the lock is now theirs; short:
    *   tell a waiter whose turn came that memory is below what it asked for (it left the queue); path: the file the locks
    *   are kept in; owner: this relayd ({ pid, instance }); ownerLive: whether another relayd is still there;
    *   log: (kind, sessionId, detail) hears who waits (queued), takes (taken) and gives up (released) a lock, and for how long.
    */
-  constructor({ now = Date.now, freeBytes = freemem, alive = () => true, grant = () => {}, short = () => {}, log = () => {}, path, warn = () => {}, owner = () => undefined, ownerLive = () => true, gate } = {}) {
+  constructor({ now = Date.now, freeBytes = () => freeMemoryGb() * 1024 ** 3, memoryRead = freshMemory, alive = () => true, grant = () => {}, short = () => {}, log = () => {}, path, warn = () => {}, owner = () => undefined, ownerLive = () => true, gate } = {}) {
     this.gate = gate
     this.now = now
     this.freeBytes = freeBytes
+    this.memoryRead = memoryRead
     this.alive = alive
     this.grant = grant
     this.short = short
@@ -174,6 +176,7 @@ export class RelayLocks {
    */
   transact(change) {
     const run = async () => {
+      await this.memoryRead()
       if (this.path === undefined) {
         const result = change()
         this.deliver()

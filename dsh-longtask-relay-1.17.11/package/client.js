@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.9'
+const PLUGIN_VERSION = '1.17.11'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -7262,24 +7262,50 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return h(Icon, { size: extra === 'sm' ? 14 : extra === 'xs' ? 12 : 16, className: `rp-ico${extra ? ` rp-${extra}` : ''}` })
         }
 
-        /** Empty-capacity illustration: a small orbital dock at rest, in the same accent language as the overview hero. */
+        /** Capacity-card glyph: a small orbit with a breathing core — the same motif as the standby illustration. */
+        function rpCapGlyph() {
+          return h('svg', { className: 'rp-ov-cap-glyph', viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, focusable: 'false' },
+            h('circle', { className: 'rp-ov-cap-ring', cx: 8, cy: 8, r: 5.2, stroke: 'currentColor', strokeWidth: 1.4, strokeDasharray: '24 8.67', strokeLinecap: 'round' }),
+            h('circle', { className: 'rp-ov-cap-core', cx: 8, cy: 8, r: 2, fill: 'currentColor' }))
+        }
+
+        /** One occupied slot: a compact activity cell — a rotating orbit around a glowing core with a live signal trace. */
+        function rpCapCell() {
+          return [
+            h('svg', { key: 'orb', className: 'rp-ov-slot-orb', viewBox: '0 0 20 20', 'aria-hidden': true, focusable: 'false' },
+              h('circle', { className: 'rp-ov-orb-track', cx: 10, cy: 10, r: 7.2 }),
+              h('circle', { className: 'rp-ov-orb-arc', cx: 10, cy: 10, r: 7.2 }),
+              h('circle', { className: 'rp-ov-orb-core', cx: 10, cy: 10, r: 2.6 })),
+            h('svg', { key: 'wave', className: 'rp-ov-slot-wave', viewBox: '0 0 66 12', width: 66, height: 12, 'aria-hidden': true, focusable: 'false' },
+              h('path', { className: 'rp-ov-wave rp-ov-wave-a', d: 'M0 6C5.5 0.8 11 0.8 16.5 6C22 11.2 27.5 11.2 33 6C38.5 0.8 44 0.8 49.5 6C55 11.2 60.5 11.2 66 6' }),
+              h('path', { className: 'rp-ov-wave rp-ov-wave-b', d: 'M0 6C5.5 2.6 11 2.6 16.5 6C22 9.4 27.5 9.4 33 6C38.5 2.6 44 2.6 49.5 6C55 9.4 60.5 9.4 66 6' })),
+          ]
+        }
+
+        /** Empty-capacity illustration: a quiet orbital core with a traveling comet and a satellite, matching the overview hero. */
         function rpCapIdleArt() {
           return h('svg', { className: 'rp-ov-idle-art', viewBox: '0 0 132 56', 'aria-hidden': true, focusable: 'false' },
             h('defs', null, h('linearGradient', { id: 'rp-ov-idle-core-grad', x1: '0', y1: '0', x2: '1', y2: '1' },
-              h('stop', { offset: '0%', stopColor: '#7aaaff' }),
-              h('stop', { offset: '55%', stopColor: '#8f7cf8' }),
-              h('stop', { offset: '100%', stopColor: '#a78bfa' }))),
-            h('ellipse', { className: 'rp-ov-idle-orbit', cx: 66, cy: 28, rx: 58, ry: 17 }),
-            h('ellipse', { className: 'rp-ov-idle-orbit rp-ov-idle-orbit-2', cx: 66, cy: 28, rx: 41, ry: 10.5 }),
-            h('circle', { className: 'rp-ov-idle-glow', cx: 66, cy: 28, r: 17 }),
-            h('rect', { className: 'rp-ov-idle-core', x: 52, y: 14, width: 28, height: 28, rx: 9, fill: 'url(#rp-ov-idle-core-grad)' }),
-            h('path', { className: 'rp-ov-idle-bolt', d: 'M69.6 19.2 59.4 30h6.4l-1.1 6.8L74.9 26h-6.5z' }),
-            h('circle', { className: 'rp-ov-idle-sat', cx: 8, cy: 28, r: 2.5, fill: '#7aaaff' }),
-            h('circle', { className: 'rp-ov-idle-sat rp-ov-idle-sat-b', cx: 124, cy: 28, r: 2.2, fill: '#a78bfa' }),
-            h('circle', { className: 'rp-ov-idle-sat rp-ov-idle-sat-c', cx: 90, cy: 12.6, r: 1.8, fill: '#22c55e' }),
-            h('path', { className: 'rp-ov-idle-spark', d: 'M34 10l.8 2.2L37 13l-2.2.8L34 16l-.8-2.2L31 13l2.2-.8z' }),
-            h('circle', { className: 'rp-ov-idle-spark', cx: 112, cy: 43, r: 1.1 }),
-            h('circle', { className: 'rp-ov-idle-spark', cx: 23, cy: 39, r: 0.9, opacity: '.6' }))
+              h('stop', { offset: '0%', style: { stopColor: 'var(--accent)' } }),
+              h('stop', { offset: '55%', style: { stopColor: 'var(--violet)' } }),
+              h('stop', { offset: '100%', style: { stopColor: 'var(--violet)' } }))),
+            h('ellipse', { className: 'rp-ov-idle-orbit', cx: 60, cy: 28, rx: 50, ry: 16.5 }),
+            h('ellipse', { className: 'rp-ov-idle-orbit rp-ov-idle-orbit-2', cx: 60, cy: 28, rx: 35, ry: 11 }),
+            h('circle', { className: 'rp-ov-idle-glow', cx: 60, cy: 28, r: 23 }),
+            h('g', { className: 'rp-ov-idle-plane rp-ov-idle-plane-a' },
+              h('g', { className: 'rp-ov-idle-spin' },
+                h('circle', { className: 'rp-ov-idle-comet', cx: 60, cy: 28, r: 45, strokeDasharray: '24 258.74' }))),
+            h('g', { className: 'rp-ov-idle-plane rp-ov-idle-plane-b' },
+              h('g', { className: 'rp-ov-idle-spin rp-ov-idle-spin-rev' },
+                h('circle', { className: 'rp-ov-idle-sat-halo', cx: 60, cy: -2, r: 5.2 }),
+                h('circle', { className: 'rp-ov-idle-sat', cx: 60, cy: -2, r: 2.1 }))),
+            h('circle', { className: 'rp-ov-idle-pulse', cx: 60, cy: 28, r: 13 }),
+            h('circle', { className: 'rp-ov-idle-core', cx: 60, cy: 28, r: 12, fill: 'url(#rp-ov-idle-core-grad)' }),
+            h('circle', { className: 'rp-ov-idle-core-ring', cx: 60, cy: 28, r: 8.5 }),
+            h('ellipse', { className: 'rp-ov-idle-core-shine', cx: 55.6, cy: 23.2, rx: 4.2, ry: 1.9, transform: 'rotate(-28 55.6 23.2)' }),
+            h('path', { className: 'rp-ov-idle-spark rp-ov-idle-spark-1', d: 'M22 12l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z' }),
+            h('circle', { className: 'rp-ov-idle-spark rp-ov-idle-spark-2', cx: 112, cy: 40, r: 1.15 }),
+            h('circle', { className: 'rp-ov-idle-spark rp-ov-idle-spark-3', cx: 20, cy: 38, r: 0.95 }))
         }
 
         const rpTag = (text, tone) => h('span', { className: `rp-tag${tone ? ` rp-${tone}` : ''}` }, text)
@@ -8625,14 +8651,19 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-ov-orbit-breathe { 0%, 100% { opacity: .55; transform: scale(.94); } 50% { opacity: .95; transform: scale(1.06); } }
 @keyframes rp-ov-live-ring { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 60%, transparent); } 70%, 100% { box-shadow: 0 0 0 5px transparent; } }
 @keyframes rp-ov-card-in { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes rp-ov-slot-flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @keyframes rp-ov-border-flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @keyframes rp-ov-eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
 @keyframes rp-ov-leg-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
 @keyframes rp-ov-sweep { 0% { transform: translateX(-120%); } 55% { opacity: .8; } 100% { transform: translateX(260%); } }
 @keyframes rp-ov-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes rp-ov-idle-flow { to { stroke-dashoffset: -42; } }
-@keyframes rp-ov-idle-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.6px); } }
+@keyframes rp-ov-twinkle { 0%, 100% { opacity: .25; transform: scale(.65); } 50% { opacity: .95; transform: scale(1); } }
+@keyframes rp-ov-orb-breathe { 0%, 100% { opacity: .7; transform: scale(.88); } 50% { opacity: 1; transform: scale(1.08); } }
+@keyframes rp-ov-core-breathe { 0%, 100% { transform: scale(.96); } 50% { transform: scale(1.04); } }
+@keyframes rp-ov-core-pulse { 0% { opacity: .45; transform: scale(.86); } 70%, 100% { opacity: 0; transform: scale(1.85); } }
+@keyframes rp-ov-wave-slide { from { transform: translateX(0); } to { transform: translateX(-33px); } }
+@keyframes rp-ov-slot-shine { 0%, 55% { transform: translateX(-130%); opacity: 0; } 68% { opacity: .85; } 100% { transform: translateX(210%); opacity: 0; } }
+@keyframes rp-ov-slot-in { from { opacity: 0; transform: translateY(4px) scale(.86); } to { opacity: 1; transform: none; } }
 .rp-rail-nav { display: flex; flex-direction: column; gap: 2px; }
 /* One surface system for every overview block: hero is the focal 18px card; KPI, capacity, chain, quiet and empty share the 16px card recipe; finished rows use the compact 14px step; nested banners use 12px. */
 .rp-ov-page { --rp-ov-card-bg: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 58%, var(--surface)) 0%, var(--surface) 64%); --rp-ov-card-border: color-mix(in srgb, var(--border-2) 36%, var(--border)); --rp-ov-card-radius: 16px; --rp-ov-card-shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 16px 30px -26px rgba(0, 0, 0, .8); --rp-ov-card-hover-border: color-mix(in srgb, var(--accent) 40%, var(--border)); --rp-ov-card-hover-shadow: 0 16px 32px -20px rgba(0, 0, 0, .85), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); --rp-ov-soft-panel: linear-gradient(120deg, color-mix(in srgb, var(--surface-2) 52%, var(--surface)), color-mix(in srgb, var(--violet) 6%, var(--surface))); }
@@ -8698,41 +8729,66 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-cap { position: relative; overflow: hidden; margin-top: 14px; padding: 16px 18px 14px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 380ms; }
 .rp-ov-cap::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; pointer-events: none; background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); opacity: .5; }
 .rp-ov-cap-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.rp-ov-cap-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
+.rp-ov-cap-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--violet) 16%, transparent)); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); flex: none; }
+.rp-ov-cap-glyph { width: 18px; height: 18px; display: block; overflow: visible; }
+.rp-ov-cap-glyph .rp-ov-cap-ring { transform-box: fill-box; transform-origin: center; animation: rp-ov-spin 7s linear infinite; }
+.rp-ov-cap-glyph .rp-ov-cap-core { transform-box: fill-box; transform-origin: center; animation: rp-ov-orb-breathe 2.8s ease-in-out infinite; }
+
 .rp-ov-cap-title { font-size: 13.5px; font-weight: 650; color: var(--text); }
 .rp-ov-cap-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; letter-spacing: .02em; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); white-space: nowrap; }
 .rp-ov-cap-figure { margin-left: auto; display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rp-ov-cap-figure b { font-size: 20px; font-weight: 720; line-height: 1.2; color: var(--text); }
 .rp-ov-cap-figure span { font-size: 12px; font-weight: 600; color: var(--text-3); }
 .rp-ov-cap-figure.rp-ov-cap-full b { color: var(--amber); }
-.rp-ov-slots { display: flex; gap: 6px; margin-top: 12px; }
-.rp-ov-slot { position: relative; flex: 1 1 0; min-width: 0; height: 26px; border-radius: 8px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 62%, transparent); overflow: hidden; }
-.rp-ov-slot i { position: absolute; inset: 0; display: block; opacity: 0; transform: scaleY(.35); background: linear-gradient(90deg, var(--accent), var(--violet) 50%, var(--accent)); background-size: 200% 100%; }
-.rp-ov-slot.rp-ov-slot-on { border-color: color-mix(in srgb, var(--accent) 45%, transparent); animation: rp-ov-card-in .45s cubic-bezier(.34, 1.56, .64, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 480ms); }
-.rp-ov-slot.rp-ov-slot-on i { opacity: 1; transform: none; animation: rp-ov-slot-flow 2.4s linear infinite; }
-.rp-ov-slot.rp-ov-slot-hot { border-color: var(--amber-border); }
-.rp-ov-slot.rp-ov-slot-hot i { background-image: linear-gradient(90deg, var(--amber), #fcd34d 50%, var(--amber)); box-shadow: 0 0 12px rgba(245, 158, 11, .4); }
+.rp-ov-slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.rp-ov-slot { --rp-slot-tone: var(--accent); --rp-slot-tone-2: var(--violet); position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 38px; min-width: 38px; height: 30px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 62%, transparent); color: var(--accent); overflow: hidden; container-type: inline-size; }
+.rp-ov-slot:not(.rp-ov-slot-on)::after { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--text-3) 48%, transparent); }
+.rp-ov-slot.rp-ov-slot-on { border-color: color-mix(in srgb, var(--rp-slot-tone) 42%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--rp-slot-tone) 12%, transparent), color-mix(in srgb, var(--rp-slot-tone-2) 8%, transparent)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent), 0 6px 16px -12px color-mix(in srgb, var(--rp-slot-tone) 55%, transparent); animation: rp-ov-slot-in .5s cubic-bezier(.22, 1, .36, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 30ms + 220ms); }
+.rp-ov-slot.rp-ov-slot-on::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rp-slot-tone) 20%, transparent), transparent); transform: translateX(-140%); animation: rp-ov-slot-shine 6s ease-in-out infinite; animation-delay: calc(var(--rp-ov-i, 0) * -1.3s); }
+.rp-ov-slot.rp-ov-slot-hot { --rp-slot-tone: var(--amber); --rp-slot-tone-2: #fcd34d; color: var(--amber); border-color: var(--amber-border); }
+.rp-ov-slot-orb { position: relative; z-index: 1; flex: none; width: 20px; height: 20px; overflow: visible; }
+.rp-ov-orb-track { fill: none; stroke: color-mix(in srgb, currentColor 16%, transparent); stroke-width: 1.4; }
+.rp-ov-orb-arc { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 14 31.24; transform-box: fill-box; transform-origin: center; animation: rp-ov-spin 2.6s linear infinite; animation-delay: calc(var(--rp-ov-i, 0) * -.35s); }
+.rp-ov-orb-core { fill: currentColor; transform-box: fill-box; transform-origin: center; animation: rp-ov-orb-breathe 2.4s ease-in-out infinite; animation-delay: calc(var(--rp-ov-i, 0) * -.3s); }
+.rp-ov-slot-wave { position: relative; z-index: 1; flex: none; width: 66px; height: 12px; overflow: hidden; opacity: .9; -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
+.rp-ov-wave { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.rp-ov-wave-a { animation: rp-ov-wave-slide 2.8s linear infinite; animation-delay: calc(var(--rp-ov-i, 0) * -.4s); }
+.rp-ov-wave-b { stroke: color-mix(in srgb, currentColor 42%, transparent); stroke-width: 1.3; animation: rp-ov-wave-slide 4.4s linear infinite reverse; animation-delay: calc(var(--rp-ov-i, 0) * -.55s); }
+@container (max-width: 92px) {
+  .rp-ov-slot-wave { display: none; }
+}
+
 .rp-ov-cap-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
 .rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .rp-ov-cap-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }
 .rp-ov-cap-status.rp-ov-cap-full { color: var(--amber); }
 .rp-ov-cap-status.rp-ov-cap-full i { background: var(--amber); animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
 .rp-ov-cap-note { flex: 1 1 260px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); text-align: right; }
-/* Empty pool: instead of a row of dead boxes, an orbital dock at rest with a short invitation. */
+/* Empty pool: instead of a row of dead boxes, a quiet orbital core at rest with a short invitation. */
 .rp-ov-cap-idle-body { position: relative; display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 10px 16px 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--rp-ov-card-border)); background: radial-gradient(90% 160% at 6% 50%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%), var(--rp-ov-soft-panel); overflow: hidden; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 440ms; }
 .rp-ov-cap-idle-body::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .16) 1px, transparent 1.4px); background-size: 16px 16px; opacity: .22; -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); }
 .rp-ov-cap-idle-body::after { content: ""; position: absolute; right: -22px; top: -64px; width: 184px; height: 184px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 20%, transparent) 0%, transparent 68%); opacity: .7; }
 .rp-ov-cap-idle-art { position: relative; z-index: 1; flex: none; width: 132px; height: 56px; display: block; }
 .rp-ov-idle-art { display: block; width: 100%; height: 100%; overflow: visible; }
-.rp-ov-idle-orbit { fill: none; stroke: color-mix(in srgb, var(--accent) 38%, transparent); stroke-width: 1; stroke-dasharray: 2 5; animation: rp-ov-idle-flow 9s linear infinite; }
-.rp-ov-idle-orbit-2 { stroke: color-mix(in srgb, var(--violet) 42%, transparent); stroke-dasharray: 1 6; animation-duration: 12s; animation-direction: reverse; }
-.rp-ov-idle-glow { fill: color-mix(in srgb, var(--accent) 24%, transparent); transform-box: fill-box; transform-origin: center; animation: rp-ov-orbit-breathe 4s ease-in-out infinite; }
-.rp-ov-idle-core { filter: drop-shadow(0 2px 8px rgba(122, 170, 255, .38)); transform-box: fill-box; transform-origin: center; animation: rp-ov-idle-float 4s ease-in-out infinite; }
-.rp-ov-idle-bolt { fill: #0f1115; opacity: .92; }
-.rp-ov-idle-sat { animation: rp-ov-dot-pulse 2.8s ease-in-out infinite; }
-.rp-ov-idle-sat-b { animation-delay: -1.1s; }
-.rp-ov-idle-sat-c { animation-delay: -2s; }
-.rp-ov-idle-spark { fill: var(--text); opacity: .55; }
+.rp-ov-idle-orbit { fill: none; stroke: color-mix(in srgb, var(--accent) 32%, transparent); stroke-width: 1; stroke-dasharray: 2 5; animation: rp-ov-idle-flow 9s linear infinite; }
+.rp-ov-idle-orbit-2 { stroke: color-mix(in srgb, var(--violet) 36%, transparent); stroke-dasharray: 1 6; animation-duration: 12s; animation-direction: reverse; }
+.rp-ov-idle-glow { fill: color-mix(in srgb, var(--accent) 18%, transparent); transform-box: fill-box; transform-origin: center; animation: rp-ov-orbit-breathe 5s ease-in-out infinite; }
+.rp-ov-idle-plane { transform-box: view-box; transform-origin: 60px 28px; }
+.rp-ov-idle-plane-a { transform: scaleY(.34); }
+.rp-ov-idle-plane-b { transform: scaleY(.42); }
+.rp-ov-idle-spin { transform-box: view-box; transform-origin: 60px 28px; animation: rp-ov-spin 9s linear infinite; }
+.rp-ov-idle-spin-rev { animation-duration: 12s; animation-direction: reverse; }
+.rp-ov-idle-comet { fill: none; stroke: color-mix(in srgb, var(--accent) 70%, var(--text)); stroke-width: 1.8; stroke-linecap: round; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent)); }
+.rp-ov-idle-sat { fill: var(--violet); }
+.rp-ov-idle-sat-halo { fill: color-mix(in srgb, var(--violet) 26%, transparent); transform-box: fill-box; transform-origin: center; animation: rp-ov-orb-breathe 3.2s ease-in-out infinite; }
+.rp-ov-idle-pulse { fill: none; stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 1.2; transform-box: fill-box; transform-origin: center; animation: rp-ov-core-pulse 4.4s ease-out infinite; }
+.rp-ov-idle-core { filter: drop-shadow(0 3px 10px color-mix(in srgb, var(--accent) 45%, transparent)); animation: rp-ov-core-breathe 4.6s ease-in-out infinite; }
+.rp-ov-idle-core-ring { fill: none; stroke: rgba(255, 255, 255, .22); stroke-width: 1; }
+.rp-ov-idle-core-shine { fill: rgba(255, 255, 255, .38); }
+.rp-ov-idle-spark { fill: var(--text); opacity: .4; transform-box: fill-box; transform-origin: center; animation: rp-ov-twinkle 3.2s ease-in-out infinite; }
+.rp-ov-idle-spark-2 { animation-delay: .9s; }
+.rp-ov-idle-spark-3 { animation-delay: 1.8s; }
+
 .rp-ov-cap-idle-copy { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .rp-ov-cap-idle-copy b { font-size: 13px; font-weight: 650; letter-spacing: .005em; line-height: 1.45; color: var(--text); }
 .rp-ov-cap-idle-copy span { font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
@@ -8921,7 +8977,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const idle = used === 0
             capCard = h('section', { className: `rp-ov-cap${idle ? ' rp-ov-cap-idle' : ''}`, 'aria-label': t('rpOvCapTitle') },
               h('div', { className: 'rp-ov-cap-head' },
-                h('span', { className: 'rp-ov-cap-ico' }, rpIcon('bolt')),
+                h('span', { className: 'rp-ov-cap-ico' }, rpCapGlyph()),
                 h('span', { className: 'rp-ov-cap-title' }, t('rpOvCapTitle')),
                 h('span', { className: 'rp-ov-cap-badge' }, t('rpOvCapBadge')),
                 h('span', { className: `rp-ov-cap-figure${full ? ' rp-ov-cap-full' : ''}` }, h('b', null, String(used)), h('span', null, `/ ${max}`)),
@@ -8933,11 +8989,14 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                     h('b', null, t('rpOvCapIdleTitle')),
                     h('span', null, t('rpOvCapIdleSub'))))
                 : h('div', { className: 'rp-ov-slots', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)) },
-                  ...Array.from({ length: max }, (_, index) => h('span', {
-                    key: String(index),
-                    className: `rp-ov-slot${index < used ? ' rp-ov-slot-on' : ''}${index < used && full ? ' rp-ov-slot-hot' : ''}`,
-                    style: { '--rp-ov-i': String(index) },
-                  }, h('i', null)))),
+                  ...Array.from({ length: max }, (_, index) => {
+                    const on = index < used
+                    return h('span', {
+                      key: String(index),
+                      className: `rp-ov-slot${on ? ' rp-ov-slot-on' : ''}${on && full ? ' rp-ov-slot-hot' : ''}`,
+                      style: { '--rp-ov-i': String(index) },
+                    }, on ? rpCapCell() : null)
+                  })),
               h('div', { className: 'rp-ov-cap-foot' },
                 h('span', { className: `rp-ov-cap-status${full ? ' rp-ov-cap-full' : ''}` }, h('i', { 'aria-hidden': true }), full ? t('rpOvCapFull') : t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free))),
                 h('span', { className: 'rp-ov-cap-note' }, t('rpOvCapNote')),
