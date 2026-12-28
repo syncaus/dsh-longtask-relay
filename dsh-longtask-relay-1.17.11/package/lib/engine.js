@@ -6528,9 +6528,12 @@ export class RelayEngine {
   /**
    * Background session places in use across every chain of this Host. The
    * user's own sessions are never counted. A session that is still live and
-   * running, has queued work, or has not emitted its first event yet holds one
-   * of the `maxConcurrentSessions` places (0: as many as this computer carries, machine.js). One source for the creation gate and
-   * the overview's capacity display.
+   * running, or has not emitted its first event yet, holds one of the
+   * `maxConcurrentSessions` places (0: as many as this computer carries, machine.js).
+   * An idle session holds none, even when a stopped turn kept a message queued
+   * in its inbox: DSH's stop button keeps the inbox but runs nothing until the
+   * session is woken. One source for the creation gate and the overview's
+   * capacity display.
    * @returns {{ max: number, used: number|null }} `used` is null when it cannot be counted.
    */
   capacityUsage() {
@@ -6573,7 +6576,7 @@ export class RelayEngine {
           const fresh = this.freshSessions?.has(session.sessionId) === true
           const agent = agents.get(session.sessionId)
           if (agent === undefined && !fresh) continue
-          if (fresh || agent.status === 'running' || agent.inbox?.nextTurn?.length > 0) running += 1
+          if (fresh || agent.status === 'running') running += 1
         }
       }
     }

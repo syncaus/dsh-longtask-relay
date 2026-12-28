@@ -7262,50 +7262,124 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return h(Icon, { size: extra === 'sm' ? 14 : extra === 'xs' ? 12 : 16, className: `rp-ico${extra ? ` rp-${extra}` : ''}` })
         }
 
-        /** Capacity-card glyph: a small orbit with a breathing core — the same motif as the standby illustration. */
+        /** Capacity-card glyph: a small CPU chip with pins and a breathing die. */
         function rpCapGlyph() {
           return h('svg', { className: 'rp-ov-cap-glyph', viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, focusable: 'false' },
-            h('circle', { className: 'rp-ov-cap-ring', cx: 8, cy: 8, r: 5.2, stroke: 'currentColor', strokeWidth: 1.4, strokeDasharray: '24 8.67', strokeLinecap: 'round' }),
-            h('circle', { className: 'rp-ov-cap-core', cx: 8, cy: 8, r: 2, fill: 'currentColor' }))
+            h('rect', { className: 'rp-ov-cap-chip', x: 4.2, y: 4.2, width: 7.6, height: 7.6, rx: 1.8, stroke: 'currentColor', strokeWidth: 1.3 }),
+            h('rect', { className: 'rp-ov-cap-core', x: 6.4, y: 6.4, width: 3.2, height: 3.2, rx: .8, fill: 'currentColor' }),
+            h('path', { className: 'rp-ov-cap-pins', d: 'M6 1.6v1.6M10 1.6v1.6M6 12.8v1.6M10 12.8v1.6M1.6 6h1.6M1.6 10h1.6M12.8 6h1.6M12.8 10h1.6', stroke: 'currentColor', strokeWidth: 1.2, strokeLinecap: 'round' }))
         }
 
-        /** One occupied slot: a compact activity cell — a rotating orbit around a glowing core with a live signal trace. */
-        function rpCapCell() {
-          return [
-            h('svg', { key: 'orb', className: 'rp-ov-slot-orb', viewBox: '0 0 20 20', 'aria-hidden': true, focusable: 'false' },
-              h('circle', { className: 'rp-ov-orb-track', cx: 10, cy: 10, r: 7.2 }),
-              h('circle', { className: 'rp-ov-orb-arc', cx: 10, cy: 10, r: 7.2 }),
-              h('circle', { className: 'rp-ov-orb-core', cx: 10, cy: 10, r: 2.6 })),
-            h('svg', { key: 'wave', className: 'rp-ov-slot-wave', viewBox: '0 0 66 12', width: 66, height: 12, 'aria-hidden': true, focusable: 'false' },
-              h('path', { className: 'rp-ov-wave rp-ov-wave-a', d: 'M0 6C5.5 0.8 11 0.8 16.5 6C22 11.2 27.5 11.2 33 6C38.5 0.8 44 0.8 49.5 6C55 11.2 60.5 11.2 66 6' }),
-              h('path', { className: 'rp-ov-wave rp-ov-wave-b', d: 'M0 6C5.5 2.6 11 2.6 16.5 6C22 9.4 27.5 9.4 33 6C38.5 2.6 44 2.6 49.5 6C55 9.4 60.5 9.4 66 6' })),
-          ]
+        /** CPU chip parts for the capacity illustrations: pins, body and die, optionally labelled. */
+        function rpCapCpu(cx, cy, size, label) {
+          const half = size / 2
+          const gap = size * 0.26
+          const len = size * 0.12
+          const n = value => Number(value.toFixed(1))
+          let pins = ''
+          for (const off of [-gap, 0, gap]) {
+            pins += `M${n(cx + off)} ${n(cy - half - len)}L${n(cx + off)} ${n(cy - half + 0.5)}M${n(cx + off)} ${n(cy + half + len)}L${n(cx + off)} ${n(cy + half - 0.5)}`
+            pins += `M${n(cx - half - len)} ${n(cy + off)}L${n(cx - half + 0.5)} ${n(cy + off)}M${n(cx + half + len)} ${n(cy + off)}L${n(cx + half - 0.5)} ${n(cy + off)}`
+          }
+          const die = Number((size * 0.52).toFixed(1))
+          const dieHalf = die / 2
+          return h('g', { className: 'rp-ov-cpu' },
+            h('path', { className: 'rp-ov-cpu-pins', d: pins }),
+            h('rect', { className: 'rp-ov-cpu-body', x: cx - half, y: cy - half, width: size, height: size, rx: Number((size * 0.2).toFixed(1)) }),
+            h('rect', { className: 'rp-ov-cpu-die', x: Number((cx - dieHalf).toFixed(1)), y: Number((cy - dieHalf).toFixed(1)), width: die, height: die, rx: Number((size * 0.11).toFixed(1)) }),
+            ...(label === true ? [h('text', { className: 'rp-ov-cpu-label', x: cx, y: Number((cy + size * 0.06).toFixed(1)), textAnchor: 'middle', fontSize: Number((size * 0.17).toFixed(1)) }, 'CPU')] : []))
         }
 
-        /** Empty-capacity illustration: a quiet orbital core with a traveling comet and a satellite, matching the overview hero. */
-        function rpCapIdleArt() {
-          return h('svg', { className: 'rp-ov-idle-art', viewBox: '0 0 132 56', 'aria-hidden': true, focusable: 'false' },
-            h('defs', null, h('linearGradient', { id: 'rp-ov-idle-core-grad', x1: '0', y1: '0', x2: '1', y2: '1' },
-              h('stop', { offset: '0%', style: { stopColor: 'var(--accent)' } }),
-              h('stop', { offset: '55%', style: { stopColor: 'var(--violet)' } }),
-              h('stop', { offset: '100%', style: { stopColor: 'var(--violet)' } }))),
-            h('ellipse', { className: 'rp-ov-idle-orbit', cx: 60, cy: 28, rx: 50, ry: 16.5 }),
-            h('ellipse', { className: 'rp-ov-idle-orbit rp-ov-idle-orbit-2', cx: 60, cy: 28, rx: 35, ry: 11 }),
-            h('circle', { className: 'rp-ov-idle-glow', cx: 60, cy: 28, r: 23 }),
-            h('g', { className: 'rp-ov-idle-plane rp-ov-idle-plane-a' },
-              h('g', { className: 'rp-ov-idle-spin' },
-                h('circle', { className: 'rp-ov-idle-comet', cx: 60, cy: 28, r: 45, strokeDasharray: '24 258.74' }))),
-            h('g', { className: 'rp-ov-idle-plane rp-ov-idle-plane-b' },
-              h('g', { className: 'rp-ov-idle-spin rp-ov-idle-spin-rev' },
-                h('circle', { className: 'rp-ov-idle-sat-halo', cx: 60, cy: -2, r: 5.2 }),
-                h('circle', { className: 'rp-ov-idle-sat', cx: 60, cy: -2, r: 2.1 }))),
-            h('circle', { className: 'rp-ov-idle-pulse', cx: 60, cy: 28, r: 13 }),
-            h('circle', { className: 'rp-ov-idle-core', cx: 60, cy: 28, r: 12, fill: 'url(#rp-ov-idle-core-grad)' }),
-            h('circle', { className: 'rp-ov-idle-core-ring', cx: 60, cy: 28, r: 8.5 }),
-            h('ellipse', { className: 'rp-ov-idle-core-shine', cx: 55.6, cy: 23.2, rx: 4.2, ry: 1.9, transform: 'rotate(-28 55.6 23.2)' }),
-            h('path', { className: 'rp-ov-idle-spark rp-ov-idle-spark-1', d: 'M22 12l.8 2.1 2.1.8-2.1.8-.8 2.1-.8-2.1-2.1-.8 2.1-.8z' }),
-            h('circle', { className: 'rp-ov-idle-spark rp-ov-idle-spark-2', cx: 112, cy: 40, r: 1.15 }),
-            h('circle', { className: 'rp-ov-idle-spark rp-ov-idle-spark-3', cx: 20, cy: 38, r: 0.95 }))
+        /**
+         * Colour of the capacity illustration by load: accent at rest, warming to
+         * amber around half full, then red as every place is taken. Moving back
+         * down the scale cools it down again (CSS transitions the colour).
+         */
+        function rpCapacityTone(used, max) {
+          const ratio = max > 0 ? Math.min(1, Math.max(0, used / max)) : 0
+          const warm = Math.min(1, ratio * 2)
+          const hot = Math.max(0, ratio * 2 - 1)
+          const base = warm <= 0 ? 'var(--accent)' : warm >= 1 ? 'var(--amber)' : `color-mix(in oklab, var(--amber) ${Math.round(warm * 100)}%, var(--accent))`
+          return hot <= 0 ? base : hot >= 1 ? 'var(--red)' : `color-mix(in oklab, var(--red) ${Math.round(hot * 100)}%, ${base})`
+        }
+
+        /**
+         * Busy-capacity illustration: a CPU at the centre fanning out one thin
+         * circuit-trace ray per running background session, with a faint socket
+         * ring for the remaining places. Amber when every place is taken.
+         */
+        function rpCapRays(used, max, full) {
+          const cx = 180
+          const cy = 100
+          const step = 360 / Math.max(1, used)
+          const sockets = []
+          for (let i = 0; i < max; i++) {
+            const angle = (-90 + (360 / max) * i) * Math.PI / 180
+            sockets.push(h('circle', {
+              key: `socket-${i}`,
+              className: `rp-ov-socket${i < used ? ' rp-ov-socket-on' : ''}`,
+              cx: Number((cx + Math.cos(angle) * 34).toFixed(1)),
+              cy: Number((cy + Math.sin(angle) * 34).toFixed(1)),
+              r: i < used ? 2.1 : 1.7,
+            }))
+          }
+          const rays = []
+          const nodes = []
+          for (let i = 0; i < used; i++) {
+            const angle = 45 + step * i
+            const flip = i % 2 === 1
+            const side = flip ? -1 : 1
+            const d = flip
+              ? 'M0 -24 L0 -36 L-7 -43 L-7 -82'
+              : 'M0 -24 L0 -36 L7 -43 L7 -82'
+            rays.push(
+              h('g', { key: `ray-${i}`, className: 'rp-ov-ray', style: { transform: `rotate(${angle.toFixed(2)}deg)`, transformOrigin: '0px 0px', '--rp-ray-i': String(i) } },
+                h('path', { className: 'rp-ov-ray-halo', d, pathLength: 100 }),
+                h('path', { className: 'rp-ov-ray-line', d, pathLength: 100 }),
+                h('path', { className: 'rp-ov-ray-flow', d, pathLength: 100 })))
+            const rad = angle * Math.PI / 180
+            const lx = side * 7
+            const ly = -82
+            const nx = (cx + lx * Math.cos(rad) - ly * Math.sin(rad)).toFixed(1)
+            const ny = (cy + lx * Math.sin(rad) + ly * Math.cos(rad)).toFixed(1)
+            nodes.push(
+              h('g', { key: `node-${i}`, className: 'rp-ov-ray-node', style: { transform: `translate(${nx}px, ${ny}px)`, '--rp-ray-i': String(i) } },
+                h('circle', { className: 'rp-ov-node-halo', cx: 0, cy: -1, r: 12 }),
+                h('path', { className: 'rp-ov-node-stand', d: 'M-2.2 7 V9 M2.2 7 V9 M-5.5 9.6 H5.5' }),
+                h('rect', { className: 'rp-ov-node-screen', x: -11, y: -8, width: 22, height: 15, rx: 3.5 }),
+                h('path', { className: 'rp-ov-node-prompt', d: 'M-6.2 -2.6 L-3.6 -0.4 L-6.2 1.8' }),
+                h('path', { className: 'rp-ov-node-cursor', d: 'M-1.6 -2.8 V2' })))
+          }
+          return h('svg', { className: `rp-ov-rays${full ? ' rp-ov-rays-full' : ''}`, viewBox: '0 0 360 196', 'aria-hidden': true, focusable: 'false' },
+            h('circle', { className: 'rp-ov-rays-aura', cx, cy, r: 56 }),
+            h('g', null, ...sockets),
+            h('g', { transform: `translate(${cx} ${cy})` }, ...rays),
+            h('g', null, ...nodes),
+            rpCapCpu(cx, cy, 44, true))
+        }
+
+        /** Empty-capacity illustration: the same CPU at rest, ringed by its unlit sockets. */
+        function rpCapIdleArt(max) {
+          const cx = 66
+          const cy = 38
+          const sockets = []
+          for (let i = 0; i < max; i++) {
+            const angle = (-90 + (360 / max) * i) * Math.PI / 180
+            sockets.push(h('circle', {
+              key: `idle-socket-${i}`,
+              className: 'rp-ov-idle-socket',
+              cx: Number((cx + Math.cos(angle) * 25).toFixed(1)),
+              cy: Number((cy + Math.sin(angle) * 25).toFixed(1)),
+              r: 1.7,
+            }))
+          }
+          return h('svg', { className: 'rp-ov-idle-art', viewBox: '0 0 132 76', 'aria-hidden': true, focusable: 'false' },
+            h('defs', null, h('radialGradient', { id: 'rp-ov-idle-glow-grad' },
+              h('stop', { offset: '0%', style: { stopColor: 'var(--accent)', stopOpacity: '.3' } }),
+              h('stop', { offset: '100%', style: { stopColor: 'var(--accent)', stopOpacity: '0' } }))),
+            h('circle', { className: 'rp-ov-idle-glow', cx, cy, r: 30 }),
+            ...sockets,
+            rpCapCpu(cx, cy, 28, true))
         }
 
         const rpTag = (text, tone) => h('span', { className: `rp-tag${tone ? ` rp-${tone}` : ''}` }, text)
@@ -8656,14 +8730,14 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-ov-leg-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
 @keyframes rp-ov-sweep { 0% { transform: translateX(-120%); } 55% { opacity: .8; } 100% { transform: translateX(260%); } }
 @keyframes rp-ov-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-@keyframes rp-ov-idle-flow { to { stroke-dashoffset: -42; } }
-@keyframes rp-ov-twinkle { 0%, 100% { opacity: .25; transform: scale(.65); } 50% { opacity: .95; transform: scale(1); } }
-@keyframes rp-ov-orb-breathe { 0%, 100% { opacity: .7; transform: scale(.88); } 50% { opacity: 1; transform: scale(1.08); } }
 @keyframes rp-ov-core-breathe { 0%, 100% { transform: scale(.96); } 50% { transform: scale(1.04); } }
-@keyframes rp-ov-core-pulse { 0% { opacity: .45; transform: scale(.86); } 70%, 100% { opacity: 0; transform: scale(1.85); } }
-@keyframes rp-ov-wave-slide { from { transform: translateX(0); } to { transform: translateX(-33px); } }
-@keyframes rp-ov-slot-shine { 0%, 55% { transform: translateX(-130%); opacity: 0; } 68% { opacity: .85; } 100% { transform: translateX(210%); opacity: 0; } }
-@keyframes rp-ov-slot-in { from { opacity: 0; transform: translateY(4px) scale(.86); } to { opacity: 1; transform: none; } }
+@keyframes rp-ov-ray-draw { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes rp-ov-ray-flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes rp-ov-rays-aura { 0%, 100% { opacity: .12; transform: scale(.92); } 50% { opacity: .22; transform: scale(1.06); } }
+@keyframes rp-ov-cpu-breathe { 0%, 100% { transform: scale(.985); } 50% { transform: scale(1.035); } }
+@keyframes rp-ov-node-ping { 0% { opacity: .3; transform: scale(.7); } 70%, 100% { opacity: 0; transform: scale(1.7); } }
+@keyframes rp-ov-cursor-blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: .15; } }
+@keyframes rp-ov-idle-glow { 0%, 100% { opacity: .6; transform: scale(.92); } 50% { opacity: 1; transform: scale(1.06); } }
 .rp-rail-nav { display: flex; flex-direction: column; gap: 2px; }
 /* One surface system for every overview block: hero is the focal 18px card; KPI, capacity, chain, quiet and empty share the 16px card recipe; finished rows use the compact 14px step; nested banners use 12px. */
 .rp-ov-page { --rp-ov-card-bg: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 58%, var(--surface)) 0%, var(--surface) 64%); --rp-ov-card-border: color-mix(in srgb, var(--border-2) 36%, var(--border)); --rp-ov-card-radius: 16px; --rp-ov-card-shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 16px 30px -26px rgba(0, 0, 0, .8); --rp-ov-card-hover-border: color-mix(in srgb, var(--accent) 40%, var(--border)); --rp-ov-card-hover-shadow: 0 16px 32px -20px rgba(0, 0, 0, .85), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); --rp-ov-soft-panel: linear-gradient(120deg, color-mix(in srgb, var(--surface-2) 52%, var(--surface)), color-mix(in srgb, var(--violet) 6%, var(--surface))); }
@@ -8731,63 +8805,50 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-cap-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .rp-ov-cap-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 20%, transparent), color-mix(in srgb, var(--violet) 16%, transparent)); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent); flex: none; }
 .rp-ov-cap-glyph { width: 18px; height: 18px; display: block; overflow: visible; }
-.rp-ov-cap-glyph .rp-ov-cap-ring { transform-box: fill-box; transform-origin: center; animation: rp-ov-spin 7s linear infinite; }
-.rp-ov-cap-glyph .rp-ov-cap-core { transform-box: fill-box; transform-origin: center; animation: rp-ov-orb-breathe 2.8s ease-in-out infinite; }
+.rp-ov-cap-glyph .rp-ov-cap-core { transform-box: fill-box; transform-origin: center; animation: rp-ov-core-breathe 2.8s ease-in-out infinite; }
 
 .rp-ov-cap-title { font-size: 13.5px; font-weight: 650; color: var(--text); }
 .rp-ov-cap-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 650; letter-spacing: .02em; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-border); white-space: nowrap; }
 .rp-ov-cap-figure { margin-left: auto; display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rp-ov-cap-figure b { font-size: 20px; font-weight: 720; line-height: 1.2; color: var(--text); }
+.rp-ov-cap-figure b { font-size: 20px; font-weight: 720; line-height: 1.2; color: var(--text); transition: color .7s ease; }
 .rp-ov-cap-figure span { font-size: 12px; font-weight: 600; color: var(--text-3); }
-.rp-ov-cap-figure.rp-ov-cap-full b { color: var(--amber); }
-.rp-ov-slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.rp-ov-slot { --rp-slot-tone: var(--accent); --rp-slot-tone-2: var(--violet); position: relative; display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 38px; min-width: 38px; height: 30px; padding: 0 6px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 62%, transparent); color: var(--accent); overflow: hidden; container-type: inline-size; }
-.rp-ov-slot:not(.rp-ov-slot-on)::after { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; border: 1.5px dashed color-mix(in srgb, var(--text-3) 48%, transparent); }
-.rp-ov-slot.rp-ov-slot-on { border-color: color-mix(in srgb, var(--rp-slot-tone) 42%, transparent); background: linear-gradient(135deg, color-mix(in srgb, var(--rp-slot-tone) 12%, transparent), color-mix(in srgb, var(--rp-slot-tone-2) 8%, transparent)); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent), 0 6px 16px -12px color-mix(in srgb, var(--rp-slot-tone) 55%, transparent); animation: rp-ov-slot-in .5s cubic-bezier(.22, 1, .36, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 30ms + 220ms); }
-.rp-ov-slot.rp-ov-slot-on::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rp-slot-tone) 20%, transparent), transparent); transform: translateX(-140%); animation: rp-ov-slot-shine 6s ease-in-out infinite; animation-delay: calc(var(--rp-ov-i, 0) * -1.3s); }
-.rp-ov-slot.rp-ov-slot-hot { --rp-slot-tone: var(--amber); --rp-slot-tone-2: #fcd34d; color: var(--amber); border-color: var(--amber-border); }
-.rp-ov-slot-orb { position: relative; z-index: 1; flex: none; width: 20px; height: 20px; overflow: visible; }
-.rp-ov-orb-track { fill: none; stroke: color-mix(in srgb, currentColor 16%, transparent); stroke-width: 1.4; }
-.rp-ov-orb-arc { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 14 31.24; transform-box: fill-box; transform-origin: center; animation: rp-ov-spin 2.6s linear infinite; animation-delay: calc(var(--rp-ov-i, 0) * -.35s); }
-.rp-ov-orb-core { fill: currentColor; transform-box: fill-box; transform-origin: center; animation: rp-ov-orb-breathe 2.4s ease-in-out infinite; animation-delay: calc(var(--rp-ov-i, 0) * -.3s); }
-.rp-ov-slot-wave { position: relative; z-index: 1; flex: none; width: 66px; height: 12px; overflow: hidden; opacity: .9; -webkit-mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(90deg, transparent, #000 14%, #000 86%, transparent); }
-.rp-ov-wave { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-.rp-ov-wave-a { animation: rp-ov-wave-slide 2.8s linear infinite; animation-delay: calc(var(--rp-ov-i, 0) * -.4s); }
-.rp-ov-wave-b { stroke: color-mix(in srgb, currentColor 42%, transparent); stroke-width: 1.3; animation: rp-ov-wave-slide 4.4s linear infinite reverse; animation-delay: calc(var(--rp-ov-i, 0) * -.55s); }
-@container (max-width: 92px) {
-  .rp-ov-slot-wave { display: none; }
-}
+.rp-ov-cap-figure.rp-ov-cap-full b { color: var(--red); }
+/* Busy pool: a CPU at the centre fans out one thin circuit-trace ray per running background session. */
+.rp-ov-ray-stage { position: relative; display: grid; place-items: center; margin-top: 12px; padding: 4px 10px 2px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 22%, var(--rp-ov-card-border)); background: radial-gradient(72% 80% at 50% 44%, color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 12%, transparent), transparent 64%), linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 46%, transparent), transparent); overflow: hidden; transition: border-color .7s ease; }
+.rp-ov-rays { display: block; width: min(100%, 304px); height: auto; overflow: visible; }
+.rp-ov-rays-aura { color: var(--rp-ray-tone, var(--accent)); fill: currentColor; filter: blur(10px); transform-box: fill-box; transform-origin: center; transition: color .7s ease; animation: rp-ov-rays-aura 4.2s ease-in-out infinite; }
+.rp-ov-socket { fill: color-mix(in srgb, var(--text-3) 40%, transparent); transition: fill .7s ease; }
+.rp-ov-socket.rp-ov-socket-on { color: var(--rp-ray-tone, var(--accent)); fill: currentColor; opacity: .8; filter: drop-shadow(0 0 3px currentColor); transition: color .7s ease; }
+.rp-ov-ray { color: var(--rp-ray-tone, var(--accent)); transition: transform .55s cubic-bezier(.2, .8, .2, 1), color .7s ease; }
+.rp-ov-ray-halo { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; opacity: .1; }
+.rp-ov-ray-line { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; stroke-dashoffset: 0; animation: rp-ov-ray-draw .7s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--rp-ray-i, 0) * 55ms + 40ms); }
+.rp-ov-ray-flow { fill: none; stroke: color-mix(in srgb, var(--text) 82%, currentColor); stroke-width: 1.4; stroke-linecap: round; stroke-dasharray: 9 91; animation: rp-ov-ray-flow 2.6s linear infinite; animation-delay: calc(var(--rp-ray-i, 0) * -.36s); opacity: .95; }
+.rp-ov-ray-node { color: var(--rp-ray-tone, var(--accent)); transition: transform .55s cubic-bezier(.2, .8, .2, 1), color .7s ease; }
+.rp-ov-node-halo { fill: currentColor; opacity: .12; transform-box: fill-box; transform-origin: center; animation: rp-ov-node-ping 2.8s ease-out infinite; animation-delay: calc(var(--rp-ray-i, 0) * -.4s); }
+.rp-ov-node-screen { fill: color-mix(in srgb, var(--surface) 86%, currentColor); stroke: currentColor; stroke-width: 1.4; filter: drop-shadow(0 0 3px color-mix(in srgb, currentColor 55%, transparent)); }
+.rp-ov-node-prompt { fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.rp-ov-node-cursor { fill: none; stroke: color-mix(in srgb, currentColor 70%, var(--text)); stroke-width: 1.4; stroke-linecap: round; animation: rp-ov-cursor-blink 1.2s steps(1) infinite; animation-delay: calc(var(--rp-ray-i, 0) * -.16s); }
+.rp-ov-node-stand { fill: none; stroke: color-mix(in srgb, currentColor 82%, transparent); stroke-width: 1.3; stroke-linecap: round; }
+.rp-ov-cpu { color: var(--rp-ray-tone, var(--accent)); transform-box: fill-box; transform-origin: center; animation: rp-ov-cpu-breathe 3.4s ease-in-out infinite; transition: color .7s ease; }
+.rp-ov-cpu-pins { fill: none; stroke: color-mix(in srgb, currentColor 62%, var(--text-2)); stroke-width: 1.8; stroke-linecap: round; }
+.rp-ov-cpu-body { fill: color-mix(in srgb, currentColor 20%, var(--surface-2)); stroke: color-mix(in srgb, currentColor 74%, transparent); stroke-width: 1.4; filter: drop-shadow(0 6px 14px color-mix(in srgb, currentColor 38%, transparent)); }
+.rp-ov-cpu-die { fill: color-mix(in srgb, currentColor 10%, var(--surface)); stroke: color-mix(in srgb, currentColor 48%, transparent); stroke-width: 1; }
+.rp-ov-cpu-label { fill: color-mix(in srgb, currentColor 62%, var(--text)); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 1px; }
 
 .rp-ov-cap-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
-.rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
-.rp-ov-cap-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; }
-.rp-ov-cap-status.rp-ov-cap-full { color: var(--amber); }
-.rp-ov-cap-status.rp-ov-cap-full i { background: var(--amber); animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
+.rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; transition: color .7s ease; }
+.rp-ov-cap-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; transition: background-color .7s ease; }
+.rp-ov-cap-status.rp-ov-cap-full { color: var(--red); }
+.rp-ov-cap-status.rp-ov-cap-full i { background: var(--red); animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
 .rp-ov-cap-note { flex: 1 1 260px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); text-align: right; }
-/* Empty pool: instead of a row of dead boxes, a quiet orbital core at rest with a short invitation. */
+/* Empty pool: the same CPU at rest, ringed by unlit sockets, with a short invitation. */
 .rp-ov-cap-idle-body { position: relative; display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 10px 16px 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--rp-ov-card-border)); background: radial-gradient(90% 160% at 6% 50%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%), var(--rp-ov-soft-panel); overflow: hidden; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 440ms; }
 .rp-ov-cap-idle-body::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .16) 1px, transparent 1.4px); background-size: 16px 16px; opacity: .22; -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); }
 .rp-ov-cap-idle-body::after { content: ""; position: absolute; right: -22px; top: -64px; width: 184px; height: 184px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 20%, transparent) 0%, transparent 68%); opacity: .7; }
-.rp-ov-cap-idle-art { position: relative; z-index: 1; flex: none; width: 132px; height: 56px; display: block; }
-.rp-ov-idle-art { display: block; width: 100%; height: 100%; overflow: visible; }
-.rp-ov-idle-orbit { fill: none; stroke: color-mix(in srgb, var(--accent) 32%, transparent); stroke-width: 1; stroke-dasharray: 2 5; animation: rp-ov-idle-flow 9s linear infinite; }
-.rp-ov-idle-orbit-2 { stroke: color-mix(in srgb, var(--violet) 36%, transparent); stroke-dasharray: 1 6; animation-duration: 12s; animation-direction: reverse; }
-.rp-ov-idle-glow { fill: color-mix(in srgb, var(--accent) 18%, transparent); transform-box: fill-box; transform-origin: center; animation: rp-ov-orbit-breathe 5s ease-in-out infinite; }
-.rp-ov-idle-plane { transform-box: view-box; transform-origin: 60px 28px; }
-.rp-ov-idle-plane-a { transform: scaleY(.34); }
-.rp-ov-idle-plane-b { transform: scaleY(.42); }
-.rp-ov-idle-spin { transform-box: view-box; transform-origin: 60px 28px; animation: rp-ov-spin 9s linear infinite; }
-.rp-ov-idle-spin-rev { animation-duration: 12s; animation-direction: reverse; }
-.rp-ov-idle-comet { fill: none; stroke: color-mix(in srgb, var(--accent) 70%, var(--text)); stroke-width: 1.8; stroke-linecap: round; filter: drop-shadow(0 0 3px color-mix(in srgb, var(--accent) 55%, transparent)); }
-.rp-ov-idle-sat { fill: var(--violet); }
-.rp-ov-idle-sat-halo { fill: color-mix(in srgb, var(--violet) 26%, transparent); transform-box: fill-box; transform-origin: center; animation: rp-ov-orb-breathe 3.2s ease-in-out infinite; }
-.rp-ov-idle-pulse { fill: none; stroke: color-mix(in srgb, var(--accent) 45%, transparent); stroke-width: 1.2; transform-box: fill-box; transform-origin: center; animation: rp-ov-core-pulse 4.4s ease-out infinite; }
-.rp-ov-idle-core { filter: drop-shadow(0 3px 10px color-mix(in srgb, var(--accent) 45%, transparent)); animation: rp-ov-core-breathe 4.6s ease-in-out infinite; }
-.rp-ov-idle-core-ring { fill: none; stroke: rgba(255, 255, 255, .22); stroke-width: 1; }
-.rp-ov-idle-core-shine { fill: rgba(255, 255, 255, .38); }
-.rp-ov-idle-spark { fill: var(--text); opacity: .4; transform-box: fill-box; transform-origin: center; animation: rp-ov-twinkle 3.2s ease-in-out infinite; }
-.rp-ov-idle-spark-2 { animation-delay: .9s; }
-.rp-ov-idle-spark-3 { animation-delay: 1.8s; }
+.rp-ov-cap-idle-art { position: relative; z-index: 1; flex: none; width: 132px; height: 76px; display: block; }
+.rp-ov-idle-art { --rp-ray-tone: var(--accent); display: block; width: 100%; height: 100%; overflow: visible; }
+.rp-ov-idle-glow { fill: url(#rp-ov-idle-glow-grad); transform-box: fill-box; transform-origin: center; animation: rp-ov-idle-glow 5s ease-in-out infinite; }
+.rp-ov-idle-socket { fill: color-mix(in srgb, var(--text-3) 42%, transparent); }
 
 .rp-ov-cap-idle-copy { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .rp-ov-cap-idle-copy b { font-size: 13px; font-weight: 650; letter-spacing: .005em; line-height: 1.45; color: var(--text); }
@@ -8877,7 +8938,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
   .rp-ov-kpi { padding: 12px 13px 11px; }
   .rp-ov-kpi-value { font-size: 23px; }
   .rp-ov-cap-idle-body { gap: 10px; padding: 10px 12px 10px 8px; }
-  .rp-ov-cap-idle-art { width: 104px; height: 46px; }
+  .rp-ov-cap-idle-art { width: 104px; height: 60px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
@@ -8984,19 +9045,12 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               ),
               idle
                 ? h('div', { className: 'rp-ov-cap-idle-body' },
-                  h('span', { className: 'rp-ov-cap-idle-art', 'aria-hidden': true }, rpCapIdleArt()),
+                  h('span', { className: 'rp-ov-cap-idle-art', 'aria-hidden': true }, rpCapIdleArt(max)),
                   h('div', { className: 'rp-ov-cap-idle-copy' },
                     h('b', null, t('rpOvCapIdleTitle')),
                     h('span', null, t('rpOvCapIdleSub'))))
-                : h('div', { className: 'rp-ov-slots', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)) },
-                  ...Array.from({ length: max }, (_, index) => {
-                    const on = index < used
-                    return h('span', {
-                      key: String(index),
-                      className: `rp-ov-slot${on ? ' rp-ov-slot-on' : ''}${on && full ? ' rp-ov-slot-hot' : ''}`,
-                      style: { '--rp-ov-i': String(index) },
-                    }, on ? rpCapCell() : null)
-                  })),
+                : h('div', { className: 'rp-ov-ray-stage', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)), style: { '--rp-ray-tone': rpCapacityTone(used, max) } },
+                  rpCapRays(used, max, full)),
               h('div', { className: 'rp-ov-cap-foot' },
                 h('span', { className: `rp-ov-cap-status${full ? ' rp-ov-cap-full' : ''}` }, h('i', { 'aria-hidden': true }), full ? t('rpOvCapFull') : t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free))),
                 h('span', { className: 'rp-ov-cap-note' }, t('rpOvCapNote')),

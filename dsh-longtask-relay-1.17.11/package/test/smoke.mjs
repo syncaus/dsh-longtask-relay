@@ -9190,6 +9190,14 @@ check('DSH port: maxConcurrentSessions counts live relay-opened sessions and exc
   assert.match(world.engine.capacityRefusal(), /maxConcurrentSessions/, 'a just-created session not yet written into chain.sessions still holds its place')
   assert.equal(world.engine.capacityUsage().used, 1)
   world.engine.freshSessions.delete('session-unlisted')
+  world.newAgent.status = 'idle'
+  world.newAgent.inbox.nextTurn.push({ id: 'relay-words-queued', role: 'user', content: [{ type: 'text', text: 'queued before the user stopped the session' }], source: { kind: 'user' } })
+  assert.deepEqual(world.engine.capacityUsage(), { max: 1, used: 0 }, 'an idle session stopped with a queued next-turn message releases its place: DSH keeps the inbox but runs nothing until the session is woken')
+  assert.equal(world.engine.capacityRefusal(), null, 'a stopped session with queued input does not block a new background session')
+  world.newAgent.status = 'running'
+  assert.deepEqual(world.engine.capacityUsage(), { max: 1, used: 1 }, 'once woken and running again it holds its place')
+  world.newAgent.status = 'idle'
+  world.newAgent.inbox.nextTurn.length = 0
 })
 
 check('DSH port: background session places are shared across every chain of the Host, not per chain', () => {
