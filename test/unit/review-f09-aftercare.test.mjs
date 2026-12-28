@@ -230,7 +230,7 @@ test('F09: save writes under a unique temporary name, and a failed write neither
   }
 })
 
-test('F09: delivering (session, requestId, time) is persisted before the prompt; after an unload mid-prompt a reload asks the same session to continue, never resending the full prompt', async () => {
+test('F09: delivering (session, requestId, time) is persisted before the prompt; after an unload mid-prompt a reload asks the same session to continue, the task told below for one that never got it', async () => {
   const { home, promptFile } = makeHome()
   const claimsDir = join(home, 'owners')
   // Seed handled history that must survive the recovery.
@@ -284,8 +284,7 @@ test('F09: delivering (session, requestId, time) is persisted before the prompt;
     assert.equal(retry.requestId, sent.requestId, 'the recovery question retries the same persisted requestId (the same logical delivery)')
     assert.match(retry.text, /继续/)
     assert.match(retry.text, /已经完成/)
-    assert.equal(retry.text.includes(MARKER), false, 'the full prompt is not sent again')
-    assert.equal(retry.text.includes('EVIDENCE_RELOAD'), false)
+    assert.match(retry.text, new RegExp(`不要从头再做[^]*如果上面没有[^]*${MARKER}`), 'DSH #6 L6: the task is told after the request to go on')
     assert.ok(retry.text.includes('chain-reload'))
     assert.equal(persistedSecondPrompt.pending[0].requestId, retry.requestId, 'the recovery requestId is persisted before its prompt')
     assert.equal(typeof persistedSecondPrompt.pending[0].deliveringAt, 'string')
@@ -335,14 +334,13 @@ test('F09: a failed save after the prompt keeps the delivering entry; the retry 
     assert.equal(fileNow.active, null)
     assert.equal(fileNow.pending[0].requestId, controller.calls.prompts[0].requestId)
     assert.deepEqual(Object.keys(fileNow.triggered), ['kept-chain'])
-    // The retry asks the same session to continue (not the full prompt again) and then records the outcome.
+    // The retry asks the same session to continue (the task told below it) and then records the outcome.
     await until(() => controller.calls.prompts.length === 2, 'the retry asks the session to continue')
     const [firstPrompt, retry] = controller.calls.prompts
     assert.equal(firstPrompt.text.includes(MARKER), true)
     assert.equal(retry.sessionId, firstPrompt.sessionId, 'the same session is reused')
     assert.match(retry.text, /继续/)
-    assert.equal(retry.text.includes(MARKER), false, 'the retry is the idempotent question, not the full prompt')
-    assert.equal(retry.text.includes('EVIDENCE_SAVE_FAIL'), false)
+    assert.match(retry.text, /不要从头再做/, 'the retry is the idempotent question first')
     assert.equal(controller.calls.creates.length, 1, 'no extra session was created')
     await until(() => readState(home).triggered['chain-save-fail'] !== undefined, 'the retry records triggered/active')
     const done = readState(home)
@@ -444,11 +442,13 @@ test('F09: startup and periodic sweeps queue done chains that never reached afte
   const truth = mkdtempSync(join(tmpdir(), 'relay-f09-truth-'))
   const records = new Map()
   const audits = new Map()
+  // DSH #6 B1: done after follow-ups were turned on.
+  const LATER = new Date(Date.now() + 60_000).toISOString()
   const addChain = (chainId, chain, evidence) => {
     records.set(chainId, chain)
     audits.set(chainId, [{ kind: 'chain.finished', at: '2026-01-01T00:00:00.000Z', detail: { evidence } }])
   }
-  addChain('done-lost', { chainId: 'done-lost', status: 'done', cwd: home }, 'evidence lost')
+  addChain('done-lost', { chainId: 'done-lost', status: 'done', cwd: home, finishedAt: LATER }, 'evidence lost')
   addChain('done-old-handled', { chainId: 'done-old-handled', status: 'done', cwd: home, aftercare: { outcome: 'done' } }, 'old')
   addChain('done-triggered', { chainId: 'done-triggered', status: 'done', cwd: home }, 'already triggered')
   addChain('still-active', { chainId: 'still-active', status: 'active', cwd: home }, 'not done')
@@ -471,7 +471,7 @@ test('F09: startup and periodic sweeps queue done chains that never reached afte
     assert.equal(readState(home).pending[0].chainId, 'done-lost')
     assert.equal(world.trigger.state.triggered['done-triggered'].sessionId, 'session-triggered', 'triggered history untouched')
     // A chain finished later without reaching the queue is picked up by the periodic sweep.
-    addChain('done-later', { chainId: 'done-later', status: 'done', cwd: home }, 'later evidence')
+    addChain('done-later', { chainId: 'done-later', status: 'done', cwd: home, finishedAt: LATER }, 'later evidence')
     await until(() => world.trigger.state.pending.some(entry => entry.chainId === 'done-later'), 'the periodic sweep queues the later done chain')
     assert.equal(world.trigger.state.pending.filter(entry => entry.chainId === 'done-later').length, 1, 'it is queued once')
     assert.equal(world.trigger.state.pending.some(entry => entry.chainId === 'still-active'), false)
@@ -481,7 +481,7 @@ test('F09: startup and periodic sweeps queue done chains that never reached afte
     assert.equal(world.trigger.state.pending.filter(entry => entry.chainId === 'done-lost').length, 1, 'handled entries are not queued again by later sweeps')
     // A chain whose completion audit was never written is still queued by the sweep (no evidence yet); the explicit
     // enqueue that arrives afterwards fills its evidence in instead of being dropped as a duplicate.
-    records.set('done-no-audit', { chainId: 'done-no-audit', status: 'done', cwd: home })
+    records.set('done-no-audit', { chainId: 'done-no-audit', status: 'done', cwd: home, finishedAt: LATER })
     audits.set('done-no-audit', [])
     await until(() => world.trigger.state.pending.some(entry => entry.chainId === 'done-no-audit'), 'the sweep queues a done chain without a completion audit')
     assert.equal(world.trigger.state.pending.find(entry => entry.chainId === 'done-no-audit').evidence, null)
@@ -565,8 +565,7 @@ test('F09 rework: dispose aborts an in-flight prompt, keeps the delivering entry
     const prompt = secondController.calls.prompts[0]
     assert.equal(prompt.sessionId, kept.pending[0].sessionId)
     assert.equal(prompt.requestId, kept.pending[0].requestId, 'the idempotent follow-up keeps the requestId recorded before the prompt')
-    assert.match(prompt.text, /继续/)
-    assert.equal(prompt.text.includes(MARKER), false)
+    assert.match(prompt.text, /继续[^]*不要从头再做/)
     const after = readState(home)
     assert.equal(after.pending.length, 0)
     assert.equal(after.active.sessionId, kept.pending[0].sessionId)

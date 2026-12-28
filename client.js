@@ -1318,7 +1318,7 @@ const PLUGIN_VERSION = '1.17.8'
         },
         fields: [
           { key: 'aftercareEnabled', label: { zh: '完成后自动触发', en: 'Run after completion' }, kind: 'boolean', primary: true,
-            hint: { zh: '任务链真正变为已完成（done）后，自动开新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话。', en: 'Open a fresh session with the prompt below once a chain becomes done; waiting for review or acceptance does not count. Finished chains queue, and one follow-up runs at a time.' } },
+            hint: { zh: '任务链真正变为已完成（done）后，自动开新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话。只对打开之后完成的链生效，之前完成的不补。', en: 'Open a fresh session with the prompt below once a chain becomes done; waiting for review or acceptance does not count. Finished chains queue, and one follow-up runs at a time. Only for chains done after you turn it on.' } },
           { key: 'aftercarePromptFile', label: { zh: '提示词文件', en: 'Prompt file' }, kind: 'text', primary: true,
             hint: { zh: 'UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。开启跟进会话时必填。', en: 'UTF-8 text file delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when follow-up sessions are on.' } },
           { key: 'aftercareCwd', label: { zh: '新会话工作目录', en: 'Working directory' }, kind: 'text', primary: true,
