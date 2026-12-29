@@ -358,7 +358,7 @@ test('F16 RelayPage: a slow old poll answer neither rolls back the new list/deta
   tree = await app.tree()
   assert.equal(app.panelCache.chains.length, 2, 'panelCache still carries the newer list')
   assert.equal(app.panelCache.selectedId, 'B', 'the selection is not rolled back')
-  assert.equal(app.panelCache.details.A, undefined, 'the stale poll detail is not written into panelCache')
+  assert.equal(app.panelCache.details.A?.features?.[0]?.title, 'one updated', 'the stale poll does not roll chain A detail back to the older snapshot')
   assert.ok(app.panelCache.details.B, 'the selected chain detail stays in panelCache')
   assert.equal(byClass(tree, 'rp-chain-item').length, 2, 'the stale poll did not drop chain B from the rail')
   assert.ok(byClass(tree, 'rp-chain-item').filter(node => hasClass(node, 'rp-active')).some(node => textOf(node).includes('Task B')), 'chain B stays selected')
