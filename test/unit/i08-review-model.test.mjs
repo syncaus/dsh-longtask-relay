@@ -180,6 +180,9 @@ test('a model error in the final review: the round starts again on the head\'s m
   await until(() => w.chain().status === 'reviewing' && w.chain().review.sessionId !== first && w.subagents.specs.at(-1).childId === w.chain().review.sessionId, 'the review again')
   assert.equal('agentOptions' in w.subagents.specs.at(-1), false)
   assert.equal(w.audit('review.restarted').at(-1).actor, 'system')
+  w.store.update(w.chainId, (record) => { record.status = 'done' })
+  assert.equal(w.todos().length, 1, 'still said once the chain is done')
+  w.store.update(w.chainId, (record) => { record.status = 'reviewing' })
   assert.equal(w.chain().pausedBy ?? null, null)
 })
 

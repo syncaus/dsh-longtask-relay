@@ -1,7 +1,7 @@
 // DSH #8 Q1 on the real host: the model chosen for reviews fails in the middle of a feature review (the provider answers
 // with an error the host does not retry). The feature is reviewed again on the head's model, the chain goes on to its end
 // without a person, one to-do says so, and the provider's own words are nowhere on the chain.
-import { chainOf, feature, firstText, playChain, startChain } from '../lib.mjs'
+import { auditLines, chainOf, feature, firstText, playChain, startChain } from '../lib.mjs'
 
 export const sources = ['DSH #8 Q1']
 export const config = { requireCommandApproval: false, requireHumanFinish: false }
@@ -28,7 +28,9 @@ export default async (kit) => {
       reviews.push(`${/<relay_feature_review>/.test(first) ? 'feature' : 'final'}:${body.model}`)
       if (body.model === strong) return { error: { status: 400, type: 'invalid_request_error', message: SECRET } }
     }
-    return played(body)
+    const step = played(body)
+    // As a model reading its tool results would, the head finishes once the feature's review answered.
+    return step.tool === 'relay_finish' && !auditLines(kit, chainId).some(line => line.startsWith('feature-review.passed')) ? { text: 'waiting for the review', delay: 3000 } : step
   }
   await kit.say(agent.id, 'HEAD-SESSION: go on')
   const done = await waitFor(() => chainOf(kit, chainId)?.status === 'done', 'the chain done', 150000)

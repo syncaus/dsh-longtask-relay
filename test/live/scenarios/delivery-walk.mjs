@@ -29,11 +29,14 @@ export default async function scenario(kit) {
   const { page, close } = await launchBrowser(kit.run)
   try {
     // ---- 1. the review model, on the settings page ------------------------------------------------------------------
+    const note = `[...document.querySelectorAll('button')].find(node => node.innerText.trim() === '继续')`
+    const closeNote = async () => { if (await page.waitFor(`${note} && !${note}.disabled ? true : null`, 5000) === true) { await page.evaluate(`${note}.click()`); await page.waitFor(`${note} ? null : true`, 10000) } }
     const probe = await kit.open()
     const fallback = probe.model.current()
     const strong = MODELS.find(id => id !== fallback.model)
     const chosen = `${fallback.provider}/${strong}`
     await page.goto(url)
+    await closeNote()
     await openRelay(kit, page)
     await openSettings(page)
     const offered = await page.waitFor(`(() => { const list = [...document.querySelectorAll('#rp-set-field-reviewModel-models option')].map(node => node.value); return list.length > 0 ? list : null })()`, 20000)
@@ -63,7 +66,11 @@ export default async function scenario(kit) {
       const first = firstText(kit, body)
       const kind = /【交付走查】/.test(first) ? 'walk' : /<relay_feature_review>/.test(first) ? 'feature-review' : /<relay_review>/.test(first) ? 'final-review' : /HEAD-SESSION/.test(first) ? 'head' : undefined
       if (kind !== undefined) (seen[kind] ??= new Set()).add(body.model)
-      if (kind !== 'walk') return played(body)
+      if (kind !== 'walk') {
+        const step = played(body)
+        // As a model reading its tool results would, the head finishes once the feature's review answered.
+        return step.tool === 'relay_finish' && !auditLines(kit, chainId).some(line => line.startsWith('feature-review.passed')) ? { text: 'waiting for the review', delay: 3000 } : step
+      }
       if (/tool_result/.test(lastText(kit, body))) { log('the write answered', lastText(kit, body).slice(0, 200)); return { text: 'walked one journey, found two problems' } }
       result = /- 结果文件: (.+)/.exec(first)?.[1]?.trim()
       return { tool: 'write', input: { file_path: result, content: JSON.stringify({
@@ -97,6 +104,8 @@ export default async function scenario(kit) {
     // ---- 4. the person decides -------------------------------------------------------------------------------------
     const card = await page.waitFor(`document.querySelector('.rp-walk-card')?.innerText.includes('运行后没有任何输出') ? document.querySelector('.rp-walk-card').innerText : null`, 30000)
     check(typeof card === 'string' && card.includes('没有使用说明'), 'the chain page lists both findings', card ?? await rpText(page))
+    await page.evaluate(`(() => { document.querySelector('.rp-walk-card').scrollIntoView() })()`)
+    await kit.sleep(500)
     writeFileSync(join(kit.run, 'walk-card.png'), await page.screenshot())
     const press = (what, label) => page.evaluate(`[...[...document.querySelectorAll('.rp-walk-card .rp-problem-row')].find(row => row.innerText.includes(${JSON.stringify(what)})).querySelectorAll('button')].find(node => node.innerText.trim() === ${JSON.stringify(label)}).click()`)
     await press('运行后没有任何输出', '登记为缺陷')
