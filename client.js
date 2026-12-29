@@ -11516,7 +11516,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             h('div', { className: 'rp-doc-head' },
               h('h2', {}, t('walkTitle')),
               h('span', { className: 'rp-doc-path' }, t('walkCounts').replace('{n}', String(checked.length)).replace('{ran}', String(checked.filter(item => item.how === 'ran').length)).replace('{left}', String(left.length)))),
-            h('p', { className: 'rp-card-why' }, walk.summary ? `${walk.summary} ` : '', findings.length > 0 ? t('walkNote') : ''),
+            walk.summary ? h('p', { className: 'rp-card-why' }, walk.summary) : null,
+            findings.length > 0 ? h('p', { className: 'rp-card-why' }, t('walkNote')) : null,
             walk.codeMoved === true ? h('div', { className: 'rp-hint' }, t('walkMoved')) : null,
             typeof fallback === 'string' ? h('div', { className: 'rp-hint' }, t('walkFallback').replace('{model}', fallback)) : null,
             findings.length === 0
