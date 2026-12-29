@@ -230,5 +230,5 @@ test('X10 非法组合保存时给出能看懂的提示：收尾线、换棒线�
   await assert.rejects(save({ handoffRatio: 0.78 }), /自动压缩阈值 0\.75/)
   compaction = { auto: false }
   await save({ handoffRatio: 0.9 })
-  await assert.rejects(save({ handoffRatio: 0.7, aftercareEnabled: true }), /必须填提示词文件 aftercarePromptFile/)
+  await save({ handoffRatio: 0.7, aftercareEnabled: true })
 })

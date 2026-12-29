@@ -11396,12 +11396,12 @@ async function waitFor(predicate, message, timeoutMs = 1500) {
   assert.ok(predicate(), message)
 }
 
-check('aftercare config: off by default; enabling needs a prompt file and an absolute cwd', () => {
+check('aftercare config: off by default; enabling needs no prompt file (there is a built-in one), and an absolute cwd', () => {
   const defaults = resolveConfig({})
   assert.equal(defaults.aftercareEnabled, false)
   assert.equal(defaults.aftercarePromptFile, '')
   assert.equal(defaults.aftercareDeepPromptFile, '')
-  assert.throws(() => resolveConfig({ aftercareEnabled: true }), /aftercarePromptFile is required/)
+  assert.equal(resolveConfig({ aftercareEnabled: true }).aftercareEnabled, true)
   assert.throws(() => resolveConfig({ aftercareCwd: 'relative/path' }), /aftercareCwd must be an absolute path/)
   assert.throws(() => resolveConfig({ aftercareEnabled: 'yes' }), /aftercareEnabled must be a boolean/)
   const ok = resolveConfig({ aftercareEnabled: true, aftercarePromptFile: 'prompt.md', aftercareDeepPromptFile: 'deep.md', aftercareCwd: workspace, aftercareAgentPreset: 'standard' })

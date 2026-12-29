@@ -1494,12 +1494,21 @@ const openRecordsTab = async (app, panel) => {
   formTree = await app.react.settle(formNode.type, formNode.props)
   assert.deepEqual([...app.requests.filter(request => request.endpoint === 'relay/saveConfig').at(-1).args.config.verifyPassEnv], ['NPM_TOKEN', 'GH_TOKEN'])
 
-  // Follow-up sessions require a prompt file; the rule is checked before saving.
+  // DSH #8 Q3: follow-up sessions come with built-in prompts, so turning them on asks for nothing else.
   fieldInput('aftercareEnabled').props.onChange({ target: { checked: true } })
   formTree = await app.react.settle(formNode.type, formNode.props)
   text = collectText(formTree).join('|')
-  assert.ok(text.includes('cfgErrAftercarePrompt'), 'enabling follow-up sessions without a prompt file is explained inline')
-  assert.ok(findButtons(formTree, 'rpSaveApply')[0].props.disabled === true, 'the missing prompt file blocks saving')
+  assert.ok(findButtons(formTree, 'rpSaveApply')[0].props.disabled !== true, 'no prompt file is needed to save')
+
+  // DSH #8 Q1: the model reviews run on: checked as typed, with the Host's models offered.
+  fieldInput('reviewModel').props.onChange({ target: { value: 'strong' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.ok(collectText(formTree).join('|').includes('cfgErrReviewModel'), 'a model without its provider is explained inline')
+  assert.ok(findButtons(formTree, 'rpSaveApply')[0].props.disabled === true, 'and blocks saving')
+  fieldInput('reviewModel').props.onChange({ target: { value: 'other/strong high' } })
+  formTree = await app.react.settle(formNode.type, formNode.props)
+  assert.ok(findButtons(formTree, 'rpSaveApply')[0].props.disabled !== true)
+  assert.equal(fieldInput('reviewModel').props.list, 'rp-set-field-reviewModel-models')
 
   // X10: settings nothing reads any more are neither shown nor written back.
   assert.ok(!text.includes('autoContinue') && !text.includes('headMode'), 'retired settings are not shown')
@@ -2264,9 +2273,9 @@ const openRecordsTab = async (app, panel) => {
     sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 }],
     ...overrides,
   })
-  const bootDone = (overrides = {}) => {
+  const bootDone = (overrides = {}, more = {}) => {
     const chain = doneChain(overrides)
-    const detail = { chain, features: [], commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [] }
+    const detail = { chain, features: [], commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [], ...more }
     const app = boot({ chains: { chains: [chain] }, detail })
     const panel = app.registrations.find(entry => entry.options.name === 'main')
     return { app, panel }
@@ -2335,6 +2344,54 @@ const openRecordsTab = async (app, panel) => {
     assert.ok(deepRunning, 'a running deep review offers to open its session')
     deepRunning.props.onClick()
     assert.equal(world.app.env.opened, 'session-deep', 'pressing it opens the deep review session')
+  }
+  {
+    // DSH #8 Q2: the walk through the delivery, from its button to the decision on a finding.
+    const world = bootDone()
+    const tree = await openDone(world)
+    findButtons(tree, 'rpAftercareWalkRun')[0].props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(world.app.requests.filter(entry => entry.endpoint === 'relay/triggerAftercare').map(entry => entry.args.level), ['walk'])
+    assert.equal(findButtons(tree, 'walkRegister').length, 0)
+    assert.equal(collectText(tree).join('|').includes('walkTitle'), false, 'nothing about a walk before one ended')
+  }
+  {
+    const walk = {
+      at: '2026-12-20T08:00:00.000Z', summary: 'one journey is broken', codeMoved: true,
+      checked: [{ journey: 'save', how: 'ran', result: 'lost' }], notChecked: [{ journey: 'export', why: 'no time' }],
+      findings: [
+        { id: 'W1', what: 'saving loses the note', feature: 'F001', kind: 'broken-chain', steps: 'press save', evidence: 'gone', confidence: 'ran' },
+        { id: 'W2', what: 'no export', kind: 'no-entry', steps: '', evidence: '', confidence: 'read', decision: { defect: 'D1', by: 'pane', at: '2026-12-20T09:00:00.000Z' } },
+        { id: 'W3', what: 'odd colour', kind: 'other', steps: '', evidence: '', confidence: 'read', decision: { defect: null, by: 'pane', at: '2026-12-20T09:00:00.000Z' } },
+      ],
+    }
+    const world = bootDone({ aftercareWalk: { outcome: 'done', sessionId: 'session-walk', modelFallback: 'other/strong' } }, { walk })
+    const tree = await openDone(world)
+    const text = collectText(tree).join('|')
+    for (const said of ['walkTitle', 'one journey is broken', 'walkMoved', 'walkFallback', 'walkKindBroken', 'saving loses the note', 'press save', 'walkRegistered', 'walkDismissed', 'no time']) assert.ok(text.includes(said), said)
+    assert.equal(findButtons(tree, 'rpAftercareWalkRun').length + findButtons(tree, 'rpAftercareWalkRetry').length, 0, 'a walk with a result is not started again')
+    assert.ok(findButtons(tree, 'rpAftercareWalkOpen')[0])
+    assert.equal(findButtons(tree, 'walkRegister').length, 1, 'only the undecided finding has buttons')
+    findButtons(tree, 'walkRegister')[0].props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual({ ...world.app.requests.find(entry => entry.endpoint === 'relay/decideWalkFinding').args }, { chainId: 'chain-done', id: 'W1', defect: true, at: walk.at })
+  }
+  {
+    const world = bootDone({ aftercareWalk: { outcome: 'no-result', sessionId: 'session-walk', reason: 'no file' } })
+    const tree = await openDone(world)
+    assert.ok(findButtons(tree, 'rpAftercareWalkOpen')[0] && findButtons(tree, 'rpAftercareWalkRetry')[0], 'a walk without a result can be read and started again')
+    findButtons(tree, 'rpInbox')[0].props.onClick()
+    const inbox = await world.app.react.settle(world.panel.component, {})
+    const text = collectText(inbox).join('|')
+    assert.ok(text.includes('rpWalkAftercareNoResult') && text.includes('rpTagWalkAftercare'), 'the inbox says why, under the walk\'s own name')
+  }
+  {
+    // DSH #8 Q3: a defect registered after the retrospective offers it again; an older one does not.
+    const done = { outcome: 'done', sessionId: 'session-aftercare', startedAt: '2026-12-20T08:00:00.000Z' }
+    const later = await openDone(bootDone({ aftercare: done, lastDefectAt: '2026-12-20T09:00:00.000Z' }))
+    assert.ok(findButtons(later, 'rpAftercareAgain')[0] && findButtons(later, 'rpAftercareOpen')[0])
+    const earlier = await openDone(bootDone({ aftercare: done, lastDefectAt: '2026-12-20T07:30:00.000Z' }))
+    assert.equal(findButtons(earlier, 'rpAftercareAgain').length, 0)
   }
 }
 

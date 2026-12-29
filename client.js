@@ -458,6 +458,8 @@ const PLUGIN_VERSION = '1.17.14'
       reason_aftercare_timeout: '跟进超时',
       reason_aftercare_failed: '跟进没能开始',
       reason_aftercare_interrupted: '跟进被重启打断',
+      reason_aftercare_no_result: '走查没有可用的结果',
+      reason_review_model_failed: '评审用的模型出错，已换回链头的模型重审',
       role_leader: '统筹',
       coverage_full: '完整验证',
       coverage_partial: '部分验证',
@@ -972,6 +974,8 @@ const PLUGIN_VERSION = '1.17.14'
       reason_aftercare_timeout: 'follow-up timed out',
       reason_aftercare_failed: 'follow-up could not start',
       reason_aftercare_interrupted: 'follow-up cut off by a restart',
+      reason_aftercare_no_result: 'walk ended without a usable result',
+      reason_review_model_failed: 'review model failed; reviewed again on the head\'s model',
       role_leader: 'Leader',
       coverage_full: 'Full proof',
       coverage_partial: 'Partial proof',
@@ -1239,6 +1243,8 @@ const PLUGIN_VERSION = '1.17.14'
             hint: { zh: 'finish 后开一个只读评审会话，对照 SPEC 与 PLAN 核验交付。', en: 'After finish, a fresh read-only review session checks the delivery against SPEC and PLAN.' } },
           { key: 'featureReview', label: { zh: '功能级评审', en: 'Feature review' }, kind: 'boolean', primary: true,
             hint: { zh: '每个功能通过后开只读会话单独审它，不符就重开（需开启独立评审）。', en: 'Review each passing feature in its own read-only session and reopen it on a mismatch (requires independent review).' } },
+          { key: 'reviewModel', label: { zh: '评审用的模型', en: 'Review model' }, kind: 'text', primary: true, suggest: 'models',
+            hint: { zh: '留空时评审跟链头用同一个模型。换一个模型来审，能看出写代码的模型自己看不到的问题；填「服务商/模型」，推理强度加空格写在后面。三种评审和交付走查都用它。注意：代码会发给这家服务商，并按它的价格计费。用不了时自动改用链头的模型，并提醒你。', en: 'Empty: reviews run on the chain head\'s model. Another model sees what the one that wrote the code does not. Enter provider/model, with a reasoning effort after a space; every review and the delivery walk use it. The code is sent to that provider and billed at its price. When it cannot be used, reviews go on with the head\'s model and you are told.' } },
           { key: 'maxReviewRounds', label: { zh: '评审轮数上限', en: 'Review round limit' }, kind: 'int', min: 1, max: 20, primary: true,
             hint: { zh: '独立评审连续不通过几轮后交给你决定（1–20）。', en: 'Failed review rounds before the decision goes to you (1–20).' } },
           { key: 'requireHumanFinish', label: { zh: '完成后需人工确认', en: 'Human sign-off' }, kind: 'boolean', primary: true,
@@ -1317,14 +1323,14 @@ const PLUGIN_VERSION = '1.17.14'
         id: 'aftercare',
         title: { zh: '结束之后', en: 'After a chain ends' },
         desc: {
-          zh: '链真正完成后不会自动开新会话；需要时在面板的已完成任务里手动点「开始复盘」（按你写的提示词做复盘）或「深度代码审查」（多维度审查 longtask-relay 插件源码并直接优化性能）。',
-          en: 'A finished chain does not open a new session by itself; in the panel press “Start follow-up” (your retrospective prompt) or “Deep code review” (multi-dimensional review of the longtask-relay source with direct performance fixes).',
+          zh: '链真正完成后不会自动开新会话；需要时在面板的已完成任务里手动点「交付走查」（从用户入口走一遍交付的功能，只读，找到的问题由你确认）、「开始复盘」（查这条链跑得顺不顺、缺陷漏在哪一关）或「深度代码审查」（多维度审查 longtask-relay 插件源码并直接优化性能）。',
+          en: 'A finished chain does not open a new session by itself; in the panel press “Walk the delivery” (walks what was delivered from the user\'s entries, read-only; you confirm what it finds), “Start follow-up” (how the chain ran, and where its defects slipped through) or “Deep code review” (multi-dimensional review of the longtask-relay source with direct performance fixes).',
         },
         fields: [
           { key: 'aftercareEnabled', label: { zh: '启用结束后复盘', en: 'Enable manual follow-up' }, kind: 'boolean', primary: true,
-            hint: { zh: '打开后，已完成的链会在面板里显示「开始复盘」和「深度代码审查」两个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show both “Start follow-up” and “Deep code review” in the panel; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
+            hint: { zh: '打开后，已完成的链会在面板里显示「交付走查」「开始复盘」和「深度代码审查」三个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show both “Start follow-up” and “Deep code review” in the panel; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
           { key: 'aftercarePromptFile', label: { zh: '提示词文件', en: 'Prompt file' }, kind: 'text', primary: true,
-            hint: { zh: '普通复盘用的 UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。启用结束后复盘时必填。', en: 'UTF-8 text file for the normal follow-up, delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when manual follow-up is on.' } },
+            hint: { zh: '普通复盘用的 UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。留空使用内置的复盘提示词。', en: 'UTF-8 text file for the normal follow-up, delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when manual follow-up is on.' } },
           { key: 'aftercareDeepPromptFile', label: { zh: '深度审查提示词文件', en: 'Deep review prompt file' }, kind: 'text', primary: true,
             hint: { zh: '留空使用内置的深度代码审查提示词（多维度审查 longtask-relay 插件源码并直接优化性能）；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。', en: 'Empty uses the built-in deep code review prompt (multi-dimensional review of the longtask-relay source with direct performance fixes); relative paths resolve under <DSH_HOME>/longtask-relay/aftercare.' } },
           { key: 'aftercareCwd', label: { zh: '新会话工作目录', en: 'Working directory' }, kind: 'text', primary: true,
@@ -1803,7 +1809,41 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "cfgErrMax": "不能大于 {max}",
           "cfgErrTruthDir": "请输入工作区内的相对目录，不能以盘符或斜杠开头，也不能包含 ..",
           "cfgErrUrl": "请输入 http:// 或 https:// 开头的地址",
-          "cfgErrAftercarePrompt": "开启结束后复盘后必须填写提示词文件",
+          "cfgErrReviewModel": "填「服务商/模型」，例如 deepseek/deepseek-reasoner；要指定推理强度时，在后面加一个空格再写",
+          "rpWalkAftercareTimeout": "交付走查会话跑了 {min} 分钟还没结束，已不再占着复盘队列；它结束后结果照样会收进来，去会话里看看它是不是卡住了",
+          "rpWalkAftercareFailed": "交付走查会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试走查」",
+          "rpWalkAftercareInterrupted": "宿主重启打断了交付走查，让它接着做的提示没送到：{reason}；可以在链页面点「重试走查」",
+          "rpWalkAftercareNoResult": "交付走查结束了，但没有可用的结果：{reason}；去会话里看它做到哪，或在链页面点「重试走查」",
+          "rpTagWalkAftercare": "交付走查",
+          "rpAftercareWalkRun": "交付走查",
+          "rpAftercareWalkRetry": "重试走查",
+          "rpAftercareWalkInProgress": "走查进行中",
+          "rpAftercareWalkOpen": "查看走查会话",
+          "rpAftercareWalkStartHint": "新开会话，从用户入口逐条走这条链交付的功能，只读不改；找到的问题先列给你确认",
+          "rpAftercareWalkOpenHint": "打开这次交付走查的会话",
+          "rpAftercareWalkQueued": "已提交交付走查，稍后会在新会话里开始",
+          "rpAftercareAgain": "再复盘一次",
+          "rpAftercareAgainHint": "上次复盘之后又登记了缺陷，再复盘一次查它们漏在哪一关",
+          "walkTitle": "交付走查结果",
+          "walkNote": "走查会话找到的问题，登记之后才算缺陷，并计入漏出率。",
+          "walkCounts": "走了 {n} 条旅程，其中 {ran} 条实际启动过；{left} 条没走",
+          "walkNone": "没有找到问题",
+          "walkMoved": "走查期间代码有改动，下面的问题可能已经不在了，登记前先核对",
+          "walkFallback": "评审用的模型 {model} 用不了，这次走查用的是默认模型",
+          "walkNotChecked": "没走的旅程",
+          "walkRegister": "登记为缺陷",
+          "walkDismiss": "不是问题",
+          "walkRegistered": "已登记 {id}",
+          "walkDismissed": "不是问题",
+          "walkSteps": "怎么重现",
+          "walkEvidence": "证据",
+          "walkRan": "实际重现过",
+          "walkRead": "只读了代码",
+          "walkKindNoEntry": "没有入口",
+          "walkKindNoEffect": "点了没结果",
+          "walkKindBroken": "连起来断了",
+          "walkKindFake": "靠假数据通过",
+          "walkKindOther": "其他",
           "rpUpdatedNow": "刚刚更新",
           "rpUpdated": "更新于",
           "rpFinishedAt": "完成时间",
@@ -2368,6 +2408,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_defaults_ignored": "忽略项目默认值",
           "rpAudit_defaults_invalid": "项目默认值无效",
           "rpAudit_defect_reported": "登记验收后缺陷",
+          "rpAudit_walk_collected": "收到交付走查结果",
+          "rpAudit_walk_dismissed": "走查问题标为不是问题",
+          "rpAudit_review_model_fallback": "评审模型用不了，改用链头的模型",
           "rpAudit_delegation_dequeued": "子会话出队",
           "rpAudit_delegation_queued": "子会话排队",
           "rpAudit_delegation_unqueued": "取消子会话排队",
@@ -2630,7 +2673,41 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "cfgErrMax": "Must be at most {max}",
           "cfgErrTruthDir": "Enter a relative directory inside the workspace, without a drive letter, leading slash or ..",
           "cfgErrUrl": "Enter an address starting with http:// or https://",
-          "cfgErrAftercarePrompt": "A prompt file is required when manual follow-up is on",
+          "cfgErrReviewModel": "Enter provider/model, e.g. deepseek/deepseek-reasoner; for a reasoning effort add it after a space",
+          "rpWalkAftercareTimeout": "The walk of the delivery has run {min} minutes without ending; it no longer holds the follow-up queue, and its result is still taken up when it ends. Look in the session whether it is stuck",
+          "rpWalkAftercareFailed": "The walk of the delivery could not start ({n} tries): {reason}; fix the cause and press “Retry walk” on the chain page",
+          "rpWalkAftercareInterrupted": "A Host restart cut off the walk of the delivery, and the prompt to go on was not delivered: {reason}; press “Retry walk” on the chain page",
+          "rpWalkAftercareNoResult": "The walk of the delivery ended without a usable result: {reason}; see in its session how far it got, or press “Retry walk” on the chain page",
+          "rpTagWalkAftercare": "Delivery walk",
+          "rpAftercareWalkRun": "Walk the delivery",
+          "rpAftercareWalkRetry": "Retry walk",
+          "rpAftercareWalkInProgress": "Walk running",
+          "rpAftercareWalkOpen": "Open walk",
+          "rpAftercareWalkStartHint": "Open a fresh session that walks what this chain delivered from the user's entries, read-only; you confirm what it finds",
+          "rpAftercareWalkOpenHint": "Open the session of this walk",
+          "rpAftercareWalkQueued": "Walk submitted; it starts in a fresh session shortly",
+          "rpAftercareAgain": "Follow up again",
+          "rpAftercareAgainHint": "Defects were registered after the last follow-up; run it again to find where they slipped through",
+          "walkTitle": "What the walk found",
+          "walkNote": "Findings count as defects, and in the escape rate, only once you register them.",
+          "walkCounts": "{n} journeys walked, {ran} of them actually run; {left} not walked",
+          "walkNone": "Nothing found",
+          "walkMoved": "The code changed during the walk; check that a finding still holds before you register it",
+          "walkFallback": "The review model {model} could not be used; this walk ran on the default model",
+          "walkNotChecked": "Not walked",
+          "walkRegister": "Register as defect",
+          "walkDismiss": "Not a problem",
+          "walkRegistered": "Registered as {id}",
+          "walkDismissed": "Not a problem",
+          "walkSteps": "Steps",
+          "walkEvidence": "Evidence",
+          "walkRan": "Reproduced",
+          "walkRead": "Read only",
+          "walkKindNoEntry": "No entry",
+          "walkKindNoEffect": "No effect",
+          "walkKindBroken": "Broken chain",
+          "walkKindFake": "Passed on fake data",
+          "walkKindOther": "Other",
           "rpUpdatedNow": "Updated just now",
           "rpUpdated": "Updated",
           "rpFinishedAt": "Finished at",
@@ -3195,6 +3272,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_defaults_ignored": "Project defaults ignored",
           "rpAudit_defaults_invalid": "Project defaults invalid",
           "rpAudit_defect_reported": "Post-acceptance defect reported",
+          "rpAudit_walk_collected": "Delivery walk result taken up",
+          "rpAudit_walk_dismissed": "Walk finding marked not a problem",
+          "rpAudit_review_model_fallback": "Review model unusable; head's model used",
           "rpAudit_delegation_dequeued": "Worker dequeued",
           "rpAudit_delegation_queued": "Worker queued",
           "rpAudit_delegation_unqueued": "Worker removed from queue",
@@ -5490,7 +5570,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'truth.sealed': return detail.features !== undefined ? `${detail.features} ${t('rpFeatures')}` : ''
             case 'truth.restored': return count(detail.files, 'files')
             case 'continuity.updated': return joined([detail.revision !== undefined ? `r${detail.revision}` : '', Array.isArray(detail.fields) ? detail.fields.join(', ') : ''])
-            case 'defect.reported': return joined([detail.id, text(detail.what)])
+            case 'defect.reported': case 'walk.dismissed': return joined([detail.id, text(detail.what)])
+            case 'walk.collected': return t('walkCounts').replace('{n}', String(detail.checked ?? 0)).replace('{ran}', String(detail.ran ?? 0)).replace('{left}', String(detail.notChecked ?? 0))
+            case 'review.model-fallback': return joined([detail.model, text(detail.reason)])
             case 'problems.reported': return joined([detail.id, text(detail.what)])
             case 'problems.decided': return joined([detail.id, text(detail.verdict)])
             case 'sources.absent': return joined([count(detail.documents, 'docs')])
@@ -6920,6 +7002,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             const text = typeof value === 'string' ? value : ''
             if (field.required === true && text.trim() === '') return t('cfgErrRequired')
             if (field.key === 'truthDir' && text.trim() !== '' && (/^([A-Za-z]:|[\\/])/.test(text.trim()) || text.split(/[\\/]/).includes('..'))) return t('cfgErrTruthDir')
+            if (field.key === 'reviewModel' && text.trim() !== '' && !/^[^\s/]+\/\S+(\s+\S+)?$/.test(text.trim())) return t('cfgErrReviewModel')
             if (field.key === 'notifyWebhook' && text !== '' && text !== CONFIG_SECRET_SET && !/^https?:\/\/\S+$/.test(text)) return t('cfgErrUrl')
           }
           return null
@@ -6940,9 +7023,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             && typeof handoff === 'number' && Number.isFinite(handoff) && wrapup >= handoff) {
             issues.wrapupRatio = t('ratioOrder')
             issues.handoffRatio = t('ratioOrder')
-          }
-          if (config.aftercareEnabled === true && String(config.aftercarePromptFile ?? '').trim() === '') {
-            issues.aftercarePromptFile = t('cfgErrAftercarePrompt')
           }
           return issues
         }
@@ -7872,16 +7952,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               const staleFault = chain.writeFault ?? null
               if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
               // L04: each tier's follow-up that timed out, failed or was cut off, until the person dismisses it.
-              for (const level of ['normal', 'deep']) {
-                const deep = level === 'deep'
-                const aftercare = (deep ? chain.aftercareDeep : chain.aftercare) ?? null
-                const faulty = aftercare != null && aftercare.dismissedAt == null && ['timeout', 'failed', 'interrupted'].includes(aftercare.outcome)
+              for (const [level, tier] of Object.entries(RP_TIERS)) {
+                const aftercare = chain[tier.field] ?? null
+                const faulty = aftercare != null && aftercare.dismissedAt == null && tier.faults[aftercare.outcome] !== undefined
                 if (!claim(item => item.kind === 'aftercare' && (item.action?.level ?? 'normal') === level, faulty)) continue
-                const summary = aftercare.outcome === 'timeout'
-                  ? t(deep ? 'rpDeepAftercareTimeout' : 'rpAftercareTimeout').replace('{min}', String(Math.round((aftercare.timeoutMs ?? 3600000) / 60000)))
-                  : t(deep ? (aftercare.outcome === 'failed' ? 'rpDeepAftercareFailed' : 'rpDeepAftercareInterrupted') : (aftercare.outcome === 'failed' ? 'rpAftercareFailed' : 'rpAftercareInterrupted'))
-                    .replace('{n}', String(aftercare.attempts ?? 3)).replace('{reason}', String(aftercare.reason ?? ''))
-                push('act', 'aftercare', { suffix: deep ? ':deep' : '', priority: 1, summary, sessionId: typeof aftercare.sessionId === 'string' ? aftercare.sessionId : null, level })
+                const summary = t(tier.faults[aftercare.outcome]).replace('{min}', String(Math.round((aftercare.timeoutMs ?? 3600000) / 60000)))
+                  .replace('{n}', String(aftercare.attempts ?? 3)).replace('{reason}', String(aftercare.reason ?? ''))
+                push('act', 'aftercare', { suffix: level === 'normal' ? '' : `:${level}`, priority: 1, summary, sessionId: typeof aftercare.sessionId === 'string' ? aftercare.sessionId : null, level })
               }
             } else {
               if (claim(item => item.kind === 'tamper' && item.action?.type !== 'delete-chain')) {
@@ -8358,16 +8435,35 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** L04: a finished chain's follow-up that timed out, failed or was cut off. */
+        /** The manual follow-ups of a finished chain: where each keeps its record, and its words. */
+        const RP_TIERS = {
+          normal: {
+            field: 'aftercare', tag: 'rpTagAftercare', run: 'rpAftercareRun', retry: 'rpAftercareRetry', running: 'rpAftercareInProgress', open: 'rpAftercareOpen',
+            startHint: 'rpAftercareStartHint', openHint: 'rpAftercareOpenHint', queued: 'rpAftercareQueued',
+            faults: { timeout: 'rpAftercareTimeout', failed: 'rpAftercareFailed', interrupted: 'rpAftercareInterrupted' },
+          },
+          deep: {
+            field: 'aftercareDeep', tag: 'rpTagDeepAftercare', run: 'rpAftercareDeepRun', retry: 'rpAftercareDeepRetry', running: 'rpAftercareDeepInProgress', open: 'rpAftercareDeepOpen',
+            startHint: 'rpAftercareDeepStartHint', openHint: 'rpAftercareDeepOpenHint', queued: 'rpAftercareDeepQueued',
+            faults: { timeout: 'rpDeepAftercareTimeout', failed: 'rpDeepAftercareFailed', interrupted: 'rpDeepAftercareInterrupted' },
+          },
+          walk: {
+            field: 'aftercareWalk', tag: 'rpTagWalkAftercare', run: 'rpAftercareWalkRun', retry: 'rpAftercareWalkRetry', running: 'rpAftercareWalkInProgress', open: 'rpAftercareWalkOpen',
+            startHint: 'rpAftercareWalkStartHint', openHint: 'rpAftercareWalkOpenHint', queued: 'rpAftercareWalkQueued',
+            faults: { timeout: 'rpWalkAftercareTimeout', failed: 'rpWalkAftercareFailed', interrupted: 'rpWalkAftercareInterrupted', 'no-result': 'rpWalkAftercareNoResult' },
+          },
+        }
+
         function rpAftercareCard(item, ctx) {
-          const deep = item.level === 'deep'
+          const level = RP_TIERS[item.level] === undefined ? 'normal' : item.level
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
-            rpCardHead(item, t(deep ? 'rpTagDeepAftercare' : 'rpTagAftercare'), 'amber'),
+            rpCardHead(item, t(RP_TIERS[level].tag), 'amber'),
             h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
               h('div', { className: 'rp-item-main' },
                 h('p', { className: 'rp-card-why', style: { marginBottom: '0', fontSize: '12.5px' } }, item.summary),
               ),
               item.sessionId ? rpBtn(t('rpGoSession'), () => ctx.openSession(item.sessionId), 'rp-btn-secondary rp-btn-sm') : null,
-              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissAftercare', { chainId: item.chainId, level: deep ? 'deep' : 'normal' }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissAftercare', { chainId: item.chainId, level }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
             ),
           )
         }
@@ -11280,22 +11376,26 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             controls.push(h('button', { key: 'session', type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openSession(chain.currentSessionId) },
               rpIcon('chat', 'sm'), h('span', {}, t('rpHeadSession'))))
           }
-          // Both tiers after a finished chain are started by hand from here; neither opens on its own.
+          // The tiers after a finished chain are started by hand from here; none opens on its own.
           if (chain.status === 'done' && chain.aftercareReady === true) {
-            for (const level of ['normal', 'deep']) {
-              const deep = level === 'deep'
-              const aftercare = (deep ? chain.aftercareDeep : chain.aftercare) ?? null
+            for (const level of ['walk', 'normal', 'deep']) {
+              const tier = RP_TIERS[level]
+              const aftercare = chain[tier.field] ?? null
               const aftercareOpenable = aftercare !== null && typeof aftercare.sessionId === 'string' && aftercare.sessionId.length > 0
-                && ['running', 'done', 'timeout', 'interrupted'].includes(aftercare.outcome)
+                && ['running', 'done', 'timeout', 'interrupted', 'no-result'].includes(aftercare.outcome)
+              // DSH #8: a walk without a result may be started again, and a retrospective once a defect was registered after it.
+              const again = level === 'normal' && aftercare?.outcome === 'done' && String(chain.lastDefectAt ?? '') > String(aftercare.startedAt ?? '')
+              const startable = !aftercareOpenable || again || (level === 'walk' && ['interrupted', 'no-result'].includes(aftercare.outcome))
               if (aftercareOpenable) {
                 controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary',
-                  title: t(deep ? 'rpAftercareDeepOpenHint' : 'rpAftercareOpenHint'), onClick: () => ctx.openSession(aftercare.sessionId) },
-                  rpIcon('chat', 'sm'), h('span', {}, t(aftercare.outcome === 'running' ? (deep ? 'rpAftercareDeepInProgress' : 'rpAftercareInProgress') : (deep ? 'rpAftercareDeepOpen' : 'rpAftercareOpen')))))
-              } else {
-                controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary', disabled: ctx.busy,
-                  title: t(deep ? 'rpAftercareDeepStartHint' : 'rpAftercareStartHint'),
+                  title: t(tier.openHint), onClick: () => ctx.openSession(aftercare.sessionId) },
+                  rpIcon('chat', 'sm'), h('span', {}, t(aftercare.outcome === 'running' ? tier.running : tier.open))))
+              }
+              if (startable) {
+                controls.push(h('button', { key: `aftercare-${level}-start`, type: 'button', className: 'rp-btn rp-btn-secondary', disabled: ctx.busy,
+                  title: t(again ? 'rpAftercareAgainHint' : tier.startHint),
                   onClick: () => { void ctx.act('relay/triggerAftercare', { chainId: chain.chainId, level }) } },
-                  rpIcon('refresh', 'sm'), h('span', {}, t(aftercare?.outcome === 'failed' ? (deep ? 'rpAftercareDeepRetry' : 'rpAftercareRetry') : (deep ? 'rpAftercareDeepRun' : 'rpAftercareRun')))))
+                  rpIcon('refresh', 'sm'), h('span', {}, t(again ? 'rpAftercareAgain' : aftercare === null ? tier.run : tier.retry))))
               }
             }
           }
@@ -11397,6 +11497,44 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         function rpGateIco(state) {
           const icon = state === 'done' ? 'check' : state === 'fail' ? 'alert' : state === 'doing' ? 'clock' : 'info'
           return h('span', { className: `rp-gate-ico rp-${state}` }, rpIcon(icon))
+        }
+
+        const RP_WALK_KINDS = { 'no-entry': 'walkKindNoEntry', 'no-effect': 'walkKindNoEffect', 'broken-chain': 'walkKindBroken', 'fake-path': 'walkKindFake', other: 'walkKindOther' }
+
+        /** DSH #8 Q2: what the walk through the delivery found, each finding waiting for a person to decide it. */
+        function rpWalkCard(ctx, chain, walk) {
+          const findings = Array.isArray(walk.findings) ? walk.findings : []
+          const checked = Array.isArray(walk.checked) ? walk.checked : []
+          const left = Array.isArray(walk.notChecked) ? walk.notChecked : []
+          const decide = (id, defect) => { void ctx.act('relay/decideWalkFinding', { chainId: chain.chainId, id, defect, at: walk.at }) }
+          const fallback = chain.aftercareWalk?.modelFallback
+          return h('div', { className: 'rp-card rp-problems-card rp-walk-card' },
+            h('div', { className: 'rp-doc-head' },
+              h('h2', {}, t('walkTitle')),
+              h('span', { className: 'rp-doc-path' }, t('walkCounts').replace('{n}', String(checked.length)).replace('{ran}', String(checked.filter(item => item.how === 'ran').length)).replace('{left}', String(left.length)))),
+            h('p', { className: 'rp-card-why' }, walk.summary ? `${walk.summary} ` : '', findings.length > 0 ? t('walkNote') : ''),
+            walk.codeMoved === true ? h('div', { className: 'rp-hint' }, t('walkMoved')) : null,
+            typeof fallback === 'string' ? h('div', { className: 'rp-hint' }, t('walkFallback').replace('{model}', fallback)) : null,
+            findings.length === 0
+              ? h('div', { className: 'rp-hint', style: { marginBottom: '8px' } }, t('walkNone'))
+              : h('div', { className: 'rp-problem-list' }, findings.map(finding => h('div', { key: finding.id, className: 'rp-problem-row' },
+                h('div', { className: 'rp-r-main' },
+                  h('span', { className: 'rp-item-fid' }, finding.id), finding.feature ? ` · ${finding.feature}` : '', ` · ${t(RP_WALK_KINDS[finding.kind] ?? 'walkKindOther')} · ${finding.what}`,
+                  h('details', {},
+                    h('summary', { className: 'rp-muted' }, `${t('walkSteps')} · ${t('walkEvidence')} · ${t(finding.confidence === 'ran' ? 'walkRan' : 'walkRead')}`),
+                    finding.steps ? h('p', { style: { whiteSpace: 'pre-wrap' } }, `${t('walkSteps')}：${finding.steps}`) : null,
+                    finding.evidence ? h('p', { style: { whiteSpace: 'pre-wrap' } }, `${t('walkEvidence')}：${finding.evidence}`) : null)),
+                finding.decision === undefined
+                  ? h('div', { className: 'rp-card-actions' },
+                    rpBtn(t('walkRegister'), () => decide(finding.id, true), 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy }),
+                    rpBtn(t('walkDismiss'), () => decide(finding.id, false), 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }))
+                  : rpPill(finding.decision.defect === null ? t('walkDismissed') : t('walkRegistered').replace('{id}', finding.decision.defect), finding.decision.defect === null ? 'green' : 'amber'),
+              ))),
+            left.length > 0
+              ? h('details', {}, h('summary', { className: 'rp-muted' }, `${t('walkNotChecked')} · ${left.length}`),
+                left.map((item, at) => h('div', { key: `left-${at}`, className: 'rp-hint' }, `${item.journey}：${item.why}`)))
+              : null,
+          )
         }
 
         /** Reported problems and post-acceptance defects, in the new panel's own styling. */
@@ -11703,6 +11841,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                   : h('div', { className: 'rp-hint' }, t('rpVerifyLocked')),
               ),
             ),
+            detail.walk != null ? rpWalkCard(ctx, chain, detail.walk) : null,
             h(RpProblemsCard, { ctx, chain, detail }),
             h('div', { className: 'rp-acc-footer' }, h('span', { className: 'rp-note' }, t('rpAcceptFootNote'))),
           )
@@ -11906,6 +12045,17 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         }
 
         /* ───────── settings & trash pages ───────── */
+        /** DSH #8 Q1: the Host's models, offered while typing one; without an answer the field is typed freely. */
+        function RpModelOptions({ id }) {
+          const [models, setModels] = useState([])
+          useEffect(() => {
+            let live = true
+            call('relay/listModels').then((answer) => { if (live && Array.isArray(answer?.models)) setModels(answer.models) }, () => {})
+            return () => { live = false }
+          }, [])
+          return h('datalist', { id }, models.map(model => h('option', { key: model.value, value: model.value }, model.name)))
+        }
+
         /** L17: the settings page's Feishu test card (relay/feishuTest → the sidecar's sendTest): sent, or why not. */
         function RpFeishuTest() {
           const [busy, setBusy] = useState(false)
@@ -11996,11 +12146,13 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 autoComplete: 'off',
                 spellCheck: false,
                 value: shown,
+                list: field.suggest === 'models' ? `${id}-models` : undefined,
                 disabled: locked,
                 'aria-invalid': issue === undefined ? undefined : 'true',
                 'aria-describedby': describedBy,
                 onChange: event => field.kind === 'text' || field.kind === 'list' ? editor.setField(field.key, event.target.value) : editor.setNumberField(field.key, event.target.value),
               })
+              if (field.suggest === 'models') control = h(React.Fragment, {}, control, h(RpModelOptions, { id: `${id}-models` }))
             }
             return h('div', { key: field.key, className: `rp-set-row${modified ? ' is-modified' : ''}${issue === undefined ? '' : ' is-invalid'}` },
               h('div', { className: 'rp-set-left' },
@@ -12433,7 +12585,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               else if (endpoint === 'relay/decideRulings') say(t('rpDecidedRulings'))
               else if (endpoint === 'relay/acceptChain') say(t('rpAcceptedChain'))
               else if (endpoint === 'relay/rejectChain') say(t('rpRejectedChain'))
-              else if (endpoint === 'relay/triggerAftercare') say(t(args?.level === 'deep' ? 'rpAftercareDeepQueued' : 'rpAftercareQueued'))
+              else if (endpoint === 'relay/triggerAftercare') say(t((RP_TIERS[args?.level] ?? RP_TIERS.normal).queued))
               else say(t('rpActionDone'))
             }
             await refresh(false, { deleted: endpoint === 'relay/deleteChain' || endpoint === 'relay/restoreChain' || endpoint === 'relay/purgeChain' })
