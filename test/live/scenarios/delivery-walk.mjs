@@ -8,7 +8,7 @@ import { launchBrowser, loginUrl } from '../browser.mjs'
 import { auditLines, chainOf, feature, firstText, lastText, playChain, startChain } from '../lib.mjs'
 import { openRelay, openSettings, rpText } from '../journey-kit.mjs'
 
-export const sources = ['DSH #8 Q1', 'DSH #8 Q2']
+export const sources = []
 export const browser = true
 export const config = { requireCommandApproval: false, requireHumanFinish: false, aftercareEnabled: true }
 export const timeout = 300

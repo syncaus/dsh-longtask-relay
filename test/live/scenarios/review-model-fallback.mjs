@@ -3,7 +3,7 @@
 // without a person, one to-do says so, and the provider's own words are nowhere on the chain.
 import { auditLines, chainOf, feature, firstText, playChain, startChain } from '../lib.mjs'
 
-export const sources = ['DSH #8 Q1']
+export const sources = []
 export const config = { requireCommandApproval: false, requireHumanFinish: false }
 export const timeout = 200
 
