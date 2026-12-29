@@ -302,8 +302,11 @@ export function createHost({ plugin, config, services: extra = {}, home, store, 
       /** End the turn; `reason` is DSH's turn/end reason (a model error, max-tokens), completed when absent. */
       async endTurn({ reason = { kind: 'completed' } } = {}) {
         if (!turnActive) throw new Error(`${id} has no turn to end`)
-        await emitSerial('agent/turn-stopping', { agent })
-        if (inbox.nextStep.length > 0) return { continued: true }
+        // As dsh-agent-loop: a turn cut by an error ends at once, without its stop boundary.
+        if (reason.kind !== 'error') {
+          await emitSerial('agent/turn-stopping', { agent })
+          if (inbox.nextStep.length > 0) return { continued: true }
+        }
         turnActive = false
         session.append({ type: 'turn/end', data: { reason } })
         // Read after turn/end is published: what its listeners queued for the next turn still starts one.
