@@ -213,10 +213,12 @@ export const DEFAULT_CONFIG = Object.freeze({
   feishuChatId: '',
   /** GitHub #41: open_ids (ou_…, comma-separated) whose button presses count; '' : nobody's. */
   feishuApprovers: '',
-  /** Whether a chain that became done opens one fresh follow-up session (off by default). */
+  /** Whether a finished chain offers the manual follow-up button in the panel (off by default). */
   aftercareEnabled: false,
   /** UTF-8 prompt file sent to the follow-up session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. */
   aftercarePromptFile: '',
+  /** Deep code review prompt file; empty uses the built-in deep review prompt, relative paths resolve under the aftercare home. */
+  aftercareDeepPromptFile: '',
   /** Working directory of the follow-up session; empty uses the finished chain's workspace. */
   aftercareCwd: '',
   /** Agent preset of the follow-up session; empty uses the Host default. */
@@ -296,7 +298,7 @@ function issueFor(name, value) {
     if (typeof value !== 'string' || (value && (!isAbsolute(value) || (process.platform === 'win32' && !/^(?:[a-z]:[\\/]|\\\\)/i.test(value)) || /[\x00-\x1f]/.test(value)))) return 'aftercareCwd must be an absolute path, or empty to use the finished chain workspace'
     return undefined
   }
-  if (name === 'aftercarePromptFile' || name === 'aftercareAgentPreset') {
+  if (name === 'aftercarePromptFile' || name === 'aftercareDeepPromptFile' || name === 'aftercareAgentPreset') {
     if (typeof value !== 'string') return `${name} must be a string`
     return undefined
   }
@@ -463,7 +465,7 @@ export function resolveConfig(raw) {
     throw new Error(`收尾比例 wrapupRatio（${merged.wrapupRatio}）必须低于强制交接比例 handoffRatio（${merged.handoffRatio}）：反过来的话还没开始收尾就先被强制交接了 (wrapupRatio must be lower than handoffRatio)`)
   }
   if (merged.aftercareEnabled && merged.aftercarePromptFile.trim() === '') {
-    throw new Error('打开「链完成后自动触发」(aftercareEnabled) 时必须填提示词文件 aftercarePromptFile，否则跟进会话没有内容可发 (aftercarePromptFile is required when aftercareEnabled is true)')
+    throw new Error('打开结束后复盘 (aftercareEnabled) 时必须填提示词文件 aftercarePromptFile，否则复盘会话没有内容可发 (aftercarePromptFile is required when aftercareEnabled is true)')
   }
   return merged
 }

@@ -16,6 +16,7 @@ import { tmpdir } from '../tmp.mjs'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = path => readFileSync(join(root, path), 'utf8').replace(/\r\n/g, '\n')
 const SKILL = 'skills/relay-chain/SKILL.md'
+const DEEP_PROMPT = 'prompts/aftercare-deep-review.md'
 
 // ---- L24: the relay-chain skill the prompts point to ships with the plugin ------------------------------------------
 
@@ -29,11 +30,16 @@ test('L24 the package carries skills/relay-chain/SKILL.md with a name, a descrip
   for (const foreign of ['relayd', 'ExitPlanMode', 'Shift+Tab', 'claude --resume', 'CLAUDE.md', 'bypassPermissions']) assert.ok(!text.includes(foreign), `${foreign} is not DSH`)
 })
 
-test('L24 package.json files lists skills and npm pack carries the skill', () => {
-  assert.ok(JSON.parse(read('package.json')).files.includes('skills'))
+test('L24 package.json files lists skills and prompts and npm pack carries them', () => {
+  const listed = JSON.parse(read('package.json')).files
+  assert.ok(listed.includes('skills'))
+  assert.ok(listed.includes('prompts'))
+  assert.ok(existsSync(join(root, DEEP_PROMPT)), `${DEEP_PROMPT} is missing`)
+  assert.ok(read(DEEP_PROMPT).includes('多维度'), 'the built-in deep review prompt names its multi-dimensional review')
   const out = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], { cwd: root, encoding: 'utf8', shell: process.platform === 'win32' })
   const packed = JSON.parse(out)[0].files.map(file => file.path)
   assert.ok(packed.includes(SKILL), `npm pack lists ${SKILL}`)
+  assert.ok(packed.includes(DEEP_PROMPT), `npm pack lists ${DEEP_PROMPT}`)
 })
 
 test('L24 the relay-chain skill names the chain verify shell instead of always sh/Git Bash', () => {

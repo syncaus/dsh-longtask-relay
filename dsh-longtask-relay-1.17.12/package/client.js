@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.11'
+const PLUGIN_VERSION = '1.17.12'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -1313,16 +1313,18 @@ const PLUGIN_VERSION = '1.17.11'
         id: 'aftercare',
         title: { zh: '结束之后', en: 'After a chain ends' },
         desc: {
-          zh: '链真正完成后，可以自动开一个全新会话，按你写的提示词做后续跟进。',
-          en: 'Once a chain is truly done, optionally open a fresh session with your prompt to follow up on the delivered work.',
+          zh: '链真正完成后不会自动开新会话；需要时在面板的已完成任务里手动点「开始复盘」（按你写的提示词做复盘）或「深度代码审查」（多维度审查 longtask-relay 插件源码并直接优化性能）。',
+          en: 'A finished chain does not open a new session by itself; in the panel press “Start follow-up” (your retrospective prompt) or “Deep code review” (multi-dimensional review of the longtask-relay source with direct performance fixes).',
         },
         fields: [
-          { key: 'aftercareEnabled', label: { zh: '完成后自动触发', en: 'Run after completion' }, kind: 'boolean', primary: true,
-            hint: { zh: '任务链真正变为已完成（done）后，自动开新会话执行下面的提示词；等待评审或验收时不算完成。多个链结束会排队，同一时间只跑一个跟进会话。只对打开之后完成的链生效，之前完成的不补。', en: 'Open a fresh session with the prompt below once a chain becomes done; waiting for review or acceptance does not count. Finished chains queue, and one follow-up runs at a time. Only for chains done after you turn it on.' } },
+          { key: 'aftercareEnabled', label: { zh: '启用结束后复盘', en: 'Enable manual follow-up' }, kind: 'boolean', primary: true,
+            hint: { zh: '打开后，已完成的链会在面板里显示「开始复盘」和「深度代码审查」两个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show both “Start follow-up” and “Deep code review” in the panel; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
           { key: 'aftercarePromptFile', label: { zh: '提示词文件', en: 'Prompt file' }, kind: 'text', primary: true,
-            hint: { zh: 'UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。开启跟进会话时必填。', en: 'UTF-8 text file delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when follow-up sessions are on.' } },
+            hint: { zh: '普通复盘用的 UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。启用结束后复盘时必填。', en: 'UTF-8 text file for the normal follow-up, delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when manual follow-up is on.' } },
+          { key: 'aftercareDeepPromptFile', label: { zh: '深度审查提示词文件', en: 'Deep review prompt file' }, kind: 'text', primary: true,
+            hint: { zh: '留空使用内置的深度代码审查提示词（多维度审查 longtask-relay 插件源码并直接优化性能）；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。', en: 'Empty uses the built-in deep code review prompt (multi-dimensional review of the longtask-relay source with direct performance fixes); relative paths resolve under <DSH_HOME>/longtask-relay/aftercare.' } },
           { key: 'aftercareCwd', label: { zh: '新会话工作目录', en: 'Working directory' }, kind: 'text', primary: true,
-            hint: { zh: '绝对路径；留空使用刚结束那条链的工作区。', en: 'Absolute path; empty uses the finished chain workspace.' } },
+            hint: { zh: '绝对路径，两档共用；留空时普通复盘用刚结束那条链的工作区，深度审查用插件自身的目录。', en: 'Absolute path shared by both tiers; empty uses the finished chain workspace for the normal follow-up and the plugin directory for the deep review.' } },
           { key: 'aftercareAgentPreset', label: { zh: '新会话 preset', en: 'Session preset' }, kind: 'text', primary: true,
             hint: { zh: '留空使用宿主默认 preset。', en: 'Empty uses the host default preset.' } },
         ],
@@ -1797,7 +1799,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "cfgErrMax": "不能大于 {max}",
           "cfgErrTruthDir": "请输入工作区内的相对目录，不能以盘符或斜杠开头，也不能包含 ..",
           "cfgErrUrl": "请输入 http:// 或 https:// 开头的地址",
-          "cfgErrAftercarePrompt": "开启跟进会话后必须填写提示词文件",
+          "cfgErrAftercarePrompt": "开启结束后复盘后必须填写提示词文件",
           "rpUpdatedNow": "刚刚更新",
           "rpUpdated": "更新于",
           "rpFinishedAt": "完成时间",
@@ -1970,10 +1972,28 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTagWriteFault": "写盘失败",
           "rpWriteFaultHint": "请检查磁盘空间。",
           "rpGotIt": "知道了",
-          "rpTagAftercare": "跟进会话",
-          "rpAftercareTimeout": "链结束后的跟进会话跑了 {min} 分钟还没结束，已不再占着跟进队列，后面结束的链照常跟进；去会话里看看它是不是卡在审批或提问上",
-          "rpAftercareFailed": "链结束后的跟进会话没能开始（试了 {n} 次）：{reason}；这条链不再自动跟进",
-          "rpAftercareInterrupted": "宿主重启打断了链结束后的跟进会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
+          "rpTagAftercare": "复盘会话",
+          "rpAftercareTimeout": "链结束后的复盘会话跑了 {min} 分钟还没结束，已不再占着复盘队列，后面触发的复盘照常开始；去会话里看看它是不是卡在审批或提问上",
+          "rpAftercareFailed": "链结束后的复盘会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试复盘」",
+          "rpAftercareInterrupted": "宿主重启打断了链结束后的复盘会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
+          "rpAftercareRun": "开始复盘",
+          "rpAftercareRetry": "重试复盘",
+          "rpAftercareInProgress": "复盘进行中",
+          "rpAftercareOpen": "查看复盘会话",
+          "rpAftercareStartHint": "手动开一个新会话，按提示词复盘这条已完成的链",
+          "rpAftercareOpenHint": "打开这次复盘的会话",
+          "rpAftercareQueued": "已提交复盘，稍后会在新会话里开始",
+          "rpTagDeepAftercare": "深度审查",
+          "rpDeepAftercareTimeout": "链结束后的深度审查会话跑了 {min} 分钟还没结束，已不再占着复盘队列，后面触发的复盘照常开始；去会话里看看它是不是卡在审批或提问上",
+          "rpDeepAftercareFailed": "链结束后的深度审查会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试深度审查」",
+          "rpDeepAftercareInterrupted": "宿主重启打断了链结束后的深度审查会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
+          "rpAftercareDeepRun": "深度代码审查",
+          "rpAftercareDeepRetry": "重试深度审查",
+          "rpAftercareDeepInProgress": "深度审查进行中",
+          "rpAftercareDeepOpen": "查看深度审查",
+          "rpAftercareDeepStartHint": "新开会话，对 longtask-relay 插件源码做多维度深度代码审查并优化性能",
+          "rpAftercareDeepOpenHint": "打开这次深度审查的会话",
+          "rpAftercareDeepQueued": "已提交深度审查，稍后会在新会话里开始",
           "rpTagTamper": "任务定义被改动",
           "rpTamperQuestion": "受保护的任务文件被改动，链已停住。要恢复原版，还是采用磁盘上的改动？",
           "rpTamperWhy": "这些文件被插件封存过；直接改文件不会生效。磁盘上的改动会原样保留作证据，由你决定恢复还是采用。",
@@ -2512,7 +2532,17 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOvCapIdleTitle": "席位已就绪，等待任务出发",
           "rpOvCapIdleSub": "当前没有后台会话在跑；启动接力后，这里会自动点亮对应的席位。",
           "rpOvCapNote": "所有任务链共用这一组名额；你自己打开的对话不计入，满了会排队，有空位时自动继续。",
-          "rpOvActiveTitle": "进行中的任务链",
+  "rpOvActiveTitle": "进行中的任务链",
+  "rpOrchTitle": "任务编排器",
+  "rpOrchSub": "随会话状态实时流动",
+  "rpOrchStageHead": "主控",
+  "rpOrchStageRun": "执行",
+  "rpOrchStageReview": "评审",
+  "rpOrchStageGate": "验收",
+  "rpOrchStandby": "待命",
+  "rpOrchReviewing": "评审中",
+  "rpOrchAwaitAccept": "待你确认",
+  "rpOrchBlocked": "已暂停",
           "rpOvDoneTitle": "已结束的任务链",
           "rpOvModeCluster": "集群",
           "rpOvModeSingle": "单任务",
@@ -2565,7 +2595,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "cfgErrMax": "Must be at most {max}",
           "cfgErrTruthDir": "Enter a relative directory inside the workspace, without a drive letter, leading slash or ..",
           "cfgErrUrl": "Enter an address starting with http:// or https://",
-          "cfgErrAftercarePrompt": "A prompt file is required when follow-up sessions are on",
+          "cfgErrAftercarePrompt": "A prompt file is required when manual follow-up is on",
           "rpUpdatedNow": "Updated just now",
           "rpUpdated": "Updated",
           "rpFinishedAt": "Finished at",
@@ -2739,9 +2769,27 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpWriteFaultHint": "Check the free disk space.",
           "rpGotIt": "Got it",
           "rpTagAftercare": "Follow-up",
-          "rpAftercareTimeout": "The follow-up session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and chains finishing later are followed up as usual. Check whether it waits on an approval or a question",
-          "rpAftercareFailed": "The follow-up session after the finish could not start ({n} tries): {reason}; this chain is not followed up automatically any more",
+          "rpAftercareTimeout": "The follow-up session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and follow-ups triggered later start as usual. Check whether it waits on an approval or a question",
+          "rpAftercareFailed": "The follow-up session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry follow-up” on the chain page",
           "rpAftercareInterrupted": "A Host restart cut off the follow-up session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
+          "rpAftercareRun": "Start follow-up",
+          "rpAftercareRetry": "Retry follow-up",
+          "rpAftercareInProgress": "Follow-up running",
+          "rpAftercareOpen": "Open follow-up",
+          "rpAftercareStartHint": "Open a fresh session to follow up on this finished chain with the configured prompt",
+          "rpAftercareOpenHint": "Open the follow-up session of this chain",
+          "rpAftercareQueued": "Follow-up submitted; it starts in a fresh session shortly",
+          "rpTagDeepAftercare": "Deep review",
+          "rpDeepAftercareTimeout": "The deep review session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and follow-ups triggered later start as usual. Check whether it waits on an approval or a question",
+          "rpDeepAftercareFailed": "The deep review session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry deep review” on the chain page",
+          "rpDeepAftercareInterrupted": "A Host restart cut off the deep review session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
+          "rpAftercareDeepRun": "Deep code review",
+          "rpAftercareDeepRetry": "Retry deep review",
+          "rpAftercareDeepInProgress": "Deep review running",
+          "rpAftercareDeepOpen": "Open deep review",
+          "rpAftercareDeepStartHint": "Open a fresh session to review the longtask-relay source across dimensions and optimize performance",
+          "rpAftercareDeepOpenHint": "Open the deep review session of this chain",
+          "rpAftercareDeepQueued": "Deep review submitted; it starts in a fresh session shortly",
           "rpTagTamper": "Protected files changed",
           "rpTamperQuestion": "Protected task files were changed and the chain is stopped. Restore the sealed version or adopt the files on disk?",
           "rpTamperWhy": "These files are sealed by the plugin; editing them directly does not take effect. Disk changes are kept as evidence for your decision.",
@@ -3280,7 +3328,17 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOvCapIdleTitle": "All slots are ready for the first task",
           "rpOvCapIdleSub": "No background sessions are running yet. Starting a relay lights up its slot here automatically.",
           "rpOvCapNote": "Every chain draws from this one pool. Conversations you open yourself are not counted; work that finds it full queues and resumes when a slot frees.",
-          "rpOvActiveTitle": "Active chains",
+  "rpOvActiveTitle": "Active chains",
+  "rpOrchTitle": "Orchestrator",
+  "rpOrchSub": "Live flow follows the sessions",
+  "rpOrchStageHead": "Control",
+  "rpOrchStageRun": "Execute",
+  "rpOrchStageReview": "Review",
+  "rpOrchStageGate": "Acceptance",
+  "rpOrchStandby": "Standby",
+  "rpOrchReviewing": "In review",
+  "rpOrchAwaitAccept": "Awaiting sign-off",
+  "rpOrchBlocked": "Paused",
           "rpOvDoneTitle": "Finished chains",
           "rpOvModeCluster": "Cluster",
           "rpOvModeSingle": "Single",
@@ -7697,13 +7755,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             if (finished) {
               const staleFault = chain.writeFault ?? null
               if (staleFault != null) push('info', 'writeFault', { summary: writeFaultText(staleFault).split('\n')[0], fault: staleFault })
-              // L04: the follow-up after the finish timed out, failed or was cut off, until the person dismisses it.
-              const aftercare = chain.aftercare ?? null
-              if (claim(item => item.kind === 'aftercare', aftercare != null && aftercare.dismissedAt == null && ['timeout', 'failed', 'interrupted'].includes(aftercare.outcome))) {
+              // L04: each tier's follow-up that timed out, failed or was cut off, until the person dismisses it.
+              for (const level of ['normal', 'deep']) {
+                const deep = level === 'deep'
+                const aftercare = (deep ? chain.aftercareDeep : chain.aftercare) ?? null
+                const faulty = aftercare != null && aftercare.dismissedAt == null && ['timeout', 'failed', 'interrupted'].includes(aftercare.outcome)
+                if (!claim(item => item.kind === 'aftercare' && (item.action?.level ?? 'normal') === level, faulty)) continue
                 const summary = aftercare.outcome === 'timeout'
-                  ? t('rpAftercareTimeout').replace('{min}', String(Math.round((aftercare.timeoutMs ?? 3600000) / 60000)))
-                  : t(aftercare.outcome === 'failed' ? 'rpAftercareFailed' : 'rpAftercareInterrupted').replace('{n}', String(aftercare.attempts ?? 3)).replace('{reason}', String(aftercare.reason ?? ''))
-                push('act', 'aftercare', { priority: 1, summary, sessionId: typeof aftercare.sessionId === 'string' ? aftercare.sessionId : null })
+                  ? t(deep ? 'rpDeepAftercareTimeout' : 'rpAftercareTimeout').replace('{min}', String(Math.round((aftercare.timeoutMs ?? 3600000) / 60000)))
+                  : t(deep ? (aftercare.outcome === 'failed' ? 'rpDeepAftercareFailed' : 'rpDeepAftercareInterrupted') : (aftercare.outcome === 'failed' ? 'rpAftercareFailed' : 'rpAftercareInterrupted'))
+                    .replace('{n}', String(aftercare.attempts ?? 3)).replace('{reason}', String(aftercare.reason ?? ''))
+                push('act', 'aftercare', { suffix: deep ? ':deep' : '', priority: 1, summary, sessionId: typeof aftercare.sessionId === 'string' ? aftercare.sessionId : null, level })
               }
             } else {
               if (claim(item => item.kind === 'tamper' && item.action?.type !== 'delete-chain')) {
@@ -8181,14 +8243,15 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** L04: a finished chain's follow-up that timed out, failed or was cut off. */
         function rpAftercareCard(item, ctx) {
+          const deep = item.level === 'deep'
           return h('article', { key: item.id, className: 'rp-card rp-tight' },
-            rpCardHead(item, t('rpTagAftercare'), 'amber'),
+            rpCardHead(item, t(deep ? 'rpTagDeepAftercare' : 'rpTagAftercare'), 'amber'),
             h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: '10px' } },
               h('div', { className: 'rp-item-main' },
                 h('p', { className: 'rp-card-why', style: { marginBottom: '0', fontSize: '12.5px' } }, item.summary),
               ),
               item.sessionId ? rpBtn(t('rpGoSession'), () => ctx.openSession(item.sessionId), 'rp-btn-secondary rp-btn-sm') : null,
-              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissAftercare', { chainId: item.chainId }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
+              rpBtn(t('rpGotIt'), () => { void ctx.act('relay/dismissAftercare', { chainId: item.chainId, level: deep ? 'deep' : 'normal' }) }, 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy }),
             ),
           )
         }
@@ -8727,7 +8790,6 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-ov-card-in { from { opacity: 0; transform: translateY(10px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes rp-ov-border-flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @keyframes rp-ov-eq { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
-@keyframes rp-ov-leg-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 65%, transparent); } 70%, 100% { box-shadow: 0 0 0 4px transparent; } }
 @keyframes rp-ov-sweep { 0% { transform: translateX(-120%); } 55% { opacity: .8; } 100% { transform: translateX(260%); } }
 @keyframes rp-ov-dot-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes rp-ov-core-breathe { 0%, 100% { transform: scale(.96); } 50% { transform: scale(1.04); } }
@@ -8738,6 +8800,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 @keyframes rp-ov-node-ping { 0% { opacity: .3; transform: scale(.7); } 70%, 100% { opacity: 0; transform: scale(1.7); } }
 @keyframes rp-ov-cursor-blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: .15; } }
 @keyframes rp-ov-idle-glow { 0%, 100% { opacity: .6; transform: scale(.92); } 50% { opacity: 1; transform: scale(1.06); } }
+@keyframes rp-orch-flow { from { background-position: 200% 50%; } to { background-position: 0% 50%; } }
+@keyframes rp-orch-packet { 0% { left: -2%; opacity: 0; } 15% { opacity: 1; } 85% { opacity: 1; } 100% { left: 100%; opacity: 0; } }
+@keyframes rp-orch-node-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 70%, 100% { box-shadow: 0 0 0 6px transparent; } }
+@keyframes rp-orch-ambient { 0%, 100% { opacity: .35; transform: translate3d(0, 0, 0); } 50% { opacity: .65; transform: translate3d(10%, 18%, 0); } }
 .rp-rail-nav { display: flex; flex-direction: column; gap: 2px; }
 /* One surface system for every overview block: hero is the focal 18px card; KPI, capacity, chain, quiet and empty share the 16px card recipe; finished rows use the compact 14px step; nested banners use 12px. */
 .rp-ov-page { --rp-ov-card-bg: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 58%, var(--surface)) 0%, var(--surface) 64%); --rp-ov-card-border: color-mix(in srgb, var(--border-2) 36%, var(--border)); --rp-ov-card-radius: 16px; --rp-ov-card-shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 16px 30px -26px rgba(0, 0, 0, .8); --rp-ov-card-hover-border: color-mix(in srgb, var(--accent) 40%, var(--border)); --rp-ov-card-hover-shadow: 0 16px 32px -20px rgba(0, 0, 0, .85), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent); --rp-ov-soft-panel: linear-gradient(120deg, color-mix(in srgb, var(--surface-2) 52%, var(--surface)), color-mix(in srgb, var(--violet) 6%, var(--surface))); }
@@ -8861,7 +8927,6 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-sec-done h2::before { background: var(--green); }
 .rp-ov-sec-count { padding: 0 7px; border-radius: 999px; background: var(--surface-3); color: var(--text-2); font-size: 11px; font-weight: 650; line-height: 1.7; font-variant-numeric: tabular-nums; }
 .rp-ov-sec-aside { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
-.rp-ov-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
 .rp-ov-chain { position: relative; display: flex; flex-direction: column; align-items: stretch; width: 100%; overflow: hidden; padding: 16px 18px 14px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); color: var(--text); text-align: left; box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .52s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 65ms + 180ms); transition: transform .22s ease, border-color .22s ease, box-shadow .22s ease; }
 .rp-ov-chain::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px; pointer-events: none; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--rp-ov-accent, var(--accent)) 82%, transparent), transparent); opacity: .55; }
 .rp-ov-chain-act { --rp-ov-accent: var(--amber); }
@@ -8890,21 +8955,61 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-bar.rp-muted i, .rp-ov-bar.rp-plan i { background: var(--text-3); }
 .rp-ov-bar i.rp-ov-bar-live::after { content: ""; position: absolute; inset: 0; width: 46%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent); animation: rp-ov-sweep 1.9s ease-in-out infinite; }
 .rp-ov-frac { flex: none; font-size: 11.5px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.rp-ov-legs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 11px; min-height: 22px; }
 .rp-ov-leg { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
-.rp-ov-leg-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); flex: none; }
-.rp-ov-leg.rp-idle .rp-ov-leg-dot { background: var(--green); }
 .rp-ov-leg.rp-run { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
-.rp-ov-leg.rp-run .rp-ov-leg-dot { background: var(--accent); animation: rp-ov-leg-pulse 1.7s ease-out infinite; }
 .rp-ov-leg.rp-retired { opacity: .42; }
-.rp-ov-leg[data-role="worker"] .rp-ov-leg-dot { border-radius: 2px; }
-.rp-ov-leg[data-role="reviewer"] .rp-ov-leg-dot { border-radius: 1px; transform: rotate(42deg); }
-.rp-ov-leg-more { color: var(--text-3); background: transparent; border-style: dashed; }
 .rp-ov-chain-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--text-3); }
 .rp-ov-chain-foot b { color: var(--text-2); font-weight: 600; font-variant-numeric: tabular-nums; }
 .rp-ov-chain-go { margin-left: auto; display: inline-flex; color: var(--text-3); transition: transform .2s ease, color .2s ease; }
 .rp-ov-chain:hover .rp-ov-chain-go { color: var(--accent); transform: translateX(3px); }
 .rp-ov-queue { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-weight: 600; }
+
+/* Orchestrator: every active chain is one live pipeline lane in a shared flow canvas. */
+.rp-orch { position: relative; overflow: hidden; padding: 14px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--rp-ov-card-border)); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 72%, var(--surface)) 0%, color-mix(in srgb, var(--surface) 88%, #0b1020) 100%); box-shadow: var(--rp-ov-card-shadow); }
+.rp-orch::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(140, 170, 255, .09) 1px, transparent 1px), linear-gradient(90deg, rgba(140, 170, 255, .09) 1px, transparent 1px); background-size: 26px 26px; -webkit-mask-image: radial-gradient(120% 100% at 12% 0%, rgba(0, 0, 0, .95), transparent 78%); mask-image: radial-gradient(120% 100% at 12% 0%, rgba(0, 0, 0, .95), transparent 78%); }
+.rp-orch::after { content: ""; position: absolute; width: 320px; height: 320px; right: -80px; top: -160px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 22%, transparent), transparent 68%); animation: rp-orch-ambient 7s ease-in-out infinite; }
+.rp-orch-bar { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 12px; padding: 0 2px; }
+.rp-orch-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--text); }
+.rp-orch-title-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; animation: rp-ov-live-ring 2.2s ease-out infinite; }
+.rp-orch-sub { font-size: 11px; color: var(--text-3); }
+.rp-orch-legend { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-left: auto; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); }
+.rp-orch-legend-arrow { color: color-mix(in srgb, var(--accent) 70%, transparent); }
+.rp-orch-lanes { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px; }
+.rp-orch .rp-ov-chain.rp-orch-lane { padding: 14px 16px 12px; border-radius: 14px; background: color-mix(in srgb, var(--surface) 82%, transparent); }
+.rp-orch-lane .rp-ov-chain-top { width: 100%; }
+.rp-orch-lane .rp-ov-chain-title { margin-top: 7px; font-size: 15px; }
+.rp-orch-lane .rp-ov-chain-sentence { margin-top: 3px; font-size: 12px; }
+.rp-orch-pipeline { display: flex; align-items: stretch; width: 100%; min-width: 0; margin-top: 12px; padding: 10px 10px 8px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border)); background: color-mix(in srgb, var(--surface) 66%, transparent); overflow-x: auto; scrollbar-width: thin; }
+.rp-orch-stage { display: flex; flex-direction: column; gap: 6px; flex: 1 1 0; min-width: 94px; }
+.rp-orch-stage-label { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; padding-left: 2px; }
+.rp-orch-stage-nodes { display: flex; flex-direction: column; gap: 6px; }
+.rp-orch-link { position: relative; flex: 0 0 34px; display: flex; align-items: center; min-height: 16px; margin: 22px 4px 0; }
+.rp-orch-link-line { position: relative; display: block; width: 100%; height: 2px; border-radius: 999px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--text-3) 42%, transparent) 0 4px, transparent 4px 8px); opacity: .7; }
+.rp-orch-link-lit .rp-orch-link-line { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), color-mix(in srgb, var(--accent) 80%, transparent)); opacity: .9; }
+.rp-orch-link-live .rp-orch-link-line { background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); background-size: 200% 100%; animation: rp-orch-flow 1.8s linear infinite; }
+.rp-orch-packet { position: absolute; top: 50%; left: -2%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: rp-orch-packet 1.8s linear infinite; }
+.rp-orch-node.rp-ov-leg { height: auto; min-height: 34px; padding: 6px 8px; border-radius: 9px; justify-content: flex-start; gap: 6px; white-space: normal; text-align: left; font-weight: 550; background: color-mix(in srgb, var(--surface-2) 78%, transparent); }
+.rp-orch-node-ico { display: inline-flex; flex: none; color: var(--text-3); }
+.rp-orch-node-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
+.rp-orch-node-role { font-size: 11px; font-weight: 650; line-height: 1.25; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-orch-node-state { font-size: 10px; line-height: 1.2; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-orch-node-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); flex: none; margin-left: auto; }
+.rp-orch-node.rp-idle .rp-orch-node-dot { background: var(--green); }
+.rp-orch-node.rp-run { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent), 0 0 14px color-mix(in srgb, var(--accent) 18%, transparent); }
+.rp-orch-node.rp-run .rp-orch-node-dot { background: var(--accent); animation: rp-orch-node-pulse 1.8s ease-out infinite; }
+.rp-orch-node.rp-run .rp-orch-node-ico { color: var(--accent); }
+.rp-orch-node.rp-run .rp-orch-node-state { color: color-mix(in srgb, var(--accent) 76%, var(--text-2)); }
+.rp-orch-ghost { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--text-3) 38%, transparent); background: color-mix(in srgb, var(--surface) 45%, transparent); }
+.rp-orch-ghost .rp-orch-node-role { color: var(--text-2); }
+.rp-orch-ghost .rp-orch-node-dot { opacity: .5; }
+.rp-orch-ghost.rp-orch-wait { border-color: var(--amber-border); background: var(--amber-soft); }
+.rp-orch-ghost.rp-orch-wait .rp-orch-node-dot { background: var(--amber); animation: rp-ov-dot-pulse 1.5s ease-in-out infinite; }
+.rp-orch-ghost.rp-orch-wait .rp-orch-node-state { color: var(--amber); }
+.rp-orch-ghost.rp-orch-active { border-color: var(--accent-border); background: var(--accent-soft); }
+.rp-orch-ghost.rp-orch-active .rp-orch-node-dot { background: var(--accent); animation: rp-orch-node-pulse 1.8s ease-out infinite; }
+.rp-orch-ghost.rp-orch-active .rp-orch-node-state { color: var(--accent); }
+.rp-orch-lane .rp-ov-chain-progress { margin-top: 10px; }
+.rp-orch-lane .rp-ov-chain-foot { margin-top: 9px; padding-top: 8px; }
 .rp-ov-done-list { display: flex; flex-direction: column; gap: 8px; }
 .rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; border-radius: 14px; border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); color: var(--text); text-align: left; box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 160ms); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .rp-ov-done-row:hover { transform: translateY(-1px); border-color: var(--rp-ov-card-hover-border); box-shadow: var(--rp-ov-card-hover-shadow); }
@@ -8934,7 +9039,11 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
   .rp-ov-orbit-wrap { align-self: center; width: 150px; height: 150px; }
   .rp-ov-title { font-size: 24px; }
   .rp-ov-orbit-value { font-size: 25px; }
-  .rp-ov-grid { grid-template-columns: minmax(0, 1fr); }
+  .rp-orch { padding: 10px; }
+  .rp-orch-legend { display: none; }
+  .rp-orch-pipeline { padding: 8px 8px 6px; }
+  .rp-orch-stage { min-width: 86px; }
+  .rp-orch-link { flex-basis: 22px; margin-left: 2px; margin-right: 2px; }
   .rp-ov-kpi { padding: 12px 13px 11px; }
   .rp-ov-kpi-value { font-size: 23px; }
   .rp-ov-cap-idle-body { gap: 10px; padding: 10px 12px 10px 8px; }
@@ -9058,35 +9167,79 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             )
           }
 
+          /** One live session drawn as a node of an orchestration lane. */
+          const orchSessionNode = (session, sessionIndex) => {
+            const state = stateOf(session) ?? 'idle'
+            const role = typeof session.role === 'string' ? session.role : ''
+            const roleText = label('role', role) || t('rpActorSession')
+            const stateText = label('state', state) || state
+            const stateClass = state === 'running' ? 'run' : state
+            const icon = role === 'reviewer' ? 'shield' : role === 'worker' ? 'bolt' : role === 'leader' ? 'handoff' : 'chat'
+            return h('span', {
+              key: session.sessionId ?? `orch-${role}-${sessionIndex}`,
+              className: `rp-ov-leg rp-orch-node rp-${stateClass}${state === 'running' ? ' rp-orch-node-live' : ''}`,
+              'data-role': role,
+              title: `${roleText} · ${stateText}`,
+            },
+            h('span', { className: 'rp-orch-node-ico', 'aria-hidden': true }, rpIcon(icon, 'xs')),
+            h('span', { className: 'rp-orch-node-text' },
+              h('span', { className: 'rp-orch-node-role' }, roleText),
+              h('span', { className: 'rp-orch-node-state' }, stateText)),
+            h('span', { className: 'rp-orch-node-dot', 'aria-hidden': true }))
+          }
+          /** A stage with no live session: shows what that stage waits for. */
+          const orchGhostNode = (key, roleText, stateText, tone = '') => h('span', {
+            key, className: `rp-orch-node rp-orch-ghost${tone === '' ? '' : ` rp-orch-${tone}`}`,
+          },
+          h('span', { className: 'rp-orch-node-text' },
+            h('span', { className: 'rp-orch-node-role' }, roleText),
+            h('span', { className: 'rp-orch-node-state' }, stateText)),
+          h('span', { className: 'rp-orch-node-dot', 'aria-hidden': true }))
+          const orchStage = (key, labelText, nodes) => h('span', { key, className: `rp-orch-stage rp-orch-stage-${key}` },
+            h('span', { className: 'rp-orch-stage-label' }, labelText),
+            h('span', { className: 'rp-orch-stage-nodes' }, ...nodes))
+          const orchLink = (key, live, lit) => h('span', {
+            key, className: `rp-orch-link${live ? ' rp-orch-link-live' : ''}${lit ? ' rp-orch-link-lit' : ''}`, 'aria-hidden': true,
+          }, h('span', { className: 'rp-orch-link-line' }), live ? h('span', { className: 'rp-orch-packet' }) : null)
+
           const chainCard = (chain, index) => {
             const status = ctx.statusOf(chain)
             const sessions = (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
             const liveSessions = sessions.filter(session => session.retiredAt === null || session.retiredAt === undefined)
             const runningNow = liveSessions.some(session => session.running === true)
-            const shown = liveSessions.slice(0, 8)
-            const extra = liveSessions.length - shown.length
             const peak = sessions.reduce((max, session) => Math.max(max, Number.isFinite(session.peakRatio) ? session.peakRatio : 0), 0)
             const repo = rpRepo(chain)
             const title = chain.title || chain.chainId
             const queued = Array.isArray(chain.delegationQueue) ? chain.delegationQueue.length : 0
             const sessionCount = liveSessions.length > 0 ? liveSessions.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)
             const estimateAt = summaryEstimateAt(chain)
-            const legs = shown.map((session, legIndex) => {
-              const state = stateOf(session) ?? 'idle'
-              const role = typeof session.role === 'string' ? session.role : ''
-              const roleText = label('role', role) || t('rpActorSession')
-              const stateText = label('state', state) || state
-              return h('span', {
-                key: session.sessionId ?? String(legIndex),
-                className: `rp-ov-leg rp-${state === 'running' ? 'run' : state}`,
-                'data-role': role,
-                title: `${roleText} · ${stateText}`,
-              }, h('span', { className: 'rp-ov-leg-dot', 'aria-hidden': true }), roleText)
-            })
-            if (extra > 0) legs.push(h('span', { key: 'more', className: 'rp-ov-leg rp-ov-leg-more' }, `+${extra}`))
+            const headSessions = liveSessions.filter(session => ['initializer', 'head', 'leader'].includes(session.role))
+            const reviewerSessions = liveSessions.filter(session => session.role === 'reviewer')
+            const workerSessions = liveSessions.filter(session => !headSessions.includes(session) && session.role !== 'reviewer')
+            const stageList = (list, ghost, prefix) => {
+              const nodes = list.slice(0, 4).map((session, sessionIndex) => orchSessionNode(session, sessionIndex))
+              if (list.length > 4) nodes.push(orchGhostNode(`${prefix}-more`, t('rpActorSession'), `+${list.length - 4}`))
+              if (nodes.length === 0) nodes.push(ghost)
+              return nodes
+            }
+            const phase = chain.status === 'planning' ? 0 : chain.status === 'awaiting_acceptance' ? 3 : chain.status === 'reviewing' ? 2 : 1
+            const gateSub = chain.status === 'awaiting_acceptance' ? t('rpOrchAwaitAccept')
+              : chain.status === 'paused' ? t('rpOrchBlocked')
+                : chain.status === 'reviewing' ? t('rpOrchReviewing')
+                  : t('rpOrchStandby')
+            const gateTone = chain.status === 'awaiting_acceptance' || chain.status === 'paused' ? 'wait'
+              : chain.status === 'reviewing' ? 'active' : ''
+            const pipeline = h('span', { className: 'rp-orch-pipeline', role: 'group', 'aria-label': `${t('rpOvTrackLabel')}: ${title}` },
+              orchStage('head', t('rpOrchStageHead'), stageList(headSessions, orchGhostNode('head-idle', t('rpOrchStageHead'), t('rpOrchStandby')), 'head')),
+              orchLink('head-run', runningNow && phase >= 1, phase >= 1),
+              orchStage('run', t('rpOrchStageRun'), stageList(workerSessions, orchGhostNode('run-idle', t('rpOrchStageRun'), queued > 0 ? t('rpOvQueued').replace('{n}', String(queued)) : t('rpOrchStandby'), queued > 0 ? 'wait' : ''), 'run')),
+              orchLink('run-review', runningNow && phase >= 2, phase >= 2),
+              orchStage('review', t('rpOrchStageReview'), stageList(reviewerSessions, orchGhostNode('review-idle', t('rpOrchStageReview'), chain.status === 'reviewing' ? t('rpOrchReviewing') : t('rpOrchStandby'), chain.status === 'reviewing' ? 'active' : ''), 'review')),
+              orchLink('review-gate', runningNow && phase >= 3, phase >= 3),
+              orchStage('gate', t('rpOrchStageGate'), [orchGhostNode('gate-node', t('rpOrchStageGate'), gateSub, gateTone)]))
             return h('button', {
               key: chain.chainId, type: 'button',
-              className: `rp-ov-chain rp-ov-chain-${status.pill}${runningNow ? ' rp-ov-chain-live' : ''}`,
+              className: `rp-ov-chain rp-orch-lane rp-ov-chain-${status.pill}${runningNow ? ' rp-ov-chain-live' : ''}`,
               style: { '--rp-ov-i': String(index) },
               onClick: () => ctx.openChain(chain.chainId),
               'aria-label': `${t('rpOpenChain')}: ${title}`,
@@ -9095,8 +9248,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
               h('span', { className: `rp-tag ${chain.mode === 'cluster' ? 'rp-violet' : 'rp-neutral'}` }, chain.mode === 'cluster' ? t('rpOvModeCluster') : t('rpOvModeSingle')),
               h('span', { className: 'rp-ov-chain-when' }, ago(chain.updatedAt)),
-              runningNow ? h('span', { className: 'rp-ov-eq', 'aria-hidden': true }, [0, 1, 2, 3, 4].map(i => h('i', { key: String(i), style: { '--rp-ov-i': String(i) } }))) : null,
-            ),
+              runningNow ? h('span', { className: 'rp-ov-eq', 'aria-hidden': true }, [0, 1, 2, 3, 4].map(i => h('i', { key: String(i), style: { '--rp-ov-i': String(i) } }))) : null),
             h('span', { className: 'rp-ov-chain-title' }, title),
             h('span', { className: 'rp-ov-chain-sentence' }, status.sentence),
             repo !== '' || (typeof chain.objective === 'string' && chain.objective.length > 0)
@@ -9105,11 +9257,11 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                 repo !== '' && typeof chain.objective === 'string' && chain.objective.length > 0 ? h('span', { className: 'rp-ov-dot' }, '·') : null,
                 typeof chain.objective === 'string' && chain.objective.length > 0 ? h('span', { className: 'rp-ov-chain-obj' }, chain.objective) : null)
               : null,
+            pipeline,
             h('span', { className: 'rp-ov-chain-progress' },
               h('span', { className: `rp-ov-bar${status.barCls ? ` rp-${status.barCls}` : ''}` }, h('i', { className: runningNow ? 'rp-ov-bar-live' : '', style: { width: `${status.barPct}%` } })),
               h('span', { className: 'rp-ov-frac' }, status.frac),
             ),
-            liveSessions.length > 0 ? h('span', { className: 'rp-ov-legs', role: 'group', 'aria-label': t('rpOvTrackLabel') }, ...legs) : null,
             h('span', { className: 'rp-ov-chain-foot' },
               h('span', null, t('rpOvMetricHandoffs'), ' ', h('b', null, String(chain.handoffCount ?? 0))),
               h('span', null, t('rpOvMetricSessions'), ' ', h('b', null, String(sessionCount))),
@@ -9121,13 +9273,21 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             ))
           }
 
+          const stageLegend = [t('rpOrchStageHead'), t('rpOrchStageRun'), t('rpOrchStageReview'), t('rpOrchStageGate')]
           const activeSection = active.length > 0
             ? h('section', { key: 'active', className: 'rp-ov-active' },
               h('div', { className: 'rp-ov-sec-head' },
                 h('h2', null, t('rpOvActiveTitle')),
                 h('span', { className: 'rp-ov-sec-count' }, String(active.length)),
                 h('span', { className: 'rp-ov-sec-aside' }, t('rpUpdatedNow'))),
-              h('div', { className: 'rp-ov-grid' }, ...active.map(chainCard)))
+              h('div', { className: 'rp-orch' },
+                h('div', { className: 'rp-orch-bar' },
+                  h('span', { className: 'rp-orch-title' }, h('span', { className: 'rp-orch-title-dot', 'aria-hidden': true }), t('rpOrchTitle')),
+                  h('span', { className: 'rp-orch-sub' }, t('rpOrchSub')),
+                  h('span', { className: 'rp-orch-legend', 'aria-hidden': true }, ...stageLegend.flatMap((name, legendIndex) => (legendIndex === 0
+                    ? [h('span', { key: `legend-${legendIndex}` }, name)]
+                    : [h('span', { key: `legend-arrow-${legendIndex}`, className: 'rp-orch-legend-arrow' }, '→'), h('span', { key: `legend-${legendIndex}` }, name)])))),
+                h('div', { className: 'rp-orch-lanes' }, ...active.map(chainCard))))
             : null
           const loadingFirst = ctx.loading === true && chains.length === 0 && ctx.error === null
           const quiet = loadingFirst
@@ -10519,6 +10679,25 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             controls.push(h('button', { key: 'session', type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openSession(chain.currentSessionId) },
               rpIcon('chat', 'sm'), h('span', {}, t('rpHeadSession'))))
           }
+          // Both tiers after a finished chain are started by hand from here; neither opens on its own.
+          if (chain.status === 'done' && chain.aftercareReady === true) {
+            for (const level of ['normal', 'deep']) {
+              const deep = level === 'deep'
+              const aftercare = (deep ? chain.aftercareDeep : chain.aftercare) ?? null
+              const aftercareOpenable = aftercare !== null && typeof aftercare.sessionId === 'string' && aftercare.sessionId.length > 0
+                && ['running', 'done', 'timeout', 'interrupted'].includes(aftercare.outcome)
+              if (aftercareOpenable) {
+                controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary',
+                  title: t(deep ? 'rpAftercareDeepOpenHint' : 'rpAftercareOpenHint'), onClick: () => ctx.openSession(aftercare.sessionId) },
+                  rpIcon('chat', 'sm'), h('span', {}, t(aftercare.outcome === 'running' ? (deep ? 'rpAftercareDeepInProgress' : 'rpAftercareInProgress') : (deep ? 'rpAftercareDeepOpen' : 'rpAftercareOpen')))))
+              } else {
+                controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary', disabled: ctx.busy,
+                  title: t(deep ? 'rpAftercareDeepStartHint' : 'rpAftercareStartHint'),
+                  onClick: () => { void ctx.act('relay/triggerAftercare', { chainId: chain.chainId, level }) } },
+                  rpIcon('refresh', 'sm'), h('span', {}, t(aftercare?.outcome === 'failed' ? (deep ? 'rpAftercareDeepRetry' : 'rpAftercareRetry') : (deep ? 'rpAftercareDeepRun' : 'rpAftercareRun')))))
+              }
+            }
+          }
           const menuItems = []
           if (chain.currentSessionId) {
             menuItems.push(h('button', { key: 'session', type: 'button', className: 'rp-menu-item', onClick: (event) => { closeMenu(event); ctx.openSession(chain.currentSessionId) } }, rpIcon('chat', 'sm'), t('rpOpenHeadSession')))
@@ -11650,6 +11829,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               else if (endpoint === 'relay/decideRulings') say(t('rpDecidedRulings'))
               else if (endpoint === 'relay/acceptChain') say(t('rpAcceptedChain'))
               else if (endpoint === 'relay/rejectChain') say(t('rpRejectedChain'))
+              else if (endpoint === 'relay/triggerAftercare') say(t(args?.level === 'deep' ? 'rpAftercareDeepQueued' : 'rpAftercareQueued'))
               else say(t('rpActionDone'))
             }
             await refresh(false, { deleted: endpoint === 'relay/deleteChain' || endpoint === 'relay/restoreChain' || endpoint === 'relay/purgeChain' })

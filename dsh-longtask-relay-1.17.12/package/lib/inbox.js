@@ -248,9 +248,12 @@ export function waitingItems(chains, look) {
         const rulings = pendingRulings(detailOf())
         if (rulings.length > 0) add(id, 'rulings', textKey(rulings.map(ruling => `${ruling.id}:${ruling.at}:${ruling.summary}`).join('\n')), `链已结束，还有 ${rulings.length} 条裁定没确认：\n${listed(rulings.map(rulingLine))}\n看过后确认列出的这些（链已结束，推翻没有链头返工，要改就另开链）`, { type: 'rulings', ids: rulings.slice(0, LIST_MAX).map(ruling => ruling.id), pending: rulings.map(ruling => ruling.id), confirmOnly: true })
       }
-      // L04: the follow-up after the finish timed out, failed or was cut off; the queue went on without it.
-      const aftercare = aftercareFaultText(chain.aftercare)
-      if (aftercare !== null) add(id, 'aftercare', textKey(`${chain.aftercare.outcome}:${chain.aftercare.sessionId ?? ''}:${chain.aftercare.startedAt ?? chain.aftercare.endedAt ?? ''}`), aftercare, { type: 'dismiss-aftercare' })
+      // L04: a follow-up of either tier timed out, failed or was cut off; the queue went on without it.
+      for (const [level, field] of [['normal', 'aftercare'], ['deep', 'aftercareDeep']]) {
+        const record = chain[field]
+        const aftercare = aftercareFaultText(record, level)
+        if (aftercare !== null) add(id, 'aftercare', textKey(`${level}:${record.outcome}:${record.sessionId ?? ''}:${record.startedAt ?? record.endedAt ?? ''}`), aftercare, { type: 'dismiss-aftercare', level })
+      }
       continue
     }
     // GitHub #45: a chain whose directory went with its workspace has nothing left to answer but its deletion.
