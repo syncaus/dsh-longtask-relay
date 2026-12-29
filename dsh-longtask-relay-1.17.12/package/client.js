@@ -5970,7 +5970,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           const passed = gaps?.passed ?? 0
           const total = gaps?.total ?? 0
           const hasGaps = typeof gaps === 'object' && gaps !== null && passed > 0
-          return h('section', { className: 'relay-card' },
+          return h('section', { className: 'rp-continuity-body' },
             h(CardTitle, { sub: notes?.revision !== undefined ? `revision ${notes.revision}` : undefined }, t('continuityTitle')),
             rows.length === 0
               ? h('p', { className: 'relay-text' }, t('continuityNone'))
@@ -8965,30 +8965,37 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-queue { display: inline-flex; align-items: center; gap: 4px; color: var(--amber); font-weight: 600; }
 
 /* Orchestrator: every active chain is one live pipeline lane in a shared flow canvas. */
-.rp-orch { position: relative; overflow: hidden; padding: 14px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--rp-ov-card-border)); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 72%, var(--surface)) 0%, color-mix(in srgb, var(--surface) 88%, #0b1020) 100%); box-shadow: var(--rp-ov-card-shadow); }
+.rp-orch { position: relative; overflow: hidden; padding: 12px 14px 2px; border-radius: 18px; border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--rp-ov-card-border)); background: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 72%, var(--surface)) 0%, color-mix(in srgb, var(--surface) 88%, #0b1020) 100%); box-shadow: var(--rp-ov-card-shadow); }
 .rp-orch::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: linear-gradient(rgba(140, 170, 255, .09) 1px, transparent 1px), linear-gradient(90deg, rgba(140, 170, 255, .09) 1px, transparent 1px); background-size: 26px 26px; -webkit-mask-image: radial-gradient(120% 100% at 12% 0%, rgba(0, 0, 0, .95), transparent 78%); mask-image: radial-gradient(120% 100% at 12% 0%, rgba(0, 0, 0, .95), transparent 78%); }
 .rp-orch::after { content: ""; position: absolute; width: 320px; height: 320px; right: -80px; top: -160px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 22%, transparent), transparent 68%); animation: rp-orch-ambient 7s ease-in-out infinite; }
-.rp-orch-bar { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 12px; padding: 0 2px; }
+.rp-orch-bar { position: relative; z-index: 1; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; padding: 0 2px; }
 .rp-orch-title { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; letter-spacing: .04em; color: var(--text); }
 .rp-orch-title-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; animation: rp-ov-live-ring 2.2s ease-out infinite; }
 .rp-orch-sub { font-size: 11px; color: var(--text-3); }
 .rp-orch-legend { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-left: auto; font-size: 10.5px; font-weight: 600; letter-spacing: .02em; color: var(--text-3); }
 .rp-orch-legend-arrow { color: color-mix(in srgb, var(--accent) 70%, transparent); }
-.rp-orch-lanes { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px; }
-.rp-orch .rp-ov-chain.rp-orch-lane { padding: 14px 16px 12px; border-radius: 14px; background: color-mix(in srgb, var(--surface) 82%, transparent); }
+.rp-orch-lanes { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 0; }
+.rp-orch .rp-ov-chain.rp-orch-lane { padding: 10px 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; animation: none; }
+.rp-orch .rp-ov-chain.rp-orch-lane + .rp-ov-chain.rp-orch-lane { border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent); }
+.rp-orch .rp-ov-chain.rp-orch-lane::before { display: none; }
+.rp-orch .rp-ov-chain.rp-orch-lane:hover { transform: none; border-color: transparent; box-shadow: none; background: transparent; }
+.rp-orch .rp-ov-chain.rp-orch-lane:active { transform: none; }
+.rp-orch .rp-ov-chain.rp-orch-lane:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
 .rp-orch-lane .rp-ov-chain-top { width: 100%; }
-.rp-orch-lane .rp-ov-chain-title { margin-top: 7px; font-size: 15px; }
-.rp-orch-lane .rp-ov-chain-sentence { margin-top: 3px; font-size: 12px; }
-.rp-orch-pipeline { --rp-orch-head: 18px; display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr); align-items: stretch; width: 100%; min-width: 0; margin-top: 12px; padding: 10px 10px 8px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border)); background: color-mix(in srgb, var(--surface) 66%, transparent); overflow: hidden; }
+.rp-orch-lane .rp-ov-chain-title { margin-top: 6px; font-size: 14px; line-height: 1.35; }
+.rp-orch-lane .rp-ov-chain-sentence { margin-top: 2px; font-size: 11.5px; line-height: 1.5; }
+.rp-orch-lane .rp-ov-chain-meta { margin-top: 5px; font-size: 11px; }
+.rp-orch-lane .rp-ov-chain-repo { line-height: 1.45; }
+.rp-orch-pipeline { --rp-orch-head: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr); align-items: stretch; width: 100%; min-width: 0; margin-top: 8px; padding: 2px 0 0; border: 0; border-radius: 0; background: transparent; overflow: hidden; }
 .rp-orch-stage { position: relative; display: flex; flex-direction: column; min-width: 0; padding-top: var(--rp-orch-head); }
-.rp-orch-stage-label { position: absolute; top: 0; left: 2px; line-height: 14px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.rp-orch-stage-label { position: absolute; top: 0; left: 2px; line-height: 12px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
 .rp-orch-stage-nodes { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; gap: 6px; min-width: 0; }
 .rp-orch-link { position: relative; display: flex; align-items: center; align-self: stretch; min-width: 0; min-height: 16px; margin: var(--rp-orch-head) 0 0; }
 .rp-orch-link-line { position: relative; display: block; width: 100%; height: 2px; border-radius: 999px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--text-3) 42%, transparent) 0 4px, transparent 4px 8px); opacity: .7; }
 .rp-orch-link-lit .rp-orch-link-line { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), color-mix(in srgb, var(--accent) 80%, transparent)); opacity: .9; }
 .rp-orch-link-live .rp-orch-link-line { background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); background-size: 200% 100%; animation: rp-orch-flow 1.8s linear infinite; }
 .rp-orch-packet { position: absolute; top: 50%; left: -2%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: rp-orch-packet 1.8s linear infinite; }
-.rp-orch-node.rp-ov-leg { box-sizing: border-box; width: 100%; height: auto; min-height: 34px; padding: 6px 8px; border-radius: 9px; justify-content: flex-start; gap: 6px; white-space: normal; text-align: left; font-weight: 550; background: color-mix(in srgb, var(--surface-2) 78%, transparent); }
+.rp-orch-node.rp-ov-leg { box-sizing: border-box; width: 100%; height: auto; min-height: 30px; padding: 4px 8px; border-radius: 9px; justify-content: flex-start; gap: 6px; white-space: normal; text-align: left; font-weight: 550; background: color-mix(in srgb, var(--surface-2) 78%, transparent); }
 .rp-orch-node-ico { display: inline-flex; flex: none; color: var(--text-3); }
 .rp-orch-node-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .rp-orch-node-role { font-size: 11px; font-weight: 650; line-height: 1.25; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -8999,7 +9006,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-node.rp-run .rp-orch-node-dot { background: var(--accent); animation: rp-orch-node-pulse 1.8s ease-out infinite; }
 .rp-orch-node.rp-run .rp-orch-node-ico { color: var(--accent); }
 .rp-orch-node.rp-run .rp-orch-node-state { color: color-mix(in srgb, var(--accent) 76%, var(--text-2)); }
-.rp-orch-ghost { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 6px 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--text-3) 38%, transparent); background: color-mix(in srgb, var(--surface) 45%, transparent); }
+.rp-orch-ghost { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 4px 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--text-3) 38%, transparent); background: color-mix(in srgb, var(--surface) 45%, transparent); }
 .rp-orch-ghost .rp-orch-node-role { color: var(--text-2); }
 .rp-orch-ghost .rp-orch-node-dot { opacity: .5; }
 .rp-orch-ghost.rp-orch-wait { border-color: var(--amber-border); background: var(--amber-soft); }
@@ -9008,8 +9015,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-ghost.rp-orch-active { border-color: var(--accent-border); background: var(--accent-soft); }
 .rp-orch-ghost.rp-orch-active .rp-orch-node-dot { background: var(--accent); animation: rp-orch-node-pulse 1.8s ease-out infinite; }
 .rp-orch-ghost.rp-orch-active .rp-orch-node-state { color: var(--accent); }
-.rp-orch-lane .rp-ov-chain-progress { margin-top: 10px; }
-.rp-orch-lane .rp-ov-chain-foot { margin-top: 9px; padding-top: 8px; }
+.rp-orch-lane .rp-ov-chain-progress { margin-top: 7px; }
+.rp-orch-lane .rp-ov-bar { height: 5px; }
+.rp-orch-lane .rp-ov-chain-foot { margin-top: 6px; padding-top: 6px; font-size: 11px; line-height: 1.5; }
 .rp-ov-done-list { display: flex; flex-direction: column; gap: 8px; }
 .rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; border-radius: 14px; border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); color: var(--text); text-align: left; box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 160ms); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
 .rp-ov-done-row:hover { transform: translateY(-1px); border-color: var(--rp-ov-card-hover-border); box-shadow: var(--rp-ov-card-hover-shadow); }
@@ -9039,9 +9047,10 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
   .rp-ov-orbit-wrap { align-self: center; width: 150px; height: 150px; }
   .rp-ov-title { font-size: 24px; }
   .rp-ov-orbit-value { font-size: 25px; }
-  .rp-orch { padding: 10px; }
+  .rp-orch { padding: 10px 12px 2px; }
   .rp-orch-legend { display: none; }
-  .rp-orch-pipeline { grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr); padding: 8px 8px 6px; }
+  .rp-orch .rp-ov-chain.rp-orch-lane { padding: 8px 0; }
+  .rp-orch-pipeline { grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr); padding: 2px 0 0; }
   .rp-ov-kpi { padding: 12px 13px 11px; }
   .rp-ov-kpi-value { font-size: 23px; }
   .rp-ov-cap-idle-body { gap: 10px; padding: 10px 12px 10px 8px; }
@@ -11029,7 +11038,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           if (textOnly.length > 0) riskItems.push(h('div', { key: 'textonly', className: 'rp-risk-item rp-amber' }, rpIcon('info'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('textOnlyVerifyTitle')), `：${textOnly.map(feature => feature.id).join(t('sep'))}`)))
           // O-6 / F49: make text-only verification prominent at the top of the acceptance page, not only in the risk list.
           const textOnlyNotice = textOnly.length > 0
-            ? h('div', { className: 'rp-card rp-notice rp-amber rp-textonly-banner', role: 'alert', style: { margin: '8px 0' } }, rpIcon('alert'), h('span', { className: 'rp-grow' }, t('rpTextOnlyAcceptanceBanner').replace('{features}', textOnly.map(feature => feature.id).join(t('sep')))))
+            ? h('div', { className: 'rp-notice rp-amber rp-textonly-banner', role: 'alert', style: { margin: '8px 0' } }, rpIcon('alert'), h('span', { className: 'rp-grow' }, t('rpTextOnlyAcceptanceBanner').replace('{features}', textOnly.map(feature => feature.id).join(t('sep')))))
             : null
           const loose = detail.uncommittedDelivery ?? null
           if (awaiting && loose !== null) riskItems.push(h('div', { key: 'uncommitted', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('uncommittedTitle').replace('{n}', String(loose.count ?? loose.files.length))), `：${loose.files.slice(0, 10).join(t('sep'))}${(loose.count ?? 0) > 10 ? '…' : ''}。${t('uncommittedReason').replace('{reason}', () => String(loose.reason ?? ''))}`)))
