@@ -1582,11 +1582,18 @@ const openRecordsTab = async (app, panel) => {
   assert.deepEqual(kpiValues.slice(0, 3), ['3', '2', '6'], 'KPI tiles count active chains, running sessions and handoffs')
   const attentionCount = Number(kpiValues[3])
   assert.ok(attentionCount >= 1, 'a paused chain with a blocker counts as waiting for the human')
-  // Shared capacity: four slots, three occupied, none hot yet.
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot')).length, 4, 'one slot per place of the global limit')
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot-on')).length, 3, 'three places are shown in use')
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot-hot')).length, 0, 'slots are calm while a place is free')
-  assert.ok(!nodesOf(tree).some(node => hasClass(node, 'rp-ov-cap-idle-body')), 'an occupied pool keeps the slot row instead of the standby banner')
+  // Shared capacity: four places, three radiating rays, none hot yet.
+  const rays = nodesOf(tree).find(node => hasClass(node, 'rp-ov-rays'))
+  assert.ok(rays, 'an occupied pool draws the CPU-radiating illustration')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-ray')).length, 3, 'one thin ray radiates per occupied place')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-ray-node')).length, 3, 'every ray connects to one mini terminal at its far end')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-node-screen')).length, 3, 'the far-end nodes are drawn as tiny computer screens')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-socket')).length, 4, 'one socket ring dot per place of the global limit')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-socket-on')).length, 3, 'three sockets are lit')
+  assert.ok(!hasClass(rays, 'rp-ov-rays-full'), 'rays are calm while a place is free')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-cpu')), 'the illustration centres on a CPU')
+  assert.match(nodesOf(tree).find(node => hasClass(node, 'rp-ov-ray-stage')).props.style['--rp-ray-tone'], /var\(--red\)/, 'the illustration warms towards red as the pool fills')
+  assert.ok(!nodesOf(tree).some(node => hasClass(node, 'rp-ov-cap-idle-body')), 'an occupied pool keeps the illustration instead of the standby banner')
   const capFigure = nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-figure'))
   assert.equal(ownText(capFigure), '3/ 4', 'the capacity figure reads used and limit')
   assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-cap-badge')), 'the capacity card is marked shared')
@@ -1600,6 +1607,15 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(nodesOf(runningCard).filter(node => hasClass(node, 'rp-ov-leg') && hasClass(node, 'rp-idle')).length, 1, 'its idle head stays calm')
   assert.ok(nodesOf(runningCard).some(node => hasClass(node, 'rp-ov-eq')), 'a live card carries the animated level meter')
   assert.ok(nodesOf(runningCard).some(node => node.props?.style?.width === '50%'), 'the progress bar is drawn at the chain percentage')
+  // The active list is an orchestrator: each chain is a four-stage pipeline lane with flowing links while it runs.
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-orch')), 'the active section is an orchestrator canvas')
+  assert.equal(nodesOf(tree).filter(node => node.type === 'button' && hasClass(node, 'rp-orch-lane')).length, 3, 'one pipeline lane per active chain')
+  assert.equal(nodesOf(runningCard).filter(node => hasClass(node, 'rp-orch-stage')).length, 4, 'a lane lays out the four orchestration stages')
+  assert.equal(nodesOf(runningCard).filter(node => hasClass(node, 'rp-orch-link')).length, 3, 'three connectors join the four stages')
+  assert.equal(nodesOf(runningCard).filter(node => hasClass(node, 'rp-orch-link-live')).length, 1, 'only the running segment of the pipeline carries the animated flow')
+  assert.ok(nodesOf(runningCard).some(node => hasClass(node, 'rp-orch-node-live')), 'a running session node pulses inside the pipeline')
+  assert.ok(nodesOf(runningCard).some(node => hasClass(node, 'rp-orch-ghost')), 'stages without a live session show a standby node')
+  assert.equal(nodesOf(cards.find(node => collectText(node).join('').includes('发布前灰度确认'))).filter(node => hasClass(node, 'rp-orch-link-live')).length, 0, 'a paused lane has no animated flow')
   assert.ok(!hasClass(cards.find(node => collectText(node).join('').includes('发布前灰度确认')), 'rp-ov-chain-live'), 'a paused chain is not animated as live')
   // The attention chip leads back to the inbox.
   const attentionChip = findButtons(tree, 'rpOvChipAttention')[0]
@@ -1618,6 +1634,29 @@ const openRecordsTab = async (app, panel) => {
   assert.ok(collectText(tree).join('').includes('rpOverview'), 'opening from the overview lands on the chain overview tab')
 }
 {
+  // A reviewing chain places the running reviewer in the review stage and warms the acceptance gate.
+  const now = new Date().toISOString()
+  const chain = {
+    chainId: 'chain-review', status: 'reviewing', mode: 'relay', title: '评审中的链', objective: '复核交付', cwd: 'D:/work/review',
+    featuresTotal: 2, featuresDone: 2, handoffCount: 1, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 2, currentSessionId: 'review-head',
+    createdAt: now, updatedAt: now,
+    sessionsDetail: [
+      { sessionId: 'review-head', role: 'initializer', index: 1, running: false, loaded: true, retiredAt: null, peakRatio: 0.3 },
+      { sessionId: 'review-rev', role: 'reviewer', index: 2, running: true, loaded: true, retiredAt: null, peakRatio: 0.4 },
+    ],
+  }
+  const app = boot({ chains: { chains: [chain] } })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  const tree = await app.react.settle(panel.component, {})
+  const lane = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-orch-lane'))
+  assert.ok(lane, 'a reviewing chain still renders as an orchestration lane')
+  const reviewStage = nodesOf(lane).find(node => hasClass(node, 'rp-orch-stage-review'))
+  assert.ok(nodesOf(reviewStage).some(node => hasClass(node, 'rp-ov-leg') && hasClass(node, 'rp-run')), 'the running reviewer is a live node of the review stage')
+  assert.ok(nodesOf(lane).some(node => hasClass(node, 'rp-orch-stage') && hasClass(node, 'rp-orch-stage-gate')), 'the lane keeps the acceptance stage')
+  assert.equal(nodesOf(lane).filter(node => hasClass(node, 'rp-orch-link-live')).length, 2, 'the flow reaches through the review segment')
+  assert.ok(nodesOf(lane).some(node => hasClass(node, 'rp-orch-ghost') && hasClass(node, 'rp-orch-active')), 'the acceptance gate warms while the review is open')
+}
+{
   // A full pool turns the occupied slots amber and marks the state full.
   const chain = {
     chainId: 'chain-solo', status: 'active', title: 'solo', objective: 'one task', cwd: 'D:/solo',
@@ -1632,10 +1671,27 @@ const openRecordsTab = async (app, panel) => {
   let tree = await app.react.settle(panel.component, {})
   findButtons(tree, 'rpNavOverview')[0].props.onClick()
   tree = await app.react.settle(panel.component, {})
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot')).length, 2)
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot-hot')).length, 2, 'every occupied slot is highlighted when the pool is full')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-ray')).length, 2, 'one ray per occupied place')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-ray-node')).length, 2, 'every ray connects to one mini terminal')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-socket')).length, 2, 'one socket per place of the limit')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-socket-on')).length, 2, 'every socket is lit when the pool is full')
+  assert.ok(hasClass(nodesOf(tree).find(node => hasClass(node, 'rp-ov-rays')), 'rp-ov-rays-full'), 'the CPU and every ray turn hot when the pool is full')
+  assert.equal(nodesOf(tree).find(node => hasClass(node, 'rp-ov-ray-stage')).props.style['--rp-ray-tone'], 'var(--red)', 'a full pool renders in red')
   assert.ok(collectText(tree).join('').includes('rpOvCapFull'), 'the card says the pool is full and work queues')
   assert.ok(hasClass(nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-figure')), 'rp-ov-cap-full'), 'the figure takes the full tone')
+}
+{
+  // Light occupancy stays on the cool end of the scale.
+  const app = boot({ chains: { chains: [], capacity: { max: 4, used: 1 } } })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpNavOverview')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const stage = nodesOf(tree).find(node => hasClass(node, 'rp-ov-ray-stage'))
+  assert.ok(stage, 'one occupied place still draws the radiating illustration')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-ray')).length, 1, 'one occupied place draws one ray')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-ray-node')).length, 1, 'one occupied place draws one connected terminal')
+  assert.equal(stage.props.style['--rp-ray-tone'], 'color-mix(in oklab, var(--amber) 50%, var(--accent))', 'a lightly loaded pool stays cool rather than red')
 }
 {
   // No capacity in the payload (an older Host) hides the card instead of inventing a limit.
@@ -1659,9 +1715,11 @@ const openRecordsTab = async (app, panel) => {
   assert.ok(text.includes('rpNoChains') && text.includes('relay_start'), 'the getting-started card explains how to begin')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-chain')).length, 0, 'no chain cards on an empty overview')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-done-row')).length, 0, 'no finished rows on an empty overview')
-  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-slot')).length, 0, 'an idle pool does not render a row of empty boxes')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-rays')).length, 0, 'an idle pool radiates no rays')
   assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-cap-idle-body')).length, 1, 'an idle pool shows its illustrated standby banner instead')
-  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-idle-art')), 'the standby banner includes the orbital dock illustration')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-idle-art')), 'the standby banner includes the resting CPU illustration')
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-ov-cpu')), 'the standby illustration centres on a CPU')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-ov-idle-socket')).length, 4, 'the resting CPU shows one unlit socket per place')
   const idleCapText = visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-idle-body')))
   assert.ok(idleCapText.includes('rpOvCapIdleTitle') && idleCapText.includes('rpOvCapIdleSub'), 'the standby banner invites the first task and explains the automatic lighting')
   assert.equal(visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-figure'))), '0/ 4', 'the idle pool still shows its zero usage and limit')
@@ -2007,6 +2065,90 @@ const openRecordsTab = async (app, panel) => {
   assert.equal(cards.length, 2, 'both live children render')
   assert.ok(visibleText(cards[0]).includes('state_idle') && visibleText(cards[1]).includes('state_unloaded'))
   assert.ok(nodesOf(cards[0]).some(node => hasClass(node, 'rp-ws-bar') && hasClass(node, 'rp-fail')), 'P37: the context bar is judged by the session\'s own lines')
+}
+
+/* ───────── new panel: a finished chain triggers the follow-up review by hand ───────── */
+{
+  const doneChain = (overrides = {}) => ({
+    chainId: 'chain-done', status: 'done', title: 'done chain', objective: 'ship it', cwd: 'D:/demo',
+    featuresTotal: 1, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1,
+    currentSessionId: 'session-1', createdAt: '2026-12-20T06:00:00.000Z', finishedAt: '2026-12-20T07:00:00.000Z',
+    updatedAt: '2026-12-20T07:00:00.000Z', aftercareReady: true, aftercare: null,
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: false, loaded: true, pressureRatio: 0.2, peakRatio: 0.4 }],
+    ...overrides,
+  })
+  const bootDone = (overrides = {}) => {
+    const chain = doneChain(overrides)
+    const detail = { chain, features: [], commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [] }
+    const app = boot({ chains: { chains: [chain] }, detail })
+    const panel = app.registrations.find(entry => entry.options.name === 'main')
+    return { app, panel }
+  }
+  const openDone = async ({ app, panel }) => {
+    let tree = await app.react.settle(panel.component, {})
+    let item = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
+    if (item === undefined) {
+      nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-ended-toggle')).props.onClick()
+      tree = await app.react.settle(panel.component, {})
+      item = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
+    }
+    item.props.onClick()
+    return app.react.settle(panel.component, {})
+  }
+  {
+    const world = bootDone()
+    let tree = await openDone(world)
+    const run = findButtons(tree, 'rpAftercareRun')[0]
+    assert.ok(run, 'a finished chain with aftercare enabled offers the manual follow-up button')
+    const deepRun = findButtons(tree, 'rpAftercareDeepRun')[0]
+    assert.ok(deepRun, 'a finished chain with aftercare enabled offers the deep code review button')
+    run.props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+    tree = await world.app.react.settle(world.panel.component, {})
+    const request = world.app.requests.find(entry => entry.endpoint === 'relay/triggerAftercare')
+    assert.ok(request && request.args.chainId === 'chain-done' && request.args.level === 'normal', 'pressing Start follow-up calls relay/triggerAftercare with level normal')
+    findButtons(tree, 'rpAftercareDeepRun')[0].props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+    await world.app.react.settle(world.panel.component, {})
+    const deepRequest = world.app.requests.find(entry => entry.endpoint === 'relay/triggerAftercare' && entry.args.level === 'deep')
+    assert.ok(deepRequest && deepRequest.args.chainId === 'chain-done', 'pressing Deep code review calls relay/triggerAftercare with level deep')
+    assert.ok(world.app.calls.includes('relay/triggerAftercare'))
+  }
+  {
+    const world = bootDone({ aftercare: { outcome: 'failed', sessionId: 'session-aftercare', attempts: 3, reason: 'no capacity' } })
+    const tree = await openDone(world)
+    assert.ok(findButtons(tree, 'rpAftercareRetry')[0], 'a failed follow-up offers Retry follow-up')
+    assert.equal(findButtons(tree, 'rpAftercareRun').length, 0, 'a failed follow-up does not show the start label again')
+  }
+  {
+    const world = bootDone({ aftercareReady: false })
+    const tree = await openDone(world)
+    assert.equal(findButtons(tree, 'rpAftercareRun').length, 0, 'no follow-up button while the feature is off')
+    assert.equal(findButtons(tree, 'rpAftercareDeepRun').length, 0, 'no deep review button while the feature is off')
+  }
+  {
+    const world = bootDone({ aftercare: { outcome: 'running', sessionId: 'session-aftercare' } })
+    const tree = await openDone(world)
+    const running = findButtons(tree, 'rpAftercareInProgress')[0]
+    assert.ok(running, 'a running follow-up offers to open its session')
+    running.props.onClick()
+    assert.equal(world.app.env.opened, 'session-aftercare', 'pressing it opens the follow-up session')
+  }
+  {
+    const world = bootDone({ aftercareDeep: { outcome: 'failed', sessionId: 'session-deep', attempts: 3, reason: 'no capacity' } })
+    const tree = await openDone(world)
+    assert.ok(findButtons(tree, 'rpAftercareDeepRetry')[0], 'a failed deep review offers Retry deep review')
+    assert.ok(findButtons(tree, 'rpAftercareRun')[0], 'a failed deep review leaves the normal tier available')
+    assert.equal(findButtons(tree, 'rpAftercareDeepRun').length, 0, 'a failed deep review does not show the deep start label again')
+  }
+  {
+    const world = bootDone({ aftercareDeep: { outcome: 'running', sessionId: 'session-deep' } })
+    const tree = await openDone(world)
+    const deepRunning = findButtons(tree, 'rpAftercareDeepInProgress')[0]
+    assert.ok(deepRunning, 'a running deep review offers to open its session')
+    deepRunning.props.onClick()
+    assert.equal(world.app.env.opened, 'session-deep', 'pressing it opens the deep review session')
+  }
 }
 
 // F23: the hook stand-in belongs to the boot that created each node, and a hook-order change is an error the

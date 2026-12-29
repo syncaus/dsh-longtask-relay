@@ -159,7 +159,7 @@ test('F09: only the duty holder owns aftercare; a second relayd loading the same
     assert.equal(first.trigger.onDuty, false, 'a lost duty is released')
     assert.equal(first.trigger.overdue, null, 'the overdue timer was stopped with the lost duty')
     assert.equal(first.trigger.timer, null)
-    assert.equal(first.trigger.sweepTimer, null)
+    assert.equal(first.trigger.requestTimer, null)
     assert.equal(readState(home).active.sessionId, sessionId, 'the stale holder did not end the active slot')
   } finally {
     cleanup(first, second)
@@ -393,7 +393,7 @@ test('F09: unloading right after controller.create keeps the duty until create s
   }
 })
 
-test('F09: completeChain queues aftercare right after done is persisted; a throwing appendProgress does not lose the trigger', async (t) => {
+test('F09: completeChain no longer queues aftercare by itself; the panel trigger queues the finished chain once, and a failed chain may be retried', async (t) => {
   const dshHome = mkdtempSync(join(tmpdir(), 'relay-f09-dsh-'))
   const promptDir = mkdtempSync(join(tmpdir(), 'relay-f09-prompt-'))
   const promptFile = join(promptDir, 'prompt.md')
@@ -421,11 +421,12 @@ test('F09: completeChain queues aftercare right after done is persisted; a throw
   engine.aftercare.pump = async () => {}
   const stateFile = join(engine.aftercare.home, 'trigger.json')
   assert.equal(existsSync(stateFile), false)
-  // Everything completeChain writes after the done record fails.
-  local.appendProgress = () => { throw new Error('PROGRESS write failed (simulated)') }
-  assert.throws(() => engine.completeChain(chain, local, 'human', 'all evidence'), /PROGRESS write failed/)
-  // The chain itself did reach done, and the trigger was already queued and persisted before PROGRESS was touched.
-  assert.equal(local.readChain(chainId).status, 'done', 'done was persisted before the failure')
+  engine.completeChain(chain, local, 'human', 'all evidence')
+  assert.equal(local.readChain(chainId).status, 'done')
+  assert.equal(engine.aftercare.state.pending.length, 0, 'reaching done does not queue the follow-up on its own')
+  assert.equal(existsSync(stateFile), false, 'no trigger state is written without a manual trigger')
+  const triggered = world.remote.triggerAftercare(chainId)
+  assert.equal(triggered.ok, true)
   assert.equal(engine.aftercare.state.pending.length, 1, 'the finished chain is queued in memory')
   assert.equal(engine.aftercare.state.pending[0].chainId, chainId)
   assert.equal(engine.aftercare.state.pending[0].evidence, 'all evidence')
@@ -434,22 +435,41 @@ test('F09: completeChain queues aftercare right after done is persisted; a throw
   assert.equal(saved.pending.length, 1)
   assert.equal(saved.pending[0].chainId, chainId)
   assert.equal(saved.pending[0].finishedAt !== undefined, true)
+  assert.throws(() => world.remote.triggerAftercare(chainId), /已经排队/)
+  const active = local.create({ objective: 'still active', cwd: world.cwd ?? local.cwd, maxHandoffs: 4 })
+  assert.throws(() => world.remote.triggerAftercare(active.chainId), /完成后才能触发复盘|完成后才能触发/)
+  // A chain whose last attempt failed may be triggered again; the failed triggered record is replaced by the new queue entry.
+  engine.aftercare.state = { ...engine.aftercare.cloneState(), pending: [], triggered: { [chainId]: { sessionId: 'session-old', failedAt: '2026-01-01T00:00:00.000Z' } } }
+  assert.equal(engine.aftercare.save(), true)
+  assert.equal(world.remote.triggerAftercare(chainId).ok, true)
+  assert.equal(engine.aftercare.state.triggered[chainId], undefined)
+  assert.equal(engine.aftercare.state.pending.filter(entry => entry.chainId === chainId).length, 1)
+  // The deep tier is retried on its own: its failed key is replaced and the normal tier's triggered record stays.
+  engine.aftercare.state = { ...engine.aftercare.cloneState(), pending: [], triggered: {
+    [chainId]: { sessionId: 'session-normal', triggeredAt: '2026-01-01T00:00:00.000Z' },
+    [`${chainId}:deep`]: { sessionId: 'session-old', failedAt: '2026-01-01T00:00:00.000Z' },
+  } }
+  assert.equal(engine.aftercare.save(), true)
+  assert.equal(world.remote.triggerAftercare(chainId, 'deep').ok, true)
+  assert.equal(engine.aftercare.state.triggered[`${chainId}:deep`], undefined)
+  assert.equal(engine.aftercare.state.triggered[chainId].sessionId, 'session-normal')
+  assert.equal(engine.aftercare.state.pending.length, 1)
+  assert.equal(engine.aftercare.state.pending[0].level, 'deep')
+  assert.throws(() => world.remote.triggerAftercare(chainId, 'other'), /level must be/)
 })
 
-test('F09: startup and periodic sweeps queue done chains that never reached aftercare, and skip handled or unfinished ones', async () => {
+test('F09: resume no longer queues done chains on its own; a manual trigger from a relayd without the duty waits as a request for the duty holder', async () => {
   const { home, promptFile } = makeHome()
-  const controller = controllerStub()
+  const claimsDir = join(home, 'owners')
+  const firstController = controllerStub()
   const truth = mkdtempSync(join(tmpdir(), 'relay-f09-truth-'))
   const records = new Map()
   const audits = new Map()
-  // DSH #6 B1: done after follow-ups were turned on.
-  const LATER = new Date(Date.now() + 60_000).toISOString()
   const addChain = (chainId, chain, evidence) => {
     records.set(chainId, chain)
     audits.set(chainId, [{ kind: 'chain.finished', at: '2026-01-01T00:00:00.000Z', detail: { evidence } }])
   }
-  addChain('done-lost', { chainId: 'done-lost', status: 'done', cwd: home, finishedAt: LATER }, 'evidence lost')
-  addChain('done-old-handled', { chainId: 'done-old-handled', status: 'done', cwd: home, aftercare: { outcome: 'done' } }, 'old')
+  addChain('done-lost', { chainId: 'done-lost', status: 'done', cwd: home, finishedAt: new Date().toISOString() }, 'evidence lost')
   addChain('done-triggered', { chainId: 'done-triggered', status: 'done', cwd: home }, 'already triggered')
   addChain('still-active', { chainId: 'still-active', status: 'active', cwd: home }, 'not done')
   const store = {
@@ -458,38 +478,35 @@ test('F09: startup and periodic sweeps queue done chains that never reached afte
     readChain: chainId => records.get(chainId),
     readAudit: chainId => audits.get(chainId) ?? [],
   }
-  const world = makeTrigger({ home, promptFile, controller, retryMs: 20, sweepMs: 20 })
-  world.engine.chainIndex = { entries: () => [...records.keys()].map(chainId => ({ chainId, truthDir: truth })) }
-  world.engine.storeFor = () => store
+  const holder = makeTrigger({ home, promptFile, controller: firstController, claimsDir, retryMs: 20, requestMs: 20 })
+  holder.engine.chainIndex = { entries: () => [...records.keys()].map(chainId => ({ chainId, truthDir: truth })) }
+  holder.engine.storeFor = () => store
+  holder.trigger.pump = async () => {}
+  const secondController = controllerStub()
+  const second = makeTrigger({ home, promptFile, controller: secondController, claimsDir, retryMs: 20, requestMs: 20 })
   try {
-    world.trigger.state.triggered['done-triggered'] = { sessionId: 'session-triggered', triggeredAt: '2026-01-01T00:00:00.000Z' }
-    assert.equal(world.trigger.save(), true)
-    world.trigger.pump = async () => {}
-    await world.trigger.resume()
-    assert.deepEqual(world.trigger.state.pending.map(entry => entry.chainId), ['done-lost'], 'the startup sweep queues only the done chain that was never handled')
-    assert.equal(world.trigger.state.pending[0].evidence, 'evidence lost', 'the completion evidence is taken from the chain audit')
-    assert.equal(readState(home).pending[0].chainId, 'done-lost')
-    assert.equal(world.trigger.state.triggered['done-triggered'].sessionId, 'session-triggered', 'triggered history untouched')
-    // A chain finished later without reaching the queue is picked up by the periodic sweep.
-    addChain('done-later', { chainId: 'done-later', status: 'done', cwd: home, finishedAt: LATER }, 'later evidence')
-    await until(() => world.trigger.state.pending.some(entry => entry.chainId === 'done-later'), 'the periodic sweep queues the later done chain')
-    assert.equal(world.trigger.state.pending.filter(entry => entry.chainId === 'done-later').length, 1, 'it is queued once')
-    assert.equal(world.trigger.state.pending.some(entry => entry.chainId === 'still-active'), false)
-    assert.equal(world.trigger.state.pending.some(entry => entry.chainId === 'done-old-handled'), false)
-    assert.equal(world.trigger.state.pending.some(entry => entry.chainId === 'done-triggered'), false)
+    await holder.trigger.resume()
+    holder.trigger.state.triggered['done-triggered'] = { sessionId: 'session-triggered', triggeredAt: '2026-01-01T00:00:00.000Z' }
+    assert.equal(holder.trigger.save(), true)
     await new Promise(resolve => setTimeout(resolve, 80))
-    assert.equal(world.trigger.state.pending.filter(entry => entry.chainId === 'done-lost').length, 1, 'handled entries are not queued again by later sweeps')
-    // A chain whose completion audit was never written is still queued by the sweep (no evidence yet); the explicit
-    // enqueue that arrives afterwards fills its evidence in instead of being dropped as a duplicate.
-    records.set('done-no-audit', { chainId: 'done-no-audit', status: 'done', cwd: home, finishedAt: LATER })
-    audits.set('done-no-audit', [])
-    await until(() => world.trigger.state.pending.some(entry => entry.chainId === 'done-no-audit'), 'the sweep queues a done chain without a completion audit')
-    assert.equal(world.trigger.state.pending.find(entry => entry.chainId === 'done-no-audit').evidence, null)
-    assert.equal(world.trigger.enqueue(records.get('done-no-audit'), store, 'late evidence'), false, 'the chain is already queued')
-    assert.equal(world.trigger.state.pending.find(entry => entry.chainId === 'done-no-audit').evidence, 'late evidence', 'the later enqueue enriches the queued entry')
-    assert.equal(readState(home).pending.find(entry => entry.chainId === 'done-no-audit').evidence, 'late evidence', 'the enrichment is persisted')
+    assert.deepEqual(holder.trigger.state.pending, [], 'resume and the periodic timer do not queue done chains by themselves')
+    await second.trigger.resume()
+    assert.equal(second.trigger.onDuty, false, 'the holder keeps the duty')
+    assert.equal(second.trigger.submit(records.get('done-triggered'), store, 'already triggered'), 'already')
+    assert.equal(second.trigger.submit(records.get('still-active'), store, 'not done'), 'deferred', 'a request is left; the holder drops it when the chain is not done')
+    assert.equal(second.trigger.submit(records.get('done-lost'), store, 'manual evidence'), 'deferred')
+    await until(() => holder.trigger.state.pending.some(entry => entry.chainId === 'done-lost'), 'the duty holder queues the requested chain')
+    const queued = holder.trigger.state.pending.find(entry => entry.chainId === 'done-lost')
+    assert.equal(queued?.evidence, 'manual evidence')
+    assert.equal(readState(home).pending.some(entry => entry.chainId === 'done-lost'), true)
+    await until(() => !existsSync(second.trigger.requestPath('done-lost')) && !existsSync(second.trigger.requestPath('still-active')), 'handled requests are removed')
+    assert.equal(holder.trigger.state.pending.some(entry => entry.chainId === 'still-active'), false, 'a request for a chain that is not done is dropped')
+    assert.equal(holder.trigger.state.pending.some(entry => entry.chainId === 'done-triggered'), false)
+    assert.equal(holder.trigger.submit(records.get('done-lost'), store, 'again'), 'already', 'the duty holder sees it is already queued')
+    assert.equal(second.trigger.submit(records.get('done-lost'), store, 'again'), 'already', 'a non-holder reads the shared state to refuse duplicates')
+    assert.equal(existsSync(second.trigger.requestPath('done-lost')), false, 'a duplicate trigger leaves no request')
   } finally {
-    cleanup(world)
+    cleanup(holder, second)
   }
 })
 

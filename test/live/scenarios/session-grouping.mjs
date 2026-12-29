@@ -122,6 +122,9 @@ export default async (kit) => {
 
   // ---- L01: the follow-up after the acceptance ----------------------------------------------------------------------
   equal((await kit.panel('acceptChain', chainId))?.status, 'done', 'the person accepts the delivery')
+  await kit.sleep(500)
+  check(chainOf(kit, chainId).aftercare === undefined, 'acceptance alone does not open a follow-up session', chainOf(kit, chainId).aftercare)
+  equal((await kit.panel('triggerAftercare', chainId))?.ok, true, 'the person manually triggers the follow-up from the panel')
   const followUp = await waitFor(() => chainOf(kit, chainId).aftercare?.sessionId, 'the follow-up session', 30000)
   check(typeof followUp === 'string', 'a follow-up session was opened after the acceptance', chainOf(kit, chainId).aftercare)
   check(await waitFor(() => members().includes(followUp), 'the follow-up in the workspace', 10000), 'the follow-up sits in the chain\'s workspace', { members: members(), followUp })

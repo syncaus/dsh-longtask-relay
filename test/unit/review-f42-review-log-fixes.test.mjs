@@ -1,4 +1,4 @@
-// F42: runtime-log review follow-ups: aftercare sweep of historical done chains is documented; notifyCommand hints
+// F42: runtime-log review follow-ups: aftercare is documented as a manual trigger from the panel; notifyCommand hints
 // cover substring/replacement forms; askPush resolves unknown when the guarded git starter throws synchronously; Feishu
 // WSClient synchronous onReady/onError inside the constructor neither throws nor loses the error.
 import assert from 'node:assert/strict'
@@ -10,13 +10,22 @@ import { createFeishu } from '../../lib/feishu.js'
 const packageFile = name => readFileSync(new URL(`../../${name}`, import.meta.url), 'utf8')
 const flush = () => new Promise(resolve => setTimeout(resolve, 10))
 
-test('F42 README and DETAIL document that enabling aftercare is for the chains done from then on (DSH #6 B1)', () => {
+test('F42 README and DETAIL document that the post-finish follow-up is started manually from the panel', () => {
   const readme = packageFile('README.md')
   const detail = packageFile('docs/DETAIL.md')
-  assert.match(readme, /只对打开 `aftercareEnabled` 之后完成的链生效/)
-  assert.match(readme, /不会重复触发/)
-  assert.match(detail, /只看打开 aftercare 之后完成的链/)
-  assert.doesNotMatch(readme + detail, /补触发历史链|启用 aftercare 之前就结束的旧链/)
+  const start = readme.indexOf('## 链完成后的复盘会话')
+  assert.ok(start >= 0, 'README has the aftercare section')
+  const section = readme.slice(start, readme.indexOf('\n## ', start + 1))
+  assert.match(section, /点「开始复盘」/)
+  assert.match(section, /点「深度代码审查」/)
+  assert.match(section, /aftercareDeepPromptFile/)
+  assert.match(section, /`aftercareEnabled`/)
+  assert.match(section, /等待评审或处于「待验收」的链不算完成，不能触发/)
+  assert.match(section, /已排队的保留/)
+  assert.match(detail, /手动触发/)
+  assert.match(detail, /triggerAftercare/)
+  assert.doesNotMatch(section, /完成后自动触发|自动开一个全新会话|补排|补扫/)
+  assert.doesNotMatch(detail, /在链真正变为 `done` 后 `enqueue`|AftercareTrigger\.sweep/)
 })
 
 test('F42 notifyCommand settings hints name substring and replacement forms in both languages', () => {
