@@ -8979,16 +8979,16 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-lane .rp-ov-chain-top { width: 100%; }
 .rp-orch-lane .rp-ov-chain-title { margin-top: 7px; font-size: 15px; }
 .rp-orch-lane .rp-ov-chain-sentence { margin-top: 3px; font-size: 12px; }
-.rp-orch-pipeline { display: flex; align-items: stretch; width: 100%; min-width: 0; margin-top: 12px; padding: 10px 10px 8px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border)); background: color-mix(in srgb, var(--surface) 66%, transparent); overflow-x: auto; scrollbar-width: thin; }
-.rp-orch-stage { display: flex; flex-direction: column; gap: 6px; flex: 1 1 0; min-width: 94px; }
-.rp-orch-stage-label { font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; padding-left: 2px; }
-.rp-orch-stage-nodes { display: flex; flex-direction: column; gap: 6px; }
-.rp-orch-link { position: relative; flex: 0 0 34px; display: flex; align-items: center; min-height: 16px; margin: 22px 4px 0; }
+.rp-orch-pipeline { --rp-orch-head: 18px; display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr); align-items: stretch; width: 100%; min-width: 0; margin-top: 12px; padding: 10px 10px 8px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border)); background: color-mix(in srgb, var(--surface) 66%, transparent); overflow: hidden; }
+.rp-orch-stage { position: relative; display: flex; flex-direction: column; min-width: 0; padding-top: var(--rp-orch-head); }
+.rp-orch-stage-label { position: absolute; top: 0; left: 2px; line-height: 14px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.rp-orch-stage-nodes { display: flex; flex-direction: column; justify-content: center; flex: 1 1 auto; gap: 6px; min-width: 0; }
+.rp-orch-link { position: relative; display: flex; align-items: center; align-self: stretch; min-width: 0; min-height: 16px; margin: var(--rp-orch-head) 0 0; }
 .rp-orch-link-line { position: relative; display: block; width: 100%; height: 2px; border-radius: 999px; background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--text-3) 42%, transparent) 0 4px, transparent 4px 8px); opacity: .7; }
 .rp-orch-link-lit .rp-orch-link-line { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 35%, transparent), color-mix(in srgb, var(--accent) 80%, transparent)); opacity: .9; }
 .rp-orch-link-live .rp-orch-link-line { background: linear-gradient(90deg, transparent, var(--accent), var(--violet), transparent); background-size: 200% 100%; animation: rp-orch-flow 1.8s linear infinite; }
 .rp-orch-packet { position: absolute; top: 50%; left: -2%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: rp-orch-packet 1.8s linear infinite; }
-.rp-orch-node.rp-ov-leg { height: auto; min-height: 34px; padding: 6px 8px; border-radius: 9px; justify-content: flex-start; gap: 6px; white-space: normal; text-align: left; font-weight: 550; background: color-mix(in srgb, var(--surface-2) 78%, transparent); }
+.rp-orch-node.rp-ov-leg { box-sizing: border-box; width: 100%; height: auto; min-height: 34px; padding: 6px 8px; border-radius: 9px; justify-content: flex-start; gap: 6px; white-space: normal; text-align: left; font-weight: 550; background: color-mix(in srgb, var(--surface-2) 78%, transparent); }
 .rp-orch-node-ico { display: inline-flex; flex: none; color: var(--text-3); }
 .rp-orch-node-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .rp-orch-node-role { font-size: 11px; font-weight: 650; line-height: 1.25; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -8999,7 +8999,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-node.rp-run .rp-orch-node-dot { background: var(--accent); animation: rp-orch-node-pulse 1.8s ease-out infinite; }
 .rp-orch-node.rp-run .rp-orch-node-ico { color: var(--accent); }
 .rp-orch-node.rp-run .rp-orch-node-state { color: color-mix(in srgb, var(--accent) 76%, var(--text-2)); }
-.rp-orch-ghost { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 6px 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--text-3) 38%, transparent); background: color-mix(in srgb, var(--surface) 45%, transparent); }
+.rp-orch-ghost { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; width: 100%; min-height: 34px; padding: 6px 8px; border-radius: 9px; border: 1px dashed color-mix(in srgb, var(--text-3) 38%, transparent); background: color-mix(in srgb, var(--surface) 45%, transparent); }
 .rp-orch-ghost .rp-orch-node-role { color: var(--text-2); }
 .rp-orch-ghost .rp-orch-node-dot { opacity: .5; }
 .rp-orch-ghost.rp-orch-wait { border-color: var(--amber-border); background: var(--amber-soft); }
@@ -9041,9 +9041,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
   .rp-ov-orbit-value { font-size: 25px; }
   .rp-orch { padding: 10px; }
   .rp-orch-legend { display: none; }
-  .rp-orch-pipeline { padding: 8px 8px 6px; }
-  .rp-orch-stage { min-width: 86px; }
-  .rp-orch-link { flex-basis: 22px; margin-left: 2px; margin-right: 2px; }
+  .rp-orch-pipeline { grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr) 22px minmax(0, 1fr); padding: 8px 8px 6px; }
   .rp-ov-kpi { padding: 12px 13px 11px; }
   .rp-ov-kpi-value { font-size: 23px; }
   .rp-ov-cap-idle-body { gap: 10px; padding: 10px 12px 10px 8px; }
