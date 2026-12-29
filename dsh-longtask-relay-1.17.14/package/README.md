@@ -89,7 +89,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 
 ## 链完成后的复盘会话
 
-链真正进入 `done`（人工确认，或 `requireHumanFinish=false` 时评审通过）后，只有你在面板的已完成任务里手动点按钮才会把任务排进复盘队列；等待评审或处于「待验收」的链不算完成，不能触发。有两档：点「开始复盘」（`relay/triggerAftercare` 不传 `level` 或传 `normal`）用 `aftercarePromptFile` 执行当前复盘逻辑；点「深度代码审查」（`level: "deep"`）用 `aftercareDeepPromptFile`（留空用内置的深度代码审查提示词，多维度审查 longtask-relay 插件源码并直接优化性能）。同一条链的同一档只触发一次；上一次失败后可点「重试复盘」/「重试深度审查」重新排队，两档各自独立去重、互不覆盖记录（`chain.aftercare` 与 `chain.aftercareDeep`）。普通复盘在 `aftercareCwd`（留空用刚结束链的工作区）以 `aftercareAgentPreset` 开一个全新会话；深度审查留空时默认在插件自身目录开会话，提示词连同 chainId、结束时间、原任务工作区、原任务真源根目录、完成证据、插件目录和复盘数据目录一并投递。两档共用一个串行队列，同一时间只跑一个会话，会话的回合结束（或会话被释放）再开下一个；创建会话或投递失败保留在队列里，默认每 60 秒重试一次、最多尝试 3 次，3 次仍失败就放弃这次跟进，在该链对应档位留下「需要你处理」的待办和面板提示，可以自己打开会话处理；失败条目会先退到队尾，后面的任务不被它长期挡住。当前会话运行满 60 分钟仍未结束时不再占着队列，后触发的照常开始，超时的会话作为待办提示；它之后真正结束时仍会被归档，不等它。宿主重启打断的、已经持久化投递尝试的会话会以「继续」的提醒续问，后面附上完整任务（打断时提示词没送到的会话才用得上，已经在做的不从头再做）；工作区归位连续失败时，第 3 次照样投递；只创建了会话但尚未尝试投递的条目（投递状态保存失败、创建后立即卸载或工作区归位失败）会在重试或恢复时先补归位，再向同一会话发送完整提示词，不新建第二个会话；跨多个共享同一 `<DSH_HOME>` 的 DSH 进程只有认领到 aftercare 职责的那个驱动队列，其余只读，面板手动触发的请求写到 `<DSH_HOME>/longtask-relay/aftercare/requests/` 由职责持有者接手。关掉 `aftercareEnabled` 后不再显示两个手动触发入口、队列暂停（已排队的保留），重新打开后继续未完成的队列，新的复盘仍需手动触发。队列和已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（保留最近 200 个已触发键，深度档记录在 `chainId:deep` 键下）；提示词相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`。
+链真正进入 `done`（人工确认，或 `requireHumanFinish=false` 时评审通过）后，只有你在总览页面的已完成任务列表里手动点按钮才会把任务排进复盘队列；等待评审或处于「待验收」的链不算完成，不能触发。有两档：点「开始复盘」（`relay/triggerAftercare` 不传 `level` 或传 `normal`）用 `aftercarePromptFile` 执行当前复盘逻辑；点「深度代码审查」（`level: "deep"`）用 `aftercareDeepPromptFile`（留空用内置的深度代码审查提示词，多维度审查 longtask-relay 插件源码并直接优化性能）。同一条链的同一档只触发一次；上一次失败后可点「重试复盘」/「重试深度审查」重新排队，两档各自独立去重、互不覆盖记录（`chain.aftercare` 与 `chain.aftercareDeep`）。普通复盘在 `aftercareCwd`（留空用刚结束链的工作区）以 `aftercareAgentPreset` 开一个全新会话；深度审查留空时默认在插件自身目录开会话，提示词连同 chainId、结束时间、原任务工作区、原任务真源根目录、完成证据、插件目录和复盘数据目录一并投递。两档共用一个串行队列，同一时间只跑一个会话，会话的回合结束（或会话被释放）再开下一个；创建会话或投递失败保留在队列里，默认每 60 秒重试一次、最多尝试 3 次，3 次仍失败就放弃这次跟进，在该链对应档位留下「需要你处理」的待办和面板提示，可以自己打开会话处理；失败条目会先退到队尾，后面的任务不被它长期挡住。当前会话运行满 60 分钟仍未结束时不再占着队列，后触发的照常开始，超时的会话作为待办提示；它之后真正结束时仍会被归档，不等它。宿主重启打断的、已经持久化投递尝试的会话会以「继续」的提醒续问，后面附上完整任务（打断时提示词没送到的会话才用得上，已经在做的不从头再做）；工作区归位连续失败时，第 3 次照样投递；只创建了会话但尚未尝试投递的条目（投递状态保存失败、创建后立即卸载或工作区归位失败）会在重试或恢复时先补归位，再向同一会话发送完整提示词，不新建第二个会话；跨多个共享同一 `<DSH_HOME>` 的 DSH 进程只有认领到 aftercare 职责的那个驱动队列，其余只读，面板手动触发的请求写到 `<DSH_HOME>/longtask-relay/aftercare/requests/` 由职责持有者接手。关掉 `aftercareEnabled` 后不再显示两个手动触发入口、队列暂停（已排队的保留），重新打开后继续未完成的队列，新的复盘仍需手动触发。队列和已触发记录保存在 `<DSH_HOME>/longtask-relay/aftercare/trigger.json`（保留最近 200 个已触发键，深度档记录在 `chainId:deep` 键下）；提示词相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`。
 
 ## 工具
 
@@ -237,7 +237,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `autoMergeOnFinish` | `true` | 功能全部通过、只差合并时由结束流程合并 worktree 组；关掉则在面板逐组合并，等合并的组会进待办（通知和飞书也发） |
 | `maxReviewRounds` | `3` | 评审连续不通过几轮后不再开新评审，交给人决定 |
 | `requireHumanFinish` | `true` | 评审通过后等人在面板确认完成；关掉后评审通过即完成 |
-| `maxConcurrentSessions` | `0` | 插件自建的后台/接力/评审会话并发上限；**所有任务链共用一个池**（按 Host 进程），不含用户自己打开的初始会话，满了自动排队重试。`0` = 按本机自动定：核数与「(总内存 − 4 GB) / 2 GB」取小的，夹在 2 到 8；也可填 1 到 16 |
+| `maxConcurrentSessions` | `0` | 插件自建的后台/接力/评审会话并发上限；**所有任务链共用一个池**（按 Host 进程），不含用户自己打开的初始会话，满了自动排队重试，空出来的名额先给等着的交接，再给派工和组。`0` = 按本机自动定：核数与「(总内存 − 4 GB) / 2 GB」取小的，夹在 2 到 8；也可填 1 到 16 |
 | `workerMcp` | `all` | `relay` 时工作会话通过 DSH 工具限制隐藏 `mcp__*` MCP 工具，保留内置工具 |
 | `maxChainTokens` | `0` | 单链累计 token 上限（来自 DSH `tokenUsage` 投影），0 不限 |
 | `maxChainCostCny` | `0` | 单链估算费用上限（人民币元）；按 DSH 原生 token 用量、下面配置的高峰单价与 DeepSeek 官方渠道闲时半价估算，不是账单金额 |
@@ -246,7 +246,7 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 | `notifyWebhook` | 空 | POST JSON 的 Webhook；飞书/Lark 自定义机器人地址自动按文本消息格式发送。地址带令牌，存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_WEBHOOK`），配置文件里没有明文 |
 | `notifyCommand` | 空 | 有待办时执行的本机 shell 命令，内容在 `RELAY_NOTICE_KIND` / `_CHAIN` / `_TITLE` / `_TEXT` / `_JSON` 环境变量里。命令写成调用一个脚本，在脚本里读环境变量（例：`pwsh -File D:\notify.ps1`，脚本里用 `$env:RELAY_NOTICE_TEXT`；或 `node notify.mjs`，用 `process.env.RELAY_NOTICE_TEXT`）。命令里可能带令牌，按凭据处理：存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_NOTIFY_COMMAND`），配置文件里没有明文，面板读回只显示 `(set)`。不要在命令行里引用 `%RELAY_NOTICE_TEXT%` 或任何通知变量：Windows 的 cmd 会先把 `%…%` 变量引用展开进命令行再解析，正文（来自模型写的阻塞说明、链目标）里 `&` 后面的内容会被当命令执行；`%RELAY_NOTICE_TEXT%` 以及 `%RELAY_NOTICE_TEXT:~0,120%`、`%RELAY_NOTICE_TEXT:a=b%` 这类子串、替换写法都算，保存时设置页给警告，Windows 上插件不执行它 |
 | `feishuEnabled` / `feishuAppId` / `feishuAppSecret` / `feishuChatId` / `feishuApprovers` | `true` / 空 / 空 / 空 / 空 | 自建飞书应用长连接待办卡片；`feishuEnabled` 是总开关，App ID 和 App Secret 都填了才真正连接；`feishuAppSecret` 存进 DSH 凭据服务（引用名 `LONGTASK_RELAY_FEISHU_APP_SECRET`），配置文件里没有明文；`feishuChatId` 留空自动找机器人所在群；`feishuApprovers` 是允许按按钮的 `ou_…` 列表，留空时没有人能按待办卡片的按钮，也不发远程授权卡；`feishuEnabled` 默认开，没填 App ID / Secret 时不连接 |
-| `aftercareEnabled` | `false` | 打开后，已完成的链可在面板手动点「开始复盘」或「深度代码审查」触发会话，见「链完成后的复盘会话」 |
+| `aftercareEnabled` | `false` | 打开后，已完成的链可在总览页面的已完成任务列表里手动点「开始复盘」或「深度代码审查」触发会话，见「链完成后的复盘会话」 |
 | `aftercarePromptFile` | 空 | 复盘会话的提示词文件（UTF-8）；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare`；开启时必填 |
 | `aftercareDeepPromptFile` | 空 | 深度代码审查的提示词文件（UTF-8）；留空用包内 `prompts/aftercare-deep-review.md` 内置提示词；相对路径相对 `<DSH_HOME>/longtask-relay/aftercare` |
 | `aftercareCwd` | 空 | 两种跟进会话共用的工作目录（绝对路径）；留空时普通复盘用刚结束链的工作区、深度审查用插件目录 |
@@ -375,6 +375,12 @@ relay_start(objective: "把订单导出从 CSV 改成流式 XLSX，覆盖 3 个�
 - **`relay_lock` 的 `heavy` 按余量给多个会话**，几个 DSH 进程看同一个锁文件，合在一起算。
 - **后台会话上限默认按本机定**，验证命令和 worktree 组默认同时跑，收尾可分几个目录同时复验（见设置表）。
 - 没有移植「checkpoint 通过的结果直接用于收尾」：这一版收尾每条命令真跑（H03）。
+
+**1.17.14**：后台会话名额。
+
+- **不再超过上限**：新会话从建好到开始第一轮一直占着名额。原来插件给它改名就算它开始了，提示词还没发出去名额就空了，别的会话会趁这时开出来。
+- **空出来的名额先给等着的交接**，排队的派工和组让一让，所以它们会晚一点开。链头还在跑自己那一轮时，也给它留着，等那一轮结束就交接。
+- **交接在等名额时看得见**：面板写明「交接在等后台会话名额」和占用情况，`relay_status` 多出 `handoffWaiting`（开始时间和原因）。
 
 **1.17.11**：
 

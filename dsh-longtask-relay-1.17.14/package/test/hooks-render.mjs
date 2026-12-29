@@ -2271,24 +2271,16 @@ const openRecordsTab = async (app, panel) => {
     const panel = app.registrations.find(entry => entry.options.name === 'main')
     return { app, panel }
   }
-  const openDone = async ({ app, panel }) => {
-    let tree = await app.react.settle(panel.component, {})
-    let item = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
-    if (item === undefined) {
-      nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-ended-toggle')).props.onClick()
-      tree = await app.react.settle(panel.component, {})
-      item = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
-    }
-    item.props.onClick()
-    return app.react.settle(panel.component, {})
-  }
+  const overview = ({ app, panel }) => app.react.settle(panel.component, {})
   {
     const world = bootDone()
-    let tree = await openDone(world)
+    let tree = await overview(world)
+    const doneRow = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-ov-done-row'))
+    assert.ok(doneRow, 'the overview lists the finished chain')
     const run = findButtons(tree, 'rpAftercareRun')[0]
-    assert.ok(run, 'a finished chain with aftercare enabled offers the manual follow-up button')
+    assert.ok(run, 'a finished chain with aftercare enabled offers the manual follow-up button on the overview page')
     const deepRun = findButtons(tree, 'rpAftercareDeepRun')[0]
-    assert.ok(deepRun, 'a finished chain with aftercare enabled offers the deep code review button')
+    assert.ok(deepRun, 'a finished chain with aftercare enabled offers the deep code review button on the overview page')
     run.props.onClick()
     await new Promise(resolve => setImmediate(resolve))
     tree = await world.app.react.settle(world.panel.component, {})
@@ -2300,22 +2292,26 @@ const openRecordsTab = async (app, panel) => {
     const deepRequest = world.app.requests.find(entry => entry.endpoint === 'relay/triggerAftercare' && entry.args.level === 'deep')
     assert.ok(deepRequest && deepRequest.args.chainId === 'chain-done', 'pressing Deep code review calls relay/triggerAftercare with level deep')
     assert.ok(world.app.calls.includes('relay/triggerAftercare'))
+    doneRow.props.onClick()
+    tree = await world.app.react.settle(world.panel.component, {})
+    assert.equal(findButtons(tree, 'rpAftercareRun').length, 0, 'the chain task page does not carry the follow-up button')
+    assert.equal(findButtons(tree, 'rpAftercareDeepRun').length, 0, 'the chain task page does not carry the deep code review button')
   }
   {
     const world = bootDone({ aftercare: { outcome: 'failed', sessionId: 'session-aftercare', attempts: 3, reason: 'no capacity' } })
-    const tree = await openDone(world)
+    const tree = await overview(world)
     assert.ok(findButtons(tree, 'rpAftercareRetry')[0], 'a failed follow-up offers Retry follow-up')
     assert.equal(findButtons(tree, 'rpAftercareRun').length, 0, 'a failed follow-up does not show the start label again')
   }
   {
     const world = bootDone({ aftercareReady: false })
-    const tree = await openDone(world)
+    const tree = await overview(world)
     assert.equal(findButtons(tree, 'rpAftercareRun').length, 0, 'no follow-up button while the feature is off')
     assert.equal(findButtons(tree, 'rpAftercareDeepRun').length, 0, 'no deep review button while the feature is off')
   }
   {
     const world = bootDone({ aftercare: { outcome: 'running', sessionId: 'session-aftercare' } })
-    const tree = await openDone(world)
+    const tree = await overview(world)
     const running = findButtons(tree, 'rpAftercareInProgress')[0]
     assert.ok(running, 'a running follow-up offers to open its session')
     running.props.onClick()
@@ -2323,14 +2319,14 @@ const openRecordsTab = async (app, panel) => {
   }
   {
     const world = bootDone({ aftercareDeep: { outcome: 'failed', sessionId: 'session-deep', attempts: 3, reason: 'no capacity' } })
-    const tree = await openDone(world)
+    const tree = await overview(world)
     assert.ok(findButtons(tree, 'rpAftercareDeepRetry')[0], 'a failed deep review offers Retry deep review')
     assert.ok(findButtons(tree, 'rpAftercareRun')[0], 'a failed deep review leaves the normal tier available')
     assert.equal(findButtons(tree, 'rpAftercareDeepRun').length, 0, 'a failed deep review does not show the deep start label again')
   }
   {
     const world = bootDone({ aftercareDeep: { outcome: 'running', sessionId: 'session-deep' } })
-    const tree = await openDone(world)
+    const tree = await overview(world)
     const deepRunning = findButtons(tree, 'rpAftercareDeepInProgress')[0]
     assert.ok(deepRunning, 'a running deep review offers to open its session')
     deepRunning.props.onClick()

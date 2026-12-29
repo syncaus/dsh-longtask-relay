@@ -220,7 +220,7 @@ export const clusterMethods = {
     const wait = this.delegationWait(chain, document, { features: ids }, { ahead: queue.slice(0, this.delegationPlace(chain, ids)) })
     if (wait !== null) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, wait, workerMcp: effectiveMcp }))
     // GitHub #95: every place taken, or earlier delegations still waiting for one: this one waits in line behind them.
-    const full = this.capacityRefusal()
+    const full = this.placeRefusal()
     // #116 7.1: behind the delegations that wait for a place, not those that wait for something else.
     const waitingForPlace = queue.some(entry => this.delegationWait(chain, document, entry) === null)
     if (full !== null || waitingForPlace) return sized(this.queueDelegation(chain, store, selected, { note, agentPreset, actor: agent.session.id, reason: full ?? 'earlier delegations are still waiting in the queue for a session place; this one goes behind them', workerMcp: effectiveMcp }))
@@ -363,7 +363,7 @@ export const clusterMethods = {
         const held = selected.map(feature => this.replanRefusal(current, feature.id)).find(refused => refused !== undefined)
         // GitHub #126: what it depends on, its group's worker, or what goes before it in its group.
         if (held === undefined && this.delegationWait(current, { features: [...byId.values()] }, entry) !== null) continue
-        if (held === undefined && this.capacityRefusal() !== null) {
+        if (held === undefined && this.placeRefusal() !== null) {
           this.noteSlotWait(`${chain.chainId}\nspawn\n${entry.id}`)
           break
         }
@@ -623,6 +623,7 @@ export const clusterMethods = {
         } catch (discardError) {
           this.warn(`could not close ${createdSessionId}: ${discardError instanceof Error ? discardError.message : String(discardError)}`)
         }
+        this.freshSessions?.delete(createdSessionId)
         await this.closeOpenedSession(createdSessionId)
         try {
           store.patchFeatures(chain.chainId, selected.map(feature => ({ id: feature.id, assignedSessionId: null })))
@@ -1330,7 +1331,7 @@ export const clusterMethods = {
     }
     // GitHub #85: no place for its session: the group waits, and no worktree is made only to be removed again.
     // M23: a worktree taken over is there already: a refused session removes it below.
-    const full = resumed.tree !== undefined ? null : this.capacityRefusal()
+    const full = resumed.tree !== undefined ? null : this.placeRefusal()
     if (full !== null) throw new Error(full)
     // codex-relay: a worktree group works on its own branch; the session's cwd is that worktree.
     let tree = resumed.tree

@@ -60,7 +60,7 @@ export function aftercareFaultText(aftercare, level = 'normal') {
   const noun = deep ? '深度审查' : '复盘'
   const session = typeof aftercare.sessionId === 'string' ? `${noun}会话 ${aftercare.sessionId.slice(0, 16)}` : `${noun}会话`
   if (aftercare.outcome === 'timeout') return `链结束后的${session}跑了 ${Math.round((aftercare.timeoutMs ?? AFTERCARE_TIMEOUT_MS) / 60_000)} 分钟还没结束，已不再占着复盘队列，后面触发的复盘照常开始；去会话里看看它是不是卡在审批或提问上`
-  if (aftercare.outcome === 'failed') return `链结束后的${session}没能开始（试了 ${aftercare.attempts ?? AFTERCARE_ATTEMPTS} 次）：${aftercare.reason ?? ''}；修好后可以在链页面点「${deep ? '重试深度审查' : '重试复盘'}」`
+  if (aftercare.outcome === 'failed') return `链结束后的${session}没能开始（试了 ${aftercare.attempts ?? AFTERCARE_ATTEMPTS} 次）：${aftercare.reason ?? ''}；修好后可以在总览页面的已完成任务里点「${deep ? '重试深度审查' : '重试复盘'}」`
   return `宿主重启打断了链结束后的${session}，让它接着做的提示没送到：${aftercare.reason ?? ''}；去会话里让它接着做`
 }
 

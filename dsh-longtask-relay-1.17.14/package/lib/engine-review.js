@@ -431,10 +431,15 @@ export const reviewMethods = {
       this.inheritPermission(chain, store, head, reviewer)
       this.applyWorkerPolicy(reviewer, 'reviewer', store, chain.chainId)
     } catch (error) {
+      this.freshSessions?.delete(sessionId)
       try { unregister?.(sessionId) } catch { /* the rollback is best effort */ }
       throw error
     }
-    if (typeof shouldPrompt === 'function' && shouldPrompt() === false) return { sessionId, native: false, skipped: true }
+    // CR13: a reviewer that is not prompted runs no turn, so it gives its place back here.
+    if (typeof shouldPrompt === 'function' && shouldPrompt() === false) {
+      this.freshSessions?.delete(sessionId)
+      return { sessionId, native: false, skipped: true }
+    }
     try {
       await controller.prompt({
         requestId: `${requestId}-${randomUUID().slice(0, 8)}`,
@@ -443,6 +448,7 @@ export const reviewMethods = {
         content: [{ type: 'text', text: prompt }],
       }, AbortSignal.timeout(60_000))
     } catch (error) {
+      this.freshSessions?.delete(sessionId)
       if (error !== null && typeof error === 'object') error.reviewerSessionId = sessionId
       throw error
     }

@@ -639,6 +639,8 @@ export const viewMethods = {
             ...this.capabilitiesOf(chain, { tamper, document }),
             // The panel offers the manual follow-up button on a finished chain only while the feature is on.
             aftercareReady: this.aftercare !== null,
+            // CR13: the handoff has no session place yet, and why.
+            ...(this.handoffWaiting(chain) === undefined ? {} : { handoffWaiting: this.handoffWaiting(chain) }),
             // GitHub #82 C5: the launched groups, where each works and how it stands, for relay_status.
             groups: groupsOf(chain.launchPlan, document, chain.delegationQueue),
             // codex-relay #8: the passing features not checked on the workspace's current code; null while not known.
@@ -959,6 +961,7 @@ export const viewMethods = {
         estimateFinishAt: this.liveEstimateFinishAt(chain, store, document, estimate),
         }),
         ...this.capabilitiesOf(chain, { tamper, document }),
+        ...(this.handoffWaiting(chain) === undefined ? {} : { handoffWaiting: this.handoffWaiting(chain) }),
       },
       // Sealed and on-disk text of each changed file, for the human's decision.
       // M44: with the version of each on disk, which adopting sends back (relay/resolveTamper seen).

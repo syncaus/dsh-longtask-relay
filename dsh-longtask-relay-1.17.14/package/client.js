@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.13'
+const PLUGIN_VERSION = '1.17.14'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -430,6 +430,8 @@ const PLUGIN_VERSION = '1.17.13'
       phaseWrapup: '收尾中',
       phaseReady: '已收尾，等待交接',
       phaseHandoff: '交接中',
+      phaseHandoffWait: '交接在等后台会话名额',
+      rpHandoffWaitSentence: '当前一棒已收尾，交接在等后台会话名额，空出来会自动交接：{reason}',
       timeNow: '刚刚',
       timeMin: '分钟前',
       timeHour: '小时前',
@@ -942,6 +944,8 @@ const PLUGIN_VERSION = '1.17.13'
       phaseWrapup: 'Wrapping up',
       phaseReady: 'Wrapped up; waiting to hand off',
       phaseHandoff: 'Handing off',
+      phaseHandoffWait: 'Handoff waits for a session place',
+      rpHandoffWaitSentence: 'Wrapped up; the handoff waits for a background session place and goes on by itself: {reason}',
       timeNow: 'just now',
       timeMin: 'min ago',
       timeHour: 'h ago',
@@ -1313,12 +1317,12 @@ const PLUGIN_VERSION = '1.17.13'
         id: 'aftercare',
         title: { zh: '结束之后', en: 'After a chain ends' },
         desc: {
-          zh: '链真正完成后不会自动开新会话；需要时在面板的已完成任务里手动点「开始复盘」（按你写的提示词做复盘）或「深度代码审查」（多维度审查 longtask-relay 插件源码并直接优化性能）。',
-          en: 'A finished chain does not open a new session by itself; in the panel press “Start follow-up” (your retrospective prompt) or “Deep code review” (multi-dimensional review of the longtask-relay source with direct performance fixes).',
+          zh: '链真正完成后不会自动开新会话；需要时在总览页面的已完成任务里手动点「开始复盘」（按你写的提示词做复盘）或「深度代码审查」（多维度审查 longtask-relay 插件源码并直接优化性能）。',
+          en: 'A finished chain does not open a new session by itself; in the finished list on the overview page press “Start follow-up” (your retrospective prompt) or “Deep code review” (multi-dimensional review of the longtask-relay source with direct performance fixes).',
         },
         fields: [
           { key: 'aftercareEnabled', label: { zh: '启用结束后复盘', en: 'Enable manual follow-up' }, kind: 'boolean', primary: true,
-            hint: { zh: '打开后，已完成的链会在面板里显示「开始复盘」和「深度代码审查」两个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show both “Start follow-up” and “Deep code review” in the panel; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
+            hint: { zh: '打开后，已完成的链会在总览页面的已完成任务里显示「开始复盘」和「深度代码审查」两个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show both “Start follow-up” and “Deep code review” in the finished list on the overview page; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
           { key: 'aftercarePromptFile', label: { zh: '提示词文件', en: 'Prompt file' }, kind: 'text', primary: true,
             hint: { zh: '普通复盘用的 UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。启用结束后复盘时必填。', en: 'UTF-8 text file for the normal follow-up, delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when manual follow-up is on.' } },
           { key: 'aftercareDeepPromptFile', label: { zh: '深度审查提示词文件', en: 'Deep review prompt file' }, kind: 'text', primary: true,
@@ -1974,7 +1978,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpGotIt": "知道了",
           "rpTagAftercare": "复盘会话",
           "rpAftercareTimeout": "链结束后的复盘会话跑了 {min} 分钟还没结束，已不再占着复盘队列，后面触发的复盘照常开始；去会话里看看它是不是卡在审批或提问上",
-          "rpAftercareFailed": "链结束后的复盘会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试复盘」",
+          "rpAftercareFailed": "链结束后的复盘会话没能开始（试了 {n} 次）：{reason}；修好后可以在总览页面的已完成任务里点「重试复盘」",
           "rpAftercareInterrupted": "宿主重启打断了链结束后的复盘会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
           "rpAftercareRun": "开始复盘",
           "rpAftercareRetry": "重试复盘",
@@ -1985,7 +1989,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAftercareQueued": "已提交复盘，稍后会在新会话里开始",
           "rpTagDeepAftercare": "深度审查",
           "rpDeepAftercareTimeout": "链结束后的深度审查会话跑了 {min} 分钟还没结束，已不再占着复盘队列，后面触发的复盘照常开始；去会话里看看它是不是卡在审批或提问上",
-          "rpDeepAftercareFailed": "链结束后的深度审查会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试深度审查」",
+          "rpDeepAftercareFailed": "链结束后的深度审查会话没能开始（试了 {n} 次）：{reason}；修好后可以在总览页面的已完成任务里点「重试深度审查」",
           "rpDeepAftercareInterrupted": "宿主重启打断了链结束后的深度审查会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
           "rpAftercareDeepRun": "深度代码审查",
           "rpAftercareDeepRetry": "重试深度审查",
@@ -2801,7 +2805,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpGotIt": "Got it",
           "rpTagAftercare": "Follow-up",
           "rpAftercareTimeout": "The follow-up session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and follow-ups triggered later start as usual. Check whether it waits on an approval or a question",
-          "rpAftercareFailed": "The follow-up session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry follow-up” on the chain page",
+          "rpAftercareFailed": "The follow-up session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry follow-up” in the finished list on the overview page",
           "rpAftercareInterrupted": "A Host restart cut off the follow-up session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
           "rpAftercareRun": "Start follow-up",
           "rpAftercareRetry": "Retry follow-up",
@@ -2812,7 +2816,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAftercareQueued": "Follow-up submitted; it starts in a fresh session shortly",
           "rpTagDeepAftercare": "Deep review",
           "rpDeepAftercareTimeout": "The deep review session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and follow-ups triggered later start as usual. Check whether it waits on an approval or a question",
-          "rpDeepAftercareFailed": "The deep review session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry deep review” on the chain page",
+          "rpDeepAftercareFailed": "The deep review session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry deep review” in the finished list on the overview page",
           "rpDeepAftercareInterrupted": "A Host restart cut off the deep review session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
           "rpAftercareDeepRun": "Deep code review",
           "rpAftercareDeepRetry": "Retry deep review",
@@ -4729,6 +4733,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const phaseOf = (chain) => {
           if (chain.status !== 'active') return null
           if (chain.handoffPending === true) return 'phaseHandoff'
+          if (chain.handoffWaiting != null) return 'phaseHandoffWait'
           if (typeof chain.readyAt === 'string') return 'phaseReady'
           if (typeof chain.wrapupAt === 'string') return 'phaseWrapup'
           return null
@@ -6483,7 +6488,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('span', { key: 'status', className: `rp-status-pill rp-${chainTone}` }, label('status', chain.status) || chain.status || ''),
             h('span', { key: 'mode', className: `rp-tag ${chain.mode === 'cluster' ? 'rp-violet' : 'rp-neutral'}` }, chain.mode === 'cluster' ? t('modeCluster') : t('modeRelay')),
           ]
-          if (phase !== null) tags.push(h('span', { key: 'phase', className: 'rp-pill rp-amber' }, t(phase)))
+          if (phase !== null) tags.push(h('span', { key: 'phase', className: 'rp-pill rp-amber', title: chain.handoffWaiting?.reason }, t(phase)))
           if (view.head?.planMode === true) tags.push(h('span', { key: 'plan-mode', className: 'rp-pill rp-amber' }, t('planModeChip')))
           if (chain.stall !== null && chain.stall !== undefined) {
             tags.push(h('span', { key: 'stall', className: 'rp-pill rp-amber', title: t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')) }, t('stallChip').replace('{n}', String(chain.stall.minutes ?? '?'))))
@@ -7737,6 +7742,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (chain.finishing === true || (chain.status === 'active' && (chain.finishProgress ?? null) !== null && chain.review != null)) {
             const progress = detail?.finishProgress ?? chain.finishProgress ?? null
             const sentence = `${t('rpReviewingFinal')}${progress ? ` ${progress.done}/${progress.total}` : ''}`
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (chain.handoffWaiting != null) {
+            const sentence = t('rpHandoffWaitSentence').replace('{reason}', () => String(chain.handoffWaiting.reason ?? ''))
             return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
           }
           const features = Array.isArray(detail?.features) ? detail.features : []
@@ -9170,14 +9179,17 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-lane .rp-ov-bar { height: 5px; }
 .rp-orch-lane .rp-ov-chain-foot { margin-top: 6px; padding-top: 6px; font-size: 11px; line-height: 1.5; }
 .rp-ov-done-list { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 160ms; }
-.rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; transition: background-color .18s ease; }
-.rp-ov-done-row + .rp-ov-done-row { border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent); }
-.rp-ov-done-row:hover { background: color-mix(in srgb, var(--surface-2) 52%, transparent); }
+.rp-ov-done-item { display: flex; align-items: center; transition: background-color .18s ease; }
+.rp-ov-done-item + .rp-ov-done-item { border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent); }
+.rp-ov-done-item:hover { background: color-mix(in srgb, var(--surface-2) 52%, transparent); }
+.rp-ov-done-row { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 11px 16px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; }
 .rp-ov-done-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .rp-ov-done-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ov-done-meta { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-ov-done-actions { flex: none; display: flex; align-items: center; gap: 6px; padding-right: 16px; }
+.rp-ov-done-actions .rp-btn { padding: 5px 10px; font-size: 12px; }
 .rp-ov-done-row .rp-ico { color: var(--text-3); flex: none; transition: color .18s ease, transform .18s ease; }
-.rp-ov-done-row:hover .rp-ico { color: var(--accent); transform: translateX(2px); }
+.rp-ov-done-item:hover .rp-ov-done-row .rp-ico { color: var(--accent); transform: translateX(2px); }
 .rp-ov-quiet { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 16px 18px; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-soft-panel); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; }
 .rp-ov-quiet-ico { width: 28px; height: 28px; border-radius: 9px; display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); flex: none; }
 .rp-ov-quiet b { display: block; margin-bottom: 3px; font-size: 13px; font-weight: 650; color: var(--text); }
@@ -9247,6 +9259,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 }
 @container rp (max-width: 720px) {
   .rp-ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rp-ov-done-item { flex-wrap: wrap; }
+  .rp-ov-done-item > .rp-ov-done-row { flex-basis: 100%; }
+  .rp-ov-done-actions { flex-basis: 100%; flex-wrap: wrap; padding: 0 16px 10px; }
 }
 @container rp (max-width: 560px) {
   .rp-ov-hero { flex-direction: column; align-items: flex-start; }
@@ -9314,6 +9329,29 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           }
           return h('span', { className: `rp-ov-eta-delta${overdue ? ' is-overdue' : ''}`, title: hint },
             `${overdue ? t('rpEstimateOverdue') : t('rpCountdownLeft')} ${digits}`)
+        }
+
+        /** Both tiers after a finished chain are started by hand from the overview; neither opens on its own. */
+        function rpAftercareControls(chain, ctx) {
+          if (chain.status !== 'done' || chain.aftercareReady !== true) return null
+          const buttons = []
+          for (const level of ['normal', 'deep']) {
+            const deep = level === 'deep'
+            const aftercare = (deep ? chain.aftercareDeep : chain.aftercare) ?? null
+            const aftercareOpenable = aftercare !== null && typeof aftercare.sessionId === 'string' && aftercare.sessionId.length > 0
+              && ['running', 'done', 'timeout', 'interrupted'].includes(aftercare.outcome)
+            if (aftercareOpenable) {
+              buttons.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary',
+                title: t(deep ? 'rpAftercareDeepOpenHint' : 'rpAftercareOpenHint'), onClick: () => ctx.openSession(aftercare.sessionId) },
+                rpIcon('chat', 'sm'), h('span', {}, t(aftercare.outcome === 'running' ? (deep ? 'rpAftercareDeepInProgress' : 'rpAftercareInProgress') : (deep ? 'rpAftercareDeepOpen' : 'rpAftercareOpen')))))
+            } else {
+              buttons.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary', disabled: ctx.busy,
+                title: t(deep ? 'rpAftercareDeepStartHint' : 'rpAftercareStartHint'),
+                onClick: () => { void ctx.act('relay/triggerAftercare', { chainId: chain.chainId, level }) } },
+                rpIcon('refresh', 'sm'), h('span', {}, t(aftercare?.outcome === 'failed' ? (deep ? 'rpAftercareDeepRetry' : 'rpAftercareRetry') : (deep ? 'rpAftercareDeepRun' : 'rpAftercareRun')))))
+            }
+          }
+          return buttons
         }
 
         /** The overview home: every chain at a glance, with live motion. Purely presentational over the panel payload. */
@@ -9710,14 +9748,17 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('div', { className: 'rp-ov-done-list' }, ...ended.map((chain, index) => {
                 const status = ctx.statusOf(chain)
                 const endedAt = chain.finishedAt ?? chain.updatedAt
-                return h('button', {
-                  key: chain.chainId, type: 'button', className: 'rp-ov-done-row', style: { '--rp-ov-i': String(index) },
-                  onClick: () => ctx.openChain(chain.chainId), 'aria-label': `${t('rpOpenChain')}: ${chain.title || chain.chainId}`,
-                },
-                h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
-                h('span', { className: 'rp-ov-done-title' }, chain.title || chain.chainId),
-                h('span', { className: 'rp-ov-done-meta' }, `${status.frac} · ${t('rpFinishedShort')} ${stamp(endedAt)}${typeof chain.createdAt === 'string' ? ` · ${t('rpElapsed')} ${elapsedText(chain.createdAt, endedAt)}` : ''}`),
-                rpIcon('chevR', 'sm'))
+                const aftercare = rpAftercareControls(chain, ctx)
+                return h('div', { key: chain.chainId, className: 'rp-ov-done-item', style: { '--rp-ov-i': String(index) } },
+                  h('button', {
+                    type: 'button', className: 'rp-ov-done-row',
+                    onClick: () => ctx.openChain(chain.chainId), 'aria-label': `${t('rpOpenChain')}: ${chain.title || chain.chainId}`,
+                  },
+                  h('span', { className: `rp-status-pill rp-${status.pill}` }, status.label),
+                  h('span', { className: 'rp-ov-done-title' }, chain.title || chain.chainId),
+                  h('span', { className: 'rp-ov-done-meta' }, `${status.frac} · ${t('rpFinishedShort')} ${stamp(endedAt)}${typeof chain.createdAt === 'string' ? ` · ${t('rpElapsed')} ${elapsedText(chain.createdAt, endedAt)}` : ''}`),
+                  rpIcon('chevR', 'sm')),
+                  aftercare === null ? null : h('div', { className: 'rp-ov-done-actions' }, ...aftercare))
               })))
             : null
 
@@ -11270,25 +11311,6 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           if (chain.currentSessionId && chain.status !== 'done') {
             controls.push(h('button', { key: 'session', type: 'button', className: 'rp-btn rp-btn-secondary', onClick: () => ctx.openSession(chain.currentSessionId) },
               rpIcon('chat', 'sm'), h('span', {}, t('rpHeadSession'))))
-          }
-          // Both tiers after a finished chain are started by hand from here; neither opens on its own.
-          if (chain.status === 'done' && chain.aftercareReady === true) {
-            for (const level of ['normal', 'deep']) {
-              const deep = level === 'deep'
-              const aftercare = (deep ? chain.aftercareDeep : chain.aftercare) ?? null
-              const aftercareOpenable = aftercare !== null && typeof aftercare.sessionId === 'string' && aftercare.sessionId.length > 0
-                && ['running', 'done', 'timeout', 'interrupted'].includes(aftercare.outcome)
-              if (aftercareOpenable) {
-                controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary',
-                  title: t(deep ? 'rpAftercareDeepOpenHint' : 'rpAftercareOpenHint'), onClick: () => ctx.openSession(aftercare.sessionId) },
-                  rpIcon('chat', 'sm'), h('span', {}, t(aftercare.outcome === 'running' ? (deep ? 'rpAftercareDeepInProgress' : 'rpAftercareInProgress') : (deep ? 'rpAftercareDeepOpen' : 'rpAftercareOpen')))))
-              } else {
-                controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary', disabled: ctx.busy,
-                  title: t(deep ? 'rpAftercareDeepStartHint' : 'rpAftercareStartHint'),
-                  onClick: () => { void ctx.act('relay/triggerAftercare', { chainId: chain.chainId, level }) } },
-                  rpIcon('refresh', 'sm'), h('span', {}, t(aftercare?.outcome === 'failed' ? (deep ? 'rpAftercareDeepRetry' : 'rpAftercareRetry') : (deep ? 'rpAftercareDeepRun' : 'rpAftercareRun')))))
-              }
-            }
           }
           const menuItems = []
           if (chain.currentSessionId) {
