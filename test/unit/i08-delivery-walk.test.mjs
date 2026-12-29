@@ -109,6 +109,34 @@ test('a walk that runs past its time is still taken up when it ends', async (t) 
   assert.equal(w.chain().walk.findings.length, 2)
 })
 
+test('a model error in the middle of a walk: what it wrote is kept, said to be partial, and it may run again', async (t) => {
+  const w = await doneWorld(t)
+  const { drive } = await w.start('walk', 'aftercareWalk')
+  const file = w.engine.aftercare.state.active.resultFile
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify(result()))
+  await drive.endTurn({ reason: { kind: 'error', error: { code: 'rate_limited', message: 'secret words of the provider' } } })
+  await until(() => w.chain().aftercareWalk.outcome !== 'running', 'the end of the walk')
+  assert.equal(w.chain().aftercareWalk.outcome, 'cut')
+  assert.equal(w.chain().aftercareWalk.reason, '模型报错（rate_limited）')
+  assert.equal(w.chain().walk.findings.length, 2)
+  assert.match(w.todos().find(item => item.kind === 'aftercare').text, /只收到停下之前写好的部分/)
+  await w.walk(result({ findings: [] }))
+  assert.equal(w.chain().aftercareWalk.outcome, 'done')
+  assert.equal(w.chain().walk.findings.length, 0, 'the whole walk stands in for the partial one')
+})
+
+test('a walk past its time whose session is closed: its result is still taken up', async (t) => {
+  const w = await doneWorld(t)
+  const { sessionId } = await w.start('walk', 'aftercareWalk')
+  const { active } = w.engine.aftercare.state
+  w.engine.aftercare.fireOverdue(active)
+  w.engine.aftercare.sessionDisposed(sessionId)
+  assert.equal(w.chain().aftercareWalk.outcome, 'no-result')
+  assert.match(w.chain().aftercareWalk.reason, /会话被关闭，会话结束了，但没有写结果文件/)
+  assert.equal(w.remote.triggerAftercare(w.chainId, 'walk').queued, true)
+})
+
 test('code changed while the walk ran: said beside its findings', async (t) => {
   const w = await doneWorld(t)
   const { drive } = await w.start('walk', 'aftercareWalk')

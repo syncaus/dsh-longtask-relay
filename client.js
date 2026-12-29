@@ -459,6 +459,7 @@ const PLUGIN_VERSION = '1.17.14'
       reason_aftercare_failed: '跟进没能开始',
       reason_aftercare_interrupted: '跟进被重启打断',
       reason_aftercare_no_result: '走查没有可用的结果',
+      reason_aftercare_cut: '走查中途停了',
       reason_review_model_failed: '评审用的模型出错，已换回链头的模型重审',
       role_leader: '统筹',
       coverage_full: '完整验证',
@@ -975,6 +976,7 @@ const PLUGIN_VERSION = '1.17.14'
       reason_aftercare_failed: 'follow-up could not start',
       reason_aftercare_interrupted: 'follow-up cut off by a restart',
       reason_aftercare_no_result: 'walk ended without a usable result',
+      reason_aftercare_cut: 'walk stopped short',
       reason_review_model_failed: 'review model failed; reviewed again on the head\'s model',
       role_leader: 'Leader',
       coverage_full: 'Full proof',
@@ -1814,6 +1816,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpWalkAftercareFailed": "交付走查会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试走查」",
           "rpWalkAftercareInterrupted": "宿主重启打断了交付走查，让它接着做的提示没送到：{reason}；可以在链页面点「重试走查」",
           "rpWalkAftercareNoResult": "交付走查结束了，但没有可用的结果：{reason}；去会话里看它做到哪，或在链页面点「重试走查」",
+          "rpWalkAftercareCut": "交付走查中途停了：{reason}；只收到停下之前写好的部分，可以在链页面点「重试走查」重走一遍",
           "rpTagWalkAftercare": "交付走查",
           "rpAftercareWalkRun": "交付走查",
           "rpAftercareWalkRetry": "重试走查",
@@ -2678,6 +2681,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpWalkAftercareFailed": "The walk of the delivery could not start ({n} tries): {reason}; fix the cause and press “Retry walk” on the chain page",
           "rpWalkAftercareInterrupted": "A Host restart cut off the walk of the delivery, and the prompt to go on was not delivered: {reason}; press “Retry walk” on the chain page",
           "rpWalkAftercareNoResult": "The walk of the delivery ended without a usable result: {reason}; see in its session how far it got, or press “Retry walk” on the chain page",
+          "rpWalkAftercareCut": "The walk of the delivery stopped short: {reason}; only what it had written is kept, and “Retry walk” on the chain page walks it again",
           "rpTagWalkAftercare": "Delivery walk",
           "rpAftercareWalkRun": "Walk the delivery",
           "rpAftercareWalkRetry": "Retry walk",
@@ -8450,7 +8454,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           walk: {
             field: 'aftercareWalk', tag: 'rpTagWalkAftercare', run: 'rpAftercareWalkRun', retry: 'rpAftercareWalkRetry', running: 'rpAftercareWalkInProgress', open: 'rpAftercareWalkOpen',
             startHint: 'rpAftercareWalkStartHint', openHint: 'rpAftercareWalkOpenHint', queued: 'rpAftercareWalkQueued',
-            faults: { timeout: 'rpWalkAftercareTimeout', failed: 'rpWalkAftercareFailed', interrupted: 'rpWalkAftercareInterrupted', 'no-result': 'rpWalkAftercareNoResult' },
+            faults: { timeout: 'rpWalkAftercareTimeout', failed: 'rpWalkAftercareFailed', interrupted: 'rpWalkAftercareInterrupted', 'no-result': 'rpWalkAftercareNoResult', cut: 'rpWalkAftercareCut' },
           },
         }
 
@@ -11382,10 +11386,10 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               const tier = RP_TIERS[level]
               const aftercare = chain[tier.field] ?? null
               const aftercareOpenable = aftercare !== null && typeof aftercare.sessionId === 'string' && aftercare.sessionId.length > 0
-                && ['running', 'done', 'timeout', 'interrupted', 'no-result'].includes(aftercare.outcome)
+                && ['running', 'done', 'timeout', 'interrupted', 'no-result', 'cut'].includes(aftercare.outcome)
               // DSH #8: a walk without a result may be started again, and a retrospective once a defect was registered after it.
               const again = level === 'normal' && aftercare?.outcome === 'done' && String(chain.lastDefectAt ?? '') > String(aftercare.startedAt ?? '')
-              const startable = !aftercareOpenable || again || (level === 'walk' && ['interrupted', 'no-result'].includes(aftercare.outcome))
+              const startable = !aftercareOpenable || again || (level === 'walk' && ['interrupted', 'no-result', 'cut'].includes(aftercare.outcome))
               if (aftercareOpenable) {
                 controls.push(h('button', { key: `aftercare-${level}`, type: 'button', className: 'rp-btn rp-btn-secondary',
                   title: t(tier.openHint), onClick: () => ctx.openSession(aftercare.sessionId) },
