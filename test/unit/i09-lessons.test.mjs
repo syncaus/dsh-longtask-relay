@@ -1,7 +1,7 @@
 // DSH #9 Q5: from a retrospective to the next chain, over the fake host: its lessons are drafts a person decides one by
 // one; an adopted one goes into the workspace's .relay/defaults.json, and the next chain's sessions and reviewers get it.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { waitingItems } from '../../lib/inbox.js'
@@ -82,6 +82,7 @@ test('an adopted lesson is in the project\'s defaults, and the next chain and it
   assert.deepEqual([w.decide('L1', true).adopted, w.decide('L2', false).adopted], [true, false])
   assert.deepEqual(w.onDisk(), { standingRulings: RULE })
   assert.equal(w.todos().some(item => item.kind === 'lessons'), false, 'one for the plugin waits for nobody')
+  assert.equal(w.shown().defaults.standingRulings, RULE, 'what the file holds stays readable after the last decision')
   assert.throws(() => w.decide('L1', false, { seen: '' }), /已经采用/)
   assert.throws(() => w.decide('L3', true, { seen: '' }), /给插件的建议/)
   assert.throws(() => w.decide('L9', true, { seen: '' }), /没有 L9/)
@@ -139,6 +140,18 @@ test('no room for one more, or a check that makes the file unusable: refused, th
   assert.throws(() => w.decide('L1', true), /超过 4000 字/)
   assert.throws(() => w.decide('L2', true), /最多 10 条/)
   assert.equal(readFileSync(w.path, 'utf8'), full)
+})
+
+test('the file cannot be replaced (another program holds it): the lesson stays open and nothing is left beside it', { skip: process.platform !== 'win32' }, async (t) => {
+  const w = await doneWorld(t)
+  w.defect('没有入口')
+  await w.retro([lesson(RULE)])
+  writeFileSync(w.path, JSON.stringify({ standingRulings: 'older' }))
+  chmodSync(w.path, 0o444)
+  t.after(() => chmodSync(w.path, 0o666))
+  assert.throws(() => w.decide('L1', true), /cannot write/)
+  assert.deepEqual(readdirSync(dirname(w.path)).filter(name => name.includes('.tmp')), [])
+  assert.equal(w.shown().lessons[0].decision, undefined)
 })
 
 test('cut off after the file was written: the next press records the decision and writes nothing twice', async (t) => {
