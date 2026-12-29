@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.12'
+const PLUGIN_VERSION = '1.17.13'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -2533,15 +2533,46 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOvCapIdleSub": "当前没有后台会话在跑；启动接力后，这里会自动点亮对应的席位。",
           "rpOvCapNote": "所有任务链共用这一组名额；你自己打开的对话不计入，满了会排队，有空位时自动继续。",
   "rpOvActiveTitle": "进行中的任务链",
-  "rpOrchTitle": "任务编排器",
-  "rpOrchSub": "随会话状态实时流动",
-  "rpOrchStageHead": "主控",
+    "rpOrchTitle": "任务编排器",
+    "rpOrchSub": "随会话状态实时流动",
+    "rpOrchNowTask": "当前任务",
+    "rpOrchNowStage": "当前阶段",
+    "rpOrchParallelLabel": "并行任务",
+    "rpOrchParallelCount": "{n} 项并行",
+    "rpWorkflow": "工作流",
+    "rpWfTitle": "功能工作流",
+    "rpWfSub": "按前置依赖排列，高亮当前路径；拖动平移，点击节点看详情",
+    "rpWfFit": "适应",
+    "rpWfZoomIn": "放大",
+    "rpWfZoomOut": "缩小",
+    "rpWfLegendRun": "运行中",
+    "rpWfLegendWait": "等你处理",
+    "rpWfLegendFail": "失败",
+    "rpWfLegendDone": "已通过",
+    "rpWfLegendIdle": "待执行",
+    "rpWfRunning": "运行中",
+    "rpWfWaiting": "等待继续",
+    "rpWfBlocked": "等待前置",
+    "rpWfTodo": "待执行",
+    "rpWfHeld": "已挂起",
+    "rpWfIdle": "未加载",
+    "rpWfUnassigned": "未分配会话",
+    "rpWfEmpty": "还没有功能清单；规划完成后这里会生成工作流。",
+    "rpCountdownTitle": "任务结束倒计时",
+    "rpCountdownLabel": "距预计结束",
+    "rpCountdownLeft": "还剩",
+    "rpCountdownDue": "原预计 {time}",
+    "rpCountdownNone": "当前阶段暂无结束估算",
+    "rpOrchStageHead": "主控",
   "rpOrchStageRun": "执行",
   "rpOrchStageReview": "评审",
   "rpOrchStageGate": "验收",
   "rpOrchStandby": "待命",
-  "rpOrchReviewing": "评审中",
-  "rpOrchAwaitAccept": "待你确认",
+    "rpOrchReviewing": "评审中",
+    "rpOrchReviewPassed": "已通过",
+    "rpOrchVerifying": "最终复验",
+    "rpOrchDone": "已完成",
+    "rpOrchAwaitAccept": "待你确认",
   "rpOrchBlocked": "已暂停",
           "rpOvDoneTitle": "已结束的任务链",
           "rpOvModeCluster": "集群",
@@ -3329,15 +3360,46 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpOvCapIdleSub": "No background sessions are running yet. Starting a relay lights up its slot here automatically.",
           "rpOvCapNote": "Every chain draws from this one pool. Conversations you open yourself are not counted; work that finds it full queues and resumes when a slot frees.",
   "rpOvActiveTitle": "Active chains",
-  "rpOrchTitle": "Orchestrator",
-  "rpOrchSub": "Live flow follows the sessions",
-  "rpOrchStageHead": "Control",
+    "rpOrchTitle": "Orchestrator",
+    "rpOrchSub": "Live flow follows the sessions",
+    "rpOrchNowTask": "Current task",
+    "rpOrchNowStage": "Current step",
+    "rpOrchParallelLabel": "Parallel tasks",
+    "rpOrchParallelCount": "{n} in parallel",
+    "rpWorkflow": "Workflow",
+    "rpWfTitle": "Feature workflow",
+    "rpWfSub": "Ordered by dependencies, active path highlighted; drag to pan, click a node for details",
+    "rpWfFit": "Fit",
+    "rpWfZoomIn": "Zoom in",
+    "rpWfZoomOut": "Zoom out",
+    "rpWfLegendRun": "Running",
+    "rpWfLegendWait": "Needs you",
+    "rpWfLegendFail": "Failed",
+    "rpWfLegendDone": "Passed",
+    "rpWfLegendIdle": "Queued",
+    "rpWfRunning": "Running",
+    "rpWfWaiting": "Waiting",
+    "rpWfBlocked": "Waiting on dependencies",
+    "rpWfTodo": "Queued",
+    "rpWfHeld": "Held",
+    "rpWfIdle": "Not loaded",
+    "rpWfUnassigned": "No session",
+    "rpWfEmpty": "No features yet; the workflow appears here once planning finishes.",
+    "rpCountdownTitle": "Task finish countdown",
+    "rpCountdownLabel": "Time to estimated finish",
+    "rpCountdownLeft": "in",
+    "rpCountdownDue": "Was due {time}",
+    "rpCountdownNone": "No finish estimate for this stage",
+    "rpOrchStageHead": "Control",
   "rpOrchStageRun": "Execute",
   "rpOrchStageReview": "Review",
   "rpOrchStageGate": "Acceptance",
   "rpOrchStandby": "Standby",
-  "rpOrchReviewing": "In review",
-  "rpOrchAwaitAccept": "Awaiting sign-off",
+    "rpOrchReviewing": "In review",
+    "rpOrchReviewPassed": "Passed",
+    "rpOrchVerifying": "Final verification",
+    "rpOrchDone": "Done",
+    "rpOrchAwaitAccept": "Awaiting sign-off",
   "rpOrchBlocked": "Paused",
           "rpOvDoneTitle": "Finished chains",
           "rpOvModeCluster": "Cluster",
@@ -3514,7 +3576,7 @@ body:not([data-ds-dark-theme]) .rp-app * {
 .rp-rail-foot-btn .rp-count-quiet { margin-left: auto; font-size: 11.5px; color: var(--text-3); }
 
 /* ───────── main / page ───────── */
-.rp-main { flex: 1; min-width: 0; overflow-y: auto; background: var(--bg); }
+.rp-main { flex: 1; min-width: 0; overflow-y: auto; background: var(--bg); --rp-card-bg: linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 58%, var(--surface)) 0%, var(--surface) 64%); --rp-card-border: color-mix(in srgb, var(--border-2) 36%, var(--border)); --rp-card-radius: 16px; --rp-card-shadow: 0 1px 2px rgba(0, 0, 0, .32), 0 16px 30px -26px rgba(0, 0, 0, .8); }
 .rp-page { max-width: 940px; margin: 0 auto; padding: 32px 44px 80px; }
 .rp-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .rp-page-title { margin: 0; font-size: 22px; font-weight: 680; letter-spacing: -.01em; line-height: 1.35; }
@@ -3534,7 +3596,7 @@ body:not([data-ds-dark-theme]) .rp-app * {
 .rp-tier-count { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rp-tier-hint { margin-left: auto; font-size: 12px; color: var(--text-3); }
 
-.rp-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 18px 20px 16px; margin-bottom: 12px; }
+.rp-card { background: var(--rp-card-bg, var(--surface)); border: 1px solid var(--rp-card-border, var(--border)); border-radius: var(--rp-card-radius, var(--radius)); box-shadow: var(--rp-card-shadow, var(--shadow-sm)); padding: 18px 20px 16px; margin-bottom: 12px; }
 .rp-card.rp-tight { padding-bottom: 14px; }
 .rp-card-eyebrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 10px; font-size: 12px; color: var(--text-3); min-height: 20px; }
 .rp-tag { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 11.5px; font-weight: 600; line-height: 1.7; padding: 1px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
@@ -3845,7 +3907,7 @@ details.rp-adv[open] > summary .rp-chev { transform: rotate(90deg); }
 .rp-gate-actions .rp-hint { font-size: 12px; color: var(--text-3); }
 .rp-gate-4 { padding-bottom: 16px; }
 .rp-acc-risk-title { margin: 18px 0 8px; font-size: 13px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
-.rp-risk-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 5px 18px; margin-bottom: 12px; }
+.rp-risk-card { background: var(--rp-card-bg, var(--surface)); border: 1px solid var(--rp-card-border, var(--border)); border-radius: var(--rp-card-radius, var(--radius)); box-shadow: var(--rp-card-shadow, var(--shadow-sm)); padding: 5px 18px; margin-bottom: 12px; }
 .rp-risk-item { display: flex; align-items: flex-start; gap: 9px; padding: 10px 0; font-size: 12.5px; line-height: 1.65; color: var(--text-2); }
 .rp-risk-item + .rp-risk-item { border-top: 1px solid var(--border); }
 .rp-risk-item .rp-ico { margin-top: 2px; color: var(--text-3); }
@@ -4208,6 +4270,8 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-compat .relay-input { box-sizing: border-box; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border-2); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 12.5px; }
 .rp-compat .relay-btn { height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; }
 .rp-compat .relay-btn.is-small { height: 22px; padding: 0 8px; font-size: 11.5px; }
+.rp-compat .relay-blocker-actions .relay-btn,
+.rp-compat .relay-blocker-actions .relay-btn.is-small { height: auto; min-height: 24px; padding: 4px 9px; white-space: normal; text-align: left; line-height: 1.45; overflow-wrap: anywhere; }
 .rp-compat .relay-text { color: var(--text-2); }
 .rp-adv-box .relay-finish { display: flex; flex-direction: column; gap: 6px; }
 .rp-adv-box .relay-input { width: 100%; min-height: 36px; }
@@ -7362,58 +7426,101 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /**
-         * Busy-capacity illustration: a CPU at the centre fanning out one thin
-         * circuit-trace ray per running background session, with a faint socket
-         * ring for the remaining places. Amber when every place is taken.
+         * Busy-capacity illustration: a compact CPU fanning out one circuit-trace
+         * ray per running background session, with quiet dots for the remaining
+         * places. It sits beside the capacity meter instead of across the card.
+         * Amber when every place is taken.
          */
         function rpCapRays(used, max, full) {
-          const cx = 180
-          const cy = 100
-          const step = 360 / Math.max(1, used)
+          const cx = 105
+          const cy = 82
+          const rx = 82
+          const ry = 58
           const sockets = []
           for (let i = 0; i < max; i++) {
             const angle = (-90 + (360 / max) * i) * Math.PI / 180
             sockets.push(h('circle', {
               key: `socket-${i}`,
               className: `rp-ov-socket${i < used ? ' rp-ov-socket-on' : ''}`,
-              cx: Number((cx + Math.cos(angle) * 34).toFixed(1)),
-              cy: Number((cy + Math.sin(angle) * 34).toFixed(1)),
-              r: i < used ? 2.1 : 1.7,
+              cx: Number((cx + Math.cos(angle) * 27).toFixed(1)),
+              cy: Number((cy + Math.sin(angle) * 27).toFixed(1)),
+              r: i < used ? 1.9 : 1.5,
             }))
           }
+          // Slots are spaced by arc length so the ring reads evenly instead of
+          // bunching up at the sides.
+          const samples = 720
+          let prevX = cx
+          let prevY = cy - ry
+          let total = 0
+          const perimeter = []
+          for (let i = 1; i <= samples; i++) {
+            const a = -Math.PI / 2 + i * Math.PI * 2 / samples
+            const x = cx + Math.cos(a) * rx
+            const y = cy + Math.sin(a) * ry
+            total += Math.hypot(x - prevX, y - prevY)
+            perimeter.push({ at: total, x, y })
+            prevX = x
+            prevY = y
+          }
+          const slots = []
+          for (let i = 0; i < max; i++) {
+            const target = total * i / max
+            const point = i === 0 ? { x: cx, y: cy - ry } : (perimeter.find(entry => entry.at >= target) ?? perimeter[perimeter.length - 1])
+            slots.push({ x: Number(point.x.toFixed(1)), y: Number(point.y.toFixed(1)) })
+          }
+          const lit = new Set()
+          const active = Math.min(used, max)
+          for (let i = 0; i < active; i++) {
+            lit.add(used >= max ? i : Math.round(i * max / used) % max)
+          }
+          const nodeScale = used > 10 ? 0.72 : used > 6 ? 0.86 : 1
           const rays = []
           const nodes = []
-          for (let i = 0; i < used; i++) {
-            const angle = 45 + step * i
-            const flip = i % 2 === 1
-            const side = flip ? -1 : 1
-            const d = flip
-              ? 'M0 -24 L0 -36 L-7 -43 L-7 -82'
-              : 'M0 -24 L0 -36 L7 -43 L7 -82'
-            rays.push(
-              h('g', { key: `ray-${i}`, className: 'rp-ov-ray', style: { transform: `rotate(${angle.toFixed(2)}deg)`, transformOrigin: '0px 0px', '--rp-ray-i': String(i) } },
-                h('path', { className: 'rp-ov-ray-halo', d, pathLength: 100 }),
-                h('path', { className: 'rp-ov-ray-line', d, pathLength: 100 }),
-                h('path', { className: 'rp-ov-ray-flow', d, pathLength: 100 })))
-            const rad = angle * Math.PI / 180
-            const lx = side * 7
-            const ly = -82
-            const nx = (cx + lx * Math.cos(rad) - ly * Math.sin(rad)).toFixed(1)
-            const ny = (cy + lx * Math.sin(rad) + ly * Math.cos(rad)).toFixed(1)
-            nodes.push(
-              h('g', { key: `node-${i}`, className: 'rp-ov-ray-node', style: { transform: `translate(${nx}px, ${ny}px)`, '--rp-ray-i': String(i) } },
-                h('circle', { className: 'rp-ov-node-halo', cx: 0, cy: -1, r: 12 }),
-                h('path', { className: 'rp-ov-node-stand', d: 'M-2.2 7 V9 M2.2 7 V9 M-5.5 9.6 H5.5' }),
-                h('rect', { className: 'rp-ov-node-screen', x: -11, y: -8, width: 22, height: 15, rx: 3.5 }),
-                h('path', { className: 'rp-ov-node-prompt', d: 'M-6.2 -2.6 L-3.6 -0.4 L-6.2 1.8' }),
-                h('path', { className: 'rp-ov-node-cursor', d: 'M-1.6 -2.8 V2' })))
+          const freeDots = []
+          for (let i = 0; i < max; i++) {
+            const nx = slots[i].x
+            const ny = slots[i].y
+            const dx = nx - cx
+            const dy = ny - cy
+            const len = Math.hypot(dx, dy)
+            const ux = dx / len
+            const uy = dy / len
+            if (lit.has(i)) {
+              const side = i % 2 === 0 ? 1 : -1
+              const sx = cx + ux * 25
+              const sy = cy + uy * 25
+              const ex = nx - ux * 12 * nodeScale
+              const ey = ny - uy * 12 * nodeScale
+              const bend = Math.min(34, len * 0.52)
+              const bx = cx + ux * bend - uy * side * 3.5
+              const by = cy + uy * bend + ux * side * 3.5
+              const d = `M${sx.toFixed(1)} ${sy.toFixed(1)} L${bx.toFixed(1)} ${by.toFixed(1)} L${ex.toFixed(1)} ${ey.toFixed(1)}`
+              const order = rays.length
+              rays.push(
+                h('g', { key: `ray-${i}`, className: 'rp-ov-ray', style: { '--rp-ray-i': String(order) } },
+                  h('path', { className: 'rp-ov-ray-halo', d, pathLength: 100 }),
+                  h('path', { className: 'rp-ov-ray-line', d, pathLength: 100 }),
+                  h('path', { className: 'rp-ov-ray-flow', d, pathLength: 100 })))
+              nodes.push(
+                h('g', { key: `node-${i}`, className: 'rp-ov-ray-node', style: { transform: `translate(${nx}px, ${ny}px) scale(${nodeScale})`, '--rp-ray-i': String(order) } },
+                  h('circle', { className: 'rp-ov-node-halo', cx: 0, cy: -1, r: 12 }),
+                  h('path', { className: 'rp-ov-node-stand', d: 'M-2.2 7 V9 M2.2 7 V9 M-5.5 9.6 H5.5' }),
+                  h('rect', { className: 'rp-ov-node-screen', x: -11, y: -8, width: 22, height: 15, rx: 3.5 }),
+                  h('path', { className: 'rp-ov-node-prompt', d: 'M-6.2 -2.6 L-3.6 -0.4 L-6.2 1.8' }),
+                  h('path', { className: 'rp-ov-node-cursor', d: 'M-1.6 -2.8 V2' })))
+            } else {
+              freeDots.push(h('circle', { key: `free-slot-${i}`, className: 'rp-ov-free-slot', cx: nx, cy: ny, r: 2 }))
+            }
           }
-          return h('svg', { className: `rp-ov-rays${full ? ' rp-ov-rays-full' : ''}`, viewBox: '0 0 360 196', 'aria-hidden': true, focusable: 'false' },
-            h('circle', { className: 'rp-ov-rays-aura', cx, cy, r: 56 }),
+          return h('svg', { className: `rp-ov-rays${full ? ' rp-ov-rays-full' : ''}`, viewBox: '0 0 210 164', 'aria-hidden': true, focusable: 'false' },
+            h('circle', { className: 'rp-ov-rays-aura', cx, cy, r: 40 }),
+            h('ellipse', { className: 'rp-ov-rays-track', cx, cy, rx, ry }),
+            h('g', null, ...freeDots),
             h('g', null, ...sockets),
-            h('g', { transform: `translate(${cx} ${cy})` }, ...rays),
+            h('g', null, ...rays),
             h('g', null, ...nodes),
-            rpCapCpu(cx, cy, 44, true))
+            rpCapCpu(cx, cy, 38, true))
         }
 
         /** Empty-capacity illustration: the same CPU at rest, ringed by its unlit sockets. */
@@ -8821,6 +8928,17 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 .rp-ov-title { margin: 8px 0 0; font-size: 28px; font-weight: 720; letter-spacing: -.02em; line-height: 1.2; color: var(--text); }
 .rp-ov-sub { margin: 8px 0 0; font-size: 13px; line-height: 1.65; color: var(--text-2); max-width: 46ch; }
 .rp-ov-lead { margin-top: 14px; font-size: 14px; font-weight: 650; line-height: 1.5; color: var(--text); }
+.rp-ov-countdown { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; min-width: 0; margin-top: 10px; padding: 3px 0 3px 10px; border-left: 2px solid var(--accent); }
+.rp-ov-countdown-label { font-size: 11px; font-weight: 650; letter-spacing: .03em; color: var(--text-3); white-space: nowrap; }
+.rp-ov-countdown-time { font-size: 20px; font-weight: 720; line-height: 1.15; letter-spacing: .01em; color: var(--text); font-variant-numeric: tabular-nums; }
+.rp-ov-countdown-meta { min-width: 0; font-size: 11.5px; line-height: 1.5; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-ov-countdown-overdue { border-left-color: var(--amber); }
+.rp-ov-countdown-overdue .rp-ov-countdown-label, .rp-ov-countdown-overdue .rp-ov-countdown-time { color: var(--amber); }
+.rp-ov-countdown-muted { border-left-color: var(--border-2); }
+.rp-ov-countdown-muted .rp-ov-countdown-label { color: var(--text-3); }
+.rp-ov-eta-live { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.rp-ov-eta-delta { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.rp-ov-eta-delta.is-overdue { color: var(--amber); }
 .rp-ov-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
 .rp-ov-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: color-mix(in srgb, var(--surface-2) 72%, transparent); color: var(--text-2); font-size: 12px; font-weight: 600; line-height: 1.55; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rp-ov-chip i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
@@ -8880,9 +8998,12 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-cap-figure span { font-size: 12px; font-weight: 600; color: var(--text-3); }
 .rp-ov-cap-figure.rp-ov-cap-full b { color: var(--red); }
 /* Busy pool: a CPU at the centre fans out one thin circuit-trace ray per running background session. */
-.rp-ov-ray-stage { position: relative; display: grid; place-items: center; margin-top: 12px; padding: 4px 10px 2px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 22%, var(--rp-ov-card-border)); background: radial-gradient(72% 80% at 50% 44%, color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 12%, transparent), transparent 64%), linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 46%, transparent), transparent); overflow: hidden; transition: border-color .7s ease; }
-.rp-ov-rays { display: block; width: min(100%, 304px); height: auto; overflow: visible; }
+.rp-ov-ray-stage { position: relative; display: flex; align-items: center; gap: 20px; margin-top: 10px; padding: 2px 0 0; }
+.rp-ov-ray-art { position: relative; z-index: 1; flex: 0 0 196px; min-width: 0; display: block; }
+.rp-ov-rays { display: block; width: 100%; height: auto; overflow: visible; }
 .rp-ov-rays-aura { color: var(--rp-ray-tone, var(--accent)); fill: currentColor; filter: blur(10px); transform-box: fill-box; transform-origin: center; transition: color .7s ease; animation: rp-ov-rays-aura 4.2s ease-in-out infinite; }
+.rp-ov-rays-track { fill: none; stroke: color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 16%, transparent); stroke-width: 1; stroke-dasharray: 2 7; stroke-linecap: round; transition: stroke .7s ease; }
+.rp-ov-free-slot { fill: color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 42%, transparent); transition: fill .7s ease; }
 .rp-ov-socket { fill: color-mix(in srgb, var(--text-3) 40%, transparent); transition: fill .7s ease; }
 .rp-ov-socket.rp-ov-socket-on { color: var(--rp-ray-tone, var(--accent)); fill: currentColor; opacity: .8; filter: drop-shadow(0 0 3px currentColor); transition: color .7s ease; }
 .rp-ov-ray { color: var(--rp-ray-tone, var(--accent)); transition: transform .55s cubic-bezier(.2, .8, .2, 1), color .7s ease; }
@@ -8901,16 +9022,17 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-cpu-die { fill: color-mix(in srgb, currentColor 10%, var(--surface)); stroke: color-mix(in srgb, currentColor 48%, transparent); stroke-width: 1; }
 .rp-ov-cpu-label { fill: color-mix(in srgb, currentColor 62%, var(--text)); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; letter-spacing: 1px; }
 
-.rp-ov-cap-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
-.rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); white-space: nowrap; transition: color .7s ease; }
+.rp-ov-ray-copy { position: relative; z-index: 1; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.rp-ov-cap-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--text); transition: color .7s ease; }
 .rp-ov-cap-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex: none; transition: background-color .7s ease; }
 .rp-ov-cap-status.rp-ov-cap-full { color: var(--red); }
 .rp-ov-cap-status.rp-ov-cap-full i { background: var(--red); animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
-.rp-ov-cap-note { flex: 1 1 260px; font-size: 11.5px; line-height: 1.6; color: var(--text-3); text-align: right; }
+.rp-ov-slot-meter { display: flex; align-items: stretch; gap: 4px; width: 100%; height: 8px; }
+.rp-ov-slot { flex: 1 1 0; min-width: 3px; border-radius: 3px; background: color-mix(in srgb, var(--text-3) 18%, transparent); transition: background-color .7s ease, box-shadow .7s ease; }
+.rp-ov-slot.rp-ov-slot-on { background: var(--rp-ray-tone, var(--accent)); box-shadow: 0 0 8px color-mix(in srgb, var(--rp-ray-tone, var(--accent)) 50%, transparent); }
+.rp-ov-cap-hint { display: block; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
 /* Empty pool: the same CPU at rest, ringed by unlit sockets, with a short invitation. */
-.rp-ov-cap-idle-body { position: relative; display: flex; align-items: center; gap: 16px; margin-top: 12px; padding: 10px 16px 10px 12px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--rp-ov-card-border)); background: radial-gradient(90% 160% at 6% 50%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 62%), var(--rp-ov-soft-panel); overflow: hidden; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 440ms; }
-.rp-ov-cap-idle-body::before { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: radial-gradient(rgba(255, 255, 255, .16) 1px, transparent 1.4px); background-size: 16px 16px; opacity: .22; -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .9), transparent 68%); }
-.rp-ov-cap-idle-body::after { content: ""; position: absolute; right: -22px; top: -64px; width: 184px; height: 184px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle, color-mix(in srgb, var(--violet) 20%, transparent) 0%, transparent 68%); opacity: .7; }
+.rp-ov-cap-idle-body { position: relative; display: flex; align-items: center; gap: 16px; margin-top: 10px; padding: 2px 0 0; overflow: hidden; animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 440ms; }
 .rp-ov-cap-idle-art { position: relative; z-index: 1; flex: none; width: 132px; height: 76px; display: block; }
 .rp-ov-idle-art { --rp-ray-tone: var(--accent); display: block; width: 100%; height: 100%; overflow: visible; }
 .rp-ov-idle-glow { fill: url(#rp-ov-idle-glow-grad); transform-box: fill-box; transform-origin: center; animation: rp-ov-idle-glow 5s ease-in-out infinite; }
@@ -8918,7 +9040,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 
 .rp-ov-cap-idle-copy { position: relative; z-index: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .rp-ov-cap-idle-copy b { font-size: 13px; font-weight: 650; letter-spacing: .005em; line-height: 1.45; color: var(--text); }
-.rp-ov-cap-idle-copy span { font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
+.rp-ov-cap-idle-copy > span { font-size: 11.5px; line-height: 1.65; color: var(--text-3); }
+.rp-ov-cap-idle-copy .rp-ov-cap-hint { margin-top: 2px; font-size: 11.5px; line-height: 1.6; }
 
 /* sections, active chain cards and the finished list */
 .rp-ov-sec-head { display: flex; align-items: center; gap: 8px; margin: 26px 2px 12px; }
@@ -8986,6 +9109,31 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-lane .rp-ov-chain-sentence { margin-top: 2px; font-size: 11.5px; line-height: 1.5; }
 .rp-orch-lane .rp-ov-chain-meta { margin-top: 5px; font-size: 11px; }
 .rp-orch-lane .rp-ov-chain-repo { line-height: 1.45; }
+.rp-orch-now { display: flex; flex-direction: column; gap: 3px; min-width: 0; margin-top: 7px; padding: 1px 0 1px 10px; border-left: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+.rp-orch-now-idle { border-left-color: color-mix(in srgb, var(--text-3) 55%, transparent); }
+.rp-orch-now-wait { border-left-color: var(--amber); }
+.rp-orch-now-fail { border-left-color: var(--red); }
+.rp-orch-now-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rp-orch-now-label { font-size: 10.5px; font-weight: 650; letter-spacing: .03em; color: var(--text-3); }
+.rp-orch-now-fid { flex: none; padding: 0 5px; border-radius: 5px; background: var(--accent-soft); border: 1px solid var(--accent-border); color: var(--accent); font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1.55; }
+.rp-orch-now-state { margin-left: auto; flex: none; font-size: 10.5px; font-weight: 650; color: var(--text-3); white-space: nowrap; }
+.rp-orch-now-run .rp-orch-now-state { color: var(--accent); }
+.rp-orch-now-wait .rp-orch-now-state { color: var(--amber); }
+.rp-orch-now-fail .rp-orch-now-state { color: var(--red); }
+.rp-orch-now-title { font-size: 13px; font-weight: 640; line-height: 1.4; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-orch-now-verify { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 11px; line-height: 1.5; color: var(--text-3); }
+.rp-orch-now-verify-lbl { flex: none; }
+.rp-orch-now-verify code { min-width: 0; font-family: var(--mono); font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-orch-now-detail { min-width: 0; font-size: 11px; line-height: 1.5; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-orch-task-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 5px 16px; min-width: 0; }
+.rp-orch-task { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rp-orch-task-title { flex: 1 1 auto; min-width: 0; font-size: 12.5px; font-weight: 600; line-height: 1.45; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-orch-task-more { flex: none; font-size: 10px; font-weight: 600; color: var(--text-3); }
+.rp-orch-task-state { flex: none; font-size: 10.5px; font-weight: 650; color: var(--text-3); white-space: nowrap; }
+.rp-orch-task-run .rp-orch-task-state { color: var(--accent); }
+.rp-orch-task-wait .rp-orch-task-state { color: var(--amber); }
+.rp-orch-task-fail .rp-orch-task-state { color: var(--red); }
+.rp-orch-task-more-line { grid-column: 1 / -1; font-size: 11px; line-height: 1.4; color: var(--text-3); }
 .rp-orch-pipeline { --rp-orch-head: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr) 34px minmax(0, 1fr); align-items: stretch; width: 100%; min-width: 0; margin-top: 8px; padding: 2px 0 0; border: 0; border-radius: 0; background: transparent; overflow: hidden; }
 .rp-orch-stage { position: relative; display: flex; flex-direction: column; min-width: 0; padding-top: var(--rp-orch-head); }
 .rp-orch-stage-label { position: absolute; top: 0; left: 2px; line-height: 12px; font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
@@ -9015,13 +9163,17 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-orch-ghost.rp-orch-active { border-color: var(--accent-border); background: var(--accent-soft); }
 .rp-orch-ghost.rp-orch-active .rp-orch-node-dot { background: var(--accent); animation: rp-orch-node-pulse 1.8s ease-out infinite; }
 .rp-orch-ghost.rp-orch-active .rp-orch-node-state { color: var(--accent); }
+.rp-orch-ghost.rp-orch-done { border-color: color-mix(in srgb, var(--green) 35%, transparent); background: color-mix(in srgb, var(--green) 8%, transparent); }
+.rp-orch-ghost.rp-orch-done .rp-orch-node-dot { background: var(--green); opacity: .8; }
+.rp-orch-ghost.rp-orch-done .rp-orch-node-state { color: var(--green); }
 .rp-orch-lane .rp-ov-chain-progress { margin-top: 7px; }
 .rp-orch-lane .rp-ov-bar { height: 5px; }
 .rp-orch-lane .rp-ov-chain-foot { margin-top: 6px; padding-top: 6px; font-size: 11px; line-height: 1.5; }
-.rp-ov-done-list { display: flex; flex-direction: column; gap: 8px; }
-.rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; border-radius: 14px; border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); color: var(--text); text-align: left; box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: calc(var(--rp-ov-i, 0) * 45ms + 160ms); transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
-.rp-ov-done-row:hover { transform: translateY(-1px); border-color: var(--rp-ov-card-hover-border); box-shadow: var(--rp-ov-card-hover-shadow); }
-.rp-ov-done-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-ov-done-list { display: flex; flex-direction: column; overflow: hidden; border-radius: var(--rp-ov-card-radius); border: 1px solid var(--rp-ov-card-border); background: var(--rp-ov-card-bg); box-shadow: var(--rp-ov-card-shadow); animation: rp-ov-card-in .5s cubic-bezier(.2, .8, .2, 1) backwards; animation-delay: 160ms; }
+.rp-ov-done-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; transition: background-color .18s ease; }
+.rp-ov-done-row + .rp-ov-done-row { border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent); }
+.rp-ov-done-row:hover { background: color-mix(in srgb, var(--surface-2) 52%, transparent); }
+.rp-ov-done-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .rp-ov-done-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rp-ov-done-meta { flex: none; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rp-ov-done-row .rp-ico { color: var(--text-3); flex: none; transition: color .18s ease, transform .18s ease; }
@@ -9034,13 +9186,67 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 .rp-ov-empty h2 { margin: 0 0 6px; font-size: 15px; font-weight: 650; color: var(--text); }
 .rp-ov-empty .rp-card-why { margin-bottom: 10px; }
 
+/* Chain workflow: feature-DAG canvas in a dedicated tab; the overview orchestrator stays compact. */
+@keyframes rp-wf-dash { to { stroke-dashoffset: -22; } }
+.rp-wf { display: flex; flex-direction: column; gap: 10px; min-width: 0; animation: rp-rise .22s cubic-bezier(.2, .7, .2, 1) backwards; }
+.rp-wf-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 12px; }
+.rp-wf-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 240px; }
+.rp-wf-heading b { font-size: 13.5px; font-weight: 650; color: var(--text); }
+.rp-wf-heading span { font-size: 11.5px; line-height: 1.5; color: var(--text-3); }
+.rp-wf-tools { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.rp-wf-tool { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color .15s ease, color .15s ease, border-color .15s ease; }
+.rp-wf-tool:hover { background: var(--surface-2); color: var(--text); }
+.rp-wf-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rp-wf-zoom-pct { min-width: 44px; text-align: center; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rp-wf-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; font-size: 11px; color: var(--text-3); }
+.rp-wf-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.rp-wf-legend i { width: 7px; height: 7px; border-radius: 50%; background: var(--text-3); flex: none; }
+.rp-wf-legend .is-run i { background: var(--accent); }
+.rp-wf-legend .is-wait i { background: var(--amber); }
+.rp-wf-legend .is-fail i { background: var(--red); }
+.rp-wf-legend .is-done i { background: var(--green); }
+.rp-wf-viewport { position: relative; overflow: auto; border-radius: 14px; border: 1px solid var(--rp-card-border, var(--border)); background-color: color-mix(in srgb, var(--surface) 76%, var(--bg)); background-image: radial-gradient(color-mix(in srgb, var(--text) 8%, transparent) 1px, transparent 1.2px); background-size: 18px 18px; cursor: grab; scrollbar-width: thin; user-select: none; }
+.rp-wf-viewport:active { cursor: grabbing; }
+.rp-wf-zoom { position: relative; }
+.rp-wf-canvas { position: absolute; top: 0; left: 0; transform-origin: top left; }
+.rp-wf-edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.rp-wf-edge { fill: none; stroke: color-mix(in srgb, var(--text-3) 32%, transparent); stroke-width: 1.5; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.rp-wf-edge-done { stroke: color-mix(in srgb, var(--green) 60%, transparent); }
+.rp-wf-edge-pass { stroke: color-mix(in srgb, var(--accent) 60%, transparent); }
+.rp-wf-edge-wait { stroke: color-mix(in srgb, var(--amber) 65%, transparent); }
+.rp-wf-edge-fail { stroke: color-mix(in srgb, var(--red) 65%, transparent); }
+.rp-wf-edge-run { stroke: var(--accent); stroke-dasharray: 5 6; animation: rp-wf-dash 1s linear infinite; }
+.rp-wf-node { position: absolute; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; padding: 10px 11px; border-radius: 12px; border: 1px solid var(--rp-card-border, var(--border)); background: var(--rp-card-bg, linear-gradient(180deg, var(--surface-2), var(--surface))); color: var(--text); text-align: left; font: inherit; cursor: pointer; overflow: hidden; box-shadow: 0 1px 2px rgba(0, 0, 0, .24); transition: border-color .18s ease, box-shadow .18s ease, opacity .18s ease, transform .16s ease; }
+.rp-wf-node:hover { border-color: var(--border-2); box-shadow: 0 8px 18px -8px rgba(0, 0, 0, .5); transform: translateY(-1px); }
+.rp-wf-node:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rp-wf-node-head { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; }
+.rp-wf-node-fid { flex: none; padding: 0 5px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-family: var(--mono); font-size: 10px; font-weight: 600; line-height: 1.6; }
+.rp-wf-node-status { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid transparent; background: var(--surface-3); color: var(--text-2); font-size: 10px; font-weight: 650; line-height: 1.65; white-space: nowrap; }
+.rp-wf-node-run .rp-wf-node-status::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: rp-ov-dot-pulse 1.4s ease-in-out infinite; }
+.rp-wf-node-title { width: 100%; font-size: 12.5px; font-weight: 640; line-height: 1.4; color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.rp-wf-node-meta { width: 100%; font-size: 10.5px; line-height: 1.45; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-wf-node-verify { width: 100%; font-family: var(--mono); font-size: 10px; line-height: 1.45; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rp-wf-node-run { border-color: color-mix(in srgb, var(--accent) 58%, var(--border)); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 15%, var(--surface-2)) 0%, color-mix(in srgb, var(--accent) 5%, var(--surface)) 100%); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 16%, transparent), 0 0 20px color-mix(in srgb, var(--accent) 16%, transparent); }
+.rp-wf-node-run .rp-wf-node-status { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.rp-wf-node-wait { border-color: color-mix(in srgb, var(--amber) 45%, var(--border)); background: linear-gradient(180deg, color-mix(in srgb, var(--amber) 11%, var(--surface-2)) 0%, color-mix(in srgb, var(--amber) 4%, var(--surface)) 100%); }
+.rp-wf-node-wait .rp-wf-node-status { background: var(--amber-soft); border-color: var(--amber-border); color: var(--amber); }
+.rp-wf-node-fail { border-color: color-mix(in srgb, var(--red) 50%, var(--border)); background: linear-gradient(180deg, color-mix(in srgb, var(--red) 11%, var(--surface-2)) 0%, color-mix(in srgb, var(--red) 4%, var(--surface)) 100%); }
+.rp-wf-node-fail .rp-wf-node-status { background: var(--red-soft); border-color: var(--red-border); color: var(--red); }
+.rp-wf-node-done { border-color: color-mix(in srgb, var(--green) 28%, var(--border)); }
+.rp-wf-node-done .rp-wf-node-status { background: var(--green-soft); border-color: var(--green-border); color: var(--green); }
+.rp-wf-node-ready { border-color: color-mix(in srgb, var(--accent) 30%, var(--border)); }
+.rp-wf-node-ready .rp-wf-node-status { background: var(--accent-soft); color: var(--accent); }
+.rp-wf-node-idle { opacity: .82; }
+.rp-wf-node-dim { opacity: .42; }
+.rp-wf-node-dim:hover { opacity: .9; }
+.rp-wf-empty { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--border); color: var(--text-3); font-size: 12px; line-height: 1.5; }
+
 @container rp (max-width: 1020px) {
   .rp-ov-hero { gap: 16px; padding: 22px 20px; }
   .rp-ov-orbit-wrap { width: 158px; height: 158px; }
 }
 @container rp (max-width: 720px) {
   .rp-ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .rp-ov-cap-note { flex-basis: 100%; text-align: left; }
 }
 @container rp (max-width: 560px) {
   .rp-ov-hero { flex-direction: column; align-items: flex-start; }
@@ -9055,6 +9261,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
   .rp-ov-kpi-value { font-size: 23px; }
   .rp-ov-cap-idle-body { gap: 10px; padding: 10px 12px 10px 8px; }
   .rp-ov-cap-idle-art { width: 104px; height: 60px; }
+  .rp-ov-ray-stage { gap: 12px; }
+  .rp-ov-ray-art { flex-basis: 148px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .rp-app *, .rp-app *::before, .rp-app *::after { animation: none !important; transition: none !important; }
@@ -9064,6 +9272,49 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
         /* ───────── rail, inbox page, overview, features, records, drawer ───────── */
         const RP_OV_RING_R = 64
         const RP_OV_RING_C = Number((2 * Math.PI * RP_OV_RING_R).toFixed(2))
+
+        /** Live countdown to an estimated finish instant; ticks once a second while mounted. */
+        function RpCountdown({ at, variant = 'inline', chainTitle = '' }) {
+          const target = typeof at === 'string' ? Date.parse(at) : Number.NaN
+          const valid = Number.isFinite(target)
+          const [now, setNow] = useState(() => Date.now())
+          useEffect(() => {
+            if (!valid || typeof requestAnimationFrame !== 'function' || typeof cancelAnimationFrame !== 'function') return undefined
+            let frame = 0
+            let second = Math.floor(Date.now() / 1000)
+            const step = () => {
+              const current = Date.now()
+              const next = Math.floor(current / 1000)
+              if (next !== second) {
+                second = next
+                setNow(current)
+              }
+              frame = requestAnimationFrame(step)
+            }
+            frame = requestAnimationFrame(step)
+            return () => cancelAnimationFrame(frame)
+          }, [at, valid])
+          if (!valid) return null
+          const diff = target - now
+          const overdue = diff <= 0
+          const total = overdue ? Math.floor(-diff / 1000) : Math.ceil(diff / 1000)
+          const hours = Math.floor(total / 3600)
+          const minutes = Math.floor((total % 3600) / 60)
+          const seconds = total % 60
+          const two = value => String(value).padStart(2, '0')
+          const digits = hours > 0 ? `${two(hours)}:${two(minutes)}:${two(seconds)}` : `${two(minutes)}:${two(seconds)}`
+          const finishTime = clockMin(at)
+          const hint = `${t('rpEstimateFinish')} ${stamp(at)} · ${t('rpEstimateHint')}`
+          if (variant === 'hero') {
+            const meta = overdue ? t('rpCountdownDue').replace('{time}', finishTime) : `${t('rpEstimateFinish')} ${finishTime}`
+            return h('div', { className: `rp-ov-countdown${overdue ? ' rp-ov-countdown-overdue' : ''}`, title: hint },
+              h('span', { className: 'rp-ov-countdown-label' }, overdue ? t('rpEstimateOverdue') : t('rpCountdownLabel')),
+              h('strong', { className: 'rp-ov-countdown-time' }, digits),
+              h('span', { className: 'rp-ov-countdown-meta' }, `${meta}${chainTitle !== '' ? ` · ${chainTitle}` : ''}`))
+          }
+          return h('span', { className: `rp-ov-eta-delta${overdue ? ' is-overdue' : ''}`, title: hint },
+            `${overdue ? t('rpEstimateOverdue') : t('rpCountdownLeft')} ${digits}`)
+        }
 
         /** The overview home: every chain at a glance, with live motion. Purely presentational over the panel payload. */
         function rpOverviewPage(ctx) {
@@ -9083,6 +9334,10 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const lead = active.length > 0
             ? t('rpOvLeadActive').replace('{n}', String(active.length))
             : (chains.length > 0 ? t('rpOvLeadQuiet') : t('rpOvLeadEmpty'))
+          const estimateEntries = active.map(chain => ({ chain, at: summaryEstimateAt(chain) })).filter(entry => entry.at !== null)
+          const upcomingEstimates = estimateEntries.filter(entry => Date.parse(entry.at) > Date.now()).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
+          const overdueEstimates = estimateEntries.filter(entry => Date.parse(entry.at) <= Date.now()).sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+          const heroEstimate = upcomingEstimates[0] ?? overdueEstimates[0] ?? null
 
           const chips = [
             { key: 'active', tone: 'rp-blue', text: t('rpOvChipActive').replace('{n}', String(active.length)), onClick: null },
@@ -9096,6 +9351,13 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('h1', { className: 'rp-ov-title' }, t('rpOvTitle')),
               h('p', { className: 'rp-ov-sub' }, t('rpOvSub')),
               h('div', { className: 'rp-ov-lead' }, lead),
+              heroEstimate !== null
+                ? h(RpCountdown, { key: 'hero-countdown', at: heroEstimate.at, variant: 'hero', chainTitle: rpShortTitle(heroEstimate.chain.title || heroEstimate.chain.chainId, 24) })
+                : active.length > 0
+                  ? h('div', { className: 'rp-ov-countdown rp-ov-countdown-muted' },
+                    h('span', { className: 'rp-ov-countdown-label' }, t('rpCountdownTitle')),
+                    h('span', { className: 'rp-ov-countdown-meta' }, t('rpCountdownNone')))
+                  : null,
               h('div', { className: 'rp-ov-chips' }, ...chips.map(chip => (chip.onClick !== null
                 ? h('button', { key: chip.key, type: 'button', className: `rp-ov-chip ${chip.tone}`, title: chip.title, onClick: chip.onClick },
                   h('i', { 'aria-hidden': true }), chip.text)
@@ -9164,34 +9426,39 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                   h('span', { className: 'rp-ov-cap-idle-art', 'aria-hidden': true }, rpCapIdleArt(max)),
                   h('div', { className: 'rp-ov-cap-idle-copy' },
                     h('b', null, t('rpOvCapIdleTitle')),
-                    h('span', null, t('rpOvCapIdleSub'))))
+                    h('span', null, t('rpOvCapIdleSub')),
+                    h('span', { className: 'rp-ov-cap-hint' }, t('rpOvCapNote'))))
                 : h('div', { className: 'rp-ov-ray-stage', role: 'img', 'aria-label': t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free)), style: { '--rp-ray-tone': rpCapacityTone(used, max) } },
-                  rpCapRays(used, max, full)),
-              h('div', { className: 'rp-ov-cap-foot' },
-                h('span', { className: `rp-ov-cap-status${full ? ' rp-ov-cap-full' : ''}` }, h('i', { 'aria-hidden': true }), full ? t('rpOvCapFull') : t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free))),
-                h('span', { className: 'rp-ov-cap-note' }, t('rpOvCapNote')),
-              ),
+                  h('span', { className: 'rp-ov-ray-art', 'aria-hidden': true }, rpCapRays(used, max, full)),
+                  h('div', { className: 'rp-ov-ray-copy' },
+                    h('span', { className: `rp-ov-cap-status${full ? ' rp-ov-cap-full' : ''}` }, h('i', { 'aria-hidden': true }), full ? t('rpOvCapFull') : t('rpOvCapBusy').replace('{used}', String(used)).replace('{free}', String(free))),
+                    h('div', { className: 'rp-ov-slot-meter', 'aria-hidden': true },
+                      ...Array.from({ length: max }, (_, i) => h('span', { key: `slot-${i}`, className: `rp-ov-slot${i < used ? ' rp-ov-slot-on' : ''}` }))),
+                    h('span', { className: 'rp-ov-cap-hint' }, t('rpOvCapNote')))),
             )
           }
 
           /** One live session drawn as a node of an orchestration lane. */
-          const orchSessionNode = (session, sessionIndex) => {
+          const orchSessionNode = (session, sessionIndex, tasks = []) => {
             const state = stateOf(session) ?? 'idle'
             const role = typeof session.role === 'string' ? session.role : ''
             const roleText = label('role', role) || t('rpActorSession')
             const stateText = label('state', state) || state
             const stateClass = state === 'running' ? 'run' : state
             const icon = role === 'reviewer' ? 'shield' : role === 'worker' ? 'bolt' : role === 'leader' ? 'handoff' : 'chat'
+            const task = tasks[0] ?? null
+            const stateLine = task === null ? stateText : `${stateText} · ${task.id}${tasks.length > 1 ? ` +${tasks.length - 1}` : ''}`
+            const taskTitle = task === null ? '' : ` · ${task.id} ${task.title ?? ''}`.trimEnd()
             return h('span', {
               key: session.sessionId ?? `orch-${role}-${sessionIndex}`,
               className: `rp-ov-leg rp-orch-node rp-${stateClass}${state === 'running' ? ' rp-orch-node-live' : ''}`,
               'data-role': role,
-              title: `${roleText} · ${stateText}`,
+              title: `${roleText} · ${stateText}${taskTitle}`,
             },
             h('span', { className: 'rp-orch-node-ico', 'aria-hidden': true }, rpIcon(icon, 'xs')),
             h('span', { className: 'rp-orch-node-text' },
               h('span', { className: 'rp-orch-node-role' }, roleText),
-              h('span', { className: 'rp-orch-node-state' }, stateText)),
+              h('span', { className: 'rp-orch-node-state' }, stateLine)),
             h('span', { className: 'rp-orch-node-dot', 'aria-hidden': true }))
           }
           /** A stage with no live session: shows what that stage waits for. */
@@ -9211,6 +9478,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
 
           const chainCard = (chain, index) => {
             const status = ctx.statusOf(chain)
+            const detail = ctx.details?.[chain.chainId] ?? null
+            const features = Array.isArray(detail?.features) ? detail.features : []
             const sessions = (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
             const liveSessions = sessions.filter(session => session.retiredAt === null || session.retiredAt === undefined)
             const runningNow = liveSessions.some(session => session.running === true)
@@ -9223,26 +9492,145 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const headSessions = liveSessions.filter(session => ['initializer', 'head', 'leader'].includes(session.role))
             const reviewerSessions = liveSessions.filter(session => session.role === 'reviewer')
             const workerSessions = liveSessions.filter(session => !headSessions.includes(session) && session.role !== 'reviewer')
+            const tasksOfSession = session => features.filter(feature => feature.passes !== true && feature.assignedSessionId === session.sessionId)
+            const runningTaskEntries = []
+            for (const session of liveSessions) {
+              if (session.running !== true) continue
+              const tasks = tasksOfSession(session)
+              if (tasks.length > 0) runningTaskEntries.push({ session, feature: tasks[0], more: tasks.length - 1 })
+            }
+            const parallelTasks = runningTaskEntries.length > 1 ? runningTaskEntries.slice(0, 4) : []
+            const currentFeature = runningTaskEntries[0]?.feature
+              ?? features.find(feature => feature.passes !== true && holdOf(chain, feature.id) === null && (feature.assignedSessionId == null || feature.assignedSessionId === chain.currentSessionId))
+              ?? features.find(feature => feature.passes !== true)
+              ?? null
             const stageList = (list, ghost, prefix) => {
-              const nodes = list.slice(0, 4).map((session, sessionIndex) => orchSessionNode(session, sessionIndex))
+              const nodes = list.slice(0, 4).map((session, sessionIndex) => orchSessionNode(session, sessionIndex, tasksOfSession(session)))
               if (list.length > 4) nodes.push(orchGhostNode(`${prefix}-more`, t('rpActorSession'), `+${list.length - 4}`))
               if (nodes.length === 0) nodes.push(ghost)
               return nodes
             }
-            const phase = chain.status === 'planning' ? 0 : chain.status === 'awaiting_acceptance' ? 3 : chain.status === 'reviewing' ? 2 : 1
+            const review = chain.review ?? null
+            const afterReview = review !== null && typeof review === 'object'
+              && (review.outcome === 'passed' || review.outcome === 'uncovered' || review.skipped === 'unavailable')
+            const finishProgress = detail?.finishProgress ?? chain.finishProgress ?? null
+            const finalVerify = chain.finishing === true
+              || afterReview
+              || (chain.status === 'active' && finishProgress !== null && review !== null)
+            let phase = 1
+            if (chain.status === 'planning') phase = 0
+            else if (chain.status === 'awaiting_acceptance') phase = 3
+            else if (chain.status === 'reviewing') phase = afterReview ? 3 : 2
+            else if (finalVerify) phase = 3
+            const verifyingNow = finalVerify && chain.status !== 'awaiting_acceptance' && chain.status !== 'paused'
+            const featureTotal = Number.isFinite(chain.featuresTotal) ? chain.featuresTotal : 0
+            const featureDone = Number.isFinite(chain.featuresDone) ? chain.featuresDone : 0
+            const allFeaturesPassed = featureTotal > 0 && featureDone >= featureTotal
             const gateSub = chain.status === 'awaiting_acceptance' ? t('rpOrchAwaitAccept')
               : chain.status === 'paused' ? t('rpOrchBlocked')
-                : chain.status === 'reviewing' ? t('rpOrchReviewing')
-                  : t('rpOrchStandby')
+                : verifyingNow
+                  ? (finishProgress !== null && finishProgress.total !== undefined
+                    ? `${t('rpOrchVerifying')} ${finishProgress.done ?? '?'}/${finishProgress.total ?? '?'}`
+                    : t('rpOrchVerifying'))
+                  : chain.status === 'reviewing' ? t('rpOrchReviewing')
+                    : t('rpOrchStandby')
             const gateTone = chain.status === 'awaiting_acceptance' || chain.status === 'paused' ? 'wait'
-              : chain.status === 'reviewing' ? 'active' : ''
+              : verifyingNow || chain.status === 'reviewing' ? 'active' : ''
+            const taskVisible = chain.status === 'active' && status.pill === 'run'
+            const featureTask = taskVisible && chain.finishing !== true && currentFeature !== null
+            const taskSession = featureTask && currentFeature.assignedSessionId != null
+              ? sessions.find(session => session.sessionId === currentFeature.assignedSessionId) ?? null
+              : sessions.find(session => session.sessionId === chain.currentSessionId) ?? null
+            const taskSessionState = stateOf(taskSession)
+            const pendingCommands = Array.isArray(detail?.commands)
+              ? detail.commands.filter(entry => entry.approved !== true && entry.deferred !== true)
+              : []
+            const commandWaiting = featureTask && pendingCommands.some(entry => (entry.features ?? []).includes(currentFeature.id))
+            const verificationFailed = featureTask && currentFeature.verification !== null && typeof currentFeature.verification === 'object'
+              && currentFeature.verification.exitCode !== undefined && currentFeature.verification.exitCode !== 0
+            const jobsRunning = chain.jobs != null && (chain.jobs.running ?? 0) > 0
+            const taskStateOf = (feature, session) => {
+              const sessionState = stateOf(session)
+              const waiting = pendingCommands.some(entry => (entry.features ?? []).includes(feature.id))
+              const failed = feature.verification !== null && typeof feature.verification === 'object'
+                && feature.verification.exitCode !== undefined && feature.verification.exitCode !== 0
+              if (waiting) return { tone: 'wait', text: t('rpAwaitApproveShort') }
+              if (failed) return { tone: 'fail', text: t('verifyFailed') }
+              if (sessionState === 'running') return { tone: 'run', text: label('state', 'running') || t('rpOrchStandby') }
+              return { tone: 'idle', text: sessionState === null ? t('rpOrchStandby') : (label('state', sessionState) || t('rpOrchStandby')) }
+            }
+            const parallelView = parallelTasks.map(entry => ({ ...entry, state: taskStateOf(entry.feature, entry.session) }))
+            const parallelTone = parallelView.some(entry => entry.state.tone === 'wait') ? 'wait'
+              : parallelView.some(entry => entry.state.tone === 'fail') ? 'fail'
+                : parallelView.some(entry => entry.state.tone === 'run') ? 'run' : 'idle'
+            let taskTone = 'idle'
+            let taskStateText = t('rpOrchStandby')
+            if (taskVisible) {
+              if (commandWaiting) {
+                taskTone = 'wait'
+                taskStateText = t('rpAwaitApproveShort')
+              } else if (verificationFailed) {
+                taskTone = 'fail'
+                taskStateText = t('verifyFailed')
+              } else if (chain.finishing === true) {
+                taskTone = 'run'
+                taskStateText = t('rpOrchReviewing')
+              } else if (taskSessionState === 'running') {
+                taskTone = 'run'
+                taskStateText = label('state', 'running') || t('rpOrchStandby')
+              } else if (jobsRunning) {
+                taskTone = 'run'
+                taskStateText = t('rpJobsSentence').replace('{n}', String(chain.jobs.running))
+              } else {
+                taskStateText = taskSessionState === null ? t('rpOrchStandby') : (label('state', taskSessionState) || t('rpOrchStandby'))
+              }
+            }
+            const taskTitle = featureTask ? (currentFeature.title || currentFeature.id) : status.sentence
+            const taskVerify = featureTask && typeof currentFeature.verify === 'string' ? currentFeature.verify : ''
+            const jobLabels = !featureTask && jobsRunning && Array.isArray(chain.jobs.labels)
+              ? chain.jobs.labels.filter(labelText => typeof labelText === 'string' && labelText.length > 0).join(' · ')
+              : ''
+            const taskBlock = taskVisible
+              ? parallelView.length > 1
+                ? h('span', { className: `rp-orch-now rp-orch-now-parallel rp-orch-now-${parallelTone}` },
+                  h('span', { className: 'rp-orch-now-head' },
+                    h('span', { className: 'rp-orch-now-label' }, t('rpOrchParallelLabel')),
+                    h('span', { className: 'rp-orch-now-state' }, t('rpOrchParallelCount').replace('{n}', String(runningTaskEntries.length)))),
+                  h('span', { className: 'rp-orch-task-list' },
+                    ...parallelView.map(({ feature, more, state }) => h('span', {
+                      key: feature.id,
+                      className: `rp-orch-task rp-orch-task-${state.tone}`,
+                      title: `${feature.id} ${feature.title ?? ''}${typeof feature.verify === 'string' && feature.verify !== '' ? ` · ${t('rpVerifyWay')} ${feature.verify}` : ''}`,
+                    },
+                    h('span', { className: 'rp-orch-now-fid' }, feature.id),
+                    h('span', { className: 'rp-orch-task-title' }, feature.title || feature.id),
+                    more > 0 ? h('span', { className: 'rp-orch-task-more' }, `+${more}`) : null,
+                    h('span', { className: 'rp-orch-task-state' }, state.text))),
+                    runningTaskEntries.length > parallelView.length
+                      ? h('span', { className: 'rp-orch-task-more-line' }, t('rpOrchParallelCount').replace('{n}', String(runningTaskEntries.length - parallelView.length)))
+                      : null))
+                : h('span', { className: `rp-orch-now rp-orch-now-${taskTone}` },
+                  h('span', { className: 'rp-orch-now-head' },
+                    h('span', { className: 'rp-orch-now-label' }, featureTask ? t('rpOrchNowTask') : t('rpOrchNowStage')),
+                    featureTask ? h('span', { className: 'rp-orch-now-fid' }, currentFeature.id) : null,
+                    h('span', { className: 'rp-orch-now-state' }, taskStateText)),
+                  h('span', { className: 'rp-orch-now-title', title: taskTitle }, taskTitle),
+                  taskVerify !== ''
+                    ? h('span', { className: 'rp-orch-now-verify', title: taskVerify }, h('span', { className: 'rp-orch-now-verify-lbl' }, t('rpVerifyWay')), h('code', {}, taskVerify))
+                    : jobLabels !== '' ? h('span', { className: 'rp-orch-now-detail', title: jobLabels }, jobLabels) : null)
+              : h('span', { className: 'rp-ov-chain-sentence' }, status.sentence)
+            const runDone = workerSessions.length === 0 && allFeaturesPassed && phase >= 2
+            const runGhost = orchGhostNode('run-idle', t('rpOrchStageRun'), runDone ? t('rpOrchDone') : queued > 0 ? t('rpOvQueued').replace('{n}', String(queued)) : t('rpOrchStandby'), runDone ? 'done' : queued > 0 ? 'wait' : '')
+            const reviewRunning = chain.status === 'reviewing' && !afterReview && reviewerSessions.length === 0
+            const reviewDone = afterReview && reviewerSessions.length === 0
+            const reviewGhost = orchGhostNode('review-idle', t('rpOrchStageReview'), reviewRunning ? t('rpOrchReviewing') : reviewDone ? t('rpOrchReviewPassed') : t('rpOrchStandby'), reviewRunning ? 'active' : reviewDone ? 'done' : '')
             const pipeline = h('span', { className: 'rp-orch-pipeline', role: 'group', 'aria-label': `${t('rpOvTrackLabel')}: ${title}` },
               orchStage('head', t('rpOrchStageHead'), stageList(headSessions, orchGhostNode('head-idle', t('rpOrchStageHead'), t('rpOrchStandby')), 'head')),
               orchLink('head-run', runningNow && phase >= 1, phase >= 1),
-              orchStage('run', t('rpOrchStageRun'), stageList(workerSessions, orchGhostNode('run-idle', t('rpOrchStageRun'), queued > 0 ? t('rpOvQueued').replace('{n}', String(queued)) : t('rpOrchStandby'), queued > 0 ? 'wait' : ''), 'run')),
+              orchStage('run', t('rpOrchStageRun'), stageList(workerSessions, runGhost, 'run')),
               orchLink('run-review', runningNow && phase >= 2, phase >= 2),
-              orchStage('review', t('rpOrchStageReview'), stageList(reviewerSessions, orchGhostNode('review-idle', t('rpOrchStageReview'), chain.status === 'reviewing' ? t('rpOrchReviewing') : t('rpOrchStandby'), chain.status === 'reviewing' ? 'active' : ''), 'review')),
-              orchLink('review-gate', runningNow && phase >= 3, phase >= 3),
+              orchStage('review', t('rpOrchStageReview'), stageList(reviewerSessions, reviewGhost, 'review')),
+              orchLink('review-gate', (runningNow || verifyingNow) && phase >= 3, phase >= 3),
               orchStage('gate', t('rpOrchStageGate'), [orchGhostNode('gate-node', t('rpOrchStageGate'), gateSub, gateTone)]))
             return h('button', {
               key: chain.chainId, type: 'button',
@@ -9257,7 +9645,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('span', { className: 'rp-ov-chain-when' }, ago(chain.updatedAt)),
               runningNow ? h('span', { className: 'rp-ov-eq', 'aria-hidden': true }, [0, 1, 2, 3, 4].map(i => h('i', { key: String(i), style: { '--rp-ov-i': String(i) } }))) : null),
             h('span', { className: 'rp-ov-chain-title' }, title),
-            h('span', { className: 'rp-ov-chain-sentence' }, status.sentence),
+            taskBlock,
             repo !== '' || (typeof chain.objective === 'string' && chain.objective.length > 0)
               ? h('span', { className: 'rp-ov-chain-meta' },
                 repo !== '' ? h('span', { className: 'rp-ov-chain-repo' }, repo) : null,
@@ -9274,7 +9662,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               h('span', null, t('rpOvMetricSessions'), ' ', h('b', null, String(sessionCount))),
               h('span', null, t('rpPeak'), ' ', h('b', null, `${Math.round(peak * 100)}%`)),
               typeof chain.createdAt === 'string' ? h('span', null, t('rpChainElapsed'), ' ', h('b', null, elapsedText(chain.createdAt))) : null,
-              estimateAt === null ? null : h('span', { title: `${t('rpEstimateFinish')} ${stamp(estimateAt)} · ${untilText(estimateAt)} · ${t('rpEstimateHint')}` }, estimateShortText(estimateAt, 'rpEstimateFinish')),
+              estimateAt === null ? null : h('span', { key: `eta-${chain.chainId}`, className: 'rp-ov-eta-live' },
+                `${t('rpEstimateFinish')} ${clockMin(estimateAt)} · `,
+                h(RpCountdown, { at: estimateAt, variant: 'inline' })),
               queued > 0 ? h('span', { className: 'rp-ov-queue' }, t('rpOvQueued').replace('{n}', String(queued))) : null,
               h('span', { className: 'rp-ov-chain-go', 'aria-hidden': true }, rpIcon('chevR', 'sm')),
             ))
@@ -10439,6 +10829,201 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           )
         }
 
+        /**
+         * The chain's feature graph: one node per feature, placed in columns by
+         * dependsOn so parallel work sits side by side and dependency edges are
+         * visible. Live state comes from the same detail fields as the feature
+         * list, so the canvas updates on the panel's normal poll.
+         */
+        function RpWorkflowTab({ ctx, chain, detail }) {
+          const [scale, setScale] = useState(1)
+          const viewportRef = useRef(null)
+          const dragRef = useRef(null)
+          const features = Array.isArray(detail?.features) ? detail.features : []
+          const byId = new Map(features.map(feature => [feature.id, feature]))
+          const sessions = Array.isArray(detail?.sessions) ? detail.sessions : (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
+          const sessionById = new Map(sessions.map(session => [session.sessionId, session]))
+          const pendingCommands = Array.isArray(detail?.commands)
+            ? detail.commands.filter(entry => entry.approved !== true && entry.deferred !== true)
+            : []
+          const visualOf = (feature) => {
+            if (feature.passes === true) {
+              if (feature.reviewPending === true) return { tone: 'run', label: t('rpReviewing') }
+              return { tone: 'done', label: t('rpPassedShort') }
+            }
+            if (pendingCommands.some(entry => (entry.features ?? []).includes(feature.id))) return { tone: 'wait', label: t('rpAwaitApproveShort') }
+            const verification = feature.verification !== null && typeof feature.verification === 'object' ? feature.verification : null
+            if (verification !== null && verification.exitCode !== undefined && verification.exitCode !== 0) return { tone: 'fail', label: t('verifyFailed') }
+            if (holdOf(chain, feature.id) !== null) return { tone: 'wait', label: t('rpWfHeld') }
+            if (feature.reviewPending === true) return { tone: 'run', label: t('rpReviewing') }
+            const session = feature.assignedSessionId != null ? sessionById.get(feature.assignedSessionId) : null
+            const sessionState = stateOf(session)
+            if (sessionState === 'running') return { tone: 'run', label: t('rpWfRunning') }
+            if (chain.status === 'paused') return { tone: 'wait', label: t('rpPaused') }
+            if (sessionState === 'idle') return { tone: 'wait', label: t('rpWfWaiting') }
+            if (sessionState === 'unloaded') return { tone: 'idle', label: t('rpWfIdle') }
+            const deps = Array.isArray(feature.dependsOn) ? feature.dependsOn.filter(id => id !== feature.id && byId.has(id)) : []
+            if (!deps.every(id => byId.get(id)?.passes === true)) return { tone: 'idle', label: t('rpWfBlocked') }
+            return { tone: 'ready', label: t('rpWfTodo') }
+          }
+          const MAX_ROWS = 3
+          const NODE_W = 210
+          const NODE_H = 116
+          const COL_GAP = 52
+          const ROW_GAP = 18
+          const PAD = 20
+          const placed = new Map()
+          const counts = []
+          const order = features.map(feature => feature.id)
+          const remaining = new Set(order)
+          while (remaining.size > 0) {
+            let id = order.find(candidate => remaining.has(candidate)
+              && (byId.get(candidate).dependsOn ?? []).filter(dep => dep !== candidate && byId.has(dep)).every(dep => placed.has(dep)))
+            if (id === undefined) id = order.find(candidate => remaining.has(candidate))
+            const feature = byId.get(id)
+            let col = 0
+            for (const dep of (Array.isArray(feature.dependsOn) ? feature.dependsOn : [])) {
+              if (dep !== id && placed.has(dep)) col = Math.max(col, placed.get(dep).col + 1)
+            }
+            while ((counts[col] ?? 0) >= MAX_ROWS) col += 1
+            const row = counts[col] ?? 0
+            counts[col] = row + 1
+            placed.set(id, { col, row })
+            remaining.delete(id)
+          }
+          const columns = counts.length
+          const rows = Math.max(1, ...counts)
+          const layoutW = PAD * 2 + Math.max(1, columns) * NODE_W + Math.max(0, columns - 1) * COL_GAP
+          const layoutH = PAD * 2 + rows * NODE_H + Math.max(0, rows - 1) * ROW_GAP
+          const positions = new Map()
+          for (const [id, slot] of placed) {
+            positions.set(id, { x: PAD + slot.col * (NODE_W + COL_GAP), y: PAD + slot.row * (NODE_H + ROW_GAP), w: NODE_W, h: NODE_H })
+          }
+          const items = features.map(feature => ({ feature, position: positions.get(feature.id), visual: visualOf(feature) })).filter(item => item.position !== undefined)
+          const itemById = new Map(items.map(item => [item.feature.id, item]))
+          const edges = []
+          for (const item of items) {
+            for (const depId of (Array.isArray(item.feature.dependsOn) ? item.feature.dependsOn : [])) {
+              if (depId === item.feature.id) continue
+              const dep = itemById.get(depId)
+              if (dep === undefined) continue
+              const x1 = dep.position.x + dep.position.w
+              const y1 = dep.position.y + dep.position.h / 2
+              const x2 = item.position.x
+              const y2 = item.position.y + item.position.h / 2
+              const dx = x2 > x1 ? Math.max(30, (x2 - x1) * 0.45) : 30
+              const d = `M${x1} ${y1} C${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
+              const depTone = dep.visual.tone
+              const tone = item.visual.tone === 'fail' ? 'fail'
+                : item.visual.tone === 'wait' ? 'wait'
+                  : item.visual.tone === 'run' ? 'run'
+                    : item.visual.tone === 'done' && depTone === 'done' ? 'done'
+                      : depTone === 'done' && item.visual.tone === 'ready' ? 'pass' : 'idle'
+              edges.push({ key: `${depId}->${item.feature.id}`, d, tone })
+            }
+          }
+          // Highlight the path feeding the features currently being worked on or waiting.
+          const seeds = new Set(items.filter(entry => ['run', 'wait', 'fail', 'ready'].includes(entry.visual.tone)).map(entry => entry.feature.id))
+          const pathIds = new Set(seeds)
+          const stack = [...seeds]
+          while (stack.length > 0) {
+            const id = stack.pop()
+            for (const depId of (Array.isArray(byId.get(id)?.dependsOn) ? byId.get(id).dependsOn : [])) {
+              if (byId.has(depId) && !pathIds.has(depId)) {
+                pathIds.add(depId)
+                stack.push(depId)
+              }
+            }
+          }
+          const hasSeeds = pathIds.size > 0
+          const clampScale = value => Math.max(0.45, Math.min(1.4, Math.round(value * 100) / 100))
+          useEffect(() => {
+            const viewport = viewportRef.current
+            if (viewport === null || viewport === undefined) return undefined
+            const width = Number(viewport.clientWidth)
+            if (!(width > 0)) return undefined
+            const next = clampScale(Math.min(1, (width - 2) / layoutW, 440 / layoutH))
+            setScale(current => Math.abs(current - next) > 0.01 ? next : current)
+            return undefined
+          }, [layoutW, layoutH])
+          if (features.length === 0) {
+            return h('div', { className: 'rp-wf-empty' }, rpIcon('layers'), h('span', null, t('rpWfEmpty')))
+          }
+          const fit = () => {
+            const viewport = viewportRef.current
+            const width = viewport !== null && viewport !== undefined && Number(viewport.clientWidth) > 0 ? Number(viewport.clientWidth) : layoutW + 24
+            setScale(clampScale(Math.min(1, width / layoutW, 440 / layoutH)))
+          }
+          const onViewportDown = (event) => {
+            if (event.button !== 0) return
+            const target = event.target
+            if (target !== null && target !== undefined && typeof target.closest === 'function' && target.closest('button') !== null) return
+            const viewport = viewportRef.current
+            if (viewport === null || viewport === undefined) return
+            dragRef.current = { x: event.clientX, y: event.clientY, left: viewport.scrollLeft, top: viewport.scrollTop }
+          }
+          const onViewportMove = (event) => {
+            const drag = dragRef.current
+            const viewport = viewportRef.current
+            if (drag === null || drag === undefined || viewport === null || viewport === undefined) return
+            viewport.scrollLeft = drag.left - (event.clientX - drag.x)
+            viewport.scrollTop = drag.top - (event.clientY - drag.y)
+          }
+          const onViewportUp = () => { dragRef.current = null }
+          const viewportHeight = Math.min(440, Math.max(160, Math.round(layoutH * scale)))
+          return h('div', { className: 'rp-wf' },
+            h('div', { className: 'rp-wf-head' },
+              h('div', { className: 'rp-wf-heading' },
+                h('b', null, t('rpWfTitle')),
+                h('span', null, t('rpWfSub'))),
+              h('div', { className: 'rp-wf-tools' },
+                h('button', { type: 'button', className: 'rp-wf-tool', title: t('rpWfZoomOut'), 'aria-label': t('rpWfZoomOut'), onClick: () => setScale(value => clampScale(value - 0.1)) }, '−'),
+                h('span', { className: 'rp-wf-zoom-pct' }, `${Math.round(scale * 100)}%`),
+                h('button', { type: 'button', className: 'rp-wf-tool', title: t('rpWfZoomIn'), 'aria-label': t('rpWfZoomIn'), onClick: () => setScale(value => clampScale(value + 0.1)) }, '+'),
+                h('button', { type: 'button', className: 'rp-wf-tool rp-wf-fit', title: t('rpWfFit'), onClick: fit }, t('rpWfFit')))),
+            h('div', { className: 'rp-wf-legend' },
+              h('span', { className: 'is-run' }, h('i', { 'aria-hidden': true }), t('rpWfLegendRun')),
+              h('span', { className: 'is-wait' }, h('i', { 'aria-hidden': true }), t('rpWfLegendWait')),
+              h('span', { className: 'is-fail' }, h('i', { 'aria-hidden': true }), t('rpWfLegendFail')),
+              h('span', { className: 'is-done' }, h('i', { 'aria-hidden': true }), t('rpWfLegendDone')),
+              h('span', { className: 'is-idle' }, h('i', { 'aria-hidden': true }), t('rpWfLegendIdle'))),
+            h('div', {
+              className: 'rp-wf-viewport',
+              ref: viewportRef,
+              style: { height: `${viewportHeight}px` },
+              onMouseDown: onViewportDown, onMouseMove: onViewportMove, onMouseUp: onViewportUp, onMouseLeave: onViewportUp,
+            },
+            h('div', { className: 'rp-wf-zoom', style: { width: `${Math.round(layoutW * scale)}px`, height: `${Math.round(layoutH * scale)}px` } },
+              h('div', { className: 'rp-wf-canvas', style: { width: `${layoutW}px`, height: `${layoutH}px`, transform: `scale(${scale})` } },
+                h('svg', { className: 'rp-wf-edges', width: layoutW, height: layoutH, viewBox: `0 0 ${layoutW} ${layoutH}`, 'aria-hidden': true, focusable: 'false' },
+                  ...edges.map(edge => h('path', { key: edge.key, className: `rp-wf-edge rp-wf-edge-${edge.tone}`, d: edge.d }))),
+                ...items.map(({ feature, position, visual }) => {
+                  const session = feature.assignedSessionId != null ? sessionById.get(feature.assignedSessionId) : null
+                  const sessionText = session !== null && session !== undefined
+                    ? `${label('role', session.role) || t('rpActorSession')} · ${shortId(session.sessionId)}`
+                    : feature.assignedSessionId != null ? `${t('rpActorSession')} · ${shortId(feature.assignedSessionId)}` : t('rpWfUnassigned')
+                  const verifyText = typeof feature.verify === 'string' && feature.verify.trim().length > 0
+                    ? feature.verify.trim()
+                    : (typeof feature.verification?.command === 'string' ? feature.verification.command.trim() : '')
+                  const dim = hasSeeds && !pathIds.has(feature.id) && (visual.tone === 'done' || visual.tone === 'idle')
+                  return h('button', {
+                    key: feature.id,
+                    type: 'button',
+                    className: `rp-wf-node rp-wf-node-${visual.tone}${dim ? ' rp-wf-node-dim' : ''}${pathIds.has(feature.id) ? ' rp-wf-node-path' : ''}`,
+                    style: { left: `${position.x}px`, top: `${position.y}px`, width: `${position.w}px`, height: `${position.h}px` },
+                    title: `${feature.id} ${feature.title ?? ''}`,
+                    'aria-label': `${feature.id} ${feature.title ?? ''} · ${visual.label}`,
+                    onClick: () => { if (typeof ctx.setDrawer === 'function') ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }) },
+                  },
+                  h('span', { className: 'rp-wf-node-head' },
+                    h('span', { className: 'rp-wf-node-fid' }, feature.id),
+                    h('span', { className: 'rp-wf-node-status' }, visual.label)),
+                  h('span', { className: 'rp-wf-node-title' }, feature.title || feature.id),
+                  h('span', { className: 'rp-wf-node-meta' }, sessionText),
+                  h('span', { className: 'rp-wf-node-verify', title: verifyText }, verifyText || '—'))
+                })))))
+        }
+
         function rpRecordsTab(ctx, chain, detail) {
           return h(RpRecordsView, { ctx, chain, detail })
         }
@@ -10747,13 +11332,15 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const tabDefs = [
             { id: 'overview', label: t('rpOverview'), dot: here.length > 0 && activeTab !== 'overview' },
             { id: 'features', label: t('rpFeatures'), count: features.length, dot: false },
+            { id: 'workflow', label: t('rpWorkflow'), count: null, dot: false },
             { id: 'acceptance', label: t('rpAcceptance'), count: null, dot: chain.status === 'awaiting_acceptance' },
             { id: 'records', label: t('rpRecords'), count: null, dot: false },
           ]
           const body = activeTab === 'features' ? rpFeaturesTab(ctx, chain, detail)
-            : activeTab === 'acceptance' ? rpAcceptanceTab(ctx, chain, detail)
-              : activeTab === 'records' ? rpRecordsTab(ctx, chain, detail)
-                : rpOverviewTab(ctx, chain, detail)
+            : activeTab === 'workflow' ? h(RpWorkflowTab, { ctx, chain, detail })
+              : activeTab === 'acceptance' ? rpAcceptanceTab(ctx, chain, detail)
+                : activeTab === 'records' ? rpRecordsTab(ctx, chain, detail)
+                  : rpOverviewTab(ctx, chain, detail)
 
           const total = chain.featuresTotal ?? features.length
           const done = chain.featuresDone ?? features.filter(feature => feature.passes === true).length
@@ -11656,7 +12243,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               }
               const needed = new Set()
               if (wanted !== null && wanted !== undefined) needed.add(wanted)
-              for (const chain of next) if (rpNeedsDetail(chain)) needed.add(chain.chainId)
+              // Active chains fetch their detail too: the overview orchestrator names the task each session is on.
+              for (const chain of next) if (chain.status === 'active' || rpNeedsDetail(chain)) needed.add(chain.chainId)
               // H18: a chain the host has a to-do for gets its detail, so its rich card has what it shows.
               for (const item of nextInbox) if (typeof item.chainId === 'string' && next.some(chain => chain.chainId === item.chainId && chain.status !== 'done' && chain.status !== 'failed')) needed.add(item.chainId)
               const previous = panelCache.details ?? detailsRef.current ?? {}

@@ -868,6 +868,9 @@ function boot(options = {}) {
   let tree = await app.react.settle(panel.component, {})
   const railItem = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
   assert.ok(railItem && visibleText(railItem).includes('rpEstimateShort'), 'the rail chain row shows the estimated finish')
+  const overviewCountdown = nodesOf(tree).find(node => hasClass(node, 'rp-ov-countdown'))
+  assert.ok(overviewCountdown && visibleText(overviewCountdown).includes('rpCountdownLabel'), 'the overview hero shows the live finish countdown')
+  assert.match(visibleText(overviewCountdown), /\d{2}:\d{2}:\d{2}/, 'the countdown renders hours, minutes and seconds')
   const card = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-ov-chain'))
   assert.ok(card && visibleText(card).includes('rpEstimateFinish'), 'the overview chain card shows the estimated finish')
   card.props.onClick()
@@ -1724,6 +1727,190 @@ const openRecordsTab = async (app, panel) => {
   assert.ok(idleCapText.includes('rpOvCapIdleTitle') && idleCapText.includes('rpOvCapIdleSub'), 'the standby banner invites the first task and explains the automatic lighting')
   assert.equal(visibleText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-cap-figure'))), '0/ 4', 'the idle pool still shows its zero usage and limit')
   assert.equal(collectText(nodesOf(tree).find(node => hasClass(node, 'rp-ov-orbit-value'))).filter(part => !part.startsWith('rp-ov-')).join(''), '0%', 'an empty overview reads zero progress')
+}
+
+{
+  // The orchestrator names the task the running session is on, so the overview shows what is being done, not just which role is busy.
+  const now = new Date().toISOString()
+  const chain = {
+    chainId: 'chain-task', status: 'active', mode: 'cluster', title: '每日任务提醒', objective: '接入消息通道', cwd: 'D:/work/task',
+    featuresTotal: 2, featuresDone: 1, handoffCount: 1, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+    sessions: 2, currentSessionId: 'task-head', createdAt: now, updatedAt: now,
+    sessionsDetail: [
+      { sessionId: 'task-head', role: 'initializer', index: 1, running: false, loaded: true, retiredAt: null, peakRatio: 0.2 },
+      { sessionId: 'task-worker', role: 'worker', index: 2, running: true, loaded: true, retiredAt: null, peakRatio: 0.4, parentSessionId: 'task-head' },
+    ],
+  }
+  const detail = {
+    chain,
+    features: [
+      { id: 'F01', title: '搭好每日任务提醒', passes: true, verify: 'npm test', coverage: 'full', acceptance: ['ok'] },
+      { id: 'F02', title: '接入消息通道并验证送达', passes: false, assignedSessionId: 'task-worker', verify: 'npm run e2e', coverage: 'full', acceptance: ['ok'] },
+    ],
+    commands: [],
+    sessions: chain.sessionsDetail,
+    truthDir: 'D:/work/task/.relay/chain-task',
+    handoff: null,
+  }
+  const app = boot({ chains: { chains: [chain], capacity: { max: 4, used: 1 } }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpNavOverview')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(app.requests.some(request => request.endpoint === 'relay/chainDetail' && request.args?.chainId === 'chain-task'), 'the overview fetches the detail of an active chain so it knows the task')
+  const lane = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-orch-lane'))
+  const nowBlock = nodesOf(lane).find(node => hasClass(node, 'rp-orch-now'))
+  assert.ok(nowBlock, 'the lane shows the running task strip')
+  const nowText = visibleText(nowBlock)
+  assert.ok(nowText.includes('rpOrchNowTask') && nowText.includes('F02') && nowText.includes('接入消息通道并验证送达'), 'the task strip names the current feature and its title')
+  assert.ok(nowText.includes('npm run e2e'), 'the task strip includes the verification command')
+  assert.ok(nowText.includes('state_running'), 'the task strip carries the live state of the session on that task')
+  const workerNode = nodesOf(lane).find(node => hasClass(node, 'rp-orch-node') && node.props?.['data-role'] === 'worker')
+  assert.ok(workerNode && visibleText(workerNode).includes('F02'), 'the running worker node tags the feature it is working on')
+}
+
+{
+  // Parallel workers each show the task they own, side by side, instead of collapsing to one task.
+  const now = new Date().toISOString()
+  const chain = {
+    chainId: 'chain-parallel', status: 'active', mode: 'cluster', title: '并行任务链', objective: '两条线一起做', cwd: 'D:/work/parallel',
+    featuresTotal: 3, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+    sessions: 3, currentSessionId: 'par-head', createdAt: now, updatedAt: now,
+    sessionsDetail: [
+      { sessionId: 'par-head', role: 'initializer', index: 1, running: false, loaded: true, retiredAt: null, peakRatio: 0.2 },
+      { sessionId: 'par-w1', role: 'worker', index: 2, running: true, loaded: true, retiredAt: null, peakRatio: 0.3, parentSessionId: 'par-head' },
+      { sessionId: 'par-w2', role: 'worker', index: 3, running: true, loaded: true, retiredAt: null, peakRatio: 0.4, parentSessionId: 'par-head' },
+    ],
+  }
+  const detail = {
+    chain,
+    features: [
+      { id: 'F01', title: '公共基础', passes: true, verify: 'npm test', coverage: 'full', acceptance: ['ok'] },
+      { id: 'F02', title: '视频列表接口', passes: false, assignedSessionId: 'par-w1', verify: 'npm run api-test', coverage: 'full', acceptance: ['ok'] },
+      { id: 'F03', title: '首页滑动手势', passes: false, assignedSessionId: 'par-w2', verify: 'npm run e2e', coverage: 'full', acceptance: ['ok'] },
+    ],
+    commands: [],
+    sessions: chain.sessionsDetail,
+    truthDir: 'D:/work/parallel/.relay/chain-parallel',
+    handoff: null,
+  }
+  const app = boot({ chains: { chains: [chain], capacity: { max: 4, used: 2 } }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpNavOverview')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const lane = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-orch-lane'))
+  const parallel = nodesOf(lane).find(node => hasClass(node, 'rp-orch-now') && hasClass(node, 'rp-orch-now-parallel'))
+  assert.ok(parallel, 'multiple running tasks get the parallel task block')
+  const parallelText = visibleText(parallel)
+  assert.ok(parallelText.includes('rpOrchParallelLabel') && parallelText.includes('rpOrchParallelCount'), 'the block names itself as parallel and keeps the count')
+  assert.equal(nodesOf(parallel).filter(node => hasClass(node, 'rp-orch-task')).length, 2, 'one task row per parallel worker')
+  assert.ok(parallelText.includes('F02') && parallelText.includes('视频列表接口') && parallelText.includes('F03') && parallelText.includes('首页滑动手势'), 'both parallel task ids and titles are visible together')
+  const workerNodes = nodesOf(lane).filter(node => hasClass(node, 'rp-orch-node') && node.props?.['data-role'] === 'worker')
+  assert.equal(workerNodes.length, 2, 'both workers appear in the execution stage')
+  assert.ok(visibleText(workerNodes[0]).includes('par-w1') || visibleText(workerNodes[0]).includes('F02'), 'the first worker node names its own task')
+  assert.ok(workerNodes.some(node => visibleText(node).includes('F03')) && workerNodes.some(node => visibleText(node).includes('F02')), 'each parallel worker node carries its own feature id')
+}
+
+{
+  // Final verification is shown in the acceptance stage, with completed execution and passed review behind it.
+  const now = new Date().toISOString()
+  const chain = {
+    chainId: 'chain-final', status: 'active', mode: 'cluster', title: '最终复验任务', objective: '复验 4 项功能', cwd: 'D:/work/final',
+    featuresTotal: 4, featuresDone: 4, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+    sessions: 1, currentSessionId: 'final-head', createdAt: now, updatedAt: now, finishing: true,
+    finishProgress: { done: 0, total: 4 },
+    review: { outcome: 'passed' },
+    sessionsDetail: [
+      { sessionId: 'final-head', role: 'initializer', index: 1, running: true, loaded: true, retiredAt: null, peakRatio: 0.3 },
+    ],
+  }
+  const detail = {
+    chain,
+    features: [1, 2, 3, 4].map(id => ({ id: `F0${id}`, title: `功能 ${id}`, passes: true, verify: 'npm test', coverage: 'full', acceptance: ['ok'] })),
+    commands: [],
+    sessions: chain.sessionsDetail,
+    finishProgress: { done: 0, total: 4 },
+    truthDir: 'D:/work/final/.relay/chain-final',
+    handoff: null,
+  }
+  const app = boot({ chains: { chains: [chain], capacity: { max: 4, used: 1 } }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  findButtons(tree, 'rpNavOverview')[0].props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const lane = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-orch-lane'))
+  const stage = key => nodesOf(lane).find(node => hasClass(node, `rp-orch-stage-${key}`))
+  const gateNode = nodesOf(stage('gate')).find(node => hasClass(node, 'rp-orch-node'))
+  assert.ok(gateNode && hasClass(gateNode, 'rp-orch-active'), 'the acceptance stage lights up during final verification')
+  assert.ok(visibleText(gateNode).includes('rpOrchVerifying') && visibleText(gateNode).includes('0/4'), 'the acceptance stage shows the final verification progress')
+  const reviewNode = nodesOf(stage('review')).find(node => hasClass(node, 'rp-orch-node'))
+  assert.ok(reviewNode && hasClass(reviewNode, 'rp-orch-done') && visibleText(reviewNode).includes('rpOrchReviewPassed'), 'a passed review is marked done instead of standby')
+  const runNode = nodesOf(stage('run')).find(node => hasClass(node, 'rp-orch-node'))
+  assert.ok(runNode && hasClass(runNode, 'rp-orch-done') && visibleText(runNode).includes('rpOrchDone'), 'completed execution is marked done instead of standby')
+}
+
+{
+  // The dedicated workflow tab lays features out by dependency, lights live states and opens the feature drawer on click.
+  const now = new Date().toISOString()
+  const chain = {
+    chainId: 'chain-wf', status: 'active', mode: 'cluster', title: '工作流画布', objective: '展示依赖与状态', cwd: 'D:/work/wf',
+    featuresTotal: 4, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null,
+    sessions: 2, currentSessionId: 'wf-head', createdAt: now, updatedAt: now,
+    sessionsDetail: [
+      { sessionId: 'wf-head', role: 'initializer', index: 1, running: false, loaded: true, retiredAt: null, peakRatio: 0.2 },
+      { sessionId: 'wf-worker', role: 'worker', index: 2, running: true, loaded: true, retiredAt: null, peakRatio: 0.3, parentSessionId: 'wf-head' },
+    ],
+  }
+  const detail = {
+    chain,
+    features: [
+      { id: 'F01', title: '搭好基础模型', passes: true, verify: 'npm test', coverage: 'full', acceptance: ['ok'], dependsOn: [] },
+      { id: 'F02', title: '接入实时状态推送', passes: false, assignedSessionId: 'wf-worker', verify: 'npm run test:wf', coverage: 'full', acceptance: ['ok'], dependsOn: ['F01'] },
+      { id: 'F03', title: '并行整理文档', passes: false, assignedSessionId: null, verify: 'npm run docs', coverage: 'full', acceptance: ['ok'], dependsOn: ['F01'] },
+      { id: 'F04', title: '最后做端到端验收', passes: false, assignedSessionId: null, verify: 'npm run e2e', coverage: 'full', acceptance: ['ok'], dependsOn: ['F02'] },
+    ],
+    commands: [],
+    sessions: chain.sessionsDetail,
+    truthDir: 'D:/work/wf/.relay/chain-wf',
+    handoff: null,
+  }
+  const app = boot({ chains: { chains: [chain], capacity: { max: 4, used: 1 } }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  let tree = await app.react.settle(panel.component, {})
+  nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item')).props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  const workflowTab = findButtons(tree, 'rpWorkflow')[0]
+  assert.ok(workflowTab, 'the chain workspace offers a workflow tab')
+  workflowTab.props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(nodesOf(tree).some(node => hasClass(node, 'rp-wf')), 'the workflow tab renders its canvas')
+  const wfNodes = nodesOf(tree).filter(node => hasClass(node, 'rp-wf-node'))
+  assert.equal(wfNodes.length, 4, 'every feature is a node on the workflow canvas')
+  assert.equal(nodesOf(tree).filter(node => hasClass(node, 'rp-wf-edge')).length, 3, 'one curved edge per declared dependency')
+  const nodeOf = id => wfNodes.find(node => visibleText(node).includes(id))
+  const n1 = nodeOf('F01')
+  const n2 = nodeOf('F02')
+  const n3 = nodeOf('F03')
+  const n4 = nodeOf('F04')
+  assert.ok(hasClass(n1, 'rp-wf-node-done'), 'a passed feature is a done node')
+  assert.ok(hasClass(n2, 'rp-wf-node-run') && visibleText(n2).includes('rpWfRunning'), 'a feature on a running worker is a live node')
+  assert.ok(hasClass(n3, 'rp-wf-node-ready'), 'a dependency-ready unassigned feature is queued and ready')
+  assert.ok(hasClass(n4, 'rp-wf-node-idle') && visibleText(n4).includes('rpWfBlocked'), 'a feature whose dependency is unfinished waits on it')
+  const leftOf = node => parseFloat(node.props.style.left)
+  assert.ok(leftOf(n2) > leftOf(n1) && leftOf(n3) > leftOf(n1), 'dependents are placed in a later column than their prerequisite')
+  assert.ok(leftOf(n4) > leftOf(n2), 'a chained dependency moves further right')
+  assert.ok(hasClass(n4, 'rp-wf-node-dim'), 'unrelated waiting nodes are dimmed while the active path is highlighted')
+  assert.ok(!hasClass(n1, 'rp-wf-node-dim'), 'completed prerequisites on the active path stay visible')
+  const zoomIn = nodesOf(tree).find(node => node.type === 'button' && node.props?.title === 'rpWfZoomIn')
+  assert.ok(zoomIn, 'the canvas offers zoom in')
+  zoomIn.props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(collectText(tree).join('').includes('110%'), 'zooming in updates the displayed scale')
+  const liveNode = wfNodes.find(node => hasClass(node, 'rp-wf-node-run'))
+  liveNode.props.onClick()
+  tree = await app.react.settle(panel.component, {})
+  assert.ok(collectText(tree).join('').includes('rpAcceptanceItems') && collectText(tree).join('').includes('接入实时状态推送'), 'clicking a workflow node opens its feature drawer')
 }
 
 /* ───────── conversation reminder: native approvals and chain waits, session/inbox jumps, later dismissal, panel visibility ───────── */
