@@ -172,6 +172,13 @@
 - 登记：面板 → `relay/decideWalkFinding(chainId, id, defect, at)` → `reportDefect`（审计 `defect.reported` 多带 `kind`、`walk`）或审计 `walk.dismissed`；`at` 与当前走查不符、已决定过的都拒绝。未决定的条数在状态行 `walkUndecided`，待办种类 `walk`。
 - `reviewModel`：`lib/review-model.js::reviewModelFor` 在开评审员前用宿主 `llm.resolveCallConfig` 预检，`startReviewerSession` 把它作为 `agentOptions` 交给原生子会话，独立会话用 `inheritModel`。预检失败、或评审中途 `turn/end` 的 `reason.kind` 为 `error`（`reviewModelStopped`）时，记 `chain.reviewModelFault`（只记错误代码，不记服务商原文）、审计 `review.model-fallback`、待办种类 `review-model`，并用链头的模型马上重审；同一设置一小时后再试，所选模型给出结论即清除。走查会话由 `applyWalkModel` 在发提示词之前切换模型，用不了时在 `aftercareWalk.modelFallback` 记下。面板的模型建议来自 `relay/listModels`。
 
+## 教训带给下一条链（#9）
+
+- 评审收到常设裁定（Q4）：`lib/prompts.js::reviewRulingLines` 把 `chain.standingRulings` 写进映射、功能、整体和整体分段四种评审提示。映射评审只查验收条目有没有与要求矛盾；整体评审连已单独评审过的功能也核对，因为要求可能比那次评审新。正在进行的评审不会收到中途改的裁定，由后面的整体评审补上。
+- 复盘结果（Q5）：普通档入队时也定下结果文件（`reports/retro-<链>-<随机号>.json`），`AftercareTrigger.settle` 调 `lib/lessons.js::collectRetro` 收进 `chain.retro`。没有可用的结果不算失败（自己写的提示词不知道这个文件），原因记在 `chain.aftercare.resultIssue`，链页面显示。报告路径只认和结果文件在同一目录下、确实存在的。
+- 决定教训：面板 → `relay/decideLesson(chainId, id, adopt, at, seen)` → `lib/project-defaults.js::addToDefaults`。`seen` 是面板显示时文件内容的摘要，不一致就拒绝；先写文件再记决定，中途断开后重按会认出已写入的那一行。写入后重新读一遍，用不了就还原。只有原内容已批准过或原来没有文件时，才替新内容记批准。审计 `retro.collected`、`lesson.adopted`、`lesson.dismissed`，待办种类 `lessons`。
+- 再次复盘保留已决定的教训，来源缺陷都已决定过的不再提议；没决定的旧草稿换成新的。
+
 ## DSH 原生适配补充（对齐 Claude 版 0.2.145–0.2.147）
 
 - 用户旅程与依赖检查：新增 `lib/journeys.js`（`changesPages`、`unwalkedPages`、`setupProblem`、`stoodIn`、`standInLines`）与 `lib/dependencies.js`（`dependencyProblems`、`neverMet`、`wayBack`）。`lib/chain-store.js::normalizeFeatures`/`appendFeatures`/`checkAppend` 保留并校验 `journey`/`noJourney`，追加前先整体校验再写；`lib/engine.js::checkpoint` 在冻结/追加时返回 `journeys_missing`/`dependencies_invalid`，`lib/engine-mapping.js` 与 `lib/engine-cluster.js` 的冻结、预检、提案、启动走同一套检查。冻结后追加的页面不再查旅程；旧清单里走不通的 `dependsOn` 不再让 `nextFeature` 白等。

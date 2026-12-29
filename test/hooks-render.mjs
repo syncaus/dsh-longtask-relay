@@ -2386,6 +2386,34 @@ const openRecordsTab = async (app, panel) => {
     assert.ok(text.includes('rpWalkAftercareNoResult') && text.includes('rpTagWalkAftercare'), 'the inbox says why, under the walk\'s own name')
   }
   {
+    // DSH #9 Q5: the retrospective's conclusion, and a decision on each lesson, with the file's content it was shown beside.
+    const done = { outcome: 'done', sessionId: 'session-aftercare', startedAt: '2026-12-20T08:00:00.000Z' }
+    const retro = {
+      at: '2026-12-20T09:00:00.000Z', summary: 'acceptance was too weak', report: 'D:\\reports\\chain-done.md', skipped: 2,
+      defaults: { file: '.relay/defaults.json', seen: 'abc', standingRulings: 'an older rule', planChecks: [] },
+      lessons: [
+        { id: 'L1', text: 'every page has an entry', put: 'requirement', defects: ['D1'] },
+        { id: 'L2', text: 'a stricter prompt', put: 'plugin', defects: [] },
+        { id: 'L3', text: 'taken before', put: 'requirement', defects: [], decision: { adopted: true, approved: false, by: 'pane', at: '2026-12-20T08:30:00.000Z' } },
+      ],
+    }
+    const world = bootDone({ aftercare: done }, { retro })
+    const tree = await openDone(world)
+    const text = collectText(tree).join('|')
+    for (const said of ['retroTitle', 'acceptance was too weak', 'chain-done.md', 'an older rule', 'every page has an entry', 'lessonShownOnly', 'lessonAdoptedPill', 'lessonsAdopted', 'lessonsUnapproved', 'retroSkipped']) assert.ok(text.includes(said), said)
+    assert.deepEqual([findButtons(tree, 'lessonAdopt').length, findButtons(tree, 'lessonDismiss').length], [1, 1], 'only the undecided lesson for the project has buttons')
+    findButtons(tree, 'lessonAdopt')[0].props.onClick()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual({ ...world.app.requests.find(entry => entry.endpoint === 'relay/decideLesson').args }, { chainId: 'chain-done', id: 'L1', adopt: true, at: retro.at, seen: 'abc' })
+
+    const broken = await openDone(bootDone({ aftercare: done }, { retro: { ...retro, report: null, defaults: { ...retro.defaults, issue: 'not JSON' } } }))
+    assert.ok(collectText(broken).join('|').includes('lessonsBroken') && collectText(broken).join('|').includes('retroNoReport'))
+    assert.equal(findButtons(broken, 'lessonAdopt')[0].props.disabled, true, 'nothing is adopted into a file that cannot be used')
+    const none = collectText(await openDone(bootDone({ aftercare: { ...done, resultIssue: 'no file' } }))).join('|')
+    assert.ok(none.includes('retroNone'), 'a retrospective without a result says so on the chain page')
+    assert.equal(collectText(await openDone(bootDone({ aftercare: done }))).join('|').includes('retroTitle'), false)
+  }
+  {
     // DSH #8 Q3: a defect registered after the retrospective offers it again; an older one does not.
     const done = { outcome: 'done', sessionId: 'session-aftercare', startedAt: '2026-12-20T08:00:00.000Z' }
     const later = await openDone(bootDone({ aftercare: done, lastDefectAt: '2026-12-20T09:00:00.000Z' }))

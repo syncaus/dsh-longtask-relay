@@ -1847,6 +1847,28 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "walkKindBroken": "连起来断了",
           "walkKindFake": "靠假数据通过",
           "walkKindOther": "其他",
+          "retroTitle": "复盘结果",
+          "retroNone": "复盘结束了，但没有可以显示的结论：{reason}。去复盘会话里看",
+          "retroLater": "最近一次复盘没有留下新的结论（{reason}），下面是更早一次的",
+          "retroNoReport": "没有找到报告文件，去复盘会话里看",
+          "retroSkipped": "另有 {n} 条教训格式不对或太长，没有列出，见报告",
+          "lessonsNote": "「采用」会把这条写进项目默认文件 {file}，之后新开的链，干活的会话和评审员都照着做；现在正在跑的链不变。",
+          "lessonsNow": "这个文件现在的内容",
+          "lessonsEmpty": "还没有内容",
+          "lessonsBroken": "{file} 现在用不了，修好后才能采用：{issue}",
+          "lessonsAdopted": "{file} 有改动，插件不会替你提交到 git",
+          "lessonsUnapproved": "这个文件里有你还没批准过的内容，下一条链开始时会先请你批准",
+          "lessonAdopt": "采用",
+          "lessonDismiss": "不要",
+          "lessonAdoptedPill": "已采用",
+          "lessonDismissedPill": "不要",
+          "lessonShownOnly": "只供参考，不写进项目",
+          "lessonPutRequirement": "长期要求",
+          "lessonPutPlanCheck": "计划检查命令",
+          "lessonPutPlugin": "给插件的建议",
+          "rpAudit_retro_collected": "收到复盘结果",
+          "rpAudit_lesson_adopted": "采用复盘教训",
+          "rpAudit_lesson_dismissed": "复盘教训标为不要",
           "rpUpdatedNow": "刚刚更新",
           "rpUpdated": "更新于",
           "rpFinishedAt": "完成时间",
@@ -2712,6 +2734,28 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "walkKindBroken": "Broken chain",
           "walkKindFake": "Passed on fake data",
           "walkKindOther": "Other",
+          "retroTitle": "What the follow-up concluded",
+          "retroNone": "The follow-up ended without a conclusion to show: {reason}. Look in its session",
+          "retroLater": "The latest follow-up left no new conclusion ({reason}); this is from an earlier one",
+          "retroNoReport": "No report file was found; look in the session of the follow-up",
+          "retroSkipped": "{n} more lessons were malformed or too long and are not listed; see the report",
+          "lessonsNote": "Adopt writes the lesson into the project defaults file {file}: in every chain started later, the working sessions and the reviewers follow it. Chains already running do not change.",
+          "lessonsNow": "What the file holds now",
+          "lessonsEmpty": "Nothing yet",
+          "lessonsBroken": "{file} cannot be used now; fix it before adopting: {issue}",
+          "lessonsAdopted": "{file} has changes; the plugin does not commit them to git for you",
+          "lessonsUnapproved": "The file holds content you have not approved; the next chain asks you to approve it first",
+          "lessonAdopt": "Adopt",
+          "lessonDismiss": "Not needed",
+          "lessonAdoptedPill": "Adopted",
+          "lessonDismissedPill": "Not needed",
+          "lessonShownOnly": "For information; not written to the project",
+          "lessonPutRequirement": "Standing requirement",
+          "lessonPutPlanCheck": "Plan check command",
+          "lessonPutPlugin": "Suggestion for the plugin",
+          "rpAudit_retro_collected": "Follow-up result taken up",
+          "rpAudit_lesson_adopted": "Lesson adopted",
+          "rpAudit_lesson_dismissed": "Lesson not needed",
           "rpUpdatedNow": "Updated just now",
           "rpUpdated": "Updated",
           "rpFinishedAt": "Finished at",
@@ -5574,7 +5618,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'truth.sealed': return detail.features !== undefined ? `${detail.features} ${t('rpFeatures')}` : ''
             case 'truth.restored': return count(detail.files, 'files')
             case 'continuity.updated': return joined([detail.revision !== undefined ? `r${detail.revision}` : '', Array.isArray(detail.fields) ? detail.fields.join(', ') : ''])
-            case 'defect.reported': case 'walk.dismissed': return joined([detail.id, text(detail.what)])
+            case 'defect.reported': case 'walk.dismissed': case 'lesson.adopted': case 'lesson.dismissed': return joined([detail.id, text(detail.what)])
             case 'walk.collected': return t('walkCounts').replace('{n}', String(detail.checked ?? 0)).replace('{ran}', String(detail.ran ?? 0)).replace('{left}', String(detail.notChecked ?? 0))
             case 'review.model-fallback': return joined([detail.model, text(detail.reason)])
             case 'problems.reported': return joined([detail.id, text(detail.what)])
@@ -11503,6 +11547,49 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           return h('span', { className: `rp-gate-ico rp-${state}` }, rpIcon(icon))
         }
 
+        const RP_LESSON_PUTS = { requirement: 'lessonPutRequirement', 'plan-check': 'lessonPutPlanCheck', plugin: 'lessonPutPlugin' }
+
+        /** DSH #9 Q5: what the retrospective concluded, where its report is, and its lessons, each waiting for a person. */
+        function rpRetroCard(ctx, chain, retro) {
+          const issue = chain.aftercare?.outcome === 'done' ? chain.aftercare.resultIssue : undefined
+          if (retro == null && typeof issue !== 'string') return null
+          const card = (...rows) => h('div', { className: 'rp-card rp-problems-card rp-retro-card' }, h('div', { className: 'rp-doc-head' }, h('h2', {}, t('retroTitle'))), ...rows)
+          if (retro == null) return card(h('p', { className: 'rp-card-why' }, t('retroNone').replace('{reason}', issue)))
+          const lessons = Array.isArray(retro.lessons) ? retro.lessons : []
+          const now = retro.defaults ?? null
+          const file = now?.file ?? '.relay/defaults.json'
+          const adopted = lessons.filter(lesson => lesson.decision?.adopted === true)
+          const held = [...(now?.standingRulings ? [now.standingRulings] : []), ...(now?.planChecks ?? [])]
+          const decide = (id, adopt) => { void ctx.act('relay/decideLesson', { chainId: chain.chainId, id, adopt, at: retro.at, seen: now?.seen ?? '' }) }
+          return card(
+            typeof issue === 'string' ? h('div', { className: 'rp-hint' }, t('retroLater').replace('{reason}', issue)) : null,
+            h('p', { className: 'rp-card-why' }, retro.summary),
+            typeof retro.report === 'string'
+              ? h('div', { className: 'rp-hint' }, h('span', { className: 'rp-mono', style: { wordBreak: 'break-all' } }, retro.report), ' ', h(RpCopyPath, { text: retro.report }))
+              : h('div', { className: 'rp-hint' }, t('retroNoReport')),
+            now !== null ? h('p', { className: 'rp-card-why' }, t('lessonsNote').replace('{file}', file)) : null,
+            now?.issue !== undefined ? h('div', { className: 'rp-hint' }, t('lessonsBroken').replace('{file}', file).replace('{issue}', now.issue)) : null,
+            lessons.length === 0 ? null : h('div', { className: 'rp-problem-list' }, lessons.map(lesson => h('div', { key: lesson.id, className: 'rp-problem-row' },
+              h('div', { className: 'rp-r-main' },
+                h('span', { className: 'rp-item-fid' }, lesson.id), ` · ${t(RP_LESSON_PUTS[lesson.put] ?? 'lessonPutPlugin')}${lesson.defects?.length > 0 ? ` · ${lesson.defects.join(' ')}` : ''} · `,
+                h('span', lesson.put === 'plan-check' ? { className: 'rp-mono' } : {}, lesson.text)),
+              lesson.decision !== undefined
+                ? rpPill(t(lesson.decision.adopted ? 'lessonAdoptedPill' : 'lessonDismissedPill'), lesson.decision.adopted ? 'green' : 'amber')
+                : lesson.put === 'plugin'
+                  ? h('span', { className: 'rp-muted' }, t('lessonShownOnly'))
+                  : h('div', { className: 'rp-card-actions' },
+                    rpBtn(t('lessonAdopt'), () => decide(lesson.id, true), 'rp-btn-primary rp-btn-sm', { disabled: ctx.busy || now?.issue !== undefined }),
+                    rpBtn(t('lessonDismiss'), () => decide(lesson.id, false), 'rp-btn-secondary rp-btn-sm', { disabled: ctx.busy })),
+            ))),
+            Number(retro.skipped ?? 0) > 0 ? h('div', { className: 'rp-hint' }, t('retroSkipped').replace('{n}', String(retro.skipped))) : null,
+            now !== null && now.issue === undefined
+              ? h('details', {}, h('summary', { className: 'rp-muted' }, t('lessonsNow')), held.length === 0 ? h('p', {}, t('lessonsEmpty')) : held.map((text, at) => h('p', { key: `held-${at}`, style: { whiteSpace: 'pre-wrap' } }, text)))
+              : null,
+            adopted.length > 0 ? h('div', { className: 'rp-hint' }, t('lessonsAdopted').replace('{file}', file)) : null,
+            adopted.at(-1)?.decision.approved === false ? h('div', { className: 'rp-hint' }, t('lessonsUnapproved')) : null,
+          )
+        }
+
         const RP_WALK_KINDS = { 'no-entry': 'walkKindNoEntry', 'no-effect': 'walkKindNoEffect', 'broken-chain': 'walkKindBroken', 'fake-path': 'walkKindFake', other: 'walkKindOther' }
 
         /** DSH #8 Q2: what the walk through the delivery found, each finding waiting for a person to decide it. */
@@ -11847,6 +11934,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               ),
             ),
             detail.walk != null ? rpWalkCard(ctx, chain, detail.walk) : null,
+            rpRetroCard(ctx, chain, detail.retro),
             h(RpProblemsCard, { ctx, chain, detail }),
             h('div', { className: 'rp-acc-footer' }, h('span', { className: 'rp-note' }, t('rpAcceptFootNote'))),
           )
