@@ -167,6 +167,7 @@
 ## 交付走查与评审单独选模型（#8）
 
 - 第三档 `walk`：`lib/aftercare.js::AFTERCARE_FIELDS` 是档位到链记录字段的对照，`triggered` 键为 `chainId:walk`。入队时就定下结果文件（带随机号，写进 pending / active / overdue 条目和触发消息），读不到上一次的旧文件；工作目录总取链的工作区。会话结束（含超时之后才结束、会话被释放）由 `AftercareTrigger.settle` 调 `lib/delivery-walk.js::collectWalk`：`readWalk` 校验版本、条数、大小和类别，过长的文字截断；先写链记录 `chain.walk` 再放掉 active，同一文件重复收取不覆盖已有决定。没有可用结果时该档记 `no-result`；会话不是正常结束的（模型报错、被停止、会话关闭、超时后遇到重启）已写下的照收、记 `cut`；两种都标 `failedAt`，可以重试。
+- 写报告的权限：报告目录在工作区外，宿主默认的 `workspace-write` 会让每次写入都等人批准。`AftercareTrigger.allowReports` 用宿主的 `sandboxPolicy.registerWritableRoot(session, 目录)` 只给这一个会话放行（普通档放行复盘数据目录，另两档只放行 `reports/`）；授权只在内存里，插件重载、宿主重启后由 `resume()` 重新给。Windows 上宿主只对写文件的工具生效，所以提示词要求不用命令行写。
 - 走查开始前和结束后各取一次 `lib/verify.js::codeFingerprintAsync`，不同时 `noteWalkMoved` 在结果上注明，不还原代码。
 - 登记：面板 → `relay/decideWalkFinding(chainId, id, defect, at)` → `reportDefect`（审计 `defect.reported` 多带 `kind`、`walk`）或审计 `walk.dismissed`；`at` 与当前走查不符、已决定过的都拒绝。未决定的条数在状态行 `walkUndecided`，待办种类 `walk`。
 - `reviewModel`：`lib/review-model.js::reviewModelFor` 在开评审员前用宿主 `llm.resolveCallConfig` 预检，`startReviewerSession` 把它作为 `agentOptions` 交给原生子会话，独立会话用 `inheritModel`。预检失败、或评审中途 `turn/end` 的 `reason.kind` 为 `error`（`reviewModelStopped`）时，记 `chain.reviewModelFault`（只记错误代码，不记服务商原文）、审计 `review.model-fallback`、待办种类 `review-model`，并用链头的模型马上重审；同一设置一小时后再试，所选模型给出结论即清除。走查会话由 `applyWalkModel` 在发提示词之前切换模型，用不了时在 `aftercareWalk.modelFallback` 记下。面板的模型建议来自 `relay/listModels`。

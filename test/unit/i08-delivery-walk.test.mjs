@@ -2,7 +2,7 @@
 // file and runs on the review model; its findings wait as drafts until a person decides each; a walk without a usable
 // result says so and may run again; a retrospective needs no prompt file and runs again after a new defect.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { waitingItems } from '../../lib/inbox.js'
@@ -155,6 +155,21 @@ test('the review model missing: the walk runs on the default one and the chain s
   const { sessionId } = await w.walk(result())
   assert.equal(w.host.stored.get(sessionId).events.some(event => event.type === 'model/selection'), false)
   assert.equal(w.chain().aftercareWalk.modelFallback, 'other/strong')
+})
+
+test('each follow-up may write where its prompt sends its report, and nowhere else; given again after a reload', async (t) => {
+  const grants = []
+  const w = await doneWorld(t, {}, { sandboxPolicy: { registerWritableRoot: (session, dir) => { grants.push([session.id, dir]) } } })
+  const walk = await w.start('walk', 'aftercareWalk')
+  const home = realpathSync.native(w.engine.aftercare.home)
+  assert.deepEqual(grants, [[walk.sessionId, join(home, 'reports')]])
+  await w.engine.aftercare.resume()
+  assert.equal(grants.length, 2, 'the grant went with the plugin instance')
+  assert.deepEqual(grants[1], grants[0])
+  await walk.drive.endTurn()
+  await until(() => w.chain().aftercareWalk.outcome !== 'running', 'the end of the walk')
+  const normal = await w.start('normal', 'aftercare')
+  assert.deepEqual(grants[2], [normal.sessionId, home], 'the retrospective also keeps its state.json there')
 })
 
 test('the result file: what is refused, and what is only cut', () => {
