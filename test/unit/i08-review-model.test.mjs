@@ -2,10 +2,14 @@
 // native child of the head); empty changes nothing; a model that cannot be used, before or in the middle of a review,
 // puts the review on the head's model at once and leaves a to-do.
 import assert from 'node:assert/strict'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { parseModelChoice, resolveConfig } from '../../lib/config.js'
 import { waitingItems } from '../../lib/inbox.js'
-import { chainWorld, settle } from './relay-world.mjs'
+import * as plugin from '../../index.js'
+import { createHost } from '../host.mjs'
+import { BASE_CONFIG, chainWorld, feature, pressureService, settle, usageService, workspace } from './relay-world.mjs'
 
 const STRONG = { provider: 'other', model: 'strong', reasoningEffort: 'high' }
 const HEAD = { provider: 'fake', model: 'fake-model' }
@@ -177,6 +181,40 @@ test('a model error in the final review: the round starts again on the head\'s m
   assert.equal('agentOptions' in w.subagents.specs.at(-1), false)
   assert.equal(w.audit('review.restarted').at(-1).actor, 'system')
   assert.equal(w.chain().pausedBy ?? null, null)
+})
+
+test('a model error in the mapping review: the next round runs on the head\'s model and freezes the list', async (t) => {
+  const subagents = nativeSubagents()
+  const host = createHost({ plugin, config: { ...BASE_CONFIG, independentReview: true, reviewModel: 'other/strong high' }, services: { subagents, llm: llmService(), sessionProjections: usageService().service, tokenMeter: pressureService().service } })
+  subagents.host = host
+  t.after(() => host.dispose())
+  const cwd = workspace()
+  mkdirSync(join(cwd, '.relay', 'sets'), { recursive: true })
+  writeFileSync(join(cwd, '.relay', 'sets', 'demo.md'), '- [S1] first thing\n  do the first thing\n  bar: it is done\n')
+  const drive = host.open({ id: 's1', cwd })
+  host.say('s1', 'start a chain')
+  drive.step()
+  const { chainId } = await host.callTool('s1', 'relay_start', { objective: 'ship the thing', sources: '.relay/sets/demo.md' })
+  const { store } = host.engine.findChain(chainId)
+  const file = join(store.truthDir, chainId, 'features.json')
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), verifyFull: 'node check.js', features: [feature('F001', { sources: ['S1'] })] }, null, 2))
+  writeFileSync(join(store.truthDir, chainId, 'PLAN.md'), '# Plan\n\nDo the feature.\n')
+  const mapping = () => store.readChain(chainId).mappingReview ?? {}
+  const live = id => typeof id === 'string' && host.drive(id) !== undefined
+  await host.callTool('s1', 'relay_checkpoint', { note: 'freeze the list' })
+  await until(() => live(mapping().sessionId), 'the mapping reviewer')
+  const first = mapping().sessionId
+  await until(() => store.readAudit(chainId, 100).some(record => record.kind === 'mapping-review.started'), 'its start')
+  assert.deepEqual(host.drive(first).agent.model.current(), STRONG)
+  if (!host.drive(first).turnActive) host.drive(first).step()
+  await host.drive(first).endTurn({ reason: { kind: 'error', error: { code: 'PROVIDER_ERROR', message: 'bad key' } } })
+  await until(() => mapping().status === 'unopened', 'the round to end')
+  await host.callTool('s1', 'relay_checkpoint', { note: 'freeze the list' })
+  await until(() => mapping().sessionId !== first && store.readAudit(chainId, 100).filter(record => record.kind === 'mapping-review.started').length === 2, 'the next reviewer')
+  assert.deepEqual(host.drive(mapping().sessionId).agent.model.current(), HEAD)
+  await host.callTool(mapping().sessionId, 'relay_review', { verdicts: [{ id: 'F001', verdict: 'match' }], summary: 'fine' })
+  await until(() => mapping().status === 'passed', 'the verdict')
+  assert.equal(store.readChain(chainId).reviewModelFault.model, 'other/strong high')
 })
 
 test('a model error of a reviewer on the head\'s model is left as before: the chain pauses for a person', async (t) => {
