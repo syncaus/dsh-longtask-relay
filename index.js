@@ -255,7 +255,7 @@ export function apply(ctx, config) {
       }
       // A chain head at work is doing this: every message, tool call, and job
       // event counts as progress even when no checkpoint has landed yet.
-      engine.noteActivity(session.id)
+      engine.noteActivity(session.id, event.type)
       if (event.type === 'tool/call' && typeof event.data?.name === 'string') {
         try { engine.noteToolUses(session.id, [event.data.name]) } catch (error) {
           engine.warn(`could not note the tool call of ${session.id}: ${error instanceof Error ? error.message : String(error)}`)

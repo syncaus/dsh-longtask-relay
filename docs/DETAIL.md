@@ -172,6 +172,12 @@
 - 收尾与 worktree（#124）：`finishVerified` 拒绝 `commands_changed`/`host_stopping`，整体验证已豁免时不再误判被重写的文件，未提交时通过的缓存提交后归到新提交；子模块内容计入 `lib/verify.js` 的 `contentMap`/`codeFingerprint`/`scopedFingerprint`/`filesChangedSince`/`workspacePaths`，`touchesPrefixes` 识别指向子模块内文件的 `files`；`lib/worktree.js::trackedChanges` 在按功能范围检查时计入未 `git add` 的新文件（验证产物不算），`cleanupGroupWorktree` 通过 `bringSubmoduleCommits` 把远端没有的子模块提交搬到工作区 `refs/relay/`。`lib/engine-cluster.js::mergeGroup` 在验证队列里合并并复查状态，`reopenMergedGroup` 处理合并后被重开的功能，`mergeForDependents` 在依赖都通过且功能评审结束后提前合并，清理时保留仍有原会话负责未通过功能的 worktree。
 - 面板、飞书与指标：`lib/inbox.js::waitingItems`、`client.js` 的 `rpBuildItems`/`rpChainStatus`/`rpAcceptCard`/`rp-review` 卡片按「评审结束」「到轮数上限未评审」「没有独立评审」区分验收说明；`modelsOwn` 把规划中链的链头阻塞放进待办；阻塞动作带 `blockerSeen`（`lib/remote.js::assertSeen`、`lib/engine.js::sayToSession`），看过后变了的阻塞拒绝执行；暂停评审中的链按钮为「取消评审并暂停」；链被手动/上限暂停时验收页说明不能直接结束。`scripts/relay-metrics.mjs::humanWaits` 按实际抵达验收的时间计等人，同一链的链头阻塞跨交接合并，`chainMetrics` 跳过 `reused` 的验证结果。`lib/notify.js::createNotifier` 超时时在 Windows 结束进程树。Claude 版常驻服务进程与 `sdk-host` 等专用进程的修复没有 DSH 对应物，不移植。
 
+## 后台会话名额（1.17.14）
+
+- `lib/engine.js::createSession` 建好会话就记进 `freshSessions`，到它的 `turn/start` 事件才去掉（`noteActivity` 的 `type`）；改名、设权限写的事件不算。不会开始的会话在失败处去掉：派工失败、交接失败、评审员没发提示词、`cancelAgent`。
+- `lib/engine.js::placeRefusal`：有交接在等名额时，派工（`spawn`、`drainDelegations`）和组（`openClusterGroup`）先不开。`handoffWaiting` 说明哪条链在等：最近三次重试内试过，或者链头从那次之后一直在跑同一轮（那时重试会跳过）。交接自己走 `capacityRefusal`。
+- `status()`、`detail()`、`relay_status` 带 `handoffWaiting: { since, reason }`；面板由 `client.js` 的 `phaseOf` 和 `rpChainStatus` 显示。
+
 ## 测试
 
 - `npm test`：`test/run-smoke.mjs` 把 `test/smoke.mjs` 按 `RELAY_SMOKE_SHARD=k/n` 分片并行跑（片数 `RELAY_SMOKE_SHARDS`，默认 4），核对各片声明数一致、执行数加起来等于声明数，任一片失败或中途退出就非 0；之后跑 `test/client-boot.mjs`、`test/hooks-render.mjs`。

@@ -67,7 +67,7 @@ window.__ModuleLoader__.load({
      * directory was renamed by a release). Must match package.json; the boot
      * test checks that.
      */
-const PLUGIN_VERSION = '1.17.13'
+const PLUGIN_VERSION = '1.17.14'
     /** GitHub #124 5.4: a blocker as the panel shows it; a press sends this, so one drawn for another question is refused. */
     const blockerSeen = blocker => JSON.stringify([blocker?.kind ?? null, blocker?.action ?? null, blocker?.options ?? null, blocker?.userWords ?? null])
     /** Render an estimated amount given in integer nano-CNY (1e-9 CNY) as yuan with two decimals. */
@@ -430,6 +430,8 @@ const PLUGIN_VERSION = '1.17.13'
       phaseWrapup: '收尾中',
       phaseReady: '已收尾，等待交接',
       phaseHandoff: '交接中',
+      phaseHandoffWait: '交接在等后台会话名额',
+      rpHandoffWaitSentence: '当前一棒已收尾，交接在等后台会话名额，空出来会自动交接：{reason}',
       timeNow: '刚刚',
       timeMin: '分钟前',
       timeHour: '小时前',
@@ -942,6 +944,8 @@ const PLUGIN_VERSION = '1.17.13'
       phaseWrapup: 'Wrapping up',
       phaseReady: 'Wrapped up; waiting to hand off',
       phaseHandoff: 'Handing off',
+      phaseHandoffWait: 'Handoff waits for a session place',
+      rpHandoffWaitSentence: 'Wrapped up; the handoff waits for a background session place and goes on by itself: {reason}',
       timeNow: 'just now',
       timeMin: 'min ago',
       timeHour: 'h ago',
@@ -4729,6 +4733,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         const phaseOf = (chain) => {
           if (chain.status !== 'active') return null
           if (chain.handoffPending === true) return 'phaseHandoff'
+          if (chain.handoffWaiting != null) return 'phaseHandoffWait'
           if (typeof chain.readyAt === 'string') return 'phaseReady'
           if (typeof chain.wrapupAt === 'string') return 'phaseWrapup'
           return null
@@ -6483,7 +6488,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             h('span', { key: 'status', className: `rp-status-pill rp-${chainTone}` }, label('status', chain.status) || chain.status || ''),
             h('span', { key: 'mode', className: `rp-tag ${chain.mode === 'cluster' ? 'rp-violet' : 'rp-neutral'}` }, chain.mode === 'cluster' ? t('modeCluster') : t('modeRelay')),
           ]
-          if (phase !== null) tags.push(h('span', { key: 'phase', className: 'rp-pill rp-amber' }, t(phase)))
+          if (phase !== null) tags.push(h('span', { key: 'phase', className: 'rp-pill rp-amber', title: chain.handoffWaiting?.reason }, t(phase)))
           if (view.head?.planMode === true) tags.push(h('span', { key: 'plan-mode', className: 'rp-pill rp-amber' }, t('planModeChip')))
           if (chain.stall !== null && chain.stall !== undefined) {
             tags.push(h('span', { key: 'stall', className: 'rp-pill rp-amber', title: t('stallNote').replace('{n}', String(chain.stall.minutes ?? '?')) }, t('stallChip').replace('{n}', String(chain.stall.minutes ?? '?'))))
@@ -7737,6 +7742,10 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           if (chain.finishing === true || (chain.status === 'active' && (chain.finishProgress ?? null) !== null && chain.review != null)) {
             const progress = detail?.finishProgress ?? chain.finishProgress ?? null
             const sentence = `${t('rpReviewingFinal')}${progress ? ` ${progress.done}/${progress.total}` : ''}`
+            return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
+          }
+          if (chain.handoffWaiting != null) {
+            const sentence = t('rpHandoffWaitSentence').replace('{reason}', () => String(chain.handoffWaiting.reason ?? ''))
             return { ...base, label: t('rpDoing'), pill: 'run', sentence, railSub: sentence, canPause: true }
           }
           const features = Array.isArray(detail?.features) ? detail.features : []
