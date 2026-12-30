@@ -836,6 +836,45 @@ function boot(options = {}) {
   assert.ok(drawer.includes('rpTaskTime') && drawer.includes('rpTaskNotFinished'), 'an open feature says it has not finished yet')
 }
 
+/* ───────── finished chains stay calm even when their head session is reused and running ───────── */
+for (const status of ['done', 'failed']) {
+  const chain = {
+    chainId: `chain-${status}-running`, status, title: 'reused head session', objective: 'keep finished cards calm', cwd: 'D:/demo',
+    featuresTotal: 1, featuresDone: 1, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1,
+    currentSessionId: 'session-1', finishedAt: '2026-12-29T09:05:00.000Z', updatedAt: '2026-12-29T11:41:16.000Z',
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: true, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+  }
+  const detail = {
+    chain, commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [],
+    features: [{ id: 'F001', title: 'done task', passes: true, verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['works'] }],
+  }
+  const app = boot({ chains: { chains: [chain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  const tree = await app.react.settle(panel.component, {})
+  const railItem = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
+  assert.ok(railItem, `a ${status} chain is listed in the rail`)
+  assert.ok(!hasClass(railItem, 'rp-running'), `a ${status} chain shows no running glow when its reused head session is running`)
+  assert.ok(!nodesOf(railItem).some(node => hasClass(node, 'rp-ci-live')), `a ${status} chain shows no live dot when its reused head session is running`)
+}
+{
+  const chain = {
+    chainId: 'chain-active-running', status: 'active', title: 'live chain', objective: 'show live work', cwd: 'D:/demo',
+    featuresTotal: 1, featuresDone: 0, handoffCount: 0, maxHandoffs: 32, coveragePartial: 0, blocker: null, sessions: 1,
+    currentSessionId: 'session-1',
+    sessionsDetail: [{ sessionId: 'session-1', role: 'initializer', running: true, loaded: true, pressureRatio: 0.3, peakRatio: 0.4 }],
+  }
+  const detail = {
+    chain, commands: [], sessions: chain.sessionsDetail, handoff: null, problems: [], defects: [],
+    features: [{ id: 'F001', title: 'open task', passes: false, verify: 'npm test', coverage: 'full', acceptedBy: null, acceptance: ['works'] }],
+  }
+  const app = boot({ chains: { chains: [chain] }, detail })
+  const panel = app.registrations.find(entry => entry.options.name === 'main')
+  const tree = await app.react.settle(panel.component, {})
+  const railItem = nodesOf(tree).find(node => node.type === 'button' && hasClass(node, 'rp-chain-item'))
+  assert.ok(railItem && hasClass(railItem, 'rp-running'), 'an active chain with a running head still shows the running glow')
+  assert.ok(nodesOf(railItem).some(node => hasClass(node, 'rp-ci-live')), 'an active chain with a running head still shows the live dot')
+}
+
 /* ───────── estimated finish: lists, chain header/facts, feature row and drawer show the projection ───────── */
 {
   const now = Date.now()
