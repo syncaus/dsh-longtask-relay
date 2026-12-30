@@ -403,6 +403,9 @@ const PLUGIN_VERSION = '1.17.17'
       reviewOutcome_failed: '不通过',
       reviewOutcome_uncovered: '有未覆盖的需求',
       verdict_match: '一致',
+      verdict_carried: '沿用上一轮结论',
+      verdict_parts: '分段评审',
+      verdict_questionable: '理由不成立的排除项',
       verdict_mismatch: '不一致',
       verdict_missing: '缺失',
       verdict_uncovered: '未覆盖需求',
@@ -941,6 +944,9 @@ const PLUGIN_VERSION = '1.17.17'
       reviewOutcome_failed: 'Not passed',
       reviewOutcome_uncovered: 'Requirements not covered',
       verdict_match: 'Match',
+      verdict_carried: 'Carried over from the last round',
+      verdict_parts: 'Review parts',
+      verdict_questionable: 'Exclusions that do not hold up',
       verdict_mismatch: 'Mismatch',
       verdict_missing: 'Missing',
       verdict_uncovered: 'Uncovered',
@@ -2225,6 +2231,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTrackTitle": "推进概况",
           "rpViewTrack": "查看轨迹",
           "rpLegsCount": "共 {n} 个会话",
+          "rpFollowUpsCount": "结束后跟进 {n} 个",
           "rpHandoffsCount": "已交接 {n} 次",
           "rpCurrentContext": "当前上下文 {n}%",
           "rpCurrent": "当前",
@@ -3116,6 +3123,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpTrackTitle": "Relay track",
           "rpViewTrack": "View track",
           "rpLegsCount": "{n} sessions",
+          "rpFollowUpsCount": "{n} follow-ups after the finish",
           "rpHandoffsCount": "{n} handoffs",
           "rpCurrentContext": "context {n}%",
           "rpCurrent": "current",
@@ -5541,6 +5549,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
 
         /** Last fetched text per chain and document, so a revisit renders at once. */
         const docCache = new Map()
+
+        /** A chain's sessions as the overview counts them; the follow-ups after its finish, which its detail lists too, apart. */
+        const rpSessionsText = (chain, sessions) => {
+          const after = sessions.filter(session => session.role === 'aftercare').length
+          const own = t('rpLegsCount').replace('{n}', String(sessions.length - after || chain.sessions || 0))
+          return after === 0 ? own : `${own} · ${t('rpFollowUpsCount').replace('{n}', String(after))}`
+        }
 
         /** Audit kind in plain language; new kinds use the rpAudit_ table. */
         const rpAuditKind = (kind) => {
@@ -9556,8 +9571,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const ringOffset = Number((RP_OV_RING_C * (1 - overall / 100)).toFixed(2))
           const sessionsAll = chains.flatMap(chain => (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []))
           const runningSessions = sessionsAll.filter(session => session.running === true && (session.retiredAt === null || session.retiredAt === undefined)).length
-          // The host leaves retired sessions out of sessionsDetail; `sessions` counts every one, as the chain page does.
-          const totalSessions = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.sessions) ? chain.sessions : (chain.sessionsDetail?.length ?? 0)), 0)
+          const totalSessions = chains.reduce((sum, chain) => sum + (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)), 0)
           const handoffs = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.handoffCount) ? chain.handoffCount : 0), 0)
           const lead = active.length > 0
             ? t('rpOvLeadActive').replace('{n}', String(active.length))
@@ -9715,7 +9729,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const repo = rpRepo(chain)
             const title = chain.title || chain.chainId
             const queued = Array.isArray(chain.delegationQueue) ? chain.delegationQueue.length : 0
-            const sessionCount = liveSessions.length > 0 ? liveSessions.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)
+            const sessionCount = Number.isFinite(chain.sessions) ? chain.sessions : sessions.length
             const estimateAt = summaryEstimateAt(chain)
             const headSessions = liveSessions.filter(session => ['initializer', 'head', 'leader'].includes(session.role))
             const reviewerSessions = liveSessions.filter(session => session.role === 'reviewer')
@@ -10288,7 +10302,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             ),
           )
           const trackText = chain.status === 'planned' ? ''
-            : `${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`
+            : `${rpSessionsText(chain, sessions)} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`
           const notices = []
           const seenConflict = new Set()
           for (const conflict of Array.isArray(chain.conflicts) ? chain.conflicts : []) {
@@ -10876,7 +10890,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           return h('div', { className: 'rp-doc-card' },
             h('div', { className: 'rp-doc-head' },
               h('h2', {}, t('rpRecSessions')),
-              h('span', { className: 'rp-doc-path' }, `${t('rpLegsCount').replace('{n}', String(sessions.length))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`),
+              h('span', { className: 'rp-doc-path' }, `${rpSessionsText(chain, sessions)} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`),
             ),
             sessions.length === 0
               ? h('div', { className: 'rp-rec-empty' }, t('rpNoSessions'))
@@ -11388,7 +11402,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               ...(Array.isArray(reviewEvidence.unchecked) && reviewEvidence.unchecked.length > 0 ? [`unchecked=${reviewEvidence.unchecked.join(' / ')}`] : []),
             ].join(' · ')) : null,
             attemptNote(attempts),
-            h('div', { className: 'rp-hint' }, `${t('rpAttemptsReviews').replace('{n}', String(attempts.reviews ?? 0))} · ${t('rpAttemptsVerifies').replace('{n}', String(attempts.verifies ?? 0))} · ${t('rpAttemptsReplans').replace('{n}', String(attempts.replans ?? 0))}`),
+            h('div', { className: 'rp-hint' }, `${t('rpAttemptsReviews').replace('{n}', String(attempts.sentBack ?? attempts.reviews ?? 0))} · ${t('rpAttemptsVerifies').replace('{n}', String(attempts.verifies ?? 0))} · ${t('rpAttemptsReplans').replace('{n}', String(attempts.replans ?? 0))}`),
             typeof feature.evidence === 'string' && feature.evidence.trim().length > 0 ? h('p', { className: 'rp-d-text', style: { marginTop: '8px' } }, `${t('rpSelfEvidence')}：${feature.evidence}`) : null,
             typeof feature.notes === 'string' && partial === false && feature.notes.trim().length > 0 ? h('p', { className: 'rp-d-text', style: { marginTop: '8px' } }, `${t('rpNotes')}：${feature.notes}`) : null,
           ))
@@ -11556,7 +11570,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           else {
             if ((chain.estimatedCnyNano ?? 0) > 0 || (chain.tokens ?? 0) > 0) subParts.push(`${t('chainCostLabel')} ${formatCny(chain.estimatedCnyNano ?? 0)}`)
             if ((chain.tokens ?? 0) > 0) subParts.push(`${kilo(chain.tokens)} tokens`)
-            subParts.push(`${t('rpLegsCount').replace('{n}', String(sessions.length || chain.sessions || 0))} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)
+            subParts.push(`${rpSessionsText(chain, sessions)} · ${t('rpHandoffsCount').replace('{n}', String(chain.handoffCount ?? 0))}`)
             if (estimateAt !== null) subParts.push(`${t('rpEstimateFinish')} ${clockMin(estimateAt)} · ${untilText(estimateAt)}`)
             if (partialPendingCount > 0) subParts.push(t('rpHeaderPendingPartial').replace('{n}', String(partialPendingCount)))
             if (currentSession?.pressureRatio !== undefined && currentSession?.loaded !== false && chain.status !== 'done') subParts.push(t('rpCurrentContext').replace('{n}', String(pct(currentSession.pressureRatio))))
@@ -11938,9 +11952,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
               rpLink(t('rpView'), () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }), 'rp-r-action')))
           }
           for (const feature of features) {
-            const { reviews = 0, replans = 0 } = feature.attempts ?? {}
-            if (reviews === 0 && replans === 0) continue
-            const often = [...(reviews > 0 ? [t('rpAttemptsReviews').replace('{n}', String(reviews))] : []), ...(replans > 0 ? [t('rpAttemptsReplans').replace('{n}', String(replans))] : [])]
+            const { sentBack = 0, replans = 0 } = feature.attempts ?? {}
+            if (sentBack === 0 && replans === 0) continue
+            const often = [...(sentBack > 0 ? [t('rpAttemptsReviews').replace('{n}', String(sentBack))] : []), ...(replans > 0 ? [t('rpAttemptsReplans').replace('{n}', String(replans))] : [])]
             riskItems.push(h('div', { key: `attempts:${feature.id}`, className: 'rp-risk-item' }, rpIcon('info'),
               h('div', { className: 'rp-r-main' }, h('strong', {}, `${feature.id} ${feature.title ?? ''}`), ` — ${often.join(' · ')}`),
               rpLink(t('rpView'), () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }), 'rp-r-action')))

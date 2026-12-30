@@ -73,19 +73,26 @@ test('3: the queued start message of a chain begins with a line for the person a
   assert.match(first.split('\n')[0], /用户不用处理/)
 })
 
-test('4: the chain page and the overview count a chain\'s sessions alike', () => {
-  const client = zh(['rpOverviewPage', 'rpChainPage', 'RpRecordSessionsPage'])
-  // listChains leaves the retired sessions out of sessionsDetail; `sessions` counts them all.
-  const chain = { chainId: 'A', status: 'done', title: 'demo', featuresTotal: 1, featuresDone: 1, sessions: 5, sessionsDetail: [{ sessionId: 's5' }, { sessionId: 's4' }, { sessionId: 's3' }], waitingOn: [], handoffCount: 1, tokens: 1000 }
-  const sessions = ['s1', 's2', 's3', 's4', 's5'].map(sessionId => ({ sessionId }))
-  const strings = zh(['t']).t
-  assert.equal(strings('rpLegsCount'), '共 {n} 个会话')
+test('4: the chain page and the overview count a chain\'s sessions alike; the follow-ups after its finish are said apart', async (t) => {
+  const w = await chainWorld({})
+  t.after(() => w.host.dispose())
+  w.store.update(w.chainId, (record) => {
+    record.status = 'done'
+    record.sessions.push({ ...record.sessions[0], sessionId: 'reviewer', role: 'reviewer', index: 1, retiredAt: new Date().toISOString() })
+    record.aftercare = { outcome: 'done', sessionId: 'retro' }
+    record.aftercareWalk = { outcome: 'done', sessionId: 'walk' }
+  })
+  const chain = w.engine.status().find(entry => entry.chainId === w.chainId)
+  const detail = w.engine.detail(w.chainId)
+  assert.equal(detail.sessions.length, 4, 'the detail lists the follow-ups with the chain\'s own')
+  const client = zh(['rpOverviewPage', 'RpRecordSessionsPage', 'rpChainPage'])
   const ctx = {
-    chains: [chain], details: { A: { features: [], sessions } }, inbox: [], decisions: [], deleted: [], chainsById: new Map([['A', chain]]), itemsOfChain: () => [], statusOf: () => ({ pill: 'done', label: 'x', sentence: '' }),
-    openChain: () => undefined, setView: () => undefined, busyFor: () => false, attention: [], capacity: null, machine: null, balance: null, recordsSub: 'sessions',
+    chains: [chain], details: { [w.chainId]: detail }, inbox: [], decisions: [], deleted: [], chainsById: new Map([[w.chainId, chain]]), itemsOfChain: () => [], statusOf: () => ({ pill: 'done', label: 'x', sentence: '' }),
+    openChain: () => undefined, setView: () => undefined, busyFor: () => false, attention: [], capacity: null, machine: null, balance: null, recordsSub: 'sessions', tab: 'records',
   }
-  assert.match(textOf(client.rpOverviewPage(ctx)), /共 5 个会话/)
-  assert.match(textOf(byClass(client.RpRecordSessionsPage({ ctx, chain, detail: { features: [], sessions } }), 'rp-doc-path')[0]), /^共 5 个会话 · /)
+  assert.match(textOf(client.rpOverviewPage(ctx)), /共 2 个会话/)
+  assert.match(textOf(byClass(client.RpRecordSessionsPage({ ctx, chain, detail }), 'rp-doc-path')[0]), /^共 2 个会话 · 结束后跟进 2 个 · /)
+  assert.match(textOf(byClass(client.rpChainPage(ctx, chain, detail), 'rp-ws-sub')[0]), /共 2 个会话 · 结束后跟进 2 个 · /)
 })
 
 test('5 / Q7: the deep review is told to change nothing, and says on its button what it reviews', () => {
@@ -154,13 +161,21 @@ test('7: the audit says in the reader\'s language why a finish was asked for, ho
   assert.equal(submitted('passed', { match: 1, mismatch: 0 }), '第 1 轮 通过 一致 1')
   assert.equal(submitted('failed', { match: 1, mismatch: 2, missing: 1 }), '第 1 轮 不通过 一致 1 · 不一致 2 · 缺失 1')
   assert.equal(submitted('uncovered', { match: 1, uncovered: 3 }), '第 1 轮 有未覆盖的需求 一致 1 · 未覆盖需求 3')
+  // Every count the engine writes, taken from where it writes them.
+  const written = /const counts = \{\n\s+match: verdicts[^]*?\n {4}\}/.exec(readFileSync(join(root, 'lib', 'engine-review.js'), 'utf8').replaceAll('\r', ''))[0]
+  const keys = [...written.matchAll(/(\w+): \w+\.(?:filter|length)/g)].map(match => match[1])
+  assert.deepEqual(keys, ['match', 'mismatch', 'missing', 'carried', 'parts', 'uncovered', 'questionable'])
+  for (const key of keys) {
+    assert.doesNotMatch(submitted('passed', { [key]: 2 }), /[a-z]/, key)
+    assert.match(en.auditDetail({ kind: 'review.submitted', detail: { round: 1, outcome: 'passed', counts: { [key]: 2 } } }), /Passed [A-Z][a-z ]+ 2$/, key)
+  }
 })
 
 test('8: the acceptance page names the features reviews sent back, and opens them', () => {
   const features = [
-    { id: 'F001', title: 'save', passes: true, coverage: 'full', attempts: { reviews: 2, verifies: 0, replans: 0, hold: null } },
-    { id: 'F002', title: 'load', passes: true, coverage: 'full', attempts: { reviews: 0, verifies: 0, replans: 1, hold: null } },
-    { id: 'F003', title: 'print', passes: true, coverage: 'full', attempts: { reviews: 0, verifies: 1, replans: 0, hold: null } },
+    { id: 'F001', title: 'save', passes: true, coverage: 'full', attempts: { reviews: 2, verifies: 0, replans: 0, sentBack: 2, hold: null } },
+    { id: 'F002', title: 'load', passes: true, coverage: 'full', attempts: { reviews: 0, verifies: 0, replans: 1, sentBack: 0, hold: null } },
+    { id: 'F003', title: 'print', passes: true, coverage: 'full', attempts: { reviews: 0, verifies: 1, replans: 0, sentBack: 0, hold: null } },
     { id: 'F004', title: 'mail', passes: true, coverage: 'full', attempts: null },
   ]
   const { tree, drawers } = acceptance({ detail: { features } })
@@ -169,6 +184,22 @@ test('8: the acceptance page names the features reviews sent back, and opens the
   nodesOf(rows[0]).find(node => node.type === 'button').props.onClick()
   assert.equal(JSON.stringify(drawers), JSON.stringify([{ chainId: 'A', featureId: 'F001' }]))
   assert.match(textOf(byClass(acceptance().tree, 'rp-risk-card')[0]), /没有/, 'nothing to say otherwise')
+})
+
+test('8: a feature sent back, replanned and sent back again counts every send-back', async (t) => {
+  const w = await chainWorld({})
+  t.after(() => w.host.dispose())
+  const id = w.engine.detail(w.chainId).features[0].id
+  const attempts = () => w.engine.detail(w.chainId).features.find(item => item.id === id).attempts
+  // A record from before this count: it goes on from what the old one says.
+  w.store.update(w.chainId, (record) => { record.attempts = { [id]: { reviews: 1, verifies: 0, replans: 0 } } })
+  assert.equal(attempts().sentBack, 1)
+  for (let round = 0; round < 2; round += 1) w.engine.countFailure(w.chainId, w.store, id, 'reviews', 'nothing is saved')
+  assert.equal(attempts().hold, 'replan')
+  w.engine.recordReplans(w.chain(), w.store, 's1', [{ id, cause: 'the list was unclear', change: 'say what is saved' }])
+  assert.deepEqual([attempts().reviews, attempts().sentBack, attempts().replans], [0, 3, 1])
+  w.engine.countFailure(w.chainId, w.store, id, 'reviews', 'still nothing')
+  assert.deepEqual([attempts().reviews, attempts().sentBack], [1, 4])
 })
 
 test('9: the strip above the composer says how a finished chain ended', () => {
