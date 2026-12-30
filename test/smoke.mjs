@@ -11469,7 +11469,7 @@ await checkAsync('aftercare: acceptance opens nothing on its own; the panel trig
     assert.equal(world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('【任务链结束触发】')).length, 1)
     world.engine.aftercare.noteEvent({ id: 'session-new' }, { type: 'turn/end' })
     await waitFor(() => JSON.parse(readFileSync(stateFile, 'utf8')).triggered?.[`${world.chain.chainId}:deep`] !== undefined, 'the deep review starts after the normal follow-up ends')
-    const deepPrompts = world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('深度代码审查与性能优化'))
+    const deepPrompts = world.calls.filter(call => call.kind === 'prompt' && typeof call.text === 'string' && call.text.includes('深度代码审查：只写报告'))
     assert.equal(deepPrompts.length, 1)
     assert.ok(deepPrompts[0].text.includes('多维度审查插件源码'))
     assert.ok(deepPrompts[0].text.includes('插件目录:'))

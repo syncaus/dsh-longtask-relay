@@ -356,6 +356,8 @@ const PLUGIN_VERSION = '1.17.17'
       acceptChain: '确认完成',
       rejectChain: '驳回',
       problemsTitle: '发现的问题',
+      problemsCount: '问题 {n}',
+      defectsCount: '缺陷 {n}',
       problemsNote: '工作会话或评审查到、但不属于手头这项工作的毛病：记在这里由链头核实去向；不挡验收，没核实的会列在验收页和飞书卡上。',
       problemsEmpty: '还没有上报的问题。',
       reportProblemPlaceholder: '报一个问题：哪里不对（只要现象）',
@@ -383,6 +385,23 @@ const PLUGIN_VERSION = '1.17.17'
       attnAccept: '待你验收',
       attnReview: '评审会话未能启动',
       attnWriteFault: '写盘失败',
+      finishWhyBlocker: '阻塞已解除',
+      finishWhyClear: '已经没有别的事挡着收尾',
+      finishWhyMerged: '合并后的检查做完了',
+      finishWhyCoverage: '部分覆盖已由人接受',
+      finishWhyReviewed: '功能评审接受了 {id} 的部分覆盖',
+      finishWhyReleased: '一条来源要求已移出这条链',
+      finishWhyKept: '一条来源要求已决定保留',
+      finishWhyBaseline: '来源基线已确认',
+      finishWhyWaived: '这一次收尾已豁免整体验证',
+      finishWhyCommands: '验证命令已批准',
+      readScope_full: '看了全部相关代码',
+      readScope_partial: '只看了一部分代码',
+      readScope_none: '没有看工作区的代码',
+      readScope_unknown: '评审没说看了多少代码',
+      reviewOutcome_passed: '通过',
+      reviewOutcome_failed: '不通过',
+      reviewOutcome_uncovered: '有未覆盖的需求',
       verdict_match: '一致',
       verdict_mismatch: '不一致',
       verdict_missing: '缺失',
@@ -588,6 +607,8 @@ const PLUGIN_VERSION = '1.17.17'
       costHint: '按 DSH 上报的 token 用量逐次请求估算（人民币）：DeepSeek 官方渠道（deepseek-account、官方 API key）按设置里的高峰单价计费，北京时间周一至周五 9:00–12:00、14:00–18:00（不含法定节假日）以外半价；其他渠道按高峰单价固定计费；改价只重算新算法下的记录，旧链保留原估算。不是账单金额，单价为 0 且无旧估算时费用不显示。内置 2026–2027 年法定节假日；其他年份仍按周末与时段判断，只有落在工作时段的法定节假日因缺表按高峰计费。',
       statusDockEmpty: '未被长任务接力管理',
       statusDockOpen: '打开接力面板',
+      statusDockDone: '做完了：{n} 个功能全部通过，你已确认验收。结果在接力面板的「验收」页。',
+      statusDockDoneNoHuman: '做完了：{n} 个功能全部通过，没有经过人工确认。结果在接力面板的「验收」页。',
     }
 
     const STRINGS_EN = {
@@ -873,6 +894,8 @@ const PLUGIN_VERSION = '1.17.17'
       acceptChain: 'Confirm done',
       rejectChain: 'Reject',
       problemsTitle: 'Reported problems',
+      problemsCount: 'Problems {n}',
+      defectsCount: 'Defects {n}',
       problemsNote: 'Problems a working session or a reviewer saw outside the work at hand: the chain head verifies each; they do not hold acceptance, and the unverified ones are listed at acceptance and on the Feishu card.',
       problemsEmpty: 'No problems reported yet.',
       reportProblemPlaceholder: 'Report a problem: what is wrong',
@@ -900,6 +923,23 @@ const PLUGIN_VERSION = '1.17.17'
       attnAccept: 'Waiting for your acceptance',
       attnReview: 'Review session failed to start',
       attnWriteFault: 'Write failed',
+      finishWhyBlocker: 'The blocker is cleared',
+      finishWhyClear: 'Nothing stands in the way of the finish any more',
+      finishWhyMerged: 'The check after the merge is over',
+      finishWhyCoverage: 'A person accepted the partial coverage',
+      finishWhyReviewed: 'The feature review accepted the partial coverage of {id}',
+      finishWhyReleased: 'A source requirement was taken off this chain',
+      finishWhyKept: 'A source requirement was kept',
+      finishWhyBaseline: 'The source baseline is confirmed',
+      finishWhyWaived: 'The full verification is waived for this finish',
+      finishWhyCommands: 'The verify commands are approved',
+      readScope_full: 'read all the code it concerns',
+      readScope_partial: 'read part of the code',
+      readScope_none: 'read no code in the workspace',
+      readScope_unknown: 'the reviewer did not say how much code it read',
+      reviewOutcome_passed: 'Passed',
+      reviewOutcome_failed: 'Not passed',
+      reviewOutcome_uncovered: 'Requirements not covered',
       verdict_match: 'Match',
       verdict_mismatch: 'Mismatch',
       verdict_missing: 'Missing',
@@ -1105,6 +1145,8 @@ const PLUGIN_VERSION = '1.17.17'
       costHint: 'Estimated in CNY from DSH token usage per request: DeepSeek official routes (deepseek-account, official API key) use the configured peak prices and half price outside Beijing time Monday–Friday 9:00–12:00 and 14:00–18:00 (excluding public holidays); other routes pay the peak price all day; a price change reprices only records under the new model, legacy chains keep their old estimates. Not a bill; hidden while the prices are 0 and no legacy estimate exists. Public holidays for 2026–2027 are built in; other years pay peak rates.',
       statusDockEmpty: 'Not managed by long-task relay',
       statusDockOpen: 'Open relay panel',
+      statusDockDone: 'Done: all {n} features passed and you confirmed the delivery. The result is on the Acceptance page of the relay panel.',
+      statusDockDoneNoHuman: 'Done: all {n} features passed, without a human confirmation. The result is on the Acceptance page of the relay panel.',
     }
 
     /** Status classes reused by the goal pill. */
@@ -1325,18 +1367,18 @@ const PLUGIN_VERSION = '1.17.17'
         id: 'aftercare',
         title: { zh: '结束之后', en: 'After a chain ends' },
         desc: {
-          zh: '链真正完成后不会自动开新会话；需要时在面板的已完成任务里手动点「交付走查」（从用户入口走一遍交付的功能，只读，找到的问题由你确认）、「开始复盘」（查这条链跑得顺不顺、缺陷漏在哪一关）或「深度代码审查」（多维度审查 longtask-relay 插件源码并直接优化性能）。',
-          en: 'A finished chain does not open a new session by itself; in the panel press “Walk the delivery” (walks what was delivered from the user\'s entries, read-only; you confirm what it finds), “Start follow-up” (how the chain ran, and where its defects slipped through) or “Deep code review” (multi-dimensional review of the longtask-relay source with direct performance fixes).',
+          zh: '链真正完成后不会自动开新会话；需要时在面板的已完成任务里手动点「交付走查」（从用户入口走一遍交付的功能，只读，找到的问题由你确认）、「开始复盘」（查这条链跑得顺不顺、缺陷漏在哪一关）或「深度审查插件源码」（审查的是 longtask-relay 插件自己，不是这条链做出来的东西；只写报告，不改代码）。',
+          en: 'A finished chain does not open a new session by itself; in the panel press “Walk the delivery” (walks what was delivered from the user\'s entries, read-only; you confirm what it finds), “Start follow-up” (how the chain ran, and where its defects slipped through) or “Deep review of the plugin source” (reviews the longtask-relay plugin itself, not what the chain delivered; writes a report and changes no code).',
         },
         fields: [
           { key: 'aftercareEnabled', label: { zh: '启用结束后复盘', en: 'Enable manual follow-up' }, kind: 'boolean', primary: true,
-            hint: { zh: '打开后，已完成的链会在面板里显示「交付走查」「开始复盘」和「深度代码审查」三个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show both “Start follow-up” and “Deep code review” in the panel; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
+            hint: { zh: '打开后，已完成的链会在面板里显示「交付走查」「开始复盘」和「深度审查插件源码」三个按钮，点哪个才会开哪个新会话。同一时间只跑一个复盘会话，多个任务排队。', en: 'When on, finished chains show “Walk the delivery”, “Start follow-up” and “Deep review of the plugin source” in the panel; pressing one opens its session. One follow-up runs at a time; tasks queue.' } },
           { key: 'aftercarePromptFile', label: { zh: '提示词文件', en: 'Prompt file' }, kind: 'text', primary: true,
             hint: { zh: '普通复盘用的 UTF-8 文本文件，触发时将原文投递给新会话；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。留空使用内置的复盘提示词。', en: 'UTF-8 text file for the normal follow-up, delivered verbatim to the new session; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare. Required when manual follow-up is on.' } },
           { key: 'aftercareDeepPromptFile', label: { zh: '深度审查提示词文件', en: 'Deep review prompt file' }, kind: 'text', primary: true,
-            hint: { zh: '留空使用内置的深度代码审查提示词（多维度审查 longtask-relay 插件源码并直接优化性能）；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。', en: 'Empty uses the built-in deep code review prompt (multi-dimensional review of the longtask-relay source with direct performance fixes); relative paths resolve under <DSH_HOME>/longtask-relay/aftercare.' } },
+            hint: { zh: '留空使用内置的提示词（多维度审查 longtask-relay 插件源码，只写报告，不改代码）；想让它直接改代码，就在自己的提示词里写明；相对路径相对 <DSH_HOME>/longtask-relay/aftercare。', en: 'Empty uses the built-in prompt (multi-dimensional review of the longtask-relay source; writes a report and changes no code); to have it change the code, say so in a prompt of your own; relative paths resolve under <DSH_HOME>/longtask-relay/aftercare.' } },
           { key: 'aftercareCwd', label: { zh: '新会话工作目录', en: 'Working directory' }, kind: 'text', primary: true,
-            hint: { zh: '绝对路径，两档共用；留空时普通复盘用刚结束那条链的工作区，深度审查用插件自身的目录。', en: 'Absolute path shared by both tiers; empty uses the finished chain workspace for the normal follow-up and the plugin directory for the deep review.' } },
+            hint: { zh: '绝对路径，两档共用；留空时普通复盘用刚结束那条链的工作区，深度审查用报告目录（这样改不到插件源码；用自己的提示词时是插件自身的目录）。', en: 'Absolute path shared by both tiers; empty uses the finished chain workspace for the normal follow-up, and for the deep review the report directory, from where it cannot change the plugin source (the plugin directory with a prompt of your own).' } },
           { key: 'aftercareAgentPreset', label: { zh: '新会话 preset', en: 'Session preset' }, kind: 'text', primary: true,
             hint: { zh: '留空使用宿主默认 preset。', en: 'Empty uses the host default preset.' } },
         ],
@@ -1934,6 +1976,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReviewingFinal": "独立评审通过，正在最终复验",
           "rpDone": "已完成",
           "rpDoneSentence": "{time} 验收通过",
+          "rpDoneSentenceNoHuman": "{time} 完成，没有经过人工确认",
           "rpFailed": "失败",
           "rpFailedSentence": "链运行失败",
           "rpPausedReview": "已暂停 · 评审未完成",
@@ -2056,11 +2099,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpDeepAftercareTimeout": "链结束后的深度审查会话跑了 {min} 分钟还没结束，已不再占着复盘队列，后面触发的复盘照常开始；去会话里看看它是不是卡在审批或提问上",
           "rpDeepAftercareFailed": "链结束后的深度审查会话没能开始（试了 {n} 次）：{reason}；修好后可以在链页面点「重试深度审查」",
           "rpDeepAftercareInterrupted": "宿主重启打断了链结束后的深度审查会话，让它接着做的提示没送到：{reason}；去会话里让它接着做",
-          "rpAftercareDeepRun": "深度代码审查",
+          "rpAftercareDeepRun": "深度审查插件源码",
           "rpAftercareDeepRetry": "重试深度审查",
           "rpAftercareDeepInProgress": "深度审查进行中",
           "rpAftercareDeepOpen": "查看深度审查",
-          "rpAftercareDeepStartHint": "新开会话，对 longtask-relay 插件源码做多维度深度代码审查并优化性能",
+          "rpAftercareDeepStartHint": "新开会话，审查 longtask-relay 插件自己的源码，不是这条链做出来的东西；只写报告，不改代码（设置里换了自己的提示词时按那份来）",
           "rpAftercareDeepOpenHint": "打开这次深度审查的会话",
           "rpAftercareDeepQueued": "已提交深度审查，稍后会在新会话里开始",
           "rpTagTamper": "任务定义被改动",
@@ -2181,7 +2224,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpGoAcceptance": "去验收页",
           "rpTrackTitle": "推进概况",
           "rpViewTrack": "查看轨迹",
-          "rpLegsCount": "共 {n} 棒",
+          "rpLegsCount": "共 {n} 个会话",
           "rpHandoffsCount": "已交接 {n} 次",
           "rpCurrentContext": "当前上下文 {n}%",
           "rpCurrent": "当前",
@@ -2190,6 +2233,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpConflictWith": "与「{title}」改了同一批文件",
           "rpDeliveryState": "交付状态",
           "rpDoneTitle": "验收通过，链已完成",
+          "rpDoneTitleNoHuman": "链已完成，没有经过人工确认",
           "rpWaitAccept": "等待验收",
           "rpAwaitingTitle": "交付已完成，等你确认",
           "rpReviewState": "评审状态",
@@ -2276,7 +2320,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpDoneNoHuman": "没有经过人工确认就完成了：收尾通过时设置里不要求人工确认。",
           "rpDoneNoHumanStrip": "已完成 · 链头会话已停止 · 档案保留可复查",
           "rpAcceptanceSub": "功能全部通过后进入独立评审，评审通过后再做最终复验，最后由你确认。",
-          "rpAcceptanceDoneSub": "这条链已经验收完成；交付档案保留可复查。",
+          "rpAcceptanceDoneSub": "这条链已经完成；交付档案保留可复查。",
           "rpAcceptanceAwaitSub": "所有功能已通过，独立评审与最终复验已通过。确认后这条链完成，链头会话停止。",
           "rpAcceptanceAwaitSubUnreviewed": "所有功能已通过，最终复验已通过；{review}。确认后这条链完成，链头会话停止。",
           "rpAcceptanceReviewSub": "独立评审正在进行；通过后插件会重跑全部验证命令与整体校验。",
@@ -2528,7 +2572,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_verify_final_moved": "最终复验顺延",
           "rpAudit_verify_final_skipped": "跳过最终复验",
           "rpAudit_verify_flaky": "验证偶发失败",
-          "rpAudit_verify_full_timed": "整体校验超时",
+          "rpAudit_verify_full_timed": "整体验证耗时",
+          "auditFullTook": "{n} 秒（上限 {limit} 秒）",
+          "auditFullTimedOut": "跑到上限 {limit} 秒还没完，被停下",
           "rpAudit_verify_full_waived": "豁免整体校验",
           "rpAudit_verify_full_waiver_set": "记录整体校验豁免",
           "rpAudit_verify_held": "验证暂缓",
@@ -2821,6 +2867,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpReviewingFinal": "Review passed — running the final verification",
           "rpDone": "Done",
           "rpDoneSentence": "Accepted {time}",
+          "rpDoneSentenceNoHuman": "Done {time}, without a human confirmation",
           "rpFailed": "Failed",
           "rpFailedSentence": "The chain failed",
           "rpPausedReview": "Paused · review unfinished",
@@ -2943,11 +2990,11 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpDeepAftercareTimeout": "The deep review session after the finish has run {min} minutes without ending; it no longer holds the follow-up queue, and follow-ups triggered later start as usual. Check whether it waits on an approval or a question",
           "rpDeepAftercareFailed": "The deep review session after the finish could not start ({n} tries): {reason}; fix the cause and press “Retry deep review” on the chain page",
           "rpDeepAftercareInterrupted": "A Host restart cut off the deep review session after the finish, and the prompt to go on was not delivered: {reason}; tell it to go on in the session",
-          "rpAftercareDeepRun": "Deep code review",
+          "rpAftercareDeepRun": "Deep review of the plugin source",
           "rpAftercareDeepRetry": "Retry deep review",
           "rpAftercareDeepInProgress": "Deep review running",
           "rpAftercareDeepOpen": "Open deep review",
-          "rpAftercareDeepStartHint": "Open a fresh session to review the longtask-relay source across dimensions and optimize performance",
+          "rpAftercareDeepStartHint": "Open a fresh session that reviews the source of the longtask-relay plugin itself, not what this chain delivered; it writes a report and changes no code (a prompt of your own in the settings decides otherwise)",
           "rpAftercareDeepOpenHint": "Open the deep review session of this chain",
           "rpAftercareDeepQueued": "Deep review submitted; it starts in a fresh session shortly",
           "rpTagTamper": "Protected files changed",
@@ -3068,7 +3115,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpGoAcceptance": "Go to acceptance",
           "rpTrackTitle": "Relay track",
           "rpViewTrack": "View track",
-          "rpLegsCount": "{n} legs",
+          "rpLegsCount": "{n} sessions",
           "rpHandoffsCount": "{n} handoffs",
           "rpCurrentContext": "context {n}%",
           "rpCurrent": "current",
@@ -3077,6 +3124,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpConflictWith": "touches the same files as “{title}”",
           "rpDeliveryState": "Delivery",
           "rpDoneTitle": "Accepted — chain finished",
+          "rpDoneTitleNoHuman": "Chain finished without a human confirmation",
           "rpWaitAccept": "Awaiting acceptance",
           "rpAwaitingTitle": "Delivery done — awaiting your confirmation",
           "rpReviewState": "Review",
@@ -3163,7 +3211,7 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpDoneNoHuman": "Done without a human confirmation: the settings did not ask for one when the finish passed.",
           "rpDoneNoHumanStrip": "Done · head session stopped · delivery record stays reviewable",
           "rpAcceptanceSub": "When every feature passes, the independent review runs, then the final verification, and finally you confirm.",
-          "rpAcceptanceDoneSub": "This chain was accepted; its delivery record stays available.",
+          "rpAcceptanceDoneSub": "This chain is done; its delivery record stays available.",
           "rpAcceptanceAwaitSub": "Every feature passed, the independent review passed and the final run passed. Confirming finishes the chain and stops the head.",
           "rpAcceptanceAwaitSubUnreviewed": "Every feature passed and the final run passed; {review}. Confirming finishes the chain and stops the head.",
           "rpAcceptanceReviewSub": "The independent review is running; when it passes, all verify commands and full verification run again.",
@@ -3415,7 +3463,9 @@ body:not([data-ds-dark-theme]) .relay-card { box-shadow: 0 1px 2px rgba(0, 0, 0,
           "rpAudit_verify_final_moved": "Final verification deferred",
           "rpAudit_verify_final_skipped": "Final verification skipped",
           "rpAudit_verify_flaky": "Verification was flaky",
-          "rpAudit_verify_full_timed": "Full verification timed out",
+          "rpAudit_verify_full_timed": "Full verification timed",
+          "auditFullTook": "{n} s (limit {limit} s)",
+          "auditFullTimedOut": "still running at the {limit} s limit and stopped",
           "rpAudit_verify_full_waived": "Full verification waived",
           "rpAudit_verify_full_waiver_set": "Full-check waiver recorded",
           "rpAudit_verify_held": "Verification held",
@@ -5499,6 +5549,24 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return ALL_STRINGS[key] === undefined ? label('audit', kind) : t(key)
         }
 
+        /** Why a finish was asked for or held: the engine writes English fragments (nudgeFinish), said here in the reader's language. */
+        const FINISH_WHY = {
+          'cleared the blocker': 'finishWhyBlocker',
+          'stands in the way of the finish any more': 'finishWhyClear',
+          'is over': 'finishWhyMerged',
+          'accepted the partial coverage': 'finishWhyCoverage',
+          'released a source': 'finishWhyReleased',
+          'kept a source': 'finishWhyKept',
+          'confirmed the source baseline': 'finishWhyBaseline',
+          'waived verifyFull for one finish': 'finishWhyWaived',
+          'approved verify commands': 'finishWhyCommands',
+        }
+        const finishWhy = (why) => {
+          const reviewed = /^accepted the partial coverage of (\S+)$/.exec(why)
+          if (reviewed !== null) return t('finishWhyReviewed').replace('{id}', reviewed[1])
+          return Object.hasOwn(FINISH_WHY, why) ? t(FINISH_WHY[why]) : why
+        }
+
         /** One readable line for an audit record. */
         function auditDetail(record) {
           const detail = record.detail ?? {}
@@ -5510,13 +5578,13 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           }
           const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').join(', ') : ''
           const count = (value, unit) => Array.isArray(value) ? `${value.length} ${unit}` : ''
-          const roundOutcome = [detail.round !== undefined ? `${t('reviewRound').replace('{n}', String(detail.round))}` : '', detail.outcome !== undefined ? label('verdict', detail.outcome) || String(detail.outcome) : '', detail.counts ? Object.entries(detail.counts).filter(([, value]) => typeof value === 'number' && value > 0).map(([key, value]) => `${key} ${value}`).join(' · ') : '']
+          const roundOutcome = [detail.round !== undefined ? `${t('reviewRound').replace('{n}', String(detail.round))}` : '', detail.outcome !== undefined ? label('reviewOutcome', detail.outcome) || String(detail.outcome) : '', detail.counts ? Object.entries(detail.counts).filter(([, value]) => typeof value === 'number' && value > 0).map(([key, value]) => `${label('verdict', key)} ${value}`).join(' · ') : '']
           switch (record.kind) {
             case 'chain.started': return joined([`${t('auditMaxHandoffs')} ${detail.maxHandoffs ?? '?'}`, detail.mode === 'cluster' ? 'cluster' : ''])
             case 'chain.finished': return text(detail.evidence)
             case 'chain.uncommitted-delivery': return `${detail.count ?? 0} · ${text(ids(detail.files))} · ${text(detail.reason)}`
             case 'chain.finish-requested': return joined([detail.featuresTotal !== undefined ? `${detail.featuresTotal} ${t('rpFeatures')}` : '', text(detail.evidence)])
-            case 'chain.finish-nudged': return text(detail.why ?? detail.reason)
+            case 'chain.finish-nudged': return finishWhy(text(detail.why ?? detail.reason))
             case 'chain.paused':
             case 'chain.resumed': return text(detail.reason ?? detail.why)
             case 'feature.passed': return joined([detail.id, label('coverage', detail.coverage), text(detail.evidence)])
@@ -5529,7 +5597,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'feature-review.started': return joined([detail.id, typeof detail.sessionId === 'string' ? shortId(detail.sessionId) : ''])
             case 'feature-review.passed': return joined([detail.id, text(detail.summary)])
             case 'feature-review.failed': return joined([detail.id, text(detail.verdict), Array.isArray(detail.findings) ? text(detail.findings.join('；')) : ''])
-            case 'feature-review.scope': return joined([detail.id, text(detail.readScope ?? '')])
+            case 'feature-review.scope': return joined([detail.id, label('readScope', detail.readScope)])
             case 'feature-review.reused': return joined([detail.id, text(detail.why)])
             case 'feature-review.deferred': return joined([detail.id, text(detail.waitingFor)])
             case 'feature-review.stale': return joined([detail.id, t('rpAudit_feature_review_stale')])
@@ -5575,7 +5643,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             case 'verify.ran': return joined([count(detail.features, t('rpFeatures')), count(detail.runs, 'runs')])
             case 'verify.baseline': return joined([text(detail.command, 110), detail.exitCode !== undefined ? `exit ${detail.exitCode}` : '', typeof detail.durationMs === 'number' ? `${Math.round(detail.durationMs / 100) / 10}s` : ''])
             case 'verify.final': return count(detail.runs, 'runs')
-            case 'verify.full-timed': return joined([text(detail.command, 110), detail.exitCode !== undefined ? `exit ${detail.exitCode}` : '', detail.timedOut === true ? 'timeout' : ''])
+            case 'verify.full-timed': return joined([text(detail.command, 110), detail.exitCode != null ? `exit ${detail.exitCode}` : '', t(detail.timedOut === true ? 'auditFullTimedOut' : 'auditFullTook').replace('{n}', String(Math.round((detail.durationMs ?? 0) / 1000))).replace('{limit}', String(detail.timeoutSeconds ?? '?'))])
             case 'verify.flaky': return joined([detail.id, text(detail.command, 100)])
             case 'verify.text-only': return ids(detail.ids)
             case 'verify.uncovered': return joined([detail.id, count(detail.files, 'files')])
@@ -5638,11 +5706,11 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
         }
 
         /** Colour class for one audit kind. */
-        function auditTone(kind) {
+        function auditTone(kind, detail) {
           if (typeof kind !== 'string') return ''
-          if (kind.endsWith('.failed') || kind.endsWith('.timed') || kind.endsWith('-timed') || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
+          if (kind.endsWith('.failed') || kind.endsWith('.timed') || (kind === 'verify.full-timed' && detail?.timedOut === true) || kind === 'blocker.set' || kind === 'truth.tampered' || kind === 'cluster.merge-conflict' || kind === 'chain.final-failed' || kind === 'chain.budget-stopped' || kind === 'chain.rejected' || kind === 'chain.head-stopped' || kind === 'chain.busy-stuck' || kind === 'chain.finish-held') return 'is-error'
           if (kind === 'feature.passed' || kind === 'chain.finished' || kind === 'handoff.completed' || kind === 'delegation.created' || kind === 'chain.awaiting-acceptance' || kind === 'commands.approved' || kind === 'rulings.set' || kind === 'coverage.accepted' || kind === 'verify.final' || kind === 'review.submitted' || kind === 'review.passed' || kind === 'cluster.merged' || kind === 'cluster.launched' || kind === 'chain.started' || kind === 'chain.restored') return 'is-key'
-          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'session.permission-denied' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind === 'verify.full-timed' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
+          if (kind.startsWith('supervisor.') || kind === 'chain.paused' || kind === 'session.ready' || kind === 'feature.reopened' || kind === 'feature.regressed' || kind === 'feature-review.failed' || kind === 'session.permission-denied' || kind === 'verify.flaky' || kind === 'verify.full-waived' || kind.startsWith('blocker.') || kind === 'handoff.failed' || kind === 'delegation.failed') return 'is-warn'
           return ''
         }
 
@@ -6994,6 +7062,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
                 onClick: () => showChainInPanel(chain.chainId),
               }, t('statusDockOpen')),
             ),
+            chain.status === 'done'
+              ? h('div', { className: 'relay-launch-dock-note' }, t(chain.review?.acceptedBy === 'human' ? 'statusDockDone' : 'statusDockDoneNoHuman').replace('{n}', String(chain.featuresDone ?? 0)))
+              : null,
           )
         }
 
@@ -7835,7 +7906,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
             return { ...base, label: t('rpReviewing'), pill: 'run', sentence, railSub: sentence, canPause: true }
           }
           if (chain.status === 'done') {
-            const sentence = t('rpDoneSentence').replace('{time}', stamp(chain.finishedAt) || stamp(chain.updatedAt) || stamp(chain.createdAt) || '')
+            const sentence = t(chain.review?.acceptedBy === 'human' ? 'rpDoneSentence' : 'rpDoneSentenceNoHuman').replace('{time}', stamp(chain.finishedAt) || stamp(chain.updatedAt) || stamp(chain.createdAt) || '')
             return { ...base, label: t('rpDone'), pill: 'done', barCls: 'done', sentence, railSub: sentence, canPause: false, terminal: true }
           }
           if (chain.status === 'failed') {
@@ -8095,6 +8166,9 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
           return items
         }
 
+        /** The card of the acceptance page a to-do is settled on: the page opens there, not at its top. */
+        const RP_ITEM_CARDS = { walk: '.rp-walk-card', lessons: '.rp-retro-card' }
+
         /** H18: a to-do the host tells that has no card of its own here: its text, and its buttons (pressed through relay/inboxAct). */
         function RpInboxCard({ item, ctx }) {
           const [notes, setNotes] = useState({})
@@ -8109,7 +8183,7 @@ details.rp-acc-details .rp-details-body { margin-top: 8px; background: var(--sur
               h('div', { className: 'rp-card-foot' },
                 h('div', { className: 'rp-card-actions' },
                   ...(entry.buttons ?? []).map(button => rpBtn(button.label, () => { void ctx.act('relay/inboxAct', { key: entry.key, act: button.act, reason: button.reason === true ? (notes[entry.key] ?? '') : '' }, item.chainId) }, button.style === 'primary' ? 'rp-btn-primary' : button.style === 'danger' ? 'rp-btn-danger' : 'rp-btn-secondary', { key: button.act, disabled: ctx.busy })),
-                  item.chainId != null ? rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId), 'rp-btn-ghost', { key: 'open' }) : null)))))
+                  item.chainId != null ? rpBtn(t('rpOpenChain'), () => ctx.openChain(item.chainId, undefined, RP_ITEM_CARDS[entry.kind]), 'rp-btn-ghost', { key: 'open' }) : null)))))
         }
 
         /** Feature progress state key for one feature (same data as the feature tab). */
@@ -9482,7 +9556,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           const ringOffset = Number((RP_OV_RING_C * (1 - overall / 100)).toFixed(2))
           const sessionsAll = chains.flatMap(chain => (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : []))
           const runningSessions = sessionsAll.filter(session => session.running === true && (session.retiredAt === null || session.retiredAt === undefined)).length
-          const totalSessions = chains.reduce((sum, chain) => sum + (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail.length : (Number.isFinite(chain.sessions) ? chain.sessions : 0)), 0)
+          // The host leaves retired sessions out of sessionsDetail; `sessions` counts every one, as the chain page does.
+          const totalSessions = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.sessions) ? chain.sessions : (chain.sessionsDetail?.length ?? 0)), 0)
           const handoffs = chains.reduce((sum, chain) => sum + (Number.isFinite(chain.handoffCount) ? chain.handoffCount : 0), 0)
           const lead = active.length > 0
             ? t('rpOvLeadActive').replace('{n}', String(active.length))
@@ -10156,7 +10231,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           let titleText = current !== null ? current.title : t('rpDoingGeneric')
           let fid = current !== null ? current.id : null
           let verifyText = current !== null && typeof current.verify === 'string' ? current.verify : ''
-          if (chain.status === 'done') { overlineKey = 'rpDeliveryState'; titleText = t('rpDoneTitle'); fid = null; verifyText = '' }
+          if (chain.status === 'done') { overlineKey = 'rpDeliveryState'; titleText = t(chain.review?.acceptedBy === 'human' ? 'rpDoneTitle' : 'rpDoneTitleNoHuman'); fid = null; verifyText = '' }
           else if (chain.status === 'awaiting_acceptance') { overlineKey = 'rpWaitAccept'; titleText = t('rpAwaitingTitle'); fid = null; verifyText = '' }
           else if (chain.status === 'reviewing') { overlineKey = 'rpReviewState'; titleText = afterReview ? t('rpReviewingFinal') : t('rpReviewTitleShort'); fid = null; verifyText = '' }
           else if (chain.status === 'paused') { overlineKey = 'rpPausedState'; titleText = chain.blocker?.action || chain.pauseReason || chain.lastError || t('rpPausedSentence'); fid = null; verifyText = '' }
@@ -10727,8 +10802,8 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             return () => { live = false; stop() }
           }, [chainId, limit])
           const all = records === null ? [] : records.slice().reverse()
-          const isKey = record => auditTone(record.kind) === 'is-key'
-          const isIssue = record => auditTone(record.kind) === 'is-error' || auditTone(record.kind) === 'is-warn'
+          const isKey = record => auditTone(record.kind, record.detail) === 'is-key'
+          const isIssue = record => ['is-error', 'is-warn'].includes(auditTone(record.kind, record.detail))
           const rows = all.filter(record => (filter === 'all' ? true : filter === 'key' ? isKey(record) : isIssue(record)))
           const options = [
             { id: 'all', label: t('rpRecAuditAll'), count: all.length },
@@ -10746,7 +10821,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
                   ? h('div', { className: 'rp-rec-empty' }, t('rpRecAuditFilterEmpty'))
                   : h('ul', { className: 'rp-audit-list' }, rows.map((record, index) => h('li', {
                     key: `${record.at ?? ''}-${index}`,
-                    className: `rp-audit-line ${auditTone(record.kind)}`,
+                    className: `rp-audit-line ${auditTone(record.kind, record.detail)}`,
                   },
                     h('span', { className: 'rp-audit-time', title: stamp(record.at) }, clock(record.at)),
                     h('div', { className: 'rp-audit-text' },
@@ -11657,7 +11732,7 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
           return h('div', { className: 'rp-card rp-problems-card' },
             h('div', { className: 'rp-doc-head' },
               h('h2', {}, isDone ? `${t('problemsTitle')} · ${t('defectsTitle')}` : t('problemsTitle')),
-              h('span', { className: 'rp-doc-path' }, `${problems.length}${defects.length > 0 ? ` + ${defects.length}` : ''}`),
+              h('span', { className: 'rp-doc-path' }, [t('problemsCount').replace('{n}', String(problems.length)), ...(defects.length > 0 ? [t('defectsCount').replace('{n}', String(defects.length))] : [])].join(' · ')),
             ),
             h('p', { className: 'rp-card-why' }, t('problemsNote')),
             problems.length === 0
@@ -11830,16 +11905,18 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             if (canWaive) gate3Desc.push(h('div', { key: 'waive', style: { marginTop: '5px' } }, rpLink(`${t('rpWaiveOnce')}…`, () => ctx.setModal({ type: 'waive', chainId: chain.chainId, text: '', error: null }))))
           }
 
-          const gate4State = doneStatus ? 'done' : 'todo'
           // X11: only a chain a person confirmed says so; requireHumanFinish off completes it with no one asked.
           const humanAccepted = review?.acceptedBy === 'human'
+          const gate4State = doneStatus && humanAccepted ? 'done' : 'todo'
           const gate4 = h('div', { className: 'rp-gate rp-gate-4' },
             rpGateIco(gate4State),
             h('div', { className: 'rp-gate-body' },
               h('div', { className: 'rp-gate-top' }, h('span', { className: 'rp-gate-name' }, t('rpHumanConfirm'))),
               doneStatus
                 ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t(humanAccepted ? 'rpAcceptedByHuman' : 'rpDoneNoHuman')),
-                  h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t(humanAccepted ? 'rpAcceptedStrip' : 'rpDoneNoHumanStrip')))]
+                  humanAccepted
+                    ? h('div', { key: 'strip', className: 'rp-done-strip' }, rpIcon('check', 'sm'), h('span', {}, t('rpAcceptedStrip')))
+                    : h('div', { key: 'strip', className: 'rp-gate-desc' }, t('rpDoneNoHumanStrip'))]
                 : awaiting
                   ? [h('div', { key: 'desc', className: 'rp-gate-desc' }, t('rpConfirmWarning')),
                     h('div', { key: 'actions', className: 'rp-gate-actions' },
@@ -11858,6 +11935,14 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const accepted = coverageAccepted(feature)
             riskItems.push(h('div', { key: `partial:${feature.id}`, className: 'rp-risk-item rp-amber' }, rpIcon('info'),
               h('div', { className: 'rp-r-main' }, h('strong', {}, `${feature.id} ${feature.title ?? ''}`), ` — ${label('coverage', feature.coverage)}（${rest || t('restMissing')}）${accepted ? ` · ${feature.acceptedBy === 'review' ? t('acceptedByReview') : t('rpNoteAccepted')}` : ` · ${t('rpNotePendingAccept')}`}`),
+              rpLink(t('rpView'), () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }), 'rp-r-action')))
+          }
+          for (const feature of features) {
+            const { reviews = 0, replans = 0 } = feature.attempts ?? {}
+            if (reviews === 0 && replans === 0) continue
+            const often = [...(reviews > 0 ? [t('rpAttemptsReviews').replace('{n}', String(reviews))] : []), ...(replans > 0 ? [t('rpAttemptsReplans').replace('{n}', String(replans))] : [])]
+            riskItems.push(h('div', { key: `attempts:${feature.id}`, className: 'rp-risk-item' }, rpIcon('info'),
+              h('div', { className: 'rp-r-main' }, h('strong', {}, `${feature.id} ${feature.title ?? ''}`), ` — ${often.join(' · ')}`),
               rpLink(t('rpView'), () => ctx.setDrawer({ chainId: chain.chainId, featureId: feature.id }), 'rp-r-action')))
           }
           if (flaky.length > 0) riskItems.push(h('div', { key: 'flaky', className: 'rp-risk-item rp-amber' }, rpIcon('alert'), h('div', { className: 'rp-r-main' }, h('strong', {}, t('flakyTitle')), `：${flaky.map(item => item.command).join('；')}`)))
@@ -12562,8 +12647,18 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             }
           }, [refresh])
 
-          const openChain = useCallback((chainId, nextTab) => {
+          // The card the chain page is opened at; its detail may still have to load.
+          const anchorRef = useRef(null)
+          useEffect(() => {
+            const card = anchorRef.current === null ? null : document.querySelector(`.rp-main ${anchorRef.current}`)
+            if (card === null) return
+            anchorRef.current = null
+            card.scrollIntoView({ block: 'start' })
+          })
+
+          const openChain = useCallback((chainId, nextTab, card) => {
             if (typeof chainId !== 'string' || chainId.length === 0) return
+            anchorRef.current = card ?? null
             selectedRef.current = chainId
             panelCache.selectedId = chainId
             setSelectedId(chainId)
@@ -12708,9 +12803,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             actRaw: (endpoint, args) => act(endpoint, args),
             openChain,
             openSession,
-            openTab: (next) => { setTab(next); setDrawer(null) },
+            openTab: (next) => { anchorRef.current = null; setTab(next); setDrawer(null) },
             openRecords: (sub) => { setRecordsSub(sub); setTab('records') },
-            setView: (next) => { setView(next); setDrawer(null); setModal(null); if (next === 'trash') void refresh(false, { deleted: true }) },
+            setView: (next) => { anchorRef.current = null; setView(next); setDrawer(null); setModal(null); if (next === 'trash') void refresh(false, { deleted: true }) },
             setRecordsSub,
             setEndedOpen,
             setDrawer,

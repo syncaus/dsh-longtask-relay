@@ -94,13 +94,14 @@ export function relayReport({ chains, starts = [], split }) {
     if (audit.length === 0) continue
     const metrics = chainMetrics({ audit })
     const first = Date.parse(audit[0].at)
-    const last = first + metrics.minutes.total * 60_000
+    const last = Date.parse(metrics.endedAt)
     const waits = humanWaits(audit, last)
     all.push({ audit, waits })
     const versions = versionsOf(audit, starts, first, last)
     rows.push({
       chainId, from: audit[0].at, done: audit.some(record => record.kind === 'chain.finished'), versions, hours: metrics.wallHours,
-      waitingHours: Number((metrics.minutes.waitingOnHuman / 60).toFixed(1)), activeOrIdleHours: Number((metrics.minutes.activeOrIdle / 60).toFixed(1)),
+      // The rest of the rounded whole, so that the parts add up to it.
+      waitingHours: metrics.waitingHours, activeOrIdleHours: Number((metrics.wallHours - metrics.waitingHours).toFixed(1)),
       ...rates(audit, waits),
       walked: walked.has(chainId),
     })
@@ -128,7 +129,7 @@ export function reportText(report, split) {
     const versions = row.versions.length > 2 ? `${row.versions[0]} 到 ${row.versions.at(-1)}，共 ${row.versions.length} 个版本` : row.versions.join('、')
     lines.push(`${row.chainId.replace(/^chain-/, '').slice(0, 8)}  ${local(row.from)} 开始${row.done ? '' : '，没结束'}  版本 ${versions}`,
       `  历时 ${row.hours} 小时：停着等人 ${row.waitingHours}，其余 ${row.activeOrIdleHours}`,
-      `  评审打回 ${share(row.sentBack, row.reviews)}，验证失败 ${share(row.verifyFailed, row.verifyRuns)}，收尾时重开 ${row.regressed} 项，等人 ${row.waits} 次，中位 ${row.medianWaitMinutes ?? 0} 分钟${row.defects > 0 ? `；验收后又发现 ${row.defects} 个缺陷` : ''}${row.done ? (row.walked ? '；走查过' : '；未走查') : ''}`)
+      `  评审打回 ${share(row.sentBack, row.reviews)}，验证失败 ${share(row.verifyFailed, row.verifyRuns)}，收尾时重开 ${row.regressed} 项，等人 ${row.waits} 次${row.medianWaitMinutes === null ? '' : `，中位 ${row.medianWaitMinutes} 分钟`}${row.defects > 0 ? `；验收后又发现 ${row.defects} 个缺陷` : ''}${row.done ? (row.walked ? '；走查过' : '；未走查') : ''}`)
   }
   lines.push(...modelLines(report.byModel))
   if (report.compared !== undefined) {

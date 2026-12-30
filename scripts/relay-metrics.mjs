@@ -85,14 +85,16 @@ export function chainMetrics({ audit }) {
   // A finished chain ends at its finish: what a person does with it afterwards is not the run.
   const finishes = audit.filter(record => record.kind === 'chain.finished').map(record => Date.parse(record.at)).filter(Number.isFinite)
   const last = finishes.length > 0 ? Math.max(...finishes) : Math.max(...times)
-  const bucket = at => Math.floor(at / MINUTE)
 
-  const waiting = new Set()
+  // Waits overlap (a blocker during a pause): time covered by several counts once.
+  let waited = 0
+  let covered = first
   for (const { from, to } of humanWaits(audit, last)) {
-    for (let minute = bucket(from); minute <= bucket(to); minute += 1) waiting.add(minute)
+    waited += Math.max(0, to - Math.max(from, covered))
+    covered = Math.max(covered, to)
   }
-  const total = bucket(last) - bucket(first) + 1
-  const waitingOnHuman = [...waiting].filter(minute => minute >= bucket(first) && minute <= bucket(last)).length
+  const total = Math.round((last - first) / MINUTE)
+  const waitingOnHuman = Math.round(waited / MINUTE)
   const minutes = { total, waitingOnHuman, activeOrIdle: total - waitingOnHuman }
 
   const count = kind => audit.filter(record => record.kind === kind).length
@@ -140,7 +142,9 @@ export function chainMetrics({ audit }) {
   }
   return {
     wallHours: Number(((last - first) / 3_600_000).toFixed(1)),
+    waitingHours: Number((waited / 3_600_000).toFixed(1)),
     minutes,
+    endedAt: new Date(last).toISOString(),
     handoffs,
     continues: count('session.continued'),
     blockers: count('blocker.set'),

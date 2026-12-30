@@ -396,6 +396,29 @@ test('P64 设置页先用缓存画表单、取回配置前用户改过的值不�
   assert.equal(buttons(tree, '保存')[0]?.props.disabled, false, 'still savable')
 })
 
+test('DSH #7 9: a to-do about the walk or the lessons opens the acceptance page at its card, once', async () => {
+  const cases = [['walk', { walkUndecided: 1, aftercareWalk: { outcome: 'done', sessionId: 'w1' } }, '.rp-main .rp-walk-card'], ['lessons', { lessonsUndecided: 1, aftercare: { outcome: 'done', sessionId: 'r1' } }, '.rp-main .rp-retro-card']]
+  for (const [kind, extra, selector] of cases) {
+    const scrolled = []
+    let drawn = false
+    const document = { querySelector: asked => (drawn ? { scrollIntoView: options => scrolled.push([asked, options.block]) } : null), addEventListener: () => undefined, removeEventListener: () => undefined }
+    const a = chain('a', { status: 'done', featuresDone: 2, review: null, ...extra })
+    const app = await bootPage({ chains: [a], details: { a: detailOf(a) }, globals: { document } })
+    const inboxCard = nodesOf(await openInbox(app)).find(node => typeof node.type === 'function' && node.type.name === 'RpInboxCard')
+    assert.ok(inboxCard, `${kind}: the to-do is there`)
+    buttons(inboxCard.type(inboxCard.props), '打开')[0].props.onClick()
+    await app.tree()
+    assert.deepEqual(scrolled, [], `${kind}: nothing to scroll to until the card is drawn`)
+    drawn = true
+    assert.match(textOf(byClass(await app.tree(), 'rp-active').at(-1)), /验收/)
+    await app.tree()
+    assert.deepEqual(scrolled, [[selector, 'start']], `${kind}: once, not again at every refresh`)
+    // Opened from the list instead, the page starts at its top.
+    await openChainPage(app, 'a')
+    assert.equal(scrolled.length, 1)
+  }
+})
+
 test('Y01 验收弹窗和功能详情写明哪些功能沿用上次结果、没有真跑', async () => {
   const run = extra => ({ command: 'npm test', exitCode: 0, durationMs: 1200, at: '2026-12-24T00:00:00.000Z', head: 'a'.repeat(40), ...extra })
   const a = chain('a', { status: 'awaiting_acceptance', featuresDone: 2, review: { round: 1, outcome: 'passed', submittedAt: '2026-12-24T00:00:00.000Z' } })

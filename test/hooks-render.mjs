@@ -2346,7 +2346,7 @@ const openRecordsTab = async (app, panel) => {
     await new Promise(resolve => setImmediate(resolve))
     await world.app.react.settle(world.panel.component, {})
     const deepRequest = world.app.requests.find(entry => entry.endpoint === 'relay/triggerAftercare' && entry.args.level === 'deep')
-    assert.ok(deepRequest && deepRequest.args.chainId === 'chain-done', 'pressing Deep code review calls relay/triggerAftercare with level deep')
+    assert.ok(deepRequest && deepRequest.args.chainId === 'chain-done', 'pressing the deep review calls relay/triggerAftercare with level deep')
     assert.ok(world.app.calls.includes('relay/triggerAftercare'))
   }
   {

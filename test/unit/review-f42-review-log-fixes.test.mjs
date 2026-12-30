@@ -17,7 +17,7 @@ test('F42 README and DETAIL document that the post-finish follow-up is started m
   assert.ok(start >= 0, 'README has the aftercare section')
   const section = readme.slice(start, readme.indexOf('\n## ', start + 1))
   assert.match(section, /点「开始复盘」/)
-  assert.match(section, /点「深度代码审查」/)
+  assert.match(section, /点「深度审查插件源码」/)
   assert.match(section, /aftercareDeepPromptFile/)
   assert.match(section, /`aftercareEnabled`/)
   assert.match(section, /等待评审或处于「待验收」的链不算完成，不能触发/)
