@@ -91,6 +91,8 @@ test('4: the chain page and the overview count a chain\'s sessions alike; the fo
     openChain: () => undefined, setView: () => undefined, busyFor: () => false, attention: [], capacity: null, machine: null, balance: null, recordsSub: 'sessions', tab: 'records',
   }
   assert.match(textOf(client.rpOverviewPage(ctx)), /共 2 个会话/)
+  // The card of a chain still running counts its retired session too.
+  assert.match(textOf(client.rpOverviewPage({ ...ctx, chains: [{ ...chain, status: 'active' }], details: {} })), /会话 2(?!\d)/)
   assert.match(textOf(byClass(client.RpRecordSessionsPage({ ctx, chain, detail }), 'rp-doc-path')[0]), /^共 2 个会话 · 结束后跟进 2 个 · /)
   assert.match(textOf(byClass(client.rpChainPage(ctx, chain, detail), 'rp-ws-sub')[0]), /共 2 个会话 · 结束后跟进 2 个 · /)
 })
@@ -173,7 +175,7 @@ test('7: the audit says in the reader\'s language why a finish was asked for, ho
 
 test('8: the acceptance page names the features reviews sent back, and opens them', () => {
   const features = [
-    { id: 'F001', title: 'save', passes: true, coverage: 'full', attempts: { reviews: 2, verifies: 0, replans: 0, sentBack: 2, hold: null } },
+    { id: 'F001', title: 'save', passes: true, coverage: 'full', attempts: { reviews: 1, verifies: 0, replans: 0, sentBack: 2, hold: null } },
     { id: 'F002', title: 'load', passes: true, coverage: 'full', attempts: { reviews: 0, verifies: 0, replans: 1, sentBack: 0, hold: null } },
     { id: 'F003', title: 'print', passes: true, coverage: 'full', attempts: { reviews: 0, verifies: 1, replans: 0, sentBack: 0, hold: null } },
     { id: 'F004', title: 'mail', passes: true, coverage: 'full', attempts: null },
