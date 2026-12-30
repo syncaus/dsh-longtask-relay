@@ -119,7 +119,9 @@ test('CR13: a freed place goes to the waiting handoff, then to the delegation in
   w.engine.noteActivity(successor, 'turn/start')
   await w.engine.ctx.get('agents').get(successor).cancel({ kind: 'user' })
   await w.engine.drainDelegations(w.chainId)
-  assert.equal(w.assigned('F002'), w.created[2], JSON.stringify(w.engine.capacityUsage()))
+  // The plugin's own retry may be opening it at this moment: the call above returns at once then.
+  assert.ok(await until(() => w.assigned('F002') != null), JSON.stringify(w.engine.capacityUsage()))
+  assert.equal(w.assigned('F002'), w.created[2])
 })
 
 test('CR13: a group leaves the place to the waiting handoff, for as long as the head\'s own turn keeps it from retrying', async (t) => {
