@@ -9945,7 +9945,9 @@ button.rp-ov-chip:focus-visible { outline: 2px solid var(--accent); outline-offs
             const repo = rpRepo(chain)
             const stepDetail = ctx.details[chain.chainId] ?? null
             const stepSessions = Array.isArray(stepDetail?.sessions) ? stepDetail.sessions : (Array.isArray(chain.sessionsDetail) ? chain.sessionsDetail : [])
-            const runningNow = stepSessions.some(session => session.sessionId === chain.currentSessionId && session.running === true)
+            // A finished chain can have its old head session reused (and running) by the person; the chain itself is over.
+            const terminal = chain.status === 'done' || chain.status === 'failed'
+            const runningNow = !terminal && stepSessions.some(session => session.sessionId === chain.currentSessionId && session.running === true)
             const estimateAt = summaryEstimateAt(chain)
             const foot = status.planFoot
               ? h('div', { className: 'rp-ci-foot' }, h('span', { className: 'rp-ci-frac rp-quiet' }, t('rpPlanFoot')))
