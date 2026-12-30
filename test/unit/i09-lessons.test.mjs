@@ -8,6 +8,7 @@ import { waitingItems } from '../../lib/inbox.js'
 import { readRetro } from '../../lib/lessons.js'
 import { defaultsApproved, readProjectDefaults } from '../../lib/project-defaults.js'
 import { renderFeatureReviewPrompt } from '../../lib/prompts.js'
+import { relayReport } from '../../scripts/relay-report.mjs'
 import { chainWorld, feature, settle } from './relay-world.mjs'
 
 async function until(holds, what, ms = 30000) {
@@ -172,6 +173,15 @@ test('a second retrospective keeps what was decided and does not propose from th
   w.defect('导出是空的')
   await w.retro([lesson('同一个缺陷换个说法'), lesson('导出要有内容', { defects: ['D2'] })])
   assert.deepEqual(w.shown().lessons.map(item => [item.id, item.text, item.decision?.adopted]), [['L1', RULE, true], ['L2', '导出要有内容', undefined]])
+})
+
+test('the gate each defect got past is handed on for the report; one it does not name, or of no such defect, is left out', async (t) => {
+  const w = await doneWorld(t)
+  w.defect('没有入口')
+  w.defect('导出是空的')
+  await w.retro([], { gates: [{ defect: 'D1', gate: '评审' }, { defect: 'D2', gate: '别的关' }, { defect: 'D9', gate: '规划' }, null] })
+  assert.deepEqual(w.audit('retro.collected').map(record => record.detail), [{ lessons: 0, skipped: 0, report: true, gates: { D1: '评审' } }])
+  assert.deepEqual(relayReport({ chains: [{ chainId: w.chainId, audit: w.store.readAudit(w.chainId, 1000) }] }).byModel.delivered.byGate, { 评审: 1, none: 1 })
 })
 
 test('a retrospective without the result file is over all the same and says so; a report elsewhere is not shown', async (t) => {

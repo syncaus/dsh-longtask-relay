@@ -1,9 +1,13 @@
 // DSH #8 (Q1, Q2) on the real host, through the real panel: the person picks a review model on the settings page; the
 // feature review and the final review send their requests on it, the head does not; on the finished chain they press
 // 「交付走查」, the walk runs on it too, writes its result with the host's own write tool outside its workspace without
-// anyone being asked, and the person registers one finding as a defect and dismisses the other.
+// anyone being asked, and the person registers one finding as a defect and dismisses the other. The report command over
+// this host's own audit logs then counts that defect for the model that worked and the model that reviewed (DSH #10 Q6).
+import { execFile } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { launchBrowser, loginUrl } from '../browser.mjs'
 import { auditLines, chainOf, feature, firstText, lastText, playChain, startChain } from '../lib.mjs'
 import { openRelay, openSettings, rpText } from '../journey-kit.mjs'
@@ -116,6 +120,17 @@ export default async function scenario(kit) {
     check(await waitFor(() => auditLines(kit, chainId, 400).some(line => line.startsWith('walk.dismissed')), 'the dismissal', 15000) === true, 'the other one is no defect')
     const listed = await kit.panel('listChains')
     check(listed.inbox.every(item => item.chainId !== chainId), 'nothing of this chain waits any more', listed.inbox)
+
+    // ---- 5. the report over all chains, as its command prints it -----------------------------------------------------
+    const report = async (...more) => (await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../../../scripts/relay-report.mjs', import.meta.url)), '--home', kit.engine.homeDir(), ...more], { encoding: 'utf8' })).stdout
+    const { byModel, chains } = JSON.parse(await report('--json'))
+    const counted = rows => rows.map(row => [row.model, row.features, row.sentBack, row.walkedFeatures, row.slipped])
+    check(JSON.stringify(counted(byModel.workers)) === JSON.stringify([[`${fallback.provider}/${fallback.model}`, 1, 0, 1, 1]]), 'the report counts the defect for the model that worked', byModel)
+    check(JSON.stringify(counted(byModel.reviewers)) === JSON.stringify([[chosen, 1, 0, 1, 1]]), 'and for the model that reviewed', byModel.reviewers)
+    check(chains.length === 1 && chains[0].walked === true && byModel.delivered.undecided === 0 && byModel.delivered.byKind['no-effect'] === 1, 'the chain counts as walked, with every finding decided', { chains, delivered: byModel.delivered })
+    const printed = await report()
+    writeFileSync(join(kit.run, 'report.txt'), printed)
+    check(printed.includes(`${chosen}：打回 0%（0/1），每百个功能 100 个缺陷（1 个缺陷，走查过的功能 1 个）`), 'the text says so too', printed)
   } finally {
     try { writeFileSync(join(kit.run, 'delivery-walk-end.png'), await page.screenshot()) } catch { /* the page is gone */ }
     await close()

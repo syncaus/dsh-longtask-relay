@@ -12,7 +12,7 @@
 - 当前插件版本：<插件目录>/package.json 的 version。
 - 插件自带的统计脚本，用 node 直接跑：
   - `node "<插件目录>/scripts/relay-metrics.mjs" <chainId> --json --home "<插件数据根>"`：单链统计。包括总时长与等人分钟、交接原因、自动续跑、阻塞、重开、偶发失败、验证次数与失败数、每轮评审结果、注入提示词字符数、各功能用时和各类等待。
-  - `node "<插件目录>/scripts/relay-report.mjs" --home "<插件数据根>" --split <当前插件版本> --json`：这台电脑上全部链的报告、当前版本前后对比，以及 odd 列表（反复打回、同一提交反复失败、长时间等人、收尾重开多项）。报 "neither <版本> nor a later version has run here yet" 时去掉 `--split` 重跑，并在报告里写明没有版本对比。
+  - `node "<插件目录>/scripts/relay-report.mjs" --home "<插件数据根>" --split <当前插件版本> --json`：这台电脑上全部链的报告、当前版本前后对比，以及 odd 列表（反复打回、同一提交反复失败、长时间等人、收尾重开多项）和 byModel（按干活、评审的模型统计，缺陷率只算走查过的链）。报 "neither <版本> nor a later version has run here yet" 时去掉 `--split` 重跑，并在报告里写明没有版本对比。
   - `node "<插件目录>/scripts/dead-components.mjs" "<插件目录>/client.js" --json`：面板里没有入口能到达的声明。退出码 1 表示查到了，不是脚本失败。
 
 【流程】
@@ -52,7 +52,8 @@
 8) 更新 <复盘数据目录>/state.json。写之前重新读一次，只加或改本链这一条，其余原样保留。报告和 state.json 都用写文件的工具直接写，不要用命令行写：那个目录在工作区外，插件只给写文件的工具放行。格式：
    `{"version":1,"reviewed":{"<chainId>":{"updatedAt":"<relay.json 的 updatedAt>","reviewedAt":"<ISO 时间>","summary":"<一句话结论>","commit":null}}}`
 9) 把结论和教训写到开头给出的「结果文件」（UTF-8 的 JSON，用写文件的工具）；开头没有给这个路径就跳过。面板靠它显示结论，由人逐条决定哪些教训写进项目的默认要求。格式：
-   `{"version":1,"summary":"<两三句结论>","report":"<报告的完整路径>","lessons":[{"text":"<一条教训>","defects":["D1"],"put":"requirement"}]}`
+   `{"version":1,"summary":"<两三句结论>","report":"<报告的完整路径>","lessons":[{"text":"<一条教训>","defects":["D1"],"put":"requirement"}],"gates":[{"defect":"D1","gate":"评审"}]}`
+   - `gates` 写第 4 步判断出的每个缺陷漏在哪一关，`gate` 只能是 `规划`、`验收条目`、`验证命令`、`评审`、`需求没写` 之一；没判断出来的不写。跨链报告靠它统计。补做时只写新缺陷的。
    - `lessons` 只收第 4 步得出的教训；没有登记过缺陷，或没有得出教训，就写空列表，不要凑数。补做时只写新缺陷的教训。
    - `put` 三选一：`requirement`，之后每条链的会话和评审员都要遵守、能对着代码逐条核对的一句话；`plan-check`，功能清单冻结之前就能跑的一条命令，只适合检查计划文件；`plugin`，换个项目也成立、该改插件的建议，只显示，不写进项目。
    - 要检查代码的命令不能放 `plan-check`（那时代码还没写），写成要求，例如「verifyFull 必须包含 npm run e2e」。

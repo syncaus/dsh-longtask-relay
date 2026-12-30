@@ -177,6 +177,8 @@
 - 评审收到常设裁定（Q4）：`lib/prompts.js::reviewRulingLines` 把 `chain.standingRulings` 写进映射、功能、整体和整体分段四种评审提示。映射评审只查验收条目有没有与要求矛盾；整体评审连已单独评审过的功能也核对，因为要求可能比那次评审新。正在进行的评审不会收到中途改的裁定，由后面的整体评审补上。
 - 复盘结果（Q5）：普通档入队时也定下结果文件（`reports/retro-<链>-<随机号>.json`），`AftercareTrigger.settle` 调 `lib/lessons.js::collectRetro` 收进 `chain.retro`。没有可用的结果不算失败（自己写的提示词不知道这个文件），原因记在 `chain.aftercare.resultIssue`，链页面显示。报告路径只认和结果文件在同一目录下、确实存在的。
 - 决定教训：面板 → `relay/decideLesson(chainId, id, adopt, at, seen)` → `lib/project-defaults.js::addToDefaults`。`seen` 是面板显示时文件内容的摘要，不一致就拒绝；先写文件再记决定，中途断开后重按会认出已写入的那一行。写入后重新读一遍，用不了就还原。只有原内容已批准过或原来没有文件时，才替新内容记批准。审计 `retro.collected`、`lesson.adopted`、`lesson.dismissed`，待办种类 `lessons`。
+- 漏在哪一关（#10 Q6）：结果文件的 `gates` 列出每个缺陷漏在哪一关，`readRetro` 只认提示词里的五个名字，链上没有的缺陷不收；写进审计 `retro.collected` 的 `gates`，再次复盘的结果在统计时合并。
+- 按模型统计（#10 Q6）：`scripts/relay-report-models.mjs::figuresByModel` 只读审计。会话当时的模型取 `session.model` 里不晚于那一刻的最后一条；没有功能评审的功能，评审模型取最后一次没被打回的整体评审；没写功能的缺陷只在那条链只有一个模型时才算到模型上。`--split` 的缺陷对比按功能通过的时间分前后，不按缺陷登记的时间。
 - 再次复盘保留已决定的教训，来源缺陷都已决定过的不再提议；没决定的旧草稿换成新的。
 
 ## DSH 原生适配补充（对齐 Claude 版 0.2.145–0.2.147）

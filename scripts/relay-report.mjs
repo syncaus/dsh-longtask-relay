@@ -16,6 +16,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chainMetrics, humanWaits, readJsonl } from './relay-metrics.mjs'
+import { figuresByModel, modelLines, slippedAmong } from './relay-report-models.mjs'
 
 const HOUR = 3_600_000
 /** A wait on a person worth naming, and how often one thing must fail to stand out. */
@@ -81,12 +82,14 @@ function oddities(audit, waits) {
 /**
  * The report's figures.
  * @param {{ chains: Array<{ chainId: string, audit: Array<object> }>, starts?: Array<{ at: number, version: string }>, split?: string }} input - every chain's records, optional version starts, and the version to compare around.
- * @returns {{ chains: Array<object>, odd: Array<object>, compared?: { since: string, before: object, after: object } }} the figures.
+ * @returns {{ chains: Array<object>, odd: Array<object>, byModel: object, compared?: { since: string, before: object, after: object } }} the figures.
  */
 export function relayReport({ chains, starts = [], split }) {
   const rows = []
   const odd = []
   const all = []
+  const { deliveries, ...byModel } = figuresByModel(chains.filter(({ audit }) => audit.length > 0))
+  const walked = new Set(deliveries.filter(item => item.walked).map(item => item.chainId))
   for (const { chainId, audit } of chains) {
     if (audit.length === 0) continue
     const metrics = chainMetrics({ audit })
@@ -99,10 +102,11 @@ export function relayReport({ chains, starts = [], split }) {
       chainId, from: audit[0].at, done: audit.some(record => record.kind === 'chain.finished'), versions, hours: metrics.wallHours,
       waitingHours: Number((metrics.minutes.waitingOnHuman / 60).toFixed(1)), activeOrIdleHours: Number((metrics.minutes.activeOrIdle / 60).toFixed(1)),
       ...rates(audit, waits),
+      walked: walked.has(chainId),
     })
     odd.push(...oddities(audit, waits).map(item => ({ chainId, ...item })))
   }
-  const report = { chains: rows.sort((a, b) => (a.from < b.from ? -1 : 1)), odd: odd.sort((a, b) => b.weight - a.weight) }
+  const report = { chains: rows.sort((a, b) => (a.from < b.from ? -1 : 1)), odd: odd.sort((a, b) => b.weight - a.weight), byModel }
   if (split === undefined) return report
   // DSH 没有 relayd.log：版本开始时间只取各链审计里的 chain.context（以及调用方给的 starts）。
   const noted = all.flatMap(({ audit }) => audit.filter(record => record.kind === 'chain.context' && typeof record.detail?.plugin === 'string').map(record => ({ at: Date.parse(record.at), version: record.detail.plugin })))
@@ -110,7 +114,7 @@ export function relayReport({ chains, starts = [], split }) {
   const from = version => version.localeCompare(split, 'en', { numeric: true }) >= 0
   const since = Math.min(...[...starts, ...noted].filter(start => from(start.version)).map(start => start.at))
   if (!Number.isFinite(since)) throw new Error(`neither ${split} nor a later version has run here yet`)
-  const part = keep => rates(all.flatMap(({ audit }) => audit.filter(record => keep(Date.parse(record.at)))), all.flatMap(({ waits }) => waits.filter(wait => keep(wait.from))))
+  const part = keep => ({ ...rates(all.flatMap(({ audit }) => audit.filter(record => keep(Date.parse(record.at)))), all.flatMap(({ waits }) => waits.filter(wait => keep(wait.from)))), ...slippedAmong(deliveries, keep) })
   return { ...report, compared: { since: new Date(since).toISOString(), before: part(at => at < since), after: part(at => at >= since) } }
 }
 
@@ -124,12 +128,13 @@ export function reportText(report, split) {
     const versions = row.versions.length > 2 ? `${row.versions[0]} 到 ${row.versions.at(-1)}，共 ${row.versions.length} 个版本` : row.versions.join('、')
     lines.push(`${row.chainId.replace(/^chain-/, '').slice(0, 8)}  ${local(row.from)} 开始${row.done ? '' : '，没结束'}  版本 ${versions}`,
       `  历时 ${row.hours} 小时：停着等人 ${row.waitingHours}，其余 ${row.activeOrIdleHours}`,
-      `  评审打回 ${share(row.sentBack, row.reviews)}，验证失败 ${share(row.verifyFailed, row.verifyRuns)}，收尾时重开 ${row.regressed} 项，等人 ${row.waits} 次，中位 ${row.medianWaitMinutes ?? 0} 分钟${row.defects > 0 ? `；验收后又发现 ${row.defects} 个缺陷` : ''}`)
+      `  评审打回 ${share(row.sentBack, row.reviews)}，验证失败 ${share(row.verifyFailed, row.verifyRuns)}，收尾时重开 ${row.regressed} 项，等人 ${row.waits} 次，中位 ${row.medianWaitMinutes ?? 0} 分钟${row.defects > 0 ? `；验收后又发现 ${row.defects} 个缺陷` : ''}${row.done ? (row.walked ? '；走查过' : '；未走查') : ''}`)
   }
+  lines.push(...modelLines(report.byModel))
   if (report.compared !== undefined) {
     const { since, before, after } = report.compared
     lines.push('', `用上 ${split} 或更新的版本（${local(since)}）前后：`)
-    for (const [label, part, whole] of [['评审打回', 'sentBack', 'reviews'], ['验证失败', 'verifyFailed', 'verifyRuns'], ['收尾时重开', 'regressed', 'passes'], ['验收后发现的缺陷', 'defects', 'passes']]) lines.push(`  ${label}：${share(before[part], before[whole])} → ${share(after[part], after[whole])}`)
+    for (const [label, part, whole] of [['评审打回', 'sentBack', 'reviews'], ['验证失败', 'verifyFailed', 'verifyRuns'], ['收尾时重开', 'regressed', 'passes'], ['验收后发现的缺陷（只算走查过的链）', 'slipped', 'walkedFeatures']]) lines.push(`  ${label}：${share(before[part], before[whole])} → ${share(after[part], after[whole])}`)
     lines.push(`  等人中位：${before.medianWaitMinutes ?? '没有数据'} → ${after.medianWaitMinutes ?? '没有数据'} 分钟`)
     if (Math.min(before.reviews, after.reviews) < 30) lines.push('  有一边的评审不到 30 次，差别不足以下结论。')
   }
