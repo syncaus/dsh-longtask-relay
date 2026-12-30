@@ -6,6 +6,7 @@ import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
+import { chainMetrics } from '../../scripts/relay-metrics.mjs'
 import { relayReport, reportText } from '../../scripts/relay-report.mjs'
 import { loadClient } from './client-kit.mjs'
 import { chainWorld } from './relay-world.mjs'
@@ -199,6 +200,13 @@ test('10: the parts of a chain\'s time add up to the whole', () => {
   assert.deepEqual([of('chain-a').hours, of('chain-a').waitingHours, of('chain-a').activeOrIdleHours], [2.8, 0, 2.8])
   assert.deepEqual([of('chain-b').hours, of('chain-b').waitingHours, of('chain-b').activeOrIdleHours], [1.5, 1, 0.5])
   assert.deepEqual([of('chain-c').hours, of('chain-c').waitingHours, of('chain-c').activeOrIdleHours], [0.2, 0.2, 0], 'never more than the whole')
+  assert.deepEqual(chainMetrics({ audit: alone }).minutes, { total: 169, waitingOnHuman: 0, activeOrIdle: 169 })
+  // A pause from 10 to 40, and inside it a delivery that waits for its confirmation from 20 to 60: 50 minutes, not 70.
+  const overlapping = [
+    { at: at(0), kind: 'chain.started' }, { at: at(10), kind: 'chain.paused' }, { at: at(20), kind: 'chain.awaiting-acceptance' },
+    { at: at(40), kind: 'chain.resumed' }, { at: at(60), kind: 'chain.finished' },
+  ]
+  assert.deepEqual(chainMetrics({ audit: overlapping }).minutes, { total: 60, waitingOnHuman: 50, activeOrIdle: 10 })
 })
 
 test('11: a chain that never waited for a person has no median wait', () => {
