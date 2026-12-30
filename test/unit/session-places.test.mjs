@@ -116,7 +116,9 @@ test('CR13: a freed place goes to the waiting handoff, then to the delegation in
   const successor = w.chain().currentSessionId
   assert.equal(successor, w.created[1])
   assert.ok(await until(() => !w.engine.busyChains.has(w.chainId)))
-  w.engine.noteActivity(successor, 'turn/start')
+  // A person stops it in its first turn: a notice that comes late (the trial run of the verify command) does not wake it.
+  w.host.drive(successor).step()
+  w.engine.notifySession(successor, 'a late notice')
   await w.engine.ctx.get('agents').get(successor).cancel({ kind: 'user' })
   await w.engine.drainDelegations(w.chainId)
   // The plugin's own retry may be opening it at this moment: the call above returns at once then.

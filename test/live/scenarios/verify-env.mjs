@@ -52,7 +52,8 @@ export default async (kit) => {
   const first = runs.find(run => run.command === 'node probe.cjs')
   equal(/SEEN \{"DEEPSEEK_API_KEY":false,"DSH_LIVE_FACT":false,"RELAY_LIVE_PASS_TOKEN":true,"RELAY_BASE":true\}/.test(first?.outputTail ?? ''), true, 'what F001\'s command saw')
   const f002 = await waitFor(() => featuresOf(kit, chainId)?.features.find(item => item.id === 'F002' && item.passes === true), 'F002 passes', 60000)
-  const sandboxed = runs.find(run => run.command === 'node probe.cjs sandboxed')
+  // The last one: the plugin's trial run of the command may have come before the switch.
+  const sandboxed = runs.findLast(run => run.command === 'node probe.cjs sandboxed')
   check(f002 !== undefined, 'F002 passed with verifySandbox on', sandboxed)
   check(/^host-/.test(sandboxed?.shell ?? ''), 'F002\'s command ran through the host\'s shell', sandboxed?.shell)
   equal(/"DEEPSEEK_API_KEY":false/.test(sandboxed?.outputTail ?? ''), true, 'the sandboxed run does not see the key either')

@@ -270,7 +270,6 @@ test('L01: the follow-up session joins the workspace of the finished chain, and 
 test('L04: a follow-up still running when its time is up lets the next finished chain start, and leaves a to-do until dismissed', async (t) => {
   const { host, chainId, store, done, another, aftercare } = await finished()
   t.after(() => host.dispose())
-  aftercare.timeoutMs = 600
   done(chainId)
   assert.ok(await until(() => activeOf(aftercare)?.chainId === chainId))
   const stuck = activeOf(aftercare).sessionId
@@ -278,7 +277,9 @@ test('L04: a follow-up still running when its time is up lets the next finished 
   done(second)
   await settle()
   assert.equal(activeOf(aftercare).chainId, chainId, 'the second waits while the first runs within its time')
-  // The first never ends its turn (a pending approval, a question nobody answers).
+  // The first never ends its turn (a pending approval, a question nobody answers), and its time is up.
+  aftercare.timeoutMs = 600
+  aftercare.armOverdue()
   assert.ok(await until(() => activeOf(aftercare)?.chainId === second), 'the second chain starts once the first is overdue')
   assert.equal(store.readChain(chainId).aftercare.outcome, 'timeout')
   assert.equal(store.readChain(chainId).aftercare.sessionId, stuck)
