@@ -70,7 +70,7 @@ test('nothing was walked: no rate, not a zero', () => {
   const report = relayReport({ chains: [unwalked()] })
   assert.equal(row(report.byModel.workers, 'deepseek/flash').walkedFeatures, 0)
   const text = reportText(report)
-  assert.match(lineOf(text, 'deepseek/flash'), /漏出 没有数据/)
+  assert.match(lineOf(text, 'deepseek/flash'), /缺陷 没有数据（没走查过）/)
   assert.doesNotMatch(text, /每百个功能 0 个缺陷/)
 })
 

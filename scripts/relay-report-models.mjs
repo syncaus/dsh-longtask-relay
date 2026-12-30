@@ -160,19 +160,19 @@ const ENOUGH = 30
 export function modelLines({ workers, reviewers, delivered }) {
   if (workers.length === 0 && reviewers.length === 0) return []
   const name = row => row.model ?? '没有记下模型'
-  const slipped = row => (row.walkedFeatures === 0 ? '漏出 没有数据' : `每百个功能 ${Math.round((row.slipped / row.walkedFeatures) * 100)} 个缺陷（${row.slipped} 个缺陷，走查过的功能 ${row.walkedFeatures} 个）`)
+  const slipped = row => (row.walkedFeatures === 0 ? '缺陷 没有数据（没走查过）' : `每百个功能 ${Math.round((row.slipped / row.walkedFeatures) * 100)} 个缺陷（${row.slipped} 个缺陷，走查过的功能 ${row.walkedFeatures} 个）`)
   const reopened = row => (row.reopened > 0 ? `，整体评审重开 ${row.reopened} 项` : '')
-  const lines = ['', '按干活的模型（功能算在让它最后通过的那个会话的模型上）：']
+  const lines = ['', '按干活的模型（功能算在让它最后通过的会话用的模型上；打回和验证失败算在当时干活的模型上，收尾复验不算）：']
   for (const row of workers) lines.push(`  ${name(row)}：${row.features} 个功能，功能评审打回 ${share(row.sentBack, row.verdicts)}${reopened(row)}，验证失败 ${share(row.verifyFailed, row.verifyRuns)}，${slipped(row)}`)
   if (reviewers.length > 0) lines.push('按评审的模型：')
   for (const row of reviewers) lines.push(`  ${name(row)}：打回 ${share(row.sentBack, row.verdicts)}${reopened(row)}，${slipped(row)}`)
-  lines.push(`漏出只算走查过的 ${delivered.walked} 条链；另有 ${delivered.notWalked.length} 条做完了但未走查，不当作没有缺陷${delivered.leftOut > 0 ? `，没走查的链上登记的 ${delivered.leftOut} 个缺陷也不计入` : ''}。`)
-  if (delivered.undecided > 0) lines.push(`还有 ${delivered.undecided} 条走查发现没决定是不是缺陷，漏出会随之变化。`)
+  lines.push(`上面的缺陷只算走查过的 ${delivered.walked} 条链；另有 ${delivered.notWalked.length} 条做完了但未走查，不当作没有缺陷${delivered.leftOut > 0 ? `，没走查的链上登记的 ${delivered.leftOut} 个缺陷也不计入` : ''}。`)
+  if (delivered.undecided > 0) lines.push(`还有 ${delivered.undecided} 条走查发现没决定是不是缺陷，决定后上面的缺陷数会变。`)
   if (delivered.unattributed > 0) lines.push(`${delivered.unattributed} 个缺陷没写功能，而那条链用过不止一个模型，没算到任何模型上。`)
   const counts = (tallied, label) => Object.entries(tallied).sort(([, a], [, b]) => b - a).map(([key, count]) => `${label(key)} ${count}`).join('，')
   if (Object.keys(delivered.byKind).length > 0) {
-    lines.push(`全部登记的缺陷，按类别：${counts(delivered.byKind, key => KINDS[key] ?? key)}`, `  按漏在哪一关：${counts(delivered.byGate, key => (key === 'none' ? '没复盘或没判断' : key))}`)
+    lines.push(`全部登记的缺陷（含没走查的链），按类别：${counts(delivered.byKind, key => KINDS[key] ?? key)}`, `  按漏在哪一关：${counts(delivered.byGate, key => (key === 'none' ? '没复盘或没判断' : key))}`)
   }
-  if ([...workers, ...reviewers].some(row => row.walkedFeatures < ENOUGH)) lines.push(`有模型走查过的功能不到 ${ENOUGH} 个，差别不足以下结论。`)
+  if ([...workers, ...reviewers].some(row => row.walkedFeatures < ENOUGH)) lines.push(`至少有一个模型，走查过的功能不到 ${ENOUGH} 个，模型之间的差别不足以下结论。`)
   return lines
 }
