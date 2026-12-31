@@ -267,6 +267,40 @@ test('L01: the follow-up session joins the workspace of the finished chain, and 
   assert.ok(listed.retiredAt !== null)
 })
 
+test('L01: 复盘会话加入链头所在的项目，不按链的工作树目录新建项目', async (t) => {
+  const { host, chainId, store, ws, fake, done, aftercare } = await finished()
+  t.after(() => host.dispose())
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), 'relay-r06-worktree-')))
+  writeFileSync(join(tree, '.git'), `gitdir: ${join(ws.path, '.git', 'worktrees', 'followup-tree')}\n`)
+  const configured = fake.make(workspace('aftercare-config'))
+  host.engine.config.aftercareCwd = configured.path
+  store.update(chainId, (record) => { record.cwd = tree })
+  done(chainId)
+  assert.ok(await until(() => activeOf(aftercare) !== null))
+  const followUp = activeOf(aftercare).sessionId
+  assert.ok(await until(() => ws.sessionIds.includes(followUp)), JSON.stringify(fake.calls))
+  assert.equal(fake.workspaces.get(tree), undefined, '链的工作树目录不成为新的顶层项目')
+  assert.deepEqual(fake.calls.filter(call => call[0] === 'create'), [], '没有新建项目')
+})
+
+test('L01: 链的工作树目录上被误建的项目并入链头项目，空后移除', async (t) => {
+  const { host, chainId, store, ws, fake } = await chainInWorkspace()
+  t.after(() => host.dispose())
+  const tree = realpathSync(mkdtempSync(join(tmpdir(), 'relay-r06-worktree-legacy-')))
+  writeFileSync(join(tree, '.git'), 'gitdir: /nowhere/.git/worktrees/legacy-followup\n')
+  const opened = host.open({ id: 'followup-legacy', cwd: tree })
+  const followUp = opened.agent.id
+  const legacy = fake.make(tree)
+  await legacy.attachSession(followUp)
+  store.update(chainId, (record) => {
+    record.cwd = tree
+    record.aftercare = { sessionId: followUp, outcome: 'running' }
+  })
+  assert.equal(await host.engine.adoptRelayWorktreeWorkspaces(), 1)
+  assert.ok(ws.sessionIds.includes(followUp), '复盘会话并入链头所在的项目')
+  assert.equal(fake.workspaces.get(tree), undefined, '误建的工作区被移除')
+})
+
 test('L04: a follow-up still running when its time is up lets the next finished chain start, and leaves a to-do until dismissed', async (t) => {
   const { host, chainId, store, done, another, aftercare } = await finished()
   t.after(() => host.dispose())
