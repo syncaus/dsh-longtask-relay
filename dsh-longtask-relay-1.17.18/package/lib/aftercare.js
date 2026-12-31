@@ -460,6 +460,27 @@ export class AftercareTrigger {
     return true
   }
 
+  /**
+   * The session whose project a follow-up joins. A chain may run in a worktree that is not a workspace of its own;
+   * its head session still belongs to the project the person opened the chain in. Advisory: without the chain record
+   * placement falls back to the working directory.
+   * @param {{ chainId: string, truthDir?: string|null }} entry - the pending follow-up.
+   * @returns {string|undefined} the chain's current session id.
+   */
+  ownerSessionOf(entry) {
+    try {
+      if (typeof entry.truthDir !== 'string' || entry.truthDir.length === 0) return undefined
+      const chain = this.engine.storeFor?.(entry.truthDir)?.readChain?.(entry.chainId)
+      const current = chain?.currentSessionId
+      if (typeof current === 'string' && current.length > 0) return current
+      const sessions = Array.isArray(chain?.sessions) ? chain.sessions : []
+      const last = sessions[sessions.length - 1]?.sessionId
+      return typeof last === 'string' && last.length > 0 ? last : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   /** The message a fresh session receives: trigger facts, then the prompt. */
   renderPrompt(prompt, entry) {
     const lines = [
@@ -682,7 +703,10 @@ export class AftercareTrigger {
       if (needsPlacement) {
         let placed = false
         try {
-          placed = (await this.engine.placeSession?.(sessionId, placementCwd, { homeCwd: first.cwd || placementCwd })) !== false
+          placed = (await this.engine.placeSession?.(sessionId, placementCwd, {
+            ownerSessionId: this.ownerSessionOf(first),
+            homeCwd: first.cwd || placementCwd,
+          })) !== false
         } catch {
           placed = false
         }

@@ -8775,8 +8775,10 @@ export class RelayEngine {
         if (workspace === undefined && homeCwd !== undefined) {
           try { workspace = await registry.resolveByPath(homeCwd) } catch { workspace = undefined }
         }
-        if (workspace === undefined && homeCwd !== undefined) workspace = await registry.create(homeCwd)
-        if (workspace === undefined) workspace = (await registry.resolveByPath(cwd)) ?? (await registry.create(cwd))
+        if (workspace === undefined) {
+          try { workspace = await registry.resolveByPath(cwd) } catch { workspace = undefined }
+        }
+        if (workspace === undefined) workspace = await registry.create(homeCwd ?? cwd)
         try {
           await workspace?.attachSession(sessionId)
         } catch (error) {
@@ -8842,6 +8844,16 @@ export class RelayEngine {
             if (key !== undefined) worktreeChains.set(key, chain)
           }
         }
+        // A chain that ran in a git worktree of its own (no group worktree): an earlier version created a top-level
+        // workspace for that directory when placing its follow-up sessions. Submodules also use a .git file, but
+        // their gitdir is under modules/, not worktrees/.
+        try {
+          const gitDir = typeof chain.cwd === 'string' ? /^gitdir:\s*(.+)$/m.exec(readFileSync(join(chain.cwd, '.git'), 'utf8'))?.[1]?.trim() ?? '' : ''
+          if (/(^|[\\/])worktrees[\\/]/u.test(gitDir)) {
+            const key = keyOf(chain.cwd)
+            if (key !== undefined) worktreeChains.set(key, chain)
+          }
+        } catch { /* not a worktree directory */ }
       }
     }
     if (worktreeChains.size === 0) return 0
